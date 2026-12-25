@@ -343,9 +343,11 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
       card.append(jobBoardNode('h3','',item.title),jobBoardNode('p','da-muted-note',item.summary||''));
       card.append(jobBoardNode('p','da-muted-note','Durum: '+item.status+' · Sürüm: '+item.version+' · '+(item.location||'')));
       const actions=jobBoardNode('div','da-action-row');
-      if(['draft','rejected','closed'].includes(item.status)){
+      if(['draft','rejected','closed','published'].includes(item.status)){
         const edit=jobBoardNode('button','da-btn da-btn-sm','Düzenle');edit.type='button';edit.onclick=()=>editCompanyJobListing(item);actions.append(edit);
-        const submit=jobBoardNode('button','da-btn da-btn-primary da-btn-sm','İncelemeye gönder');submit.type='button';submit.onclick=()=>void submitCompanyJobListing(item);actions.append(submit);
+        if(['draft','rejected','closed'].includes(item.status)){
+          const submit=jobBoardNode('button','da-btn da-btn-primary da-btn-sm','İncelemeye gönder');submit.type='button';submit.onclick=()=>void submitCompanyJobListing(item);actions.append(submit);
+        }
       }
       if(item.status==='published'){
         const close=jobBoardNode('button','da-btn da-btn-sm','İlanı kapat');close.type='button';close.onclick=()=>void closeCompanyJobListing(item);actions.append(close);
@@ -387,7 +389,10 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
     try{
       const result=await api('/organization/jobs',{method:'POST',body:JSON.stringify(body)});
       if(request!==organizationRequest||org!==currentOrg)return;
-      cancelCompanyJobListingEdit();jobBoardStatus('company-job-board-status','İlan taslağı kaydedildi. Yayına girmesi için incelemeye göndermelisiniz.');
+      cancelCompanyJobListingEdit();
+      jobBoardStatus('company-job-board-status',result.status==='pending_review'
+        ?'Yayımlanmış ilandaki değişiklik kaydedildi ve yeniden platform incelemesine alındı.'
+        :'İlan taslağı kaydedildi. Yayına girmesi için incelemeye göndermelisiniz.');
       await loadJobBoardOrganization(org,request);
     }catch(error){jobBoardStatus('company-job-board-status',jobBoardMessage(error,'İlan kaydedilemedi.'));}
   }

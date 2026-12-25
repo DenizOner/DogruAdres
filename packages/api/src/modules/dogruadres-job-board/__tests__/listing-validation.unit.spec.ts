@@ -1,5 +1,5 @@
 import { projectJobBoardAudit } from "../audit-envelope"
-import { validateJobListingInput } from "../service"
+import { isValidJobDateOnly, validateJobListingInput } from "../service"
 
 describe("Job Board listing validation", () => {
   const valid = {
@@ -34,6 +34,15 @@ describe("Job Board listing validation", () => {
     expect(() => validateJobListingInput({ ...valid, title: "x".repeat(161) })).toThrow("INVALID_INPUT")
     expect(() => validateJobListingInput({ ...valid, description: "x".repeat(12001) })).toThrow("INVALID_INPUT")
   })
+
+  it("accepts only real calendar dates for candidate employment history", () => {
+    expect(isValidJobDateOnly("2024-02-29")).toBe(true)
+    expect(isValidJobDateOnly("2025-02-29")).toBe(false)
+    expect(isValidJobDateOnly("2026-02-30")).toBe(false)
+    expect(isValidJobDateOnly("2026-13-01")).toBe(false)
+    expect(isValidJobDateOnly("2026/12/25")).toBe(false)
+  })
+
 
   it("projects the minimum append-only audit envelope without copying private changes", () => {
     const projected = projectJobBoardAudit({

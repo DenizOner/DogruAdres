@@ -42,13 +42,16 @@ const schema = z.object({
   occurred_at: timestamp,
 }).strict()
   .refine(value => resources[value.action] === value.resource)
-  .refine(value => value.actor.role_context !== "platform_staff" ||
-    ["listing.approved", "listing.rejected", "listing.suspended", "listing.removed"].includes(value.action))
-  .refine(value => value.actor.role_context !== "candidate" ||
-    ["application.submitted", "candidate_profile.updated"].includes(value.action))
-  .refine(value => value.action !== "candidate_profile.updated" ||
-    (value.actor.role_context === "candidate" && value.organization_id === "platform" &&
-      value.resource === "job_candidate_profile"))
+  .refine(value => value.actor.role_context === "platform_staff"
+    ? ["listing.approved", "listing.rejected", "listing.suspended", "listing.removed"].includes(value.action)
+      && /^daorg_[A-Za-z0-9_-]{1,80}$/.test(value.organization_id)
+    : value.actor.role_context === "candidate"
+      ? (value.action === "candidate_profile.updated" && value.organization_id === "platform" && value.resource === "job_candidate_profile")
+        || (value.action === "application.submitted" && /^daorg_[A-Za-z0-9_-]{1,80}$/.test(value.organization_id) && value.resource === "job_application")
+      : ["owner", "admin", "member"].includes(value.actor.role_context)
+        && /^daorg_[A-Za-z0-9_-]{1,80}$/.test(value.organization_id)
+        && ["listing.created", "listing.updated", "listing.submitted", "listing.closed",
+            "application.reviewing", "application.accepted", "application.rejected"].includes(value.action))
 
 export type JobBoardEnvelope = z.infer<typeof schema>
 

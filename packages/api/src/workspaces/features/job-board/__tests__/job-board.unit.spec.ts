@@ -23,6 +23,11 @@ describe("Job Board workspace composition", () => {
     expect(scriptJobBoard).toContain("Başvuru için gerçek kişi kimlik doğrulaması gerekiyor")
   })
 
+  it("offers published listings for edit and returns their updates to moderation", () => {
+    expect(scriptJobBoard).toContain("['draft','rejected','closed','published']")
+    expect(scriptJobBoard).toContain("Yayımlanmış ilandaki değişiklik kaydedildi ve yeniden platform incelemesine alındı.")
+  })
+
   it("exposes a platform moderation action through the authorized launcher", () => {
     expect(scriptJobBoard).toContain("moderatePlatformJobListing")
     expect(scriptJobBoard).toContain("expected_version:item.version")

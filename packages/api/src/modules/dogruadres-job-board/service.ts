@@ -28,6 +28,11 @@ const LISTING_RE=/^dajob_[A-Za-z0-9_-]{1,80}$/
 const APP_RE=/^dajapp_[A-Za-z0-9_-]{1,80}$/
 const text=(v:unknown,max:number)=>typeof v==="string"&&v.trim().length<=max?v.trim():""
 const isoDate=(v:string)=>v+"T00:00:00.000Z"
+export const isValidJobDateOnly=(value:unknown):value is string=>{
+  if(typeof value!=="string"||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value))return false
+  const date=new Date(value+"T00:00:00.000Z")
+  return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===value
+}
 
 export class JobBoardError extends Error {
   constructor(readonly code:string){super(code);this.name="JobBoardError"}
@@ -295,8 +300,8 @@ export default class JobBoardModuleService extends MedusaService({
     if(!input.no_prior_experience&&input.employment_history.length===0)throw profileRequired()
     const employment=input.employment_history.map((e,i)=>{
       const employer=text(e.employer_name,160),position=text(e.position_title,160),description=e.description==null?null:text(e.description,1000)
-      if(!employer||!position||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e.start_date)||
-        (e.end_date!==null&&(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(e.end_date)||e.end_date<e.start_date)))throw bad()
+      if(!employer||!position||!isValidJobDateOnly(e.start_date)||
+        (e.end_date!==null&&(!isValidJobDateOnly(e.end_date)||e.end_date<e.start_date)))throw bad()
       return {employer,position,start:e.start_date,end:e.end_date,description,sort:i}
     })
     const existing=await db.execute("select id,version from da_job_candidate_profile where person_id=? and deleted_at is null for update",[personId]) as Array<{id:string;version:number}>
