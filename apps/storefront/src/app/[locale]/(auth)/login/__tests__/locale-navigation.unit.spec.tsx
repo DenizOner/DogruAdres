@@ -130,6 +130,17 @@ describe("Issue #611 — locale-preserving auth navigation", () => {
     }
   })
 
+  it("executes the no-action verification states and returns no navigation link", () => {
+    for (const locale of ["tr", "en", "ar"] as const) {
+      for (const state of ["loading", "pending", "submitting"] as const) {
+        beginRender(locale)
+        expect(
+          collectLocalizedHrefs(VerificationNavigationLinks({ locale, state })),
+        ).toEqual([])
+      }
+    }
+  })
+
   it("renders the real VerifyEmailPage header and state-specific actions in each locale", () => {
     const states = [
       "loading",

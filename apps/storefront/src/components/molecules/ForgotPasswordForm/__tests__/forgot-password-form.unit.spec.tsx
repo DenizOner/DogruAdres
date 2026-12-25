@@ -11,6 +11,12 @@ mock.module("next/link", () => ({
 mock.module("next/navigation", () => ({
   useParams: () => ({ locale: activeLocale }),
   usePathname: () => `/${activeLocale}`,
+  useSearchParams: () => ({
+    get: (name: string) => name === "token" ? "synthetic-verification-token" : null,
+  }),
+  useRouter: () => ({ push: () => undefined, replace: () => undefined }),
+  redirect: () => undefined,
+  notFound: () => undefined,
 }))
 
 // The Storefront test runner does not install Next's server-only marker package;
