@@ -115,7 +115,7 @@ describe("Issue #611 — lock screen locale redirects", () => {
       ok: false,
       status: 503,
       json: async () => ({}),
-    })) as typeof fetch
+    })) as unknown as typeof fetch
 
     try {
       beginRender("ar")
@@ -140,7 +140,7 @@ describe("Issue #611 — lock screen locale redirects", () => {
       ok: false,
       status: 401,
       json: async () => ({ reauth_required: true }),
-    })) as typeof fetch
+    })) as unknown as typeof fetch
 
     try {
       // LockScreenClient's first useState is the current stage; password
