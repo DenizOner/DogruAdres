@@ -109,6 +109,24 @@ const restampGap = s => {
 const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return restampGap(s) }
 function blocked(s, id) { assert.ok(evaluate(s).failures.includes(id), id) }
 
+test('canonical snapshot exposes the same feedbackVersion as its paired feedback inventory', () => {
+  const s = snapshot()
+  const payload = snapshotPayload(s)
+  const inventory = feedbackInventory(s)
+  assert.match(payload.feedbackVersion, /^[a-f0-9]{64}$/)
+  assert.equal(payload.feedbackVersion, inventory.feedbackVersion)
+  assert.equal(payload.pr, inventory.pr)
+  assert.equal(payload.head, inventory.head)
+  assert.equal(payload.base, inventory.base)
+  assert.equal(payload.baseRef, inventory.baseRef)
+  assert.equal(payload.main, inventory.main)
+  assert.equal(payload.behind, inventory.behind)
+  assert.equal(payload.state, inventory.state)
+  assert.equal(payload.mergeable, inventory.mergeable)
+  assert.equal(payload.draft, inventory.draft)
+  assert.equal(payload.reviewFingerprint, reviewDiffFingerprint(s))
+})
+
 test('all gates pass; no material learning and no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
 
 test('material learning requires an observation-to-prevention chain', () => {
@@ -2459,6 +2477,11 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     behind: 0, state: 'OPEN', mergeable: 'MERGEABLE', draft: false,
     feedbackVersion: 'b'.repeat(64), items: [] }
   assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
+  const workflow = readFileSync(new URL('../../.github/workflows/identity-organization-foundation.yml', import.meta.url), 'utf8')
+  assert.ok(workflow.includes('--argjson pr "$PR_NUMBER"'),
+    'Foundation snapshot validation must bind the PR number to its dispatch event')
+  assert.ok(workflow.includes('.pr == $pr and .head == $head and .base == $base'),
+    'Foundation snapshot validation must reject a snapshot for another PR')
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
 
   for (const invalid of [

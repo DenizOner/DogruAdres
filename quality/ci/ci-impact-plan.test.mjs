@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import * as planner from "./ci-impact-plan.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY, REUSABLE_JOB_KEYS,
-  FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
+  RULESET_REQUIRED_CONTEXTS, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
   TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
@@ -23,7 +23,7 @@ const dec = (p, k) => p.jobs[k].decision;
 // flow inside classifyGithubPullRequest with globalThis.fetch mocked.
 function installFetch(t, fn) { t.mock.restoreAll(); t.mock.method(globalThis, "fetch", fn); }
 
-test("required check contexts are exactly the 11 ruleset names", () => {
+test("CI plan catalog contains the exact 11 producer and observable contexts", () => {
   assert.deepEqual(REQUIRED_CHECKS.map(r => r.context), [
     "Foundation static checks", "API backend build — test configuration",
     "CodeQL — JavaScript/TypeScript (local SARIF)",
@@ -33,6 +33,17 @@ test("required check contexts are exactly the 11 ruleset names", () => {
     "Analyze (javascript-typescript)", "Analyze (actions)",
     "Analyze (csharp)", "Analyze (python)",
     "codecov/patch"]);
+});
+
+test("branch ruleset contract lists exactly its six merge-blocking contexts", () => {
+  assert.deepEqual(RULESET_REQUIRED_CONTEXTS, [
+    "Foundation static checks",
+    "API backend build — test configuration",
+    "B22 browser acceptance and document scanner — Chrome and ClamAV",
+    "Analyze (javascript-typescript)",
+    "Analyze (actions)",
+    "PR Feedback Preflight — exact HEAD review, GAP & learning",
+  ]);
 });
 
 test("manifest + lockfile change runs dependency-sensitive jobs", () => {
@@ -49,12 +60,25 @@ test("API source change runs all controllable jobs", () => {
   assert.ok(p.categories.includes("auth-sec"));
 });
 
-test("UI-only change: browser runs, versioned PG/R1 do not", () => {
-  const p = plan([F("apps/admin/src/components/X.tsx")]);
-  assert.equal(dec(p, "b22_browser"), "RUN");
-  assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
-  assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE");
-  assert.equal(dec(p, "api_build"), "RUN"); // non-docs change: build stays (fail-safe)
+test("Admin/Vendor-only UI changes use their own builds without unrelated API compilation", () => {
+  for (const path of [
+    "apps/admin/src/components/X.tsx",
+    "apps/vendor/src/components/X.tsx",
+  ]) {
+    const p = plan([F(path)]);
+    assert.equal(dec(p, "b22_browser"), "RUN", path);
+    assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "api_build"), "NOT_APPLICABLE", path);
+  }
+  // Storefront depends on API-generated route types, so its type-check still
+  // runs inside the API build job.
+  const storefront = plan([F("apps/storefront/src/components/Example.tsx")]);
+  assert.equal(dec(storefront, "b22_browser"), "RUN");
+  assert.equal(dec(storefront, "api_build"), "RUN");
+  // Unclassified application areas retain the conservative full build.
+  const other = plan([F("apps/other/src/Example.tsx")]);
+  assert.equal(dec(other, "api_build"), "RUN");
 });
 
 test("storefront manifest + PG test: browser/mfa run via manifest, not via pg test alone", () => {
@@ -79,12 +103,36 @@ test("migration change runs PG and browser; workflow/CI tooling changes run ever
   }
 });
 
-test("security-policy-only change: scanners run, PG/browser/R1 proven unaffected", () => {
+test("governance control workflows run static and code security checks, not unrelated product acceptance suites", () => {
+  for (const path of [
+    ".github/workflows/governance-automation.yml",
+    ".github/workflows/pr-feedback-preflight.yml",
+  ]) {
+    const p = plan([F(path)]);
+    assert.ok(p.categories.includes("governance-tooling"), path);
+    assert.equal(dec(p, "foundation_static"), "RUN", path);
+    assert.equal(dec(p, "codeql_js_ts"), "RUN", path);
+    assert.equal(dec(p, "api_build"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "b22_browser"), "NOT_APPLICABLE", path);
+  }
+  // The core Foundation workflow remains high-impact and runs the full suite.
+  const foundation = plan([F(".github/workflows/identity-organization-foundation.yml")]);
+  for (const key of ["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres", "b22_browser"])
+    assert.equal(dec(foundation, key), "RUN", key);
+});
+
+test("security-policy-only change: scanners run, application build and unrelated acceptance suites do not", () => {
   const p = plan([F("quality/security/semgrep-rules.yml")]);
   assert.equal(dec(p, "codeql_js_ts"), "RUN");
+  assert.equal(dec(p, "api_build"), "NOT_APPLICABLE");
   assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
   assert.equal(dec(p, "b22_browser"), "NOT_APPLICABLE");
   assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE");
+  // Security implementation/source is different from scanner policy.
+  const securitySource = plan([F("packages/api/src/modules/dogruadres-access/service.ts")]);
+  assert.equal(dec(securitySource, "api_build"), "RUN");
 });
 
 test("strict docs-only: heavy jobs NOT_APPLICABLE, static + default CodeQL still RUN", () => {
@@ -207,8 +255,97 @@ test("path tags cover the main surfaces", () => {
   assert.ok(classifyPathTags(".github/actions/setup-x/action.yml").includes("workflow"));
   assert.ok(classifyPathTags("packages/api/integration-tests/postgres/x.pg16.test.ts").includes("pg-test"));
   assert.ok(classifyPathTags("docs/guide.md").includes("docs"));
+  assert.deepEqual(classifyPathTags("quality/automation/review-gate.mjs"), ["governance-tooling"]);
+  assert.ok(classifyPathTags("quality/ci/ci-impact-plan.mjs").includes("ci-tooling"));
+  assert.deepEqual(classifyPathTags("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts"), ["browser-test"]);
+  const authFixtureTags = classifyPathTags("packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts");
+  assert.ok(authFixtureTags.includes("pg-test"));
+  assert.ok(authFixtureTags.includes("browser-test"));
   assert.equal(classifyPathTags("mystery/file.bin")[0], "unknown");
 });
+
+
+
+test("application unit suites are skipped only for fully classified non-product changes", () => {
+  for (const categories of [
+    ["docs"], ["governance-tooling"], ["security-policy"],
+    ["docs", "governance-tooling"], ["docs", "security-policy"],
+  ]) assert.equal(requiresApplicationUnitTests(categories), false, categories.join(","));
+
+  for (const categories of [
+    ["api-src"], ["auth-sec"], ["db-migration"], ["manifest"], ["workflow"],
+    ["ci-tooling"], ["test-config"], ["pg-test"], ["api-integration-test"], ["browser-test"],
+    ["ui-admin"], ["ui-vendor"], ["ui-storefront"], ["ui-other"],
+  ]) assert.equal(requiresApplicationUnitTests(categories), true, categories.join(","));
+
+  assert.equal(requiresApplicationUnitTests(["unknown"]), true);
+  assert.equal(requiresApplicationUnitTests(["future-planner-category"]), true,
+    "a newly added category must not silently skip product tests");
+  assert.equal(requiresApplicationUnitTests([], "impact-scoped"), true, "empty input fails closed");
+  assert.equal(requiresApplicationUnitTests(["security-policy"], "full-fallback"), true,
+    "a failed/untrusted planner must never skip product test suites");
+});
+
+test("security-policy changes retain dedicated Semgrep rule tests and CodeQL without product test duplication", () => {
+  const p = plan([F("quality/security/semgrep-rules.yml")]);
+  assert.equal(p.applicationTests, false);
+  assert.equal(dec(p, "codeql_js_ts"), "RUN");
+  for (const key of ["api_build", "r1_windows", "mfa_postgres", "b22_browser"])
+    assert.equal(dec(p, key), "NOT_APPLICABLE", key);
+
+  const workflow = readFileSync(new URL("../../.github/workflows/security-deep-audit.yml", import.meta.url), "utf8");
+  assert.match(workflow, /quality\/security\/\*\*/);
+  assert.match(workflow, /semgrep --test --config quality\/security\/semgrep-rules\.yml quality\/security\/semgrep-rules\.test\.tsx/);
+  assert.match(workflow, /semgrep scan/);
+});
+
+test("Foundation product suites are conditional on trusted protected-base application scope", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  assert.match(workflow, /application_tests=/, "trusted classifier must emit an explicit application-test decision");
+  for (const stepName of [
+    "Admin DogruAdres unit coverage (first CI execution)",
+    "Vendor DogruAdres unit coverage (first CI execution)",
+    "Storefront full unit coverage (all DogruAdres suites)",
+    "Focused security and authorization unit tests",
+    "API TypeScript check",
+    "Admin dashboard TypeScript and Vite build",
+    "Vendor dashboard TypeScript and Vite build",
+    "Full API unit coverage - all DogruAdres suites",
+    "Verify exact Bun runtime",
+    "Cache Bun package store",
+    "Install locked dependencies",
+    "Buyer OrderGroup source isolation regression (#377)",
+  ]) {
+    const at = workflow.indexOf("      - name: " + stepName + "\n");
+    assert.ok(at >= 0, "missing Foundation step: " + stepName);
+    const end = workflow.indexOf("\n      - name:", at + 1);
+    const block = workflow.slice(at, end < 0 ? workflow.length : end);
+    assert.match(block, /application_tests == 'true'/, stepName + " must follow the trusted impact decision");
+  }
+  assert.match(workflow, /application_tests=true/, "missing/old classifier must default to the full test suite");
+});
+test("governance-only changes keep static and CodeQL checks but skip unrelated product acceptance", () => {
+  const p = plan([F("AGENTS.md"), F("quality/automation/review-gate.mjs")]);
+  assert.equal(dec(p, "foundation_static"), "RUN");
+  assert.equal(dec(p, "codeql_js_ts"), "RUN");
+  assert.equal(dec(p, "api_build"), "NOT_APPLICABLE");
+  assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE");
+  assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
+  assert.equal(dec(p, "b22_browser"), "NOT_APPLICABLE");
+});
+
+test("a Postgres-folder browser helper selects browser acceptance, not the standalone MFA database suite", () => {
+  const p = plan([F("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts")]);
+  assert.equal(dec(p, "b22_browser"), "RUN");
+  assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
+});
+
+test("shared Chrome auth fixture selects both PostgreSQL and browser acceptance", () => {
+  const p = plan([F("packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts")]);
+  assert.equal(dec(p, "mfa_postgres"), "RUN");
+  assert.equal(dec(p, "b22_browser"), "RUN");
+});
+
 
 test("safe agent-guidance Markdown is docs-classified; scripts and mixed changes fall back", () => {
   assert.deepEqual(classifyPathTags(".agents/skills/some-skill/SKILL.md"), ["docs"]);
@@ -647,4 +784,70 @@ test("test source paths and test headings use behavior names, not internal task 
     }
   }
   assert.deepEqual(titleViolations, [], "test headings must not contain internal task labels");
+});
+
+test("API compilation remains independent when static contract checks fail", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  const lines = workflow.split("\n");
+  const start = lines.indexOf("  build:");
+  assert.ok(start >= 0, "API build job must exist");
+  const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9_-]+:$/.test(line));
+  const block = lines.slice(start, next < 0 ? lines.length : next).join("\n");
+  assert.match(block, /needs: static/);
+  assert.match(block, /if: \$\{\{ always\(\) && !cancelled\(\) && github\.event_name != 'workflow_dispatch' \}\}/);
+  const stepBlock = (name) => {
+    const at = block.indexOf("name: " + name);
+    assert.ok(at >= 0, "Missing API build step: " + name);
+    const nextStep = block.indexOf("\n      - name:", at + 1);
+    return block.slice(at, nextStep < 0 ? block.length : nextStep);
+  };
+  for (const name of [
+    "Checkout PR merge ref",
+    "Setup Node",
+    "Setup Bun",
+    "Install locked dependencies",
+    "Build API backend under test configuration",
+    "Type-check Storefront production imports after API route generation",
+  ]) {
+    assert.ok(
+      stepBlock(name).includes("if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}"),
+      "Static planner failure must force the API verification step: " + name
+    );
+  }
+  assert.ok(
+    stepBlock("Emit reusable CI proof (api_build)").includes("if: ${{ success() && github.event_name == 'pull_request' && needs.static.result == 'success' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}"),
+    "A failed planner may trigger a conservative build, but must never mint reusable proof"
+  );
+});
+
+test("browser build artifacts are still produced after an earlier static contract fails", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  const lines = workflow.split("\n");
+  const start = lines.indexOf("  static:");
+  assert.ok(start >= 0, "Foundation static job must exist");
+  const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9_-]+:$/.test(line));
+  const block = lines.slice(start, next < 0 ? lines.length : next).join("\n");
+  // Earlier "Setup Bun" exists for isolated AST contracts. Scope this assertion
+  // to the later application dependency/build lane, not the first same-name step.
+  const dependencyStart = block.indexOf("name: Upload canonical PR review preflight evidence");
+  assert.ok(dependencyStart >= 0, "Canonical PR preflight artifact step must exist");
+  const dependencyBlock = block.slice(dependencyStart);
+  for (const step of [
+    "Setup Bun",
+    "Fallback to official pinned Bun from npm",
+    "Verify exact Bun runtime",
+    "Cache Bun package store",
+    "Install locked dependencies",
+  ]) {
+    // Match the complete YAML step name; "Setup Bun" must not match
+    // the separate "Setup Bun for coverage AST contracts" step.
+    const at = dependencyBlock.indexOf("      - name: " + step + "\n");
+    assert.ok(at >= 0, "Missing dependency step: " + step);
+    const end = dependencyBlock.indexOf("\n      - name:", at + 1);
+    const stepBlock = dependencyBlock.slice(at, end < 0 ? dependencyBlock.length : end);
+    assert.match(stepBlock, /if:.*!cancelled\(\)/);
+  }
+  const artifactAt = dependencyBlock.indexOf("name: Preserve exact-SHA Admin and Vendor dashboard assets");
+  assert.ok(artifactAt >= 0, "Exact-SHA dashboard artifact producer must exist");
+  assert.match(dependencyBlock.slice(artifactAt, artifactAt + 500), /if:.*!cancelled\(\).*steps\.install\.outcome == 'success'/);
 });

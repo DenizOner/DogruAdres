@@ -1,5 +1,6 @@
 import {assert, createHash, randomBytes, B06Chrome, otp, read, write, Db} from "./helpers-platform-closing-appeal";
 import {assertStaffBlockers} from "./assert-staff-blockers";
+import { verifyAndFinalizePersonRegistration } from "./fixtures/chrome-core-auth";
 export async function verifyB22IndependentStaffClosingDecision(input:{
   host:string;crt:string;browsers:B06Chrome[];
   ownerBrowser:B06Chrome;initialStaff:B06Chrome;
@@ -34,30 +35,18 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
   await independent.input("#register input[name=password]",password)
   await independent.click("#register button")
   await independent.wait("document.getElementById('status').textContent.includes('Kişi hesabı kaydedildi')")
-  const authRows=await q(
-    "select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 1",
-    [email]
-  )
-  assert.equal(authRows.length,1,"Registered independent reviewer must have an emailpass auth identity")
-  const reviewerAuthId=authRows[0].auth_identity_id
-  const updatedProof=await q(
-    "update auth_verification set verified_at=coalesce(verified_at,now()) where entity_id=$1 and entity_type='email' and deleted_at is null returning id",
-    [email]
-  )
-  if(updatedProof.length===0){
-    await q(
-      "insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) "+
-      "values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())",
-      ["authver_cr_"+randomBytes(8).toString("hex"),reviewerAuthId,email]
-    )
-  }
-  // Re-submit registration with the same credentials after native email proof
-  // so POST /personal/register creates da_person, da_login_binding and da_verified_actor_binding.
-  const finalized=await independent.callFunction(
-    "async function(email,password){const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({first_name:'Synthetic',last_name:'ClosureReviewer',email,mobile_phone:'+905551234581',password})});return {status:r.status,body:await r.json().catch(()=>null)}}",
-    email,password
-  )
-  assert.equal(finalized?.status,201,"Finalizing verified reviewer registration must succeed")
+  // Use the shared helper so both proof update and fallback insertion are
+  // scoped to one unambiguous active emailpass identity.
+  const finalized=await verifyAndFinalizePersonRegistration(q,independent,{
+    first_name:"Synthetic",
+    last_name:"ClosureReviewer",
+    email,
+    mobile_phone:"+905551234581",
+    password,
+    idPrefix:"authver_cr_"
+  })
+  assert.ok(finalized === 200 || finalized === 201,
+    "Person registration finalization must return HTTP 200 or 201")
   await independent.input("#login input[name=email]",email)
   await independent.input("#login input[name=password]",password)
   await independent.click("#login button")
