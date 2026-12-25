@@ -5,6 +5,7 @@ describe("Job Board workspace composition", () => {
   it("provides separate candidate, company and platform surfaces", () => {
     expect(htmlJobBoardPersonal).toContain('id="personal-job-board-panel"')
     expect(htmlJobBoardPersonal).toContain('id="personal-job-profile-form"')
+    expect(htmlJobBoardPersonal).toContain('id="personal-job-search-form"')
     expect(htmlJobBoardOrganization).toContain('id="company-job-board-panel"')
     expect(htmlJobBoardPlatform).toContain('id="platform-job-board-panel"')
   })
@@ -19,8 +20,8 @@ describe("Job Board workspace composition", () => {
   })
 
   it("does not bypass the real-person identity gate in the candidate UI", () => {
-    expect(scriptJobBoard).toContain("Gerçek kişi kimlik doğrulaması gerekir")
-    expect(scriptJobBoard).toContain("Başvuru için gerçek kişi kimlik doğrulaması gerekiyor")
+    expect(scriptJobBoard).toContain("Tam ilan ayrıntısı için gerçek kişi kimlik doğrulaması gerekir.")
+    expect(scriptJobBoard).toContain("Başvuru için gerçek kişi kimlik doğrulaması gerekiyor.")
   })
 
   it("offers published listings for edit and returns their updates to moderation", () => {
