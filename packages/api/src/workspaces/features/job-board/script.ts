@@ -10,6 +10,7 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
   let companyJobApplicationRequest=0;
   let platformJobBoardRequest=0;
   let companyJobBoardEditing=null;
+  let companyJobBoardCapabilities={can_manage_listings:false,can_read_applications:false,can_manage_applications:false};
   let companyJobPermissionGroups=[];
   let companyJobPermissionMembers=[];
   const companyJobActionLabels={
@@ -331,6 +332,7 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
 
   function clearJobBoardOrganization(){
     ++companyJobBoardRequest;++companyJobApplicationRequest;companyJobBoardEditing=null;
+    companyJobBoardCapabilities={can_manage_listings:false,can_read_applications:false,can_manage_applications:false};
     if(el('company-job-board-panel'))el('company-job-board-panel').hidden=true;
     if(el('company-job-listings'))el('company-job-listings').replaceChildren();
     if(el('company-job-applications'))el('company-job-applications').hidden=true;
@@ -348,9 +350,16 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
     try{
       const data=await api('/organization/jobs?organization_id='+encodeURIComponent(org));
       if(seq!==companyJobBoardRequest||request!==organizationRequest||currentOrg!==org)return;
+      companyJobBoardCapabilities={
+        can_manage_listings:data.can_manage_listings===true,
+        can_read_applications:data.can_read_applications===true,
+        can_manage_applications:data.can_manage_applications===true
+      };
       panel.hidden=false;
-      renderCompanyJobListings(data.listings||[]);
-      jobBoardStatus('company-job-board-status','Şirket ilanları yüklendi.');
+      renderCompanyJobListings(data.listings||[],companyJobBoardCapabilities);
+      jobBoardStatus('company-job-board-status',companyJobBoardCapabilities.can_manage_listings
+        ?'Şirket ilanları yüklendi.'
+        :'Başvuruları görüntüleme izniniz var; ilan yönetimi izni bulunmuyor.');
     }catch(error){
       if(seq!==companyJobBoardRequest||request!==organizationRequest||currentOrg!==org)return;
       panel.hidden=true;
@@ -358,23 +367,25 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
       el('company-job-listings').replaceChildren();
     }
   }
-  function renderCompanyJobListings(items){
+  function renderCompanyJobListings(items,capabilities=companyJobBoardCapabilities){
     const host=el('company-job-listings');host.replaceChildren();
+    const form=el('company-job-listing-form');
+    if(form)form.hidden=capabilities.can_manage_listings!==true;
     for(const item of items){
       const card=jobBoardNode('article','da-card da-card-inset');
       card.append(jobBoardNode('h3','',item.title),jobBoardNode('p','da-muted-note',item.summary||''));
       card.append(jobBoardNode('p','da-muted-note','Durum: '+item.status+' · Sürüm: '+item.version+' · '+(item.location||'')));
       const actions=jobBoardNode('div','da-action-row');
-      if(['draft','rejected','closed','published'].includes(item.status)){
+      if(capabilities.can_manage_listings===true&&['draft','rejected','closed','published'].includes(item.status)){
         const edit=jobBoardNode('button','da-btn da-btn-sm','Düzenle');edit.type='button';edit.onclick=()=>editCompanyJobListing(item);actions.append(edit);
         if(['draft','rejected','closed'].includes(item.status)){
           const submit=jobBoardNode('button','da-btn da-btn-primary da-btn-sm','İncelemeye gönder');submit.type='button';submit.onclick=()=>void submitCompanyJobListing(item);actions.append(submit);
         }
       }
-      if(item.status==='published'){
+      if(capabilities.can_manage_listings===true&&item.status==='published'){
         const close=jobBoardNode('button','da-btn da-btn-sm','İlanı kapat');close.type='button';close.onclick=()=>void closeCompanyJobListing(item);actions.append(close);
       }
-      if(item.status==='published'||item.status==='closed'){
+      if(capabilities.can_read_applications===true&&(item.status==='published'||item.status==='closed')){
         const applications=jobBoardNode('button','da-btn da-btn-sm','Başvuruları görüntüle');applications.type='button';
         applications.onclick=()=>void loadCompanyJobApplications(item);actions.append(applications);
       }
@@ -456,8 +467,9 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
         for(const work of a.employment_history||[]){
           card.append(jobBoardNode('p','',work.employer_name+' — '+work.position_title+' ('+String(work.start_date||'').slice(0,10)+' / '+String(work.end_date||'devam ediyor').slice(0,10)+')'));
         }
-        const actions=jobBoardNode('div','da-action-row');
-        if(a.status==='submitted'){
+        if(data.can_manage_applications===true){
+          const actions=jobBoardNode('div','da-action-row');
+          if(a.status==='submitted'){
           for(const status of ['reviewing','accepted','rejected']){
             const btn=jobBoardNode('button','da-btn da-btn-sm',status==='reviewing'?'İncelemede':status==='accepted'?'Kabul et':'Reddet');
             btn.type='button';btn.onclick=()=>void updateCompanyJobApplication(a,status);actions.append(btn);
@@ -468,7 +480,9 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
             btn.onclick=()=>void updateCompanyJobApplication(a,status);actions.append(btn);
           }
         }
-        card.append(actions);host.append(card);
+          card.append(actions);
+        }
+        host.append(card);
       }
       if(!data.applications?.length)host.append(jobBoardNode('p','da-muted-note','Bu ilana henüz başvuru yok.'));
       jobBoardStatus('company-job-applications-status','Başvuru listesi güncellendi.');
