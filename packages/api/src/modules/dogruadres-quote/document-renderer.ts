@@ -78,7 +78,7 @@ function toAsciiSafe(input: string): string {
     Ç: "C",
   }
   return String(input || "")
-    .replace(/[ğĞüÜşŞıİöÖçÇ]/g, (ch) => map[ch] || ch)
+    .replace(/[ğĞüÜşŞıİöÖçÇ]/g, (ch) => map[ch])
     .replace(/[^\x20-\x7E]/g, " ")
 }
 

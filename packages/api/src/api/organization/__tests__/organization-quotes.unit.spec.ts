@@ -931,6 +931,86 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     }
   })
 
+  test("POST /organization/quotes checks explicit delegated settings permission for non-owners", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let requestedPermission = ""
+
+    const req: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01" },
+      body: {
+        action: "update_settings",
+        default_validity_business_days: 7,
+        default_draft_watermark: true,
+        watermark_text: "TASLAK",
+      },
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{
+                  id: "daorg_01",
+                  role: "admin",
+                  membership_id: "mem_admin_01",
+                  person_id: "p_admin_01",
+                }],
+                actor_type: "customer",
+                actor_id: "customer_01",
+                person_id: "p_admin_01",
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async (membershipId: string, permission: string) => {
+                expect(membershipId).toBe("mem_admin_01")
+                requestedPermission = permission
+                return true
+              },
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              updateOrgSettings: async (_org: string, input: any, adapter: any) => {
+                const actor = await adapter("settings", "daorg_01")
+                expect(actor.grantedViaPermissionGroups).toBe(true)
+                return input
+              },
+            }
+          }
+          return {}
+        },
+      },
+    }
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePost(req, res)
+      expect(res.statusCode).toBe(200)
+      expect(res.body.settings.default_validity_business_days).toBe(7)
+      expect(requestedPermission).toBe("quote.settings")
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
   test("DELETE /organization/quotes checks explicit delegated delete permission for non-owners", async () => {
     const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
     const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
