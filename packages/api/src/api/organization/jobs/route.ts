@@ -74,12 +74,12 @@ export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
   const v=p.data,permission=v.action==="update_application"?"job.applications.manage":"job.listings.manage"
   const actor=await actorFor(req,v.organization_id,permission);if(!actor)return res.status(403).json({message:"Access denied"})
   const service=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
-  let result:unknown
-  if(v.action==="create_listing")result=await service.createListing(actor,v.organization_id,v as JobListingInput)
-  else if(v.action==="update_listing")result=await service.updateListing(actor,v.organization_id,v.listing_id,v.expected_version,v as JobListingInput)
-  else if(v.action==="submit_listing")result=await service.submitListing(actor,v.organization_id,v.listing_id,v.expected_version)
-  else if(v.action==="close_listing")result=await service.closeListing(actor,v.organization_id,v.listing_id,v.expected_version)
-  else result=await service.updateApplicationStatus(actor,v.organization_id,v.application_id,v.expected_version,v.status)
-  return res.status(200).json(result)
+  // Return each discriminated action directly. This keeps the handler's
+  // control flow exhaustive and avoids an uninitialized result sentinel.
+  if(v.action==="create_listing")return res.status(200).json(await service.createListing(actor,v.organization_id,v as JobListingInput))
+  if(v.action==="update_listing")return res.status(200).json(await service.updateListing(actor,v.organization_id,v.listing_id,v.expected_version,v as JobListingInput))
+  if(v.action==="submit_listing")return res.status(200).json(await service.submitListing(actor,v.organization_id,v.listing_id,v.expected_version))
+  if(v.action==="close_listing")return res.status(200).json(await service.closeListing(actor,v.organization_id,v.listing_id,v.expected_version))
+  return res.status(200).json(await service.updateApplicationStatus(actor,v.organization_id,v.application_id,v.expected_version,v.status))
  }catch(e){const s=statusFor(e);return res.status(s).json({message:s===403?"Access denied":s===409?"Conflict":s===400?"Invalid input":"Job Board operation unavailable"})}
 }
