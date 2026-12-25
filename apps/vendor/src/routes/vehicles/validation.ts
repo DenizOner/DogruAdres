@@ -92,7 +92,7 @@ export function filterVehicles(vehicles: VehicleItem[], searchQuery: string): Ve
 
   return vehicles.filter((v) => {
     const matchPlate =
-      (q ? v.plate?.toLowerCase().includes(q) : false) ||
+      (plateQuery && q ? v.plate?.toLowerCase().includes(q) : false) ||
       (plateQuery ? v.plate_key?.includes(plateQuery) : false)
     const matchVin = q ? v.vin?.toLowerCase().includes(q) || v.vin_key?.toLowerCase().includes(q) : false
     const matchMake = q ? v.make?.toLowerCase().includes(q) : false
