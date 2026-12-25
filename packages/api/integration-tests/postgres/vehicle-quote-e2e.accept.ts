@@ -291,7 +291,7 @@ export async function verifyVehicleAndQuoteE2E(
   // Explicitly renew using the SAME 10-business-day value as the stored quote.
   // This is a real PG16 + browser path, not a service-only mock.
   // Edit quote items, quantity, and price -> creates v2 draft, clears approval, and recalculates persisted totals
-  await browser.eval(`() => {
+  await browser.eval(`(() => {
     const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem Teklifi'));
     Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Düzenle / Yeni Sürüm').click();
   })()`)
