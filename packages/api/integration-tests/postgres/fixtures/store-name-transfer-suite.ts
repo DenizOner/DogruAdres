@@ -2,9 +2,9 @@ import {
   verifyB22ConcurrentOwnerOrganizationStores,
 } from "../store-commerce-multiorg.accept"
 import { verifyB22TransferredRecovery } from "../store-name-transfer.accept"
+import { verifyConcurrentCrossOrganizationStoreNames } from "../store-draft-lifecycle.accept"
 import {
   preparePreviouslyRenamedStoreForTransfer,
-  verifyConcurrentCrossOrganizationStoreNames,
   verifySuspendedStoreRenameBeforeReopen,
 } from "../store-rename-lifecycle.accept"
 import type { B06Chrome, Db } from "../helpers-platform-closing-appeal"
