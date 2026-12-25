@@ -478,8 +478,26 @@ export default class QuoteModuleService extends QuoteBaseService {
     }
     const quoteIds = livePage.map((q: any) => q.id)
     const byQuote = await this.loadVersionsForPage_(organizationId, quoteIds)
+
+    // Expiry is a time-derived presentation state, not a background write.
+    // Keep the persisted lifecycle status unchanged so historical state,
+    // append-only audit records and the transition matrix remain intact.
+    const observedAt = new Date()
+    const effectiveStatus = (row: any) => {
+      const persistedStatus = String(row?.status ?? "")
+      const expiryApplies = persistedStatus === "draft" || persistedStatus === "approved" || persistedStatus === "sent"
+      return expiryApplies && isQuoteExpired(row?.valid_until, observedAt) ? "expired" : persistedStatus
+    }
+
     return {
-      quotes: livePage.map((q: any) => ({ ...q, versions: byQuote.get(q.id) ?? [] })),
+      quotes: livePage.map((q: any) => ({
+        ...q,
+        effective_status: effectiveStatus(q),
+        versions: (byQuote.get(q.id) ?? []).map((version: any) => ({
+          ...version,
+          effective_status: effectiveStatus(version),
+        })),
+      })),
       total,
       limit,
       offset,
@@ -922,7 +940,11 @@ export default class QuoteModuleService extends QuoteBaseService {
     }
     const nextVersionNumber = Number(existing.active_version || 1) + 1
     const validityDays = parsed.validity_business_days ?? existing.validity_business_days
-    const validUntil = parsed.validity_business_days
+    // A changed validity value keeps the established "recalculate from now"
+    // behavior. The explicit flag also lets users renew using the same day
+    // count; an unchanged value without that flag preserves the exact expiry.
+    const shouldRenewValidity = parsed.validity_business_days !== undefined || parsed.renew_validity === true
+    const validUntil = shouldRenewValidity
       ? addBusinessDaysIstanbul(new Date(), validityDays)
       : existing.valid_until
     const draftWatermark = parsed.draft_watermark_enabled ?? existing.draft_watermark_enabled
