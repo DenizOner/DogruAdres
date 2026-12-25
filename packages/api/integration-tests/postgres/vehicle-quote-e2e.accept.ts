@@ -117,9 +117,9 @@ export async function verifyVehicleAndQuoteE2E(
   const contactRows = await q("SELECT id FROM da_org_contact WHERE organization_id=$1 AND display_name='Ahmet Filo E2E' AND deleted_at IS NULL", [organizationId])
   assert.equal(contactRows.length, 1, "Real PG16 must persist Rehber contact")
   const contactId = String(contactRows[0].id)
-  // Make the newly-created target older than the 105 synthetic cards, so
-  // it can only appear after the first 100-contact page has been fetched.
-  await q("UPDATE da_org_contact SET created_at = now() - interval '2 hours' WHERE id=$1 AND organization_id=$2", [contactId, organizationId])
+  // Make the target newer than all 105 synthetic cards. Rehber orders
+  // contacts by (created_at ASC, id ASC), so this target must be on page 2.
+  await q("UPDATE da_org_contact SET created_at = now() + interval '2 hours' WHERE id=$1 AND organization_id=$2", [contactId, organizationId])
   // This select is populated from the quote target cache, not from the
   // contact-row click helper; seeing the target proves page two was fetched.
   await browser.wait(`Array.from(document.querySelectorAll('#company-vehicle-quote-contact-select option')).some(o => o.value === ${JSON.stringify(contactId)})`)
