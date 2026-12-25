@@ -1,0 +1,262 @@
+jest.mock("@medusajs/framework/utils", () => {
+  const actual = jest.requireActual("@medusajs/framework/utils")
+  return {
+    ...actual,
+    // Unit tests call the service boundary with an explicit transaction
+    // manager, avoiding a Medusa container while retaining production logic.
+    InjectTransactionManager: () => () => undefined,
+    MedusaContext: () => () => undefined,
+    MedusaService: () => class {},
+  }
+})
+
+import JobBoardModuleService, {
+  JobBoardError,
+  isValidJobDateOnly,
+  validateJobListingInput,
+} from "../service"
+
+const ORG = "daorg_unit"
+const PERSON = "daprs_unit"
+const LISTING = "dajob_unit"
+const APP = "dajapp_unit"
+const OWNER = {
+  organizationId: ORG, personId: PERSON, actorType: "user" as const,
+  actorId: "usr_unit", role: "owner" as const,
+}
+const CANDIDATE = { personId: PERSON, actorType: "user" as const, actorId: "usr_unit" }
+const MODERATOR = { personId: PERSON, actorType: "user" as const, actorId: "usr_unit", role: "platform_staff" as const }
+const LISTING_INPUT = {
+  title: "Parça Satış Uzmanı", summary: "B2B yedek parça ekibi.",
+  description: "Teklif ve müşteri taleplerini yönetir.",
+  employment_type: "full_time" as const, workplace_type: "hybrid" as const, location: "İstanbul",
+}
+const PROFILE_INPUT = {
+  summary: "Otomotiv satış deneyimi.", no_prior_experience: false, expected_version: 0,
+  employment_history: [{
+    employer_name: "Örnek Otomotiv", position_title: "Satış Danışmanı",
+    start_date: "2023-01-01", end_date: "2024-06-30", description: "B2B satış",
+  }],
+}
+
+function makeDb(responses: unknown[][] = []) {
+  const queue = [...responses]
+  const execute = jest.fn(async (_sql: string, _params?: unknown[]) => queue.shift() ?? [])
+  return { execute }
+}
+function context(db: ReturnType<typeof makeDb>) {
+  return { transactionManager: db } as any
+}
+function service() {
+  return new JobBoardModuleService() as any
+}
+function auditRows(eventId = "dajbe_unit") {
+  return [
+    [{ id: eventId }],
+    [{ id: "dajbo_unit", source_audit_event_id: eventId }],
+  ]
+}
+function deniedCode(promise: Promise<unknown>, code: string) {
+  return expect(promise).rejects.toMatchObject({ name: "JobBoardError", code })
+}
+
+describe("Job Board input and date validation", () => {
+  it("normalizes a valid listing and rejects missing/oversized or unknown fields", () => {
+    expect(validateJobListingInput({ ...LISTING_INPUT, title: "  Uzman  " }).title).toBe("Uzman")
+    expect(() => validateJobListingInput({ ...LISTING_INPUT, summary: " " })).toThrow("INVALID_INPUT")
+    expect(() => validateJobListingInput({ ...LISTING_INPUT, title: "x".repeat(161) })).toThrow("INVALID_INPUT")
+    expect(() => validateJobListingInput({ ...LISTING_INPUT, employment_type: "casual" as any })).toThrow("INVALID_INPUT")
+    expect(() => validateJobListingInput({ ...LISTING_INPUT, workplace_type: "anywhere" as any })).toThrow("INVALID_INPUT")
+  })
+
+  it("accepts real calendar dates only", () => {
+    expect(isValidJobDateOnly("2024-02-29")).toBe(true)
+    expect(isValidJobDateOnly("2023-02-29")).toBe(false)
+    expect(isValidJobDateOnly("2024-13-01")).toBe(false)
+    expect(isValidJobDateOnly("2024-1-01")).toBe(false)
+    expect(isValidJobDateOnly(null)).toBe(false)
+  })
+})
+
+describe("Job Board transaction and organization boundaries", () => {
+  it("requires a Medusa transaction manager and validates live provisioned membership", async () => {
+    const instance = service()
+    await deniedCode(instance.organizationListings(OWNER, ORG, {}), "TRANSACTION_REQUIRED")
+    const db = makeDb([[{ id: ORG, role: "owner" }], []])
+    await instance.organizationListings(OWNER, ORG, context(db))
+    expect(db.execute).toHaveBeenCalledTimes(2)
+    expect(db.execute.mock.calls[0][0]).toContain("organization.provisioned")
+    await deniedCode(instance.organizationListings({ ...OWNER, role: "guest" }, ORG, context(makeDb([]))), "ACCESS_DENIED")
+    await deniedCode(instance.organizationListings({ ...OWNER, organizationId: "daorg_other" }, ORG, context(makeDb([]))), "ACCESS_DENIED")
+  })
+
+  it("denies inactive or cross-Person candidate access", async () => {
+    const instance = service()
+    await deniedCode(instance.candidatePreviews("invalid", undefined, context(makeDb([]))), "ACCESS_DENIED")
+    await deniedCode(instance.candidatePreviews(PERSON, undefined, context(makeDb([[]]))), "ACCESS_DENIED")
+  })
+
+  it("lists and creates Company drafts with an audit event and outbox in the same transaction", async () => {
+    const instance = service()
+    const listDb = makeDb([[{ id: ORG, role: "owner" }], [{ id: LISTING, title: LISTING_INPUT.title }]])
+    const rows = await instance.organizationListings(OWNER, ORG, context(listDb))
+    expect(rows).toHaveLength(1)
+
+    const db = makeDb([[{ id: ORG, role: "owner" }], [], ...auditRows("dajbe_created")])
+    const result = await instance.createListing(OWNER, ORG, LISTING_INPUT, context(db))
+    expect(result).toMatchObject({ id: expect.stringMatching(/^dajob_/), status: "draft", version: 1 })
+    expect(db.execute).toHaveBeenCalledTimes(4)
+    expect(db.execute.mock.calls[1][0]).toContain("insert into da_job_listing")
+  })
+
+  it("updates drafts, resubmits closed listings and closes published listings with optimistic versions", async () => {
+    const instance = service()
+    const updateDb = makeDb([
+      [{ id: ORG, role: "owner" }],
+      [{ status: "draft", version: 1 }],
+      [{ version: 2, status: "draft" }],
+      ...auditRows("dajbe_updated"),
+    ])
+    expect(await instance.updateListing(OWNER, ORG, LISTING, 1, LISTING_INPUT, context(updateDb)))
+      .toMatchObject({ status: "draft", version: 2 })
+
+    const submitDb = makeDb([[{ id: ORG, role: "owner" }], [{ version: 3 }], ...auditRows("dajbe_submitted")])
+    expect(await instance.submitListing(OWNER, ORG, LISTING, 2, context(submitDb)))
+      .toMatchObject({ status: "pending_review", version: 3 })
+
+    const closeDb = makeDb([[{ id: ORG, role: "owner" }], [{ version: 4 }], ...auditRows("dajbe_closed")])
+    expect(await instance.closeListing(OWNER, ORG, LISTING, 3, context(closeDb)))
+      .toMatchObject({ status: "closed", version: 4 })
+  })
+
+  it("rejects stale, missing and non-editable listings without writing", async () => {
+    const instance = service()
+    await deniedCode(instance.updateListing(OWNER, ORG, LISTING, 1, LISTING_INPUT, context(makeDb([[{ id: ORG, role: "owner" }], []]))), "NOT_FOUND")
+    await deniedCode(instance.updateListing(OWNER, ORG, LISTING, 2, LISTING_INPUT, context(makeDb([[{ id: ORG, role: "owner" }], [{ status: "draft", version: 1 }]]))), "CONFLICT")
+    await deniedCode(instance.updateListing(OWNER, ORG, LISTING, 1, LISTING_INPUT, context(makeDb([[{ id: ORG, role: "owner" }], [{ status: "pending_review", version: 1 }]]))), "CONFLICT")
+    await deniedCode(instance.submitListing(OWNER, ORG, LISTING, 1, context(makeDb([[{ id: ORG, role: "owner" }], []]))), "CONFLICT")
+    await deniedCode(instance.closeListing(OWNER, ORG, LISTING, 1, context(makeDb([[{ id: ORG, role: "owner" }], []]))), "CONFLICT")
+    await deniedCode(instance.createListing(OWNER, ORG, { ...LISTING_INPUT, description: "" }, context(makeDb([[{ id: ORG, role: "owner" }]]))), "INVALID_INPUT")
+  })
+
+  it("loads the moderation queue and enforces the Platform Staff decision state machine", async () => {
+    const instance = service()
+    const queueDb = makeDb([[]])
+    expect(await instance.moderationQueue(MODERATOR, context(queueDb))).toEqual([])
+    await deniedCode(instance.moderationQueue({ ...MODERATOR, role: "member" }, context(makeDb([]))), "ACCESS_DENIED")
+
+    const db = makeDb([
+      [{ organization_id: ORG, status: "pending_review", version: 2 }],
+      [{ version: 3 }],
+      ...auditRows("dajbe_approved"),
+    ])
+    expect(await instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(db)))
+      .toMatchObject({ status: "published", version: 3 })
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "reject", 2, "no", context(makeDb([]))), "INVALID_INPUT")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[]]))), "NOT_FOUND")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 3, null, context(makeDb([[{ organization_id: ORG, status: "pending_review", version: 2 }]]))), "CONFLICT")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[{ organization_id: ORG, status: "published", version: 2 }]]))), "CONFLICT")
+  })
+})
+
+describe("Job Board candidate profile and applications", () => {
+  it("returns allow-listed previews and requires current real-person proof for full detail", async () => {
+    const instance = service()
+    const preview = { id: LISTING, title: LISTING_INPUT.title, summary: LISTING_INPUT.summary }
+    const previewDb = makeDb([[{ id: PERSON }], [preview]])
+    expect(await instance.candidatePreviews(PERSON, "Uzman", context(previewDb))).toEqual([preview])
+
+    await deniedCode(instance.fullListing(PERSON, LISTING, context(makeDb([[{ id: PERSON }], []]))), "REAL_PERSON_IDENTITY_REQUIRED")
+    const full = { id: LISTING, description: LISTING_INPUT.description }
+    const fullDb = makeDb([[{ id: PERSON }], [{ id: "proof" }], [full]])
+    expect(await instance.fullListing(PERSON, LISTING, context(fullDb))).toEqual(full)
+    await deniedCode(instance.fullListing(PERSON, "wrong-id", context(makeDb([[{ id: PERSON }], [{ id: "proof" }]]))), "INVALID_INPUT")
+    await deniedCode(instance.fullListing(PERSON, LISTING, context(makeDb([[{ id: PERSON }], [{ id: "proof" }], []]))), "NOT_FOUND")
+  })
+
+  it("reads empty and populated Person-owned profiles with ordered employment history", async () => {
+    const instance = service()
+    expect(await instance.candidateProfile(PERSON, context(makeDb([[{ id: PERSON }], []]))))
+      .toEqual({ profile: null, employment_history: [] })
+    const profile = { id: "dajcp_unit", summary: "Deneyim", version: 1 }
+    const employment = [{ id: "dajce_unit", employer_name: "Örnek Otomotiv" }]
+    expect(await instance.candidateProfile(PERSON, context(makeDb([[{ id: PERSON }], [profile], employment]))))
+      .toEqual({ profile, employment_history: employment })
+    await deniedCode(instance.candidateProfile(PERSON, context(makeDb([[{ id: PERSON }], [profile, profile]]))), "ACCESS_DENIED")
+  })
+
+  it("creates a candidate profile, stores structured history and audits only the version", async () => {
+    const instance = service()
+    const db = makeDb([
+      [{ id: PERSON }], [], [{ version: 1 }], [],
+      ...auditRows("dajbe_profile"),
+    ])
+    expect(await instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, context(db)))
+      .toMatchObject({ id: expect.stringMatching(/^dajcp_/), version: 1, profile_completed: true })
+    expect(db.execute.mock.calls.some(call => String(call[0]).includes("insert into da_job_candidate_employment"))).toBe(true)
+    const auditCall = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_board_audit_event"))
+    expect(auditCall?.[1][10]).toContain("version")
+    expect(String(auditCall?.[1][10])).not.toContain("Örnek Otomotiv")
+  })
+
+  it("rejects incomplete, contradictory, invalid-date and stale profile input", async () => {
+    const instance = service()
+    await deniedCode(instance.saveCandidateProfile(PERSON, CANDIDATE, { ...PROFILE_INPUT, expected_version: 1 }, context(makeDb([[{ id: PERSON }], []]))), "CONFLICT")
+    await deniedCode(instance.saveCandidateProfile(PERSON, CANDIDATE, { ...PROFILE_INPUT, no_prior_experience: true }, context(makeDb([[{ id: PERSON }]]))), "INVALID_INPUT")
+    await deniedCode(instance.saveCandidateProfile(PERSON, CANDIDATE, { ...PROFILE_INPUT, employment_history: [{ ...PROFILE_INPUT.employment_history[0], start_date: "2023-02-30" }] }, context(makeDb([[{ id: PERSON }]]))), "INVALID_INPUT")
+    await deniedCode(instance.saveCandidateProfile(PERSON, { ...CANDIDATE, personId: "daprs_other" }, PROFILE_INPUT, context(makeDb([[{ id: PERSON }]]))), "INVALID_INPUT")
+  })
+
+  it("submits one application only after proof, phone and completed profile gates pass", async () => {
+    const instance = service()
+    const db = makeDb([
+      [{ id: PERSON }], [{ id: "proof" }], [{ mobile_phone: "+905555123456" }],
+      [{ id: "profile", version: 1, no_prior_experience: false }], [{ id: "employment" }],
+      [{ id: LISTING, organization_id: ORG }], [], ...auditRows("dajbe_application"),
+    ])
+    expect(await instance.apply(PERSON, CANDIDATE, LISTING, context(db)))
+      .toMatchObject({ id: expect.stringMatching(/^dajapp_/), status: "submitted" })
+    await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], []]))), "REAL_PERSON_IDENTITY_REQUIRED")
+    await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], [{ id: "proof" }], [{ mobile_phone: null }]]))), "PHONE_REQUIRED")
+    await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], [{ id: "proof" }], [{ mobile_phone: "+905555123456" }], []]))), "PROFILE_INCOMPLETE")
+  })
+
+  it("limits applicants to the posting Organization and applies optimistic application transitions", async () => {
+    const instance = service()
+    const apps = [{ id: APP, candidate_name: "Aday" }]
+    expect(await instance.organizationApplications(OWNER, ORG, LISTING, context(makeDb([[{ id: ORG, role: "owner" }], apps])))).toEqual(apps)
+    const db = makeDb([
+      [{ id: ORG, role: "owner" }], [{ status: "submitted", version: 1 }], [{ version: 2 }],
+      ...auditRows("dajbe_status"),
+    ])
+    expect(await instance.updateApplicationStatus(OWNER, ORG, APP, 1, "reviewing", context(db)))
+      .toMatchObject({ status: "reviewing", version: 2 })
+    await deniedCode(instance.updateApplicationStatus(OWNER, ORG, APP, 1, "rejected", context(makeDb([[{ id: ORG, role: "owner" }], [{ status: "submitted", version: 2 }]]))), "CONFLICT")
+  })
+})
+
+describe("Job Board durable audit outbox API", () => {
+  it("claims work, reads its source, acknowledges, defers and quarantines with lease fencing", async () => {
+    const instance = service()
+    const claim = { id: "outbox", lease_token: "lease", attempt_count: 1, previous_attempt: 0 }
+    const claimDb = makeDb([[claim]])
+    const claimed = await instance.claimJobBoardAuditOutbox(context(claimDb))
+    expect(claimed).toMatchObject({ id: "outbox", attempt: 1, reconcileOnly: false })
+
+    const event = { id: "dajbe_unit", deleted_at: null, module: "dogruadres-job-board" }
+    expect(await instance.readClaimedJobBoardAudit({ id: "outbox", leaseToken: "lease" }, context(makeDb([[event]]))))
+      .toEqual({ state: "valid", event })
+    expect(await instance.readClaimedJobBoardAudit({ id: "outbox", leaseToken: "bad" }, context(makeDb([]))))
+      .toEqual({ state: "lost" })
+    expect(await instance.acknowledgeJobBoardAudit({ id: "outbox", leaseToken: "lease" }, context(makeDb([[{ id: "outbox" }])))).toBe(true)
+    expect(await instance.deferJobBoardAudit({ id: "outbox", leaseToken: "lease", attempt: 1 }, "INDEX_UNAVAILABLE", context(makeDb([[{ id: "outbox" }])))).toBe(true)
+    expect(await instance.quarantineJobBoardAudit({ id: "outbox", leaseToken: "lease" }, "SOURCE_INVALID", context(makeDb([[{ id: "outbox" }])))).toBe(true)
+    expect(await instance.claimJobBoardAuditOutbox(context(makeDb([])))).toBeNull()
+  })
+
+  it("fails closed when audit source or outbox insertion cardinality is wrong", async () => {
+    const instance = service()
+    await deniedCode(instance.createListing(OWNER, ORG, LISTING_INPUT, context(makeDb([[{ id: ORG, role: "owner" }], [], []]))), "AUDIT_SOURCE_CARDINALITY")
+    await deniedCode(instance.createListing(OWNER, ORG, LISTING_INPUT, context(makeDb([[{ id: ORG, role: "owner" }], [], [{ id: "event" }], []]))), "AUDIT_OUTBOX_CARDINALITY")
+  })
+})
