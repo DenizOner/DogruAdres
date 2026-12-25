@@ -398,7 +398,6 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
       return elements.get(id)
     }
 
-    let vehicleUpdateAllowed = false
     let contactsUpdateAllowed = false
     const context: Record<string, any> = {
       el: getEl,
