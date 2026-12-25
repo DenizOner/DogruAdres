@@ -527,15 +527,9 @@ export class PermissionGroupOperations {
         }
       }
     }
-    // A plain active Member/Admin retains the catalog's baseline actions.
-    // Explicit personal deny still overrides that baseline; a group grant
-    // still enables any delegable action not granted by baseline.
     if (mode === "deny") return false
-    if (mode === "allow") {
-      return effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
-    }
     return effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions }) ||
-      organizationActionAllowed(m.role, action, false, false)
+      (mode !== "allow" && organizationActionAllowed(m.role, action, false, false))
   }
 
   /** HR-REM-03 (#253): per-action effective-permission breakdown for ONE

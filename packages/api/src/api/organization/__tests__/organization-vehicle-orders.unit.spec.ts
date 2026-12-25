@@ -501,6 +501,83 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const missingMembershipRes = makeRes()
     await POST(req, missingMembershipRes)
     expect(missingMembershipRes.statusCode).toBe(403)
+
+    // The adapter must reject an empty actor ID after the matching identity
+    // observations reach the post-lock Policy A point.
+    accessService.personalBuyerOrganizationDecision.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      organization_id: orgId,
+      actor_type: "member",
+      actor_id: "",
+      role: "member",
+    })
+    accessService.personalOrganizations
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
+    const emptyActorIdRes = makeRes()
+    await POST(req, emptyActorIdRes)
+    expect(emptyActorIdRes.statusCode).toBe(403)
+
+    // Missing actor type is not inferred from the role label.
+    accessService.personalBuyerOrganizationDecision.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      organization_id: orgId,
+      actor_type: undefined,
+      actor_id: "mem_01",
+      role: "member",
+    })
+    accessService.personalOrganizations
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: undefined,
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
+    const missingActorTypeRes = makeRes()
+    await POST(req, missingActorTypeRes)
+    expect(missingActorTypeRes.statusCode).toBe(403)
+
+    // A consistently observed but unsupported role must be rejected by the
+    // adapter (the earlier preflight is still an ordinary active Member).
+    accessService.personalBuyerOrganizationDecision.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      organization_id: orgId,
+      actor_type: "member",
+      actor_id: "mem_01",
+      role: "auditor",
+    })
+    accessService.personalOrganizations
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "auditor" }],
+      })
+    const unsupportedRoleRes = makeRes()
+    await POST(req, unsupportedRoleRes)
+    expect(unsupportedRoleRes.statusCode).toBe(403)
   })
 
   it("POST returns 409 when split quantities exceed line item quantity", async () => {
