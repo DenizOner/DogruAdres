@@ -543,6 +543,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         const skipped=Array.isArray(res?.skipped)?res.skipped.length:0;
         importStatus().textContent='İçe aktarma tamam: oluşturuldu '+created+', atlandı '+skipped+'.';
         void loadContacts(orgId,organizationRequest);
+        if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(orgId,organizationRequest);
       }catch(err){if(clickReq===organizationRequest&&currentOrg===orgId)importStatus().textContent=err?.message||'İçe aktarma başarısız.';}
     };
     actions.append(previewBtn,confirmBtn);
