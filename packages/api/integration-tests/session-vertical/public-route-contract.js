@@ -14,6 +14,7 @@ const domains = {
   '/organization/inventory/[id]/adjust': 'daii_',
   '/organization/inventory/[id]/transfer-to-offer': 'daii_',
   '/platform/catalog-merges/[id]/unmerge': 'dacpm_',
+  '/personal/jobs/[id]': 'dajob_',
 }
 const privateRoutes = {} // Explicit approved private route -> reason.
 
