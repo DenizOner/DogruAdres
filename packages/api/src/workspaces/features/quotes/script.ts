@@ -118,7 +118,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
   }
   function clearCompanyQuotes(){
     ++quoteReq;++vehicleQuotesReq;++quoteTargetsReq;++quoteSubmitSeq;
-    quoteOrgRole='';quotesLoadedOrg='';vehicleQuotesLoadedId='';quoteSubmitting=false;editingQuoteObj=null;sendingQuoteObj=null;cachedQuoteContacts=[];cachedQuoteContactsOrg='';cachedQuoteVehicles=[];cachedQuoteSettings={};quoteContactsLoadSeq++;quoteContactsLoadPromise=null;quoteContactsLoadOrg='';
+    quoteOrgRole='';quotesLoadedOrg='';vehicleQuotesLoadedId='';quoteSubmitting=false;editingQuoteObj=null;sendingQuoteObj=null;cachedQuoteContacts=[];quoteContactsCacheOrg='';cachedQuoteVehicles=[];cachedQuoteSettings={};quoteContactsLoadSeq++;quoteContactsLoadPromise=null;quoteContactsLoadOrg='';
     const panel=el('company-quotes-panel');if(panel)panel.hidden=true;
     const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
     for(const id of ['company-quotes-list','company-quote-edit-items-container']){const n=el(id);if(n&&typeof n.replaceChildren==='function')n.replaceChildren();}
