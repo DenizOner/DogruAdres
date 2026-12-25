@@ -195,8 +195,9 @@ describe("Job Board candidate profile and applications", () => {
       .toMatchObject({ id: expect.stringMatching(/^dajcp_/), version: 1, profile_completed: true })
     expect(db.execute.mock.calls.some(call => String(call[0]).includes("insert into da_job_candidate_employment"))).toBe(true)
     const auditCall = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_board_audit_event"))
-    expect(auditCall?.[1][10]).toContain("version")
-    expect(String(auditCall?.[1][10])).not.toContain("Örnek Otomotiv")
+    const auditPayload = auditCall?.[1]?.[10]
+    expect(auditPayload).toContain("version")
+    expect(String(auditPayload)).not.toContain("Örnek Otomotiv")
   })
 
   it("rejects incomplete, contradictory, invalid-date and stale profile input", async () => {
