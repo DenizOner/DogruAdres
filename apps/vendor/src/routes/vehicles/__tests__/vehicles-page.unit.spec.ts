@@ -225,22 +225,16 @@ describe("VehiclesPage - validateVehicleForm", () => {
   })
 })
 
-describe("VehiclesPage - role-based delete permission logic", () => {
-  it("permits delete for owner role", () => {
-    expect(canDeleteVehicle("owner")).toBe(true)
+describe("VehiclesPage - server-authorized delete capability", () => {
+  it("permits delete when the current effective permission projection is true", () => {
+    expect(canDeleteVehicle(true)).toBe(true)
   })
 
-  it("permits delete for admin role", () => {
-    expect(canDeleteVehicle("admin")).toBe(true)
-  })
-
-  it("denies delete for member role (fails closed)", () => {
-    expect(canDeleteVehicle("member")).toBe(false)
-  })
-
-  it("denies delete for unknown or empty role", () => {
-    expect(canDeleteVehicle("")).toBe(false)
-    expect(canDeleteVehicle("guest")).toBe(false)
+  it("fails closed for false, missing, or non-boolean projections", () => {
+    expect(canDeleteVehicle(false)).toBe(false)
+    expect(canDeleteVehicle(undefined)).toBe(false)
+    expect(canDeleteVehicle("true")).toBe(false)
+    expect(canDeleteVehicle("owner")).toBe(false)
   })
 })
 
