@@ -528,8 +528,10 @@ export class PermissionGroupOperations {
       }
     }
     if (mode === "deny") return false
-    return effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions }) ||
-      (mode !== "allow" && organizationActionAllowed(m.role, action, false, false))
+    const groupOrPersonalAllowed = effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
+    if (groupOrPersonalAllowed) return true
+    if (mode === "allow") return false
+    return organizationActionAllowed(m.role, action, false, false)
   }
 
   /** HR-REM-03 (#253): per-action effective-permission breakdown for ONE

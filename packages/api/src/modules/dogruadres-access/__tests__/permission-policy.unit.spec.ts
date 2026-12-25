@@ -154,6 +154,20 @@ describe("PermissionGroupOperations.personalEffectivePermission", () => {
     await expect(operations.personalEffectivePermission(db, membershipId, "vehicle.create")).resolves.toBe(true)
   })
 
+  it("fails closed when an explicit allow cannot grant a non-delegable action", async () => {
+    const db = makeDb({ personal: [{ mode: "allow" }], groups: [] })
+    await expect(
+      operations.personalEffectivePermission(db, membershipId, "membership.manage"),
+    ).resolves.toBe(false)
+  })
+
+  it("fails closed when no personal, group, or role baseline grants the action", async () => {
+    const db = makeDb({ personal: [{ mode: "inherit" }], groups: [] })
+    await expect(
+      operations.personalEffectivePermission(db, membershipId, "membership.manage"),
+    ).resolves.toBe(false)
+  })
+
   it("uses the protected Owner catalog decision before reading personal or group overrides", async () => {
     const db = makeDb({
       membership: [{

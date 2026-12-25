@@ -198,7 +198,7 @@ async function verifyCompletedOrderLineItem(
     return { ok: false, status: 404, message: "Order line item not found" }
   }
   const orderStatus = typeof order.status === "string" ? order.status.toLowerCase() : ""
-  if (orderStatus === "canceled" || orderStatus === "cancelled") {
+  if (["canceled", "cancelled"].includes(orderStatus)) {
     return { ok: false, status: 409, message: "Cancelled orders cannot be assigned to a vehicle" }
   }
   if (!item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
