@@ -1330,7 +1330,7 @@ export default class RehberModuleService extends RehberBaseService {
     const query = [
       `SELECT c."id", to_char(c."created_at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursor_created_at"`,
       'FROM "da_org_contact" c',
-      "WHERE" + where.join(" AND "),
+      "WHERE " + where.join(" AND "),
       'ORDER BY c."created_at" ASC, c."id" ASC',
       "LIMIT ?",
     ].join(" ")

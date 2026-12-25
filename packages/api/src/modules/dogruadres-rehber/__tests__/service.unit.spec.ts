@@ -1052,6 +1052,9 @@ describe("RehberModuleService", () => {
     expect(pageCount).toBe(3)
     expect(seen).toEqual(ids)
     expect(seen).not.toContain(foreign.id)
+    const firstPageSql = (svc.rehberPageExecute_ as jest.Mock).mock.calls[0][0]
+    expect(firstPageSql).toContain('WHERE c."organization_id" = ?')
+    expect(firstPageSql).toContain('HH24:MI:SS.US')
 
     // Multiple committed rows inside one millisecond must remain reachable.
     const microIds = ["dacnt_micro_a", "dacnt_micro_b", "dacnt_micro_c"]
