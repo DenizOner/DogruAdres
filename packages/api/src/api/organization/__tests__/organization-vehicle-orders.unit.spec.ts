@@ -230,6 +230,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
   })
 
   it("POST assigns order line item to vehicle with verified Buyer Org ownership", async () => {
+    const vehicleUpdatePermission = jest.fn().mockResolvedValue(true)
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -251,7 +252,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
     
-      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
+      personalEffectivePermission: vehicleUpdatePermission,})
     const sellerSvc = {
       listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
     }
@@ -361,6 +362,28 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     await POST(req, missingOrderRes)
     expect(missingOrderRes.statusCode).toBe(404)
     expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+
+    // The post-lock Policy A check must fail closed when the live Vehicle
+    // permission service is unavailable.
+    querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+      if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+      return { data: [{
+        id: orderGroupId,
+        cart_id: "cart_01",
+        customer_id: "cus_01",
+        orders: [{
+          id: orderId,
+          display_id: 42,
+          status: "completed",
+          items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
+        }],
+      }] }
+    })
+    vehicleUpdatePermission.mockRejectedValueOnce(new Error("permission store unavailable"))
+    const permissionUnavailableRes = makeRes()
+    await POST(req, permissionUnavailableRes)
+    expect(permissionUnavailableRes.statusCode).toBe(403)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
   })
 
   it("POST returns 409 when split quantities exceed line item quantity", async () => {
@@ -1023,6 +1046,35 @@ describe("Vehicle purchase history read permission", () => {
     const res = makeRes()
     await GET(req, res)
     expect(effective).toHaveBeenCalledWith("damem_vehicle_test", "vehicle.read")
+    expect(res.statusCode).toBe(403)
+  })
+})
+
+
+
+describe("Vehicle order history purchaser identity binding", () => {
+  it("denies purchase history when the Buyer Person differs from the Organization session Person", async () => {
+    const buyerLookup = jest.fn().mockResolvedValue({
+      person_id: "daprs_other_person",
+      organization_id: orgId,
+    })
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      }),
+      personalBuyerOrganization: buyerLookup,
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
+    const req: any = {
+      query: { organization: orgId, vehicle_id: vehicleId },
+      scope: { resolve: jest.fn() },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(buyerLookup).toHaveBeenCalled()
     expect(res.statusCode).toBe(403)
   })
 })
