@@ -369,6 +369,31 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(canceledRes.statusCode).toBe(409)
     expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
 
+    // Missing or blank upstream order status is not enough evidence to
+    // attach a purchase-history snapshot to a vehicle.
+    for (const invalidStatus of [undefined, "   "]) {
+      querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+        if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+        return {
+          data: [{
+            id: orderGroupId,
+            cart_id: "cart_01",
+            customer_id: "cus_01",
+            orders: [{
+              id: orderId,
+              display_id: 42,
+              status: invalidStatus,
+              items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
+            }],
+          }],
+        }
+      })
+      const invalidStatusRes = makeRes()
+      await POST(req, invalidStatusRes)
+      expect(invalidStatusRes.statusCode).toBe(409)
+      expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+    }
+
     // A linked order group that no longer contains the requested order is
     // distinct from a missing cart/ownership proof and returns 404.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
