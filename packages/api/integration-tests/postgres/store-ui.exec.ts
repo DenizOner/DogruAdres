@@ -31,7 +31,7 @@ import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
 import {verifyRepeatedApprovedStoreRenameHistory} from "./repeated-rename-history.accept"
 import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./reactivation-rename-claim.accept"
 import { runPlatformClosingAppealSuite } from "./fixtures/platform-closing-appeal-suite"
-import {verifyB22RealOrderedSellerDay31WithGrant} from "./platform-closing-appeal.accept"
+import { runSellerDay31ApprovalSuite } from "./fixtures/seller-day31-approval-suite"
 import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staff-race.accept"
 import { runBuyerOrderHistorySuite } from "./fixtures/buyer-order-history-suite"
 import {verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
@@ -97,7 +97,6 @@ import {
 } from "./store-rename-lifecycle.accept"
 
 import {
-  verifyB22TwoStoreIndependentStaffApproval,
   verifyB22ConcurrentOwnerOrganizationStores,
   runB22NativeRedisCartCrashRecovery,
   restoreStorePriceGroupOwnerBrowser
@@ -10883,20 +10882,28 @@ export default async function({container}:any){
     // B's strong session is revoked by the native MFA acceptance above.
     // The independent reviewer has a fresh strong session; its disposable
     // Store-closing grant is scoped and revoked in this existing helper.
-    await verifyB22RealOrderedSellerDay31WithGrant({
-      q,staff:reviewChrome,foreign:signupChrome,foundation,
-      sellerId:ownerStoreId,organizationId:organizations[0].id,
-      sourceSellerId:gammaSellerId,ownerPersonId:A.person,
-      staffPersonId:B.person,authorizedStaffPersonId:reviewerPersonId
-    })
-
-    process.stdout.write("PASS B22 Chrome/HTTP/PG16: 10 MiB tax cert upload, 10 MiB+1 rejection, private download, corrupt-file submit denial, duplicate-tax confidential flag, staff correction, applicant withdrawal, staff approval/protected Owner\n")
-
-
-    await verifyB22TwoStoreIndependentStaffApproval({
-      host,crt,A,memberEmail,memberPassword,memberMfaSecret:secondaryMfa.secret,
-      memberId:member.id,browsers,reviewChrome,organizations,rand,native,
-      reviewerPersonId,q,selected
+    await runSellerDay31ApprovalSuite({
+      q,
+      reviewChrome,
+      signupChrome,
+      foundation,
+      ownerStoreId,
+      organizations,
+      gammaSellerId,
+      ownerPersonId: A.person,
+      staffPersonId: B.person,
+      reviewerPersonId,
+      host,
+      crt,
+      A,
+      memberEmail,
+      memberPassword,
+      memberMfaSecret: secondaryMfa.secret,
+      memberId: member.id,
+      browsers,
+      rand,
+      native,
+      selected,
     })
 
     // The earlier primary Customer browser is deliberately untouched by the
