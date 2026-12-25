@@ -254,19 +254,20 @@ describe("Closed Vehicle mutation foundation", () => {
     const f = fixture()
     const batch = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `v${i}` }))
     f.listVehicles.mockResolvedValueOnce(batch(100) as never).mockResolvedValueOnce(batch(2) as never)
-    const all = await f.service.listAllVehicles("org_one", f.context)
+    // Exercise the optional Medusa context default as the API route does.
+    const all = await f.service.listAllVehicles("org_one")
     expect(all).toHaveLength(102)
     expect(f.listVehicles).toHaveBeenNthCalledWith(
       1,
       { organization_id: "org_one" },
       { withDeleted: true, order: { created_at: "DESC" }, take: 100, skip: 0 },
-      expect.objectContaining({ transactionManager: f.context.transactionManager })
+      {}
     )
     expect(f.listVehicles).toHaveBeenNthCalledWith(
       2,
       { organization_id: "org_one" },
       { withDeleted: true, order: { created_at: "DESC" }, take: 100, skip: 100 },
-      expect.anything()
+      {}
     )
   })
 
