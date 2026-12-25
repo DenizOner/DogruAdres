@@ -15,6 +15,7 @@ import { Migration20261206000001 } from "../../src/modules/dogruadres-quote/migr
 import { Migration20261211000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261211000001"
 import { Migration20261212120000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261212120000"
 import { Migration20261215000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261215000001"
+import { Migration20261225000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261225000001"
 import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
 import { Migration20261212130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212130000"
 import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
@@ -374,9 +375,9 @@ function bindQuoteServiceToTx(tx: Query) {
   svc.createQuoteIdempotencies = async (data: Record<string, any>) => {
     const id = `daqi_${randomUUID().slice(0, 12)}`
     const rows = await tx.unsafe(
-      `INSERT INTO "da_quote_idempotency" (id, organization_id, actor_person_id, operation, idempotency_key, quote_id)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
-      [id, data.organization_id, data.actor_person_id, data.operation, data.idempotency_key, data.quote_id]
+      `INSERT INTO "da_quote_idempotency" (id, organization_id, actor_person_id, operation, idempotency_key, payload_hash, quote_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [id, data.organization_id, data.actor_person_id, data.operation, data.idempotency_key, data.payload_hash, data.quote_id]
     )
     return rows[0]
   }
@@ -1113,6 +1114,9 @@ async function run() {
   assert.equal(legOrgRow.official_address, null, "no address source existed; none invented")
   console.log("PASS #779 G02/G03 seeded legacy migration backfills (evidence-bound, unknown flagged)")
 
+  // New quote-key fingerprints are additive and applied only to the disposable PG16 test schema.
+  await applyMigration(new Migration20261225000001(null as any, null as any))
+
   const orgId = `daorg_qt_${randomUUID().slice(0, 8)}`
   const otherOrgId = `daorg_other_${randomUUID().slice(0, 8)}`
   const personId = `daper_qt_${randomUUID().slice(0, 8)}`
@@ -1145,6 +1149,7 @@ async function run() {
         title: "Fren Bakim Teklifi",
         recipient_contact_id: "dact_keep_99",
         items: [{ description: "On Balata", quantity: 1, unit_price_kurus: 100000 }],
+        idempotency_key: "pg16-create-key-1",
       },
       allowOwner,
       ctx as any,
@@ -1153,6 +1158,38 @@ async function run() {
       { plate: "34PG16TES", vin: "WP0ZZZ99ZTS392124", make: "Volkswagen", model: "Golf", model_year: 2020, label: "34PG16TES — Volkswagen Golf" }
     )
     quoteId = created.id
+    const replayedCreate = await svc.createQuote(
+      orgId,
+      {
+        vehicle_id: "daveh_test1",
+        title: "Fren Bakim Teklifi",
+        recipient_contact_id: "dact_keep_99",
+        items: [{ description: "On Balata", quantity: 1, unit_price_kurus: 100000 }],
+        idempotency_key: "pg16-create-key-1",
+      },
+      allowOwner,
+      ctx as any,
+      { legal_name: "Test Otomotiv Tic. Ltd. Şti.", tax_identifier: "1234567890", phone: "0216 000 00 00", address: "Merkez Mah. No:1" },
+      { plate: "34PG16TES", vin: "WP0ZZZ99ZTS392124", make: "Volkswagen", model: "Golf", model_year: 2020, label: "34PG16TES — Volkswagen Golf" }
+    )
+    assert.equal(replayedCreate.id, created.id, "same create key + same payload replays the original quote")
+    await assert.rejects(
+      () => svc.createQuote(
+        orgId,
+        {
+          vehicle_id: "daveh_test1",
+          title: "Different Payload",
+          recipient_contact_id: "dact_keep_99",
+          items: [{ description: "On Balata", quantity: 1, unit_price_kurus: 100000 }],
+          idempotency_key: "pg16-create-key-1",
+        },
+        allowOwner,
+        ctx as any,
+        { legal_name: "Test Otomotiv Tic. Ltd. Şti.", tax_identifier: "1234567890", phone: "0216 000 00 00", address: "Merkez Mah. No:1" },
+        { plate: "34PG16TES", vin: "WP0ZZZ99ZTS392124", make: "Volkswagen", model: "Golf", model_year: 2020, label: "34PG16TES — Volkswagen Golf" }
+      ),
+      /QUOTE_IDEMPOTENCY_CONFLICT/
+    )
     await assert.rejects(
       () => svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp", expected_version: 1 }, allowOwner, ctx as any),
       /QUOTE_APPROVAL_REQUIRED/
