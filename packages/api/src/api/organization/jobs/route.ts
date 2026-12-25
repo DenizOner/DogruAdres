@@ -39,22 +39,29 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
  try{
   const view=p.data.view??"listings"
   if(view==="applications"&&!p.data.listing_id)return res.status(400).json({message:"Invalid input"})
-  let actor:JobActor|null
-  if(view==="applications") {
-   // Manage includes the ability to read the applications being managed.
-   actor=await actorFor(req,p.data.organization_id,"job.applications.read")
-     ??await actorFor(req,p.data.organization_id,"job.applications.manage")
-  } else {
-   // Listing directory is a safe navigation surface for listing managers
-   // and authorized application reviewers; neither path grants mutations.
-   actor=await actorFor(req,p.data.organization_id,"job.listings.manage")
-     ??await actorFor(req,p.data.organization_id,"job.applications.read")
-     ??await actorFor(req,p.data.organization_id,"job.applications.manage")
-  }
-  if(!actor)return res.status(403).json({message:"Access denied"})
+  // Evaluate each capability independently so the UI can offer only the
+  // actions the active Company member actually has. A manage grant also
+  // permits reading the applications being managed.
+  const listingActor=await actorFor(req,p.data.organization_id,"job.listings.manage")
+  const applicationReadActor=await actorFor(req,p.data.organization_id,"job.applications.read")
+  const applicationManageActor=await actorFor(req,p.data.organization_id,"job.applications.manage")
   const service=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
-  if(view==="applications")return res.status(200).json({applications:await service.organizationApplications(actor,p.data.organization_id,p.data.listing_id!)})
-  return res.status(200).json({listings:await service.organizationListings(actor,p.data.organization_id)})
+  if(view==="applications") {
+   const actor=applicationReadActor??applicationManageActor
+   if(!actor)return res.status(403).json({message:"Access denied"})
+   return res.status(200).json({
+    applications:await service.organizationApplications(actor,p.data.organization_id,p.data.listing_id!),
+    can_manage_applications:Boolean(applicationManageActor),
+   })
+  }
+  const actor=listingActor??applicationReadActor??applicationManageActor
+  if(!actor)return res.status(403).json({message:"Access denied"})
+  return res.status(200).json({
+   listings:await service.organizationListings(actor,p.data.organization_id),
+   can_manage_listings:Boolean(listingActor),
+   can_read_applications:Boolean(applicationReadActor||applicationManageActor),
+   can_manage_applications:Boolean(applicationManageActor),
+  })
  }catch(e){const s=statusFor(e);return res.status(s).json({message:s===403?"Access denied":"Job Board data unavailable"})}
 }
 export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
