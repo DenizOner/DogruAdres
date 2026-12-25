@@ -1,5 +1,5 @@
 // Kişisel konsol istemci betiği: vehicles.ts
-export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,vehicleSubmitSeq=0,vehicleContactsReq=0,vehicleOrdersReq=0,vehicleContactSubmitSeq=0,vehicleOrderSubmitSeq=0,vehicleItems=[],vehicleCanCreate=false,vehicleCanUpdate=false,vehicleCanDelete=false,editingVehicleId='',detailVehicleId='',contactsLoadedVehicleId='',ordersLoadedVehicleId='',vehicleSubmitting=false;
+export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,vehicleSubmitSeq=0,vehicleContactsReq=0,vehicleOrdersReq=0,vehicleContactSubmitSeq=0,vehicleOrderSubmitSeq=0,vehicleItems=[],vehicleCanCreate=false,vehicleCanUpdate=false,vehicleCanDelete=false,vehicleContactsCanUpdate=false,editingVehicleId='',detailVehicleId='',contactsLoadedVehicleId='',ordersLoadedVehicleId='',vehicleSubmitting=false;
   function setDetailFormState(formId,enabled){
     const f=el(formId);
     if(!f)return;
@@ -29,7 +29,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
   }
   function closeVehicleDetail(){
     ++vehicleContactsReq;++vehicleOrdersReq;++vehicleContactSubmitSeq;++vehicleOrderSubmitSeq;
-    detailVehicleId='';contactsLoadedVehicleId='';ordersLoadedVehicleId='';
+    detailVehicleId='';contactsLoadedVehicleId='';ordersLoadedVehicleId='';vehicleContactsCanUpdate=false;
     el('company-vehicle-detail-card').hidden=true;
     el('company-vehicle-detail-fields').replaceChildren();
     const edBtn=el('company-vehicle-detail-edit');if(edBtn)edBtn.onclick=null;
@@ -73,7 +73,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     if(vehicleSubmitting)return;
     closeVehicleForm();
     ++vehicleContactsReq;++vehicleOrdersReq;++vehicleContactSubmitSeq;++vehicleOrderSubmitSeq;
-    contactsLoadedVehicleId='';ordersLoadedVehicleId='';
+    contactsLoadedVehicleId='';ordersLoadedVehicleId='';vehicleContactsCanUpdate=false;
     setDetailFormState('company-vehicle-contact-link-form',false);
     setDetailFormState('company-vehicle-order-assign-form',false);
     detailVehicleId=v.id;
@@ -108,7 +108,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     const list=el('company-vehicle-contacts-list'),st=el('company-vehicle-contacts-status'),sel=el('company-vehicle-contact-select');
     if(!org||!vehicleId||!list||!st||detailVehicleId!==vehicleId)return;
     const reqId=++vehicleContactsReq;
-    contactsLoadedVehicleId='';
+    contactsLoadedVehicleId='';vehicleContactsCanUpdate=false;
     setDetailFormState('company-vehicle-contact-link-form',false);
     list.replaceChildren();if(sel&&typeof sel.replaceChildren==='function')sel.replaceChildren();
     st.textContent=preservedStatus||'Bağlı kişiler yükleniyor…';
@@ -118,6 +118,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         api('/organization/contacts?organization='+encodeURIComponent(org))
       ]);
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      vehicleContactsCanUpdate = vehicleCanUpdate && linksRes?.permissions?.contacts_update === true;
       list.replaceChildren();
       const active=(contactsRes.contacts||[]).filter(c=>c.status==='active');
       if(sel){
@@ -137,7 +138,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         const li=document.createElement('li');
         const label=(item.contact?item.contact.display_name:item.contact_id)+' — '+(roleLabels[item.role_label]||item.role_label)+(item.contact&&item.contact.status==='archived'?' [Arşivli Kişi]':'')+(item.unlinked_at?' [Geçmiş Bağ]':'');
         const span=document.createElement('span');span.textContent=label;li.append(span);
-        if(!item.unlinked_at&&!detailVehicleArchived){
+        if(!item.unlinked_at&&!detailVehicleArchived&&vehicleCanUpdate&&vehicleContactsCanUpdate){
           const rm=document.createElement('button');rm.type='button';rm.className='da-btn da-btn-sm';rm.textContent='Bağı Kaldır';
           rm.onclick=async()=>{
             const subSeq=++vehicleContactSubmitSeq;
@@ -157,7 +158,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         }
         list.append(li);
       }
-      if(!detailVehicleArchived&&active.length>0){
+      if(!detailVehicleArchived&&vehicleCanUpdate&&vehicleContactsCanUpdate&&active.length>0){
         contactsLoadedVehicleId=vehicleId;
         setDetailFormState('company-vehicle-contact-link-form',true);
       }else{
@@ -166,7 +167,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       }
     }catch(err){
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
-      contactsLoadedVehicleId='';
+      contactsLoadedVehicleId='';vehicleContactsCanUpdate=false;
       setDetailFormState('company-vehicle-contact-link-form',false);
       list.replaceChildren();if(sel&&typeof sel.replaceChildren==='function')sel.replaceChildren();
       st.textContent=preservedStatus||err?.message||'Bağlı kişiler okunamadı.';
@@ -176,7 +177,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     el('company-vehicle-contact-link-form').onsubmit=async e=>{
       e.preventDefault();
       const org=currentOrg,vid=detailVehicleId,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),orgReq=(typeof organizationRequest!=='undefined'?organizationRequest:0),st=el('company-vehicle-contacts-status');
-      if(!org||!vid||contactsLoadedVehicleId!==vid)return;
+      if(!org||!vid||contactsLoadedVehicleId!==vid||!vehicleCanUpdate||!vehicleContactsCanUpdate)return;
       const subSeq=++vehicleContactSubmitSeq;
       const fd=new FormData(e.target);
       const cid=String(fd.get('contact_id')||'').trim();
@@ -195,7 +196,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
           await loadVehicleContacts(vid,msg);
           return;
         }
-        if(contactsLoadedVehicleId===vid)setDetailFormState('company-vehicle-contact-link-form',true);
+        if(contactsLoadedVehicleId===vid&&vehicleCanUpdate&&vehicleContactsCanUpdate)setDetailFormState('company-vehicle-contact-link-form',true);
         if(st)st.textContent=msg;
       }
     };
@@ -271,7 +272,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         const span=document.createElement('span');
         span.textContent=disp+' — '+item.item_title_snapshot+' × '+item.quantity+price+statusTag+note+hist;
         li.append(span);
-        if(!item.unassigned_at&&!detailVehicleArchived){
+        if(!item.unassigned_at&&!detailVehicleArchived&&vehicleCanUpdate){
           const rm=document.createElement('button');rm.type='button';rm.className='da-btn da-btn-sm';rm.textContent='Atamayı Kaldır';
           rm.onclick=async()=>{
             const subSeq=++vehicleOrderSubmitSeq;
@@ -293,7 +294,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         }
         list.append(li);
       }
-      if(!detailVehicleArchived&&avail.length>0){
+      if(!detailVehicleArchived&&vehicleCanUpdate&&avail.length>0){
         ordersLoadedVehicleId=vehicleId;
         setDetailFormState('company-vehicle-order-assign-form',true);
       }else{
@@ -312,7 +313,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     el('company-vehicle-order-assign-form').onsubmit=async e=>{
       e.preventDefault();
       const org=currentOrg,vid=detailVehicleId,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),orgReq=(typeof organizationRequest!=='undefined'?organizationRequest:0),st=el('company-vehicle-orders-status');
-      if(!org||!vid||ordersLoadedVehicleId!==vid)return;
+      if(!org||!vid||ordersLoadedVehicleId!==vid||!vehicleCanUpdate)return;
       const subSeq=++vehicleOrderSubmitSeq;
       const fd=new FormData(e.target);
       let refObj=null;
@@ -341,7 +342,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
           await loadVehicleOrders(vid,msg);
           return;
         }
-        if(ordersLoadedVehicleId===vid)setDetailFormState('company-vehicle-order-assign-form',true);
+        if(ordersLoadedVehicleId===vid&&vehicleCanUpdate)setDetailFormState('company-vehicle-order-assign-form',true);
         if(st)st.textContent=msg;
       }
     };

@@ -110,6 +110,20 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(403).json({ message: "Access denied" })
   }
   const activeOrg = { id: rehberDecision.organization_id }
+  let canUpdateContacts = false
+  try {
+    const updateDecision = await svc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update")
+    canUpdateContacts = Boolean(
+      updateDecision &&
+      updateDecision.organization_id === activeOrg.id &&
+      updateDecision.person_id === rehberDecision.person_id &&
+      updateDecision.actor_type === rehberDecision.actor_type &&
+      updateDecision.actor_id === rehberDecision.actor_id &&
+      updateDecision.role === rehberDecision.role
+    )
+  } catch {
+    canUpdateContacts = false
+  }
 
   const includeHistory = req.query.include_history === "true"
   const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
@@ -155,7 +169,12 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     }
   })
 
-  return res.status(200).json({ organization_id: activeOrg.id, vehicle_id: vehicleParam, contacts })
+  return res.status(200).json({
+    organization_id: activeOrg.id,
+    vehicle_id: vehicleParam,
+    contacts,
+    permissions: { contacts_update: canUpdateContacts },
+  })
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {

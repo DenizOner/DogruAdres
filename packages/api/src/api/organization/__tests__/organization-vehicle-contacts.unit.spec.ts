@@ -121,6 +121,7 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     expect(payload.contacts).toHaveLength(1)
     expect(payload.contacts[0].contact.display_name).toBe("Ahmet Yılmaz")
     expect(payload.contacts[0].role_label).toBe("driver")
+    expect(payload.permissions).toEqual({ contacts_update: true })
 
     const histRes = makeRes()
     await GET(
@@ -155,6 +156,57 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
       archHistRes
     )
     expect(archHistRes.status).toHaveBeenCalledWith(200)
+  })
+
+  it("projects contacts as read-only when contacts.update belongs to another actor", async () => {
+    const readDecision = {
+      person_id: "daprs_1",
+      organization_id: "daorg_1",
+      actor_type: "user",
+      actor_id: "usr_1",
+      role: "member",
+    }
+    const updateDecision = { ...readDecision, actor_id: "usr_other" }
+    const permissionDecision = jest.fn(async (_token: string, _org: string, action: string) => {
+      if (action === "contacts.read") return readDecision
+      if (action === "contacts.update") return updateDecision
+      return null
+    })
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: permissionDecision,
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{
+          id: "daorg_1",
+          membership_id: "damem_1",
+          role: "member",
+          protected_owner: false,
+        }],
+      }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
+    const scope = {
+      resolve: (key: string) => key === DOGRUADRES_VEHICLE_MODULE
+        ? {
+            getLiveVehicle: jest.fn().mockResolvedValue({ id: "daveh_1", organization_id: "daorg_1" }),
+            listVehicleContactLinks: jest.fn().mockResolvedValue([]),
+          }
+        : key === DOGRUADRES_REHBER_MODULE
+          ? { listOrgContacts: jest.fn() }
+          : null,
+    }
+    const res = makeRes()
+    await GET({
+      query: { organization: "daorg_1", vehicle_id: "daveh_1" },
+      scope,
+    } as any, res)
+
+    expect(permissionDecision).toHaveBeenCalledWith("tok_valid", "daorg_1", "contacts.update")
+    expect(res.status).toHaveBeenCalledWith(200)
+    expect(res.json.mock.calls[0][0].contacts).toEqual([])
+    expect(res.json.mock.calls[0][0].permissions).toEqual({ contacts_update: false })
   })
 
   it("rejects POST without valid CSRF token (403)", async () => {

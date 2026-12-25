@@ -372,6 +372,127 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(scriptLifecycle).toContain("clearCompanyVehicles()")
   })
 
+  it("F25: keeps contact and order history readable but gates every write control by its own permission", async () => {
+    const elements = new Map<string, any>()
+    const makeEl = (id = "") => ({
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      children: [] as any[],
+      style: {},
+      onclick: null as any,
+      onchange: null as any,
+      onsubmit: null as any,
+      replaceChildren(...args: any[]) { this.children = args },
+      append(...args: any[]) { this.children.push(...args) },
+      reset() { this.value = "" },
+      focus() {},
+      setAttribute() {},
+      querySelectorAll() { return [] },
+      querySelector() { return null },
+    })
+    const getEl = (id: string) => {
+      if (!elements.has(id)) elements.set(id, makeEl(id))
+      return elements.get(id)
+    }
+
+    let vehicleUpdateAllowed = false
+    let contactsUpdateAllowed = false
+    const context: Record<string, any> = {
+      el: getEl,
+      document: {
+        hidden: false,
+        getElementById: getEl,
+        createElement: (tag: string) => makeEl(tag),
+      },
+      currentOrg: "daorg_1",
+      viewEpoch: 1,
+      organizationRequest: 1,
+      api: async (path: string) => {
+        if (path.startsWith("/organization/vehicles/contacts")) {
+          return {
+            contacts: [{
+              link_id: "davcl_1",
+              vehicle_id: "daveh_1",
+              contact_id: "dacnt_1",
+              role_label: "driver",
+              unlinked_at: null,
+              contact: { display_name: "Ali Kaya", contact_type: "person", status: "active" },
+            }],
+            permissions: { contacts_update: contactsUpdateAllowed },
+          }
+        }
+        if (path.startsWith("/organization/contacts")) {
+          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }] }
+        }
+        if (path.startsWith("/organization/vehicles/orders")) {
+          return {
+            assignments: [{
+              id: "davoa_1",
+              order_item_id: "oi_1",
+              order_id: "order_1",
+              item_title_snapshot: "Balata",
+              quantity: 1,
+              unassigned_at: null,
+            }],
+            available_items: [{
+              order_group_id: "og_1",
+              order_id: "order_1",
+              order_item_id: "oi_1",
+              item_title: "Balata",
+              order_display_id: 42,
+              remaining_quantity: 1,
+              total_quantity: 1,
+            }],
+          }
+        }
+        return {}
+      },
+    }
+    const vmCtx = vm.createContext(context)
+    vm.runInContext(
+      `${scriptVehicles}\\nthis.__test = {
+        setVehicleUpdate: (allowed) => {
+          vehicleCanUpdate = allowed
+          detailVehicleId = "daveh_1"
+          detailVehicleArchived = false
+        },
+        loadVehicleContacts,
+        loadVehicleOrders,
+      };`,
+      vmCtx,
+    )
+
+    // Read permissions alone retain the history but expose no mutation controls.
+    vmCtx.__test.setVehicleUpdate(false)
+    await vmCtx.__test.loadVehicleContacts("daveh_1")
+    await vmCtx.__test.loadVehicleOrders("daveh_1")
+    expect(getEl("company-vehicle-contacts-list").children[0].children).toHaveLength(1)
+    expect(getEl("company-vehicle-contact-link-form").hidden).toBe(true)
+    expect(getEl("company-vehicle-contact-link-form").disabled).toBe(true)
+    expect(getEl("company-vehicle-orders-list").children[0].children).toHaveLength(1)
+    expect(getEl("company-vehicle-order-assign-form").hidden).toBe(true)
+    expect(getEl("company-vehicle-order-assign-form").disabled).toBe(true)
+
+    // Vehicle.update alone does not authorize Rehber contact changes.
+    vmCtx.__test.setVehicleUpdate(true)
+    contactsUpdateAllowed = false
+    await vmCtx.__test.loadVehicleContacts("daveh_1")
+    expect(getEl("company-vehicle-contacts-list").children[0].children).toHaveLength(1)
+    expect(getEl("company-vehicle-contact-link-form").hidden).toBe(true)
+
+    // Both Vehicle.update and the actor-matched contacts.update projection are required.
+    contactsUpdateAllowed = true
+    await vmCtx.__test.loadVehicleContacts("daveh_1")
+    expect(getEl("company-vehicle-contacts-list").children[0].children).toHaveLength(2)
+    expect(getEl("company-vehicle-contact-link-form").hidden).toBe(false)
+    await vmCtx.__test.loadVehicleOrders("daveh_1")
+    expect(getEl("company-vehicle-orders-list").children[0].children).toHaveLength(2)
+    expect(getEl("company-vehicle-order-assign-form").hidden).toBe(false)
+  })
+
   it("F23/F24: separates Rehber GET failure from empty result, discards stale same-vehicle reopen, clears handlers, and preserves uncertain mutation message", async () => {
     const elements = new Map<string, any>()
     const makeEl = (id = "") => ({
