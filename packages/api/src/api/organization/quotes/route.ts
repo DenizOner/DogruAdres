@@ -56,11 +56,11 @@ function buildPolicyAAdapter(
     const actorId = orgDecision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("QUOTE_ACCESS_DENIED")
     if (!["owner", "admin", "member"].includes(activeOrg.role)) throw new Error("QUOTE_ACCESS_DENIED")
-    // Destructive settings/deletion actions require an explicit KM-02/KM-03
-    // group or personal grant. quote.approve intentionally follows the central
-    // MEMBER_BASELINE policy and still retains the service-level four-eyes rule.
+    // Approval is deliberately separate from quote.update (#779). Non-Owners
+    // must hold the current audited KM-02/KM-03 quote.approve grant; delete and
+    // settings retain their own distinct permissions. The service repeats this gate.
     if (
-      (operation === "delete" || operation === "settings") &&
+      (operation === "delete" || operation === "settings" || operation === "approve") &&
       activeOrg.role !== "owner"
     ) {
       const membershipId = (activeOrg as any).membership_id ?? (activeOrg as any).id
@@ -69,7 +69,7 @@ function buildPolicyAAdapter(
         granted = typeof membershipId === "string" &&
           await accessSvc.personalEffectivePermission(
             membershipId,
-            operation === "delete" ? "quote.delete" : "quote.settings",
+            operation === "delete" ? "quote.delete" : operation === "settings" ? "quote.settings" : "quote.approve",
           )
       } catch {
         granted = false

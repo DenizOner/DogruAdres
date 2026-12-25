@@ -167,12 +167,17 @@ describe("shared Owner action policy (pure decision, NOT live policy administrat
       expect(ownerRoleAllows(action)).toBe(true)
       expect(organizationActionAllowed("owner",action,true,false)).toBe(true)
       expect(organizationActionAllowed("owner",action,false,true)).toBe(false)
-      expect(organizationActionAllowed("member",action,false,false)).toBe(["organization.read","vehicle.read","vehicle.create","vehicle.update","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export"].includes(action))
-      expect(organizationActionAllowed("admin",action,false,false)).toBe(["organization.read","vehicle.read","vehicle.create","vehicle.update","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export"].includes(action))
+      expect(organizationActionAllowed("member",action,false,false)).toBe(["organization.read","vehicle.read","vehicle.create","vehicle.update","quote.create","quote.read","quote.update","quote.send","quote.export"].includes(action))
+      expect(organizationActionAllowed("admin",action,false,false)).toBe(["organization.read","vehicle.read","vehicle.create","vehicle.update","quote.create","quote.read","quote.update","quote.send","quote.export"].includes(action))
       expect(organizationActionAllowed("member",action,false,true)).toBe(!["invitation.manage","membership.manage","membership.list","audit.timeline.read","price.group.manage","store.follow","vehicle.delete","quote.delete","quote.settings","hr.compensation.read","hr.compensation.manage","hr.documents.read","hr.documents.manage"].includes(action))
       // KM-04 (#780) member baseline: own-org scoped reads/writes every
       // active member already had are preserved (no silent revocation);
       // vehicle.delete/quote.delete/quote.settings stay grantless-false.
+    }
+    // #779 approval is distinct from quote.update for both non-Owner roles.
+    for (const role of ["member", "admin"] as const) {
+      expect(organizationActionAllowed(role, "quote.approve", false, false)).toBe(false)
+      expect(organizationActionAllowed(role, "quote.approve", false, true)).toBe(true)
     }
     expect(organizationActionAllowed("admin","store.application.draft.manage",false,true)).toBe(false)
     expect(organizationActionAllowed("member","store.application.draft.manage",false,true)).toBe(true)

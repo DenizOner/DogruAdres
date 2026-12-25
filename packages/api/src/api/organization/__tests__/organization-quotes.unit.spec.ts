@@ -426,8 +426,13 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       actorId: "c1",
       role: "member",
     }
-    expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "approve")).not.toThrow()
+    expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "approve")).toThrow("QUOTE_ACCESS_DENIED")
     expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "delete")).toThrow("QUOTE_ACCESS_DENIED")
+    expect(() => (svc as any).assertActor_(
+      { ...memberActor, grantedViaPermissionGroups: true },
+      "daorg_01",
+      "approve"
+    )).not.toThrow()
     expect(() => (svc as any).assertActor_(
       { ...memberActor, grantedViaPermissionGroups: true },
       "daorg_01",
@@ -842,15 +847,13 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         { expected_version: 1 }
       )
     ).rejects.toThrow("QUOTE_SELF_APPROVAL_FORBIDDEN")
-    const baselineMemberApprove = await svc.approveQuote(
+    await expect(svc.approveQuote(
       "daorg_01",
       "daqt_send",
       async () => ({ organizationId: "daorg_01", personId: "p_member", actorType: "customer", actorId: "c1", role: "member" }),
       { transactionManager: { execute: async () => [] } } as any,
       { expected_version: 1 }
-    )
-    expect(baselineMemberApprove.status).toBe("approved")
-    expect(baselineMemberApprove.approved_by_person_id).toBe("p_member")
+    )).rejects.toThrow("QUOTE_ACCESS_DENIED")
 
     // #779 Slice 2: KM grant path — non-owner WITH adapter-proven grant
     // flag may approve (still four-eyes: grant holder != creator).
@@ -864,16 +867,23 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     )
     expect(grantedApprove.status).toBe("approved")
     expect(grantedApprove.approved_by_person_id).toBe("p_grantee")
-    // Legacy Admin shares the central quote.approve baseline and needs no separate group grant.
-    const baselineAdminApprove = await svc.approveQuote(
+    // Legacy Admin is also a non-Owner: the role label alone cannot approve.
+    await expect(svc.approveQuote(
       "daorg_01",
       "daqt_send",
       async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin" }),
       { transactionManager: { execute: async () => [] } } as any,
       { expected_version: 1 }
+    )).rejects.toThrow("QUOTE_ACCESS_DENIED")
+    const grantedAdminApprove = await svc.approveQuote(
+      "daorg_01",
+      "daqt_send",
+      async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin", grantedViaPermissionGroups: true }),
+      { transactionManager: { execute: async () => [] } } as any,
+      { expected_version: 1 }
     )
-    expect(baselineAdminApprove.status).toBe("approved")
-    expect(baselineAdminApprove.approved_by_person_id).toBe("p_legacy_admin")
+    expect(grantedAdminApprove.status).toBe("approved")
+    expect(grantedAdminApprove.approved_by_person_id).toBe("p_legacy_admin")
 
     // #779 Slice 2/G04: send-history read returns append-only rows in
     // (sent_at, id) order, cursor-paged instead of silently capped.
@@ -988,8 +998,22 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     // (N4 regression would recompute from today and extend expiry).
     expect(new Date(updatedVersionPayload.valid_until).toISOString()).toBe("2026-12-16T20:59:59.999Z")
 
+    // Echoing the same business-day count without the explicit flag must also
+    // preserve the historical timestamp and must not audit a false renewal.
+    let unchangedValidityAuditFields: string[] = []
+    ;(svc as any).emitAudit_ = async (...args: any[]) => { unchangedValidityAuditFields = args[5] }
+    await svc.updateQuoteVersion(
+      "daorg_01",
+      "daqt_send",
+      { title: "Aynı Geçerlilik", validity_business_days: 7, expected_version: 1 },
+      async () => ({ organizationId: "daorg_01", personId: "p2", actorType: "customer", actorId: "c2", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(new Date(updatedVersionPayload.valid_until).toISOString()).toBe("2026-12-16T20:59:59.999Z")
+    expect(unchangedValidityAuditFields).not.toContain("valid_until")
+
     // Explicit renewal recalculates expiry from today even when the business-day
-    // count is unchanged; the prior call above proves omission preserves history.
+    // count is unchanged; the opt-in flag is the only same-count renewal path.
     let renewalAuditFields: string[] = []
     ;(svc as any).emitAudit_ = async (...args: any[]) => { renewalAuditFields = args[5] }
     await svc.updateQuoteVersion(
@@ -1272,6 +1296,99 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       expect(allowed.body.deleted).toBe(true)
       expect(requestedPermission).toBe("quote.delete")
       expect(deleteCalls).toBe(1)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("PATCH /organization/quotes requires an explicit delegated approval permission for non-owners", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let role: "member" | "admin" = "member"
+    let grantAllowed = false
+    let requestedPermission = ""
+    let approveCalls = 0
+    let approvedActor: any = null
+
+    const runApprove = async () => {
+      const res: any = {
+        statusCode: 0,
+        body: null,
+        setHeader: () => res,
+        status: (c: number) => { res.statusCode = c; return res },
+        json: (b: any) => { res.body = b; return res },
+      }
+      const req: any = {
+        headers: {
+          cookie: "da_session=tok_valid",
+          "x-csrf-token": csrfToken,
+          origin: "https://example.com",
+        },
+        query: { organization: "daorg_01", quote_id: "daqt_01" },
+        body: { action: "approve", expected_version: 1 },
+        scope: {
+          resolve: (key: string) => {
+            if (key === "dogruadresAccess") {
+              return {
+                personalOrganizations: async () => ({
+                  organizations: [{
+                    id: "daorg_01",
+                    role,
+                    membership_id: "mem_non_owner_01",
+                    person_id: "p_non_owner_01",
+                  }],
+                  actor_type: "customer",
+                  actor_id: "customer_01",
+                  person_id: "p_non_owner_01",
+                }),
+                personalSession: async () => ({ csrf_hash: csrfHash }),
+                personalEffectivePermission: async (membershipId: string, permission: string) => {
+                  expect(membershipId).toBe("mem_non_owner_01")
+                  requestedPermission = permission
+                  return grantAllowed
+                },
+              }
+            }
+            if (key === DOGRUADRES_QUOTE_MODULE) {
+              return {
+                approveQuote: async (_org: string, _quote: string, adapter: any) => {
+                  approvedActor = await adapter("approve", "daorg_01")
+                  approveCalls += 1
+                  return { id: "daqt_01", status: "approved", active_version: 1 }
+                },
+              }
+            }
+            return {}
+          },
+        },
+      }
+      await quotePatch(req, res)
+      return res
+    }
+
+    try {
+      for (const candidateRole of ["member", "admin"] as const) {
+        role = candidateRole
+        grantAllowed = false
+        const denied = await runApprove()
+        expect(denied.statusCode).toBe(403)
+        expect(requestedPermission).toBe("quote.approve")
+        expect(approveCalls).toBe(candidateRole === "member" ? 0 : 1)
+
+        grantAllowed = true
+        const allowed = await runApprove()
+        expect(allowed.statusCode).toBe(200)
+        expect(approvedActor.grantedViaPermissionGroups).toBe(true)
+        expect(approveCalls).toBe(candidateRole === "member" ? 1 : 2)
+      }
     } finally {
       if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
       else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin

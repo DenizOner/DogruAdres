@@ -310,7 +310,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) ||
       !["owner", "admin", "member"].includes(actor.role) ||
-      ((operation === "delete" || operation === "settings") && actor.role !== "owner" && actor.grantedViaPermissionGroups !== true)
+      ((operation === "delete" || operation === "settings" || operation === "approve") && actor.role !== "owner" && actor.grantedViaPermissionGroups !== true)
     ) {
       throw new Error("QUOTE_ACCESS_DENIED")
     }
@@ -1036,10 +1036,12 @@ export default class QuoteModuleService extends QuoteBaseService {
     }
     const nextVersionNumber = Number(existing.active_version || 1) + 1
     const validityDays = parsed.validity_business_days ?? existing.validity_business_days
-    // A changed validity value keeps the established "recalculate from now"
-    // behavior. The explicit flag also lets users renew using the same day
-    // count; an unchanged value without that flag preserves the exact expiry.
-    const shouldRenewValidity = parsed.validity_business_days !== undefined || parsed.renew_validity === true
+    // A genuinely changed day-count recalculates from now. Re-sending the
+    // existing value is not a renewal: same-count renewal requires the explicit
+    // flag so API clients cannot extend expiry by echoing an unchanged form field.
+    const validityDaysChanged = parsed.validity_business_days !== undefined &&
+      Number(parsed.validity_business_days) !== Number(existing.validity_business_days)
+    const shouldRenewValidity = validityDaysChanged || parsed.renew_validity === true
     const validUntil = shouldRenewValidity
       ? addBusinessDaysIstanbul(new Date(), validityDays)
       : existing.valid_until
