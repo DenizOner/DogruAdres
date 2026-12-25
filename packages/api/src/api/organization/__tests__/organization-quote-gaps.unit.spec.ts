@@ -584,7 +584,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
   const CONTACT = "dacnt_history_target"
   const makePage = () => [{
     id: "daqt_history_adapter", organization_id: ORG, quote_number: "TKL-HISTORY-ADAPTER",
-    status: "sent", valid_until: new Date("2026-12-17T09:59:59.000Z"),
+    status: "sent", valid_until: new Date("2000-01-01T00:00:00.000Z"),
     target_contact_id: null, target_name: null, created_at: "2026-12-17T10:00:00.000Z",
     deleted_at: null, _is_recipient: "t",
   }]
