@@ -92,7 +92,7 @@ export function filterVehicles(vehicles: VehicleItem[], searchQuery: string): Ve
 
   return vehicles.filter((v) => {
     const matchPlate =
-      (q ? v.plate?.toLowerCase().includes(q) : false) ||
+      (plateQuery && q ? v.plate?.toLowerCase().includes(q) : false) ||
       (plateQuery ? v.plate_key?.includes(plateQuery) : false)
     const matchVin = q ? v.vin?.toLowerCase().includes(q) || v.vin_key?.toLowerCase().includes(q) : false
     const matchMake = q ? v.make?.toLowerCase().includes(q) : false
@@ -183,6 +183,8 @@ export function validateVehicleForm(
   return errors
 }
 
-export function canDeleteVehicle(role: "owner" | "admin" | "member" | string): boolean {
-  return role === "owner" || role === "admin"
+/** UI-only capability projection returned by GET /organization/vehicles.
+ * The API re-evaluates the permission after the row lock on every mutation. */
+export function canDeleteVehicle(permission: unknown): boolean {
+  return permission === true
 }

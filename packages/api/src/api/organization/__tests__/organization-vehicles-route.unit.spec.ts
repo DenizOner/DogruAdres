@@ -165,8 +165,11 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "owner" }],
+        person_id: "daprs_owner",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner" }],
       }),
+      getActiveMembership: jest.fn(),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
 
     const mockVehicles = [
@@ -195,8 +198,77 @@ describe("GET /organization/vehicles — route handler access control", () => {
     expect(res._status).not.toBe(400)
     expect(res._status).not.toBe(403)
     expect(res._body).toHaveProperty("vehicles")
+    expect(res._body.permissions).toEqual({ vehicle_delete: true })
     expect(res._body.vehicles).toHaveLength(1)
     expect(res._body.vehicles[0].plate).toBe("34 ABC 123")
+  })
+
+  it("returns group-based delete capability for a Member from the live effective permission service", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_member")
+    const mockAccess = {
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_member",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_member", role: "member" }],
+      }),
+      getActiveMembership: jest.fn(),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    }
+    ;(access as jest.Mock).mockReturnValue(mockAccess)
+    const mockVehicleService = { listLiveVehicles: jest.fn().mockResolvedValue([]) }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(res._status).toBe(200)
+    expect(mockAccess.personalEffectivePermission).toHaveBeenCalledWith("daomem_member", "vehicle.delete")
+    expect(mockAccess.getActiveMembership).not.toHaveBeenCalled()
+    expect(res._body.permissions).toEqual({ vehicle_delete: true })
+  })
+
+  it("fails closed for delete affordance when effective permission lookup fails", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_member",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_member", role: "member" }],
+      }),
+      getActiveMembership: jest.fn(),
+      personalEffectivePermission: jest.fn().mockRejectedValue(new Error("permission store unavailable")),
+    })
+    const mockVehicleService = { listLiveVehicles: jest.fn().mockResolvedValue([]) }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(res._status).toBe(200)
+    expect(res._body.permissions).toEqual({ vehicle_delete: false })
+  })
+
+  it("uses paginated listAllVehicles when archived records are requested", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_owner",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner" }],
+      }),
+      getActiveMembership: jest.fn(),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
+    const mockVehicleService = {
+      listLiveVehicles: jest.fn(),
+      listAllVehicles: jest.fn().mockResolvedValue([{ id: "daveh_archived", deleted_at: new Date() }]),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", include_deleted: "1" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(mockVehicleService.listAllVehicles).toHaveBeenCalledWith("daorg_01JBMX1234567890ABCDEFGH0")
+    expect(mockVehicleService.listLiveVehicles).not.toHaveBeenCalled()
+    expect(res._body.vehicles).toHaveLength(1)
   })
 })
 
@@ -557,18 +629,26 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
     expect(res._status).toBe(404)
   })
 
-  it("returns 403 on VEHICLE_ACCESS_DENIED (member trying to delete)", async () => {
+  it("returns 403 when a Member has no effective vehicle.delete permission", async () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    const effectivePermission = jest.fn().mockResolvedValue(false)
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "member" }],
+        organizations: [{
+          id: "daorg_01JBMX1234567890ABCDEFGH0",
+          membership_id: "damem_1",
+          role: "member",
+        }],
       }),
+      personalEffectivePermission: effectivePermission,
     })
     const mockVehicleService = {
-      deleteVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_ACCESS_DENIED")),
+      deleteVehicle: jest.fn(async (_org: string, _vehicle: string, adapter: any) =>
+        adapter("delete", "daorg_01JBMX1234567890ABCDEFGH0")
+      ),
     }
     const req = makeReq({
       query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1" },
@@ -576,7 +656,42 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
     })
     const res = makeRes()
     await DELETE(req, res)
+    expect(effectivePermission).toHaveBeenCalledWith("damem_1", "vehicle.delete")
     expect(res._status).toBe(403)
+  })
+
+  it("returns 204 for a Member with an active vehicle.delete group permission", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_member")
+    const effectivePermission = jest.fn().mockResolvedValue(true)
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{
+          id: "daorg_01JBMX1234567890ABCDEFGH0",
+          membership_id: "damem_1",
+          role: "member",
+        }],
+      }),
+      personalEffectivePermission: effectivePermission,
+    })
+    const mockVehicleService = {
+      deleteVehicle: jest.fn(async (_org: string, _vehicle: string, adapter: any) =>
+        adapter("delete", "daorg_01JBMX1234567890ABCDEFGH0")
+      ),
+    }
+    const req = makeReq({
+      query: {
+        organization: "daorg_01JBMX1234567890ABCDEFGH0",
+        vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1",
+      },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await DELETE(req, res)
+    expect(effectivePermission).toHaveBeenCalledWith("damem_1", "vehicle.delete")
+    expect(res._status).toBe(204)
   })
 
   it("returns 204 on successful delete (owner)", async () => {

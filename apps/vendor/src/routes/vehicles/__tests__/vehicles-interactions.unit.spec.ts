@@ -226,7 +226,9 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     }
     const orgs: OrgInfo[] = rawData.organizations as OrgInfo[]
     expect(orgs).toHaveLength(2)
-    expect(canDeleteVehicle(orgs[0].role)).toBe(true) // owner
-    expect(canDeleteVehicle(orgs[1].role)).toBe(false) // member
+    // Organization role labels do not imply vehicle.delete; the API-projected
+    // capability is the only source used by the table and detail modal.
+    expect(canDeleteVehicle(false)).toBe(false)
+    expect(canDeleteVehicle(true)).toBe(true)
   })
 })

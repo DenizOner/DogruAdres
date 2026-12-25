@@ -280,6 +280,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     assigned_quantity: number
     remaining_quantity: number
   }> | undefined
+  let availableItemsUnavailable = false
+  let availableItemsTruncated = false
 
   if (req.query.include_available === "true") {
     availableItems = []
@@ -304,9 +306,15 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         }>("cart")
         const query = req.scope.resolve<{ graph(input: object): Promise<{ data: any[] }> }>("query")
         const pageSize = 50
-        for (let skip = 0; skip < 5000; skip += pageSize) {
+        const maxOrderGroups = 5000
+        let reachedEnd = false
+        for (let skip = 0; skip < maxOrderGroups; skip += pageSize) {
           const groups = await sellerSvc.listOrderGroups({ customer_id: customerId }, { take: pageSize, skip })
-          if (!Array.isArray(groups) || groups.length === 0) break
+          if (!Array.isArray(groups)) throw new Error("ORDER_GROUP_LIST_INVALID")
+          if (groups.length === 0) {
+            reachedEnd = true
+            break
+          }
           for (const g of groups) {
           if (!g?.id || !g.cart_id) continue
           if ((await svc.personalBuyerCartAttribution(token, activeOrg.id, g.cart_id, customerId)) !== true) continue
@@ -343,11 +351,29 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
             }
           }
           }
-          if (groups.length < pageSize) break
+          if (groups.length < pageSize) {
+            reachedEnd = true
+            break
+          }
+        }
+        // Never silently present a capped result as a complete list. Probe
+        // one row beyond the safety bound so exactly 5,000 results are not
+        // incorrectly marked as truncated.
+        if (!reachedEnd) {
+          const probe = await sellerSvc.listOrderGroups(
+            { customer_id: customerId },
+            { take: 1, skip: maxOrderGroups }
+          )
+          if (!Array.isArray(probe)) throw new Error("ORDER_GROUP_LIST_INVALID")
+          availableItemsTruncated = probe.length > 0
         }
       }
     } catch {
+      // Purchase history remains usable, but the UI must distinguish a failed
+      // availability lookup from a genuinely empty set of assignable items.
       availableItems = []
+      availableItemsUnavailable = true
+      availableItemsTruncated = false
     }
   }
 
@@ -357,6 +383,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     fitment_claimed: false,
     assignments,
     ...(availableItems !== undefined ? { available_items: availableItems } : {}),
+    ...(req.query.include_available === "true"
+      ? { available_items_unavailable: availableItemsUnavailable, available_items_truncated: availableItemsTruncated }
+      : {}),
   })
 }
 

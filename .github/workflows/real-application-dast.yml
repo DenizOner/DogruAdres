@@ -85,6 +85,10 @@ jobs:
             zap-baseline.py -t "${BASE_URL}/" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I
           test -s "$RUNNER_TEMP/zap-anon/zap-anon.json"
 
+      - name: Test ZAP API client transport retry policy
+        shell: bash
+        run: python3 quality/dast/test_zap_api_client.py
+
       - name: Authenticated passive scan (real login via ZAP context)
         shell: bash
         env:
@@ -92,10 +96,11 @@ jobs:
           ZAP_API_KEY: realapp-ci-local
         run: |
           set -euo pipefail
-          # Start the ZAP daemon in docker, then drive it with the python
-          # client: httpAuthentication context performs the REAL seller
-          # login, forced user spiders protected vendor endpoints, passive
-          # scan results are exported. Exit 2 (High/Medium alerts) fails.
+          # Start the ZAP daemon in Docker. The Python client performs the
+          # real Origin-validated login, captures the session cookie in memory,
+          # then sends authenticated requests through ZAP's local proxy. It
+          # waits for passive scanning to drain before exporting alerts.
+          # Exit 2 (High/Medium alerts) fails.
           docker run -d --name zaproxy --network host \
             -v "$RUNNER_TEMP:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \

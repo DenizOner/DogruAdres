@@ -10,7 +10,7 @@ import {
   pdfHexText,
   pdfHexToText,
 } from "../../../modules/dogruadres-quote/document-renderer"
-import { addBusinessDaysIstanbul, isQuoteExpired } from "../../../modules/dogruadres-quote/business-days"
+import { addBusinessDaysIstanbul, istanbulCalendarYear, isQuoteExpired } from "../../../modules/dogruadres-quote/business-days"
 import {
   projectQuoteAudit,
   validateQuoteEnvelope,
@@ -20,7 +20,7 @@ import {
   projectQuoteAuditEvent,
   validateAuditIndexEnvelope,
 } from "../../../modules/dogruadres-audit-index/envelope"
-import QuoteModuleService from "../../../modules/dogruadres-quote/service"
+import QuoteModuleService, { quoteIdempotencyHash_ } from "../../../modules/dogruadres-quote/service"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote/constants"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle/constants"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
@@ -50,6 +50,14 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
 
     const withExtra = addBusinessDaysIstanbul(friday, 1, { extraHolidayDates: ["2026-12-28"] })
     expect(withExtra.toISOString()).toBe("2026-12-29T20:59:59.999Z")
+
+    // Quote numbering follows Istanbul's calendar boundary, not UTC midnight.
+    expect(istanbulCalendarYear(new Date("2026-12-31T20:59:59.999Z"))).toBe(2026)
+    expect(istanbulCalendarYear(new Date("2026-12-31T21:00:00.000Z"))).toBe(2027)
+    const expectedIstanbulYear = Number(
+      new Intl.DateTimeFormat("en", { timeZone: "Europe/Istanbul", year: "numeric" }).format(new Date())
+    )
+    expect(istanbulCalendarYear()).toBe(expectedIstanbulYear)
 
     // #779 Slice 2: religious holidays built-in (Ramazan 2026-03-20..22).
     // 2026-03-19 Thu +1 business day must skip Fri 20th (holiday), Sat/Sun,
@@ -125,6 +133,15 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const jpgWm24 = renderQuoteJpg({ ...base, watermark_text: "123456789012345678901234" })
     const jpgWm16 = renderQuoteJpg({ ...base, watermark_text: "1234567890123456" })
     expect(jpgWm24.equals(jpgWm16)).toBe(false)
+
+    // Turkish characters must rasterize identically to their explicit ASCII transliteration.
+    const jpgTurkish = renderQuoteJpg({ ...base, title: "Şekerpınar" })
+    const jpgTransliterated = renderQuoteJpg({ ...base, title: "Sekerpinar" })
+    expect(jpgTurkish.equals(jpgTransliterated)).toBe(true)
+
+    const allTurkish = renderQuoteJpg({ ...base, title: "ğĞüÜşŞıİöÖçÇ—" })
+    const asciiEquivalent = renderQuoteJpg({ ...base, title: "gGuUsSiIoOcC " })
+    expect(allTurkish.equals(asciiEquivalent)).toBe(true)
   })
 
   test("renderQuotePdf paginates >25 items and wraps 200-char item descriptions cleanly", () => {
@@ -383,6 +400,195 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(acked).toBe(true)
   })
 
+  test("quote idempotency replays only matching normalized payload fingerprints", async () => {
+    const svc = new QuoteModuleService({} as any)
+    const payloadHash = quoteIdempotencyHash_({ title: "Teklif", items: [{ part_code: "A", quantity: 1 }] })
+    const samePayloadHash = quoteIdempotencyHash_({ items: [{ quantity: 1, part_code: "A" }], title: "Teklif" })
+    const differentPayloadHash = quoteIdempotencyHash_({ title: "Başka Teklif", items: [{ part_code: "A", quantity: 1 }] })
+    expect(samePayloadHash).toBe(payloadHash)
+    expect(differentPayloadHash).not.toBe(payloadHash)
+
+    // Undefined top-level values canonicalize to JSON null rather than an
+    // invalid hash input. Undefined object fields are omitted deterministically.
+    expect(quoteIdempotencyHash_(undefined)).toBe(quoteIdempotencyHash_(null))
+    expect(quoteIdempotencyHash_({ optional: undefined, value: null })).toBe(
+      quoteIdempotencyHash_({ value: null })
+    )
+    expect(quoteIdempotencyHash_([null, false, 0, "text"])).toBe(
+      quoteIdempotencyHash_([null, false, 0, "text"])
+    )
+
+    const memberActor = {
+      organizationId: "daorg_01",
+      personId: "p_member",
+      actorType: "customer",
+      actorId: "c1",
+      role: "member",
+    }
+    expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "approve")).not.toThrow()
+    expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "delete")).toThrow("QUOTE_ACCESS_DENIED")
+    expect(() => (svc as any).assertActor_(
+      { ...memberActor, grantedViaPermissionGroups: true },
+      "daorg_01",
+      "delete"
+    )).not.toThrow()
+
+    ;(svc as any).listQuoteIdempotencies = async () => [{
+      quote_id: "daqt_idem_1",
+      payload_hash: payloadHash,
+      deleted_at: null,
+    }]
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_idem_1", deleted_at: null }]
+    ;(svc as any).listQuoteVersions = async () => [{ id: "daqtv_idem_1", deleted_at: null }]
+    const replay = await (svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "idem-key-0001", payloadHash, {}
+    )
+    expect(replay.id).toBe("daqt_idem_1")
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "idem-key-0001", differentPayloadHash, {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "idem-key-0001", undefined, {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+
+    // Missing keys and absent rows are safe no-op lookups.
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", undefined, undefined, {}
+    )).resolves.toBeNull()
+    ;(svc as any).listQuoteIdempotencies = async () => []
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "missing-key-01", payloadHash, {}
+    )).resolves.toBeNull()
+
+    // A key whose quote row disappeared, or whose historical row has no
+    // quote_id, is a conflict; it must never silently create a second quote.
+    ;(svc as any).listQuoteIdempotencies = async () => [{ payload_hash: payloadHash, deleted_at: null }]
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "orphan-key-01", payloadHash, {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+    ;(svc as any).listQuoteIdempotencies = async () => [{
+      quote_id: "daqt_missing",
+      payload_hash: payloadHash,
+      deleted_at: null,
+    }]
+    ;(svc as any).listQuotes = async () => []
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "orphan-key-02", payloadHash, {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+
+    let recorded: any = null
+    let recordCalls = 0
+    ;(svc as any).createQuoteIdempotencies = async (data: any) => {
+      recordCalls += 1
+      recorded = data
+    }
+    await (svc as any).recordIdempotency_(
+      "daorg_01", "daper_01", "create", undefined, undefined, "daqt_idem_1", {}
+    )
+    expect(recordCalls).toBe(0)
+    await expect((svc as any).recordIdempotency_(
+      "daorg_01", "daper_01", "create", "bad-key-01", undefined, "daqt_idem_1", {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+    await (svc as any).recordIdempotency_(
+      "daorg_01", "daper_01", "create", "idem-key-0001", payloadHash, "daqt_idem_1", {}
+    )
+    expect(recordCalls).toBe(1)
+    expect(recorded.payload_hash).toBe(payloadHash)
+  })
+
+  test("createQuote replays a matching idempotency key before reserving a new sequence", async () => {
+    const svc = new QuoteModuleService({} as any)
+    const replay = { id: "daqt_replayed", status: "draft", active_version: 1 }
+    const calls: any[][] = []
+    const adapter = async () => ({
+      organizationId: "daorg_01",
+      personId: "p_owner",
+      actorType: "customer" as const,
+      actorId: "c1",
+      role: "owner" as const,
+    })
+    ;(svc as any).findIdempotentQuote_ = async (...args: any[]) => {
+      calls.push(args)
+      return replay
+    }
+    ;(svc as any).listQuoteOrgSettings = async () => {
+      throw new Error("Replay must not reserve a new quote sequence")
+    }
+    const result = await svc.createQuote(
+      "daorg_01",
+      {
+        recipient_contact_id: "dact_1234",
+        title: "Tekrar İstek",
+        items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }],
+        idempotency_key: "create-key-01",
+      },
+      adapter,
+      { transactionManager: { execute: async () => [] } } as any,
+      {
+        legal_name: null,
+        tax_identifier: null,
+        phone: null,
+        address: null,
+      },
+      {
+        plate: null,
+        vin: null,
+        make: null,
+        model: null,
+        model_year: null,
+        label: null,
+      }
+    )
+    expect(result).toBe(replay)
+    expect(calls).toHaveLength(1)
+    expect(calls[0][2]).toBe("create")
+    expect(calls[0][3]).toBe("create-key-01")
+    expect(typeof calls[0][4]).toBe("string")
+  })
+
+  test("cloneQuote locks the idempotency key and replays before creating another clone", async () => {
+    const svc = new QuoteModuleService({} as any)
+    const replay = { id: "daqt_clone_replayed", status: "draft" }
+    const sqlCalls: Array<{ sql: string; params: unknown[] }> = []
+    const lookupCalls: any[][] = []
+    ;(svc as any).listQuotes = async () => [{
+      id: "daqt_source",
+      title: "Kaynak teklif",
+      deleted_at: null,
+    }]
+    ;(svc as any).findIdempotentQuote_ = async (...args: any[]) => {
+      lookupCalls.push(args)
+      return replay
+    }
+    const adapter = async () => ({
+      organizationId: "daorg_01",
+      personId: "p_owner",
+      actorType: "customer" as const,
+      actorId: "c1",
+      role: "owner" as const,
+    })
+    const result = await svc.cloneQuote(
+      "daorg_01",
+      "daqt_source",
+      adapter,
+      {
+        transactionManager: {
+          execute: async (sql: string, params: unknown[]) => {
+            sqlCalls.push({ sql, params })
+            return []
+          },
+        },
+      } as any,
+      { idempotencyKey: "clone-key-01" }
+    )
+    expect(result).toBe(replay)
+    expect(sqlCalls.some((call) => call.sql.includes("pg_advisory_xact_lock"))).toBe(true)
+    expect(lookupCalls).toHaveLength(1)
+    expect(lookupCalls[0][2]).toBe("clone")
+    expect(lookupCalls[0][3]).toBe("clone-key-01")
+    expect(typeof lookupCalls[0][4]).toBe("string")
+  })
+
   test("QuoteModuleService fails closed when Policy A adapter rejects, bounds cloned titles, and paginates >100 quotes", async () => {
     const svc = new QuoteModuleService({} as any)
     await expect(
@@ -478,7 +684,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(approved.status).toBe("approved")
     expect(approved.approved_by_person_id).toBe("p_approver")
 
-    // #779 four-eyes: creator cannot approve own quote; member cannot approve at all
+    // #779 four-eyes: creator cannot approve own quote; baseline Member/Admin approvers may approve
     await expect(
       svc.approveQuote(
         "daorg_01",
@@ -488,15 +694,15 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         { expected_version: 1 }
       )
     ).rejects.toThrow("QUOTE_SELF_APPROVAL_FORBIDDEN")
-    await expect(
-      svc.approveQuote(
-        "daorg_01",
-        "daqt_send",
-        async () => ({ organizationId: "daorg_01", personId: "p_member", actorType: "customer", actorId: "c1", role: "member" }),
-        { transactionManager: { execute: async () => [] } } as any,
-        { expected_version: 1 }
-      )
-    ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+    const baselineMemberApprove = await svc.approveQuote(
+      "daorg_01",
+      "daqt_send",
+      async () => ({ organizationId: "daorg_01", personId: "p_member", actorType: "customer", actorId: "c1", role: "member" }),
+      { transactionManager: { execute: async () => [] } } as any,
+      { expected_version: 1 }
+    )
+    expect(baselineMemberApprove.status).toBe("approved")
+    expect(baselineMemberApprove.approved_by_person_id).toBe("p_member")
 
     // #779 Slice 2: KM grant path — non-owner WITH adapter-proven grant
     // flag may approve (still four-eyes: grant holder != creator).
@@ -510,16 +716,16 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     )
     expect(grantedApprove.status).toBe("approved")
     expect(grantedApprove.approved_by_person_id).toBe("p_grantee")
-    // Legacy admin WITHOUT grant is still denied (A3 regression guard).
-    await expect(
-      svc.approveQuote(
-        "daorg_01",
-        "daqt_send",
-        async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin" }),
-        { transactionManager: { execute: async () => [] } } as any,
-        { expected_version: 1 }
-      )
-    ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+    // Legacy Admin shares the central quote.approve baseline and needs no separate group grant.
+    const baselineAdminApprove = await svc.approveQuote(
+      "daorg_01",
+      "daqt_send",
+      async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin" }),
+      { transactionManager: { execute: async () => [] } } as any,
+      { expected_version: 1 }
+    )
+    expect(baselineAdminApprove.status).toBe("approved")
+    expect(baselineAdminApprove.approved_by_person_id).toBe("p_legacy_admin")
 
     // #779 Slice 2/G04: send-history read returns append-only rows in
     // (sent_at, id) order, cursor-paged instead of silently capped.
@@ -725,6 +931,315 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     }
   })
 
+  test("POST /organization/quotes checks explicit delegated settings permission for non-owners", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let requestedPermission = ""
+
+    const req: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01" },
+      body: {
+        action: "update_settings",
+        default_validity_business_days: 7,
+        default_draft_watermark: true,
+        watermark_text: "TASLAK",
+      },
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{
+                  id: "daorg_01",
+                  role: "admin",
+                  membership_id: "mem_admin_01",
+                  person_id: "p_admin_01",
+                }],
+                actor_type: "customer",
+                actor_id: "customer_01",
+                person_id: "p_admin_01",
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async (membershipId: string, permission: string) => {
+                expect(membershipId).toBe("mem_admin_01")
+                requestedPermission = permission
+                return true
+              },
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              updateOrgSettings: async (_org: string, input: any, adapter: any) => {
+                const actor = await adapter("settings", "daorg_01")
+                expect(actor.grantedViaPermissionGroups).toBe(true)
+                return input
+              },
+            }
+          }
+          return {}
+        },
+      },
+    }
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePost(req, res)
+      expect(res.statusCode).toBe(200)
+      expect(res.body.settings.default_validity_business_days).toBe(7)
+      expect(requestedPermission).toBe("quote.settings")
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("DELETE /organization/quotes checks explicit delegated delete permission for non-owners", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let grantAllowed = false
+    let requestedPermission = ""
+    let deleteCalls = 0
+
+    const runDelete = async () => {
+      const res: any = {
+        statusCode: 0,
+        body: null,
+        setHeader: () => res,
+        status: (c: number) => { res.statusCode = c; return res },
+        json: (b: any) => { res.body = b; return res },
+      }
+      const req: any = {
+        headers: {
+          cookie: "da_session=tok_valid",
+          "x-csrf-token": csrfToken,
+          origin: "https://example.com",
+        },
+        query: { organization: "daorg_01", quote_id: "daqt_01" },
+        scope: {
+          resolve: (key: string) => {
+            if (key === "dogruadresAccess") {
+              return {
+                personalOrganizations: async () => ({
+                  organizations: [{
+                    id: "daorg_01",
+                    role: "admin",
+                    membership_id: "mem_admin_01",
+                    person_id: "p_admin_01",
+                  }],
+                  actor_type: "customer",
+                  actor_id: "customer_01",
+                  person_id: "p_admin_01",
+                }),
+                personalSession: async () => ({ csrf_hash: csrfHash }),
+                personalEffectivePermission: async (membershipId: string, permission: string) => {
+                  expect(membershipId).toBe("mem_admin_01")
+                  requestedPermission = permission
+                  return grantAllowed
+                },
+              }
+            }
+            if (key === DOGRUADRES_QUOTE_MODULE) {
+              return {
+                deleteQuote: async (_org: string, _quote: string, adapter: any) => {
+                  const actor = await adapter("delete", "daorg_01")
+                  expect(actor.grantedViaPermissionGroups).toBe(true)
+                  deleteCalls += 1
+                },
+              }
+            }
+            return {}
+          },
+        },
+      }
+      await quoteDelete(req, res)
+      return res
+    }
+
+    try {
+      grantAllowed = false
+      const denied = await runDelete()
+      expect(denied.statusCode).toBe(403)
+      expect(requestedPermission).toBe("quote.delete")
+      expect(deleteCalls).toBe(0)
+
+      grantAllowed = true
+      const allowed = await runDelete()
+      expect(allowed.statusCode).toBe(200)
+      expect(allowed.body.deleted).toBe(true)
+      expect(requestedPermission).toBe("quote.delete")
+      expect(deleteCalls).toBe(1)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("POST /organization/quotes rejects non-string clone idempotency keys instead of silently disabling idempotency", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let sourceLookupCalled = false
+    const baseReq: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01" },
+      body: {
+        action: "clone",
+        source_quote_id: "daqt_source",
+        idempotency_key: 12345,
+      },
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: "daorg_01", role: "owner", membership_id: "mem_01", person_id: "p_01" }],
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async () => true,
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              listQuotes: async () => {
+                sourceLookupCalled = true
+                return []
+              },
+            }
+          }
+          return {}
+        },
+      },
+    }
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePost(baseReq, res)
+      expect(res.statusCode).toBe(400)
+      expect(res.body.message).toBe("Geçerli işlem anahtarı gerekli")
+      expect(sourceLookupCalled).toBe(false)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("POST /organization/quotes maps idempotency conflicts to HTTP 409", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    const baseReq: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01" },
+      body: {
+        vehicle_id: "daveh_01",
+        title: "Aynı anahtar farklı içerik",
+        items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }],
+        idempotency_key: "create-key-01",
+      },
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: "daorg_01", role: "owner", membership_id: "mem_01", person_id: "p_01" }],
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async () => true,
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              createQuote: async () => {
+                throw new Error("QUOTE_IDEMPOTENCY_CONFLICT")
+              },
+            }
+          }
+          if (key === DOGRUADRES_VEHICLE_MODULE) {
+            return {
+              listVehicles: async () => [{
+                id: "daveh_01",
+                plate: "34TEST01",
+                make: "Volkswagen",
+                model: "Golf",
+                deleted_at: null,
+              }],
+            }
+          }
+          if (key === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+          return {}
+        },
+      },
+    }
+
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePost(baseReq, res)
+      expect(res.statusCode).toBe(409)
+      expect(res.body.code).toBe("QUOTE_IDEMPOTENCY_CONFLICT")
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
   test("POST /organization/quotes clone with vehicle_id source covers legacy target path", async () => {
     const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
     const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
@@ -735,6 +1250,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const csrfHash = digest(csrfToken)
     let cloneCalled = false
     let listQuotesCalled = false
+    let capturedCloneOptions: any = null
 
     const baseReq: any = {
       headers: {
@@ -743,7 +1259,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         origin: "https://example.com",
       },
       query: { organization: "daorg_01" },
-      body: { action: "clone", source_quote_id: "daqt_src" },
+      body: { action: "clone", source_quote_id: "daqt_src", idempotency_key: "clone-key-01" },
       scope: {
         resolve: (key: string) => {
           if (key === "dogruadresAccess") {
@@ -761,8 +1277,9 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
                 listQuotesCalled = true
                 return [{ id: "daqt_src", vehicle_id: "daveh_01", title: "Source", target_contact_id: null, deleted_at: null }]
               },
-              cloneQuote: async (..._args: any[]) => {
+              cloneQuote: async (...args: any[]) => {
                 cloneCalled = true
+                capturedCloneOptions = args[4]
                 return { id: "daqt_clone", versions: [] }
               },
             }
@@ -793,6 +1310,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       expect(res.statusCode).toBe(201)
       expect(listQuotesCalled).toBe(true)
       expect(cloneCalled).toBe(true)
+      expect(capturedCloneOptions.idempotencyKey).toBe("clone-key-01")
     } finally {
       if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
       else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin

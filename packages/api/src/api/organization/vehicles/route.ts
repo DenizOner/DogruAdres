@@ -111,15 +111,31 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // field check would read 'undefined' and would incorrectly block all valid users.
   // SQL contract reference: packages/api/src/modules/dogruadres-access/sessions/identity-session.ts:232-249
 
+  // Project the caller's current delete capability from the same live
+  // permission-group evaluation used by the Policy A mutation adapter.
+  // The UI consumes this result only for affordance visibility; DELETE
+  // independently repeats the authoritative post-lock decision.
+  let canDeleteVehicle = false
+  // personalOrganizations() already returned the active membership ID from
+  // the same live session/membership SQL decision. Reuse it instead of
+  // issuing a second membership lookup; the effective-permission service
+  // still re-checks active status and grant state before projecting true.
+  const membershipId = (activeOrg as any).membership_id
+  if (typeof membershipId === "string") {
+    try {
+      canDeleteVehicle = await svc.personalEffectivePermission(membershipId, "vehicle.delete")
+    } catch {
+      canDeleteVehicle = false
+    }
+  }
+
   const includeDeleted = req.query?.include_deleted === "true" || req.query?.include_deleted === "1"
   const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
   const vehicles = includeDeleted
-    ? await vehicleService.listVehicles(
-        { organization_id: activeOrg.id },
-        { withDeleted: true, order: { created_at: "DESC" } }
-      )
+    ? await vehicleService.listAllVehicles(activeOrg.id)
     : await vehicleService.listLiveVehicles(activeOrg.id)
   return res.json({
+    permissions: { vehicle_delete: canDeleteVehicle },
     vehicles: vehicles.map((v: any) => ({
       id: v.id,
       organization_id: v.organization_id,
@@ -273,9 +289,11 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
 /**
  * DELETE /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
  *
- * Flow: same as PATCH, then deleteVehicle → 204
- * Only Owner role may delete; member deletion is rejected by the service layer (VEHICLE_ACCESS_DENIED).
- * See POST for two-call L-point flow and concurrency notes.
+ * Flow: same as PATCH, then deleteVehicle → 204.
+ * The Policy A L-point allows a protected Owner or a current explicit
+ * permission-group grant; role labels alone never authorize deletion.
+ * The domain service trusts this verified decision and does not re-apply
+ * legacy role-only restrictions.
  */
 export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
