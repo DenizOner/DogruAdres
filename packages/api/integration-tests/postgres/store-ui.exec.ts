@@ -26,7 +26,8 @@ import {B06Chrome} from "./mfa-enrollment-ui-browser"
 import {notificationSettingsJourney,verifyCustomerUnlinkRace} from "./personal-journeys.accept"
 import {verifyVehicleAndQuoteE2E} from "./vehicle-quote-e2e.accept"
 import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
-import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
+import { runStoreNameTransferSuite } from "./fixtures/store-name-transfer-suite"
+import {verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
 import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
 import {verifyRepeatedApprovedStoreRenameHistory} from "./repeated-rename-history.accept"
 import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./reactivation-rename-claim.accept"
@@ -4514,38 +4515,30 @@ export default async function({container}:any){
       "Gamma must not enter Alpha; previously suspended second Alpha Store stays excluded")
     assert.equal(alphaAfterGamma.some((store:any)=>store.id===gammaSellerId),false)
 
-    await verifyB22ConcurrentOwnerOrganizationStores({
-      A,organizations,sellerGamma,ownerStoreId,secondOwnerStoreId,gammaSellerId,
-      container,native,browser,q,get,selected
+    const { transferAssignment } = await runStoreNameTransferSuite({
+      A,
+      organizations,
+      sellerGamma,
+      ownerStoreId,
+      secondOwnerStoreId,
+      secondApplicationId,
+      gammaSellerId,
+      gammaApplication,
+      container,
+      native,
+      browser,
+      reviewer,
+      q,
+      get,
+      selected,
+      rand,
+      query,
+      completedOrder,
+      customerCartId: customerCart.id,
+      customerId: nativeCustomer.id,
+      suspendSeller: (seller_id, reason) =>
+        suspendSellerWorkflow(container).run({ input: { seller_id, reason } }),
     })
-
-    await preparePreviouslyRenamedStoreForTransfer({
-      owner:browser,reviewer,organizationId:organizations[0].id,
-      organizationName:organizations[0].name,sellerId:secondOwnerStoreId,
-      rand,container,q
-    })
-    const transferAssignment=await verifyB22TransferredRecovery({
-      owner:browser,reviewer,q,query,completedOrder,
-      cartId:customerCart.id,customerId:nativeCustomer.id,
-      source:{application_id:secondApplicationId,seller_id:secondOwnerStoreId,
-        organization_id:organizations[0].id},
-      target:{application_id:gammaApplication.application_id,seller_id:gammaSellerId,
-        organization_id:sellerGamma.id},
-      targetExpectedName:gammaApplication.name,
-      targetOrganizationName:sellerGamma.name,
-      competitorOrganizationName:organizations[0].name,
-      competitor:{seller_id:ownerStoreId,
-        organization_id:organizations[0].id},
-      renameAndReopen:()=>verifySuspendedStoreRenameBeforeReopen(
-        browser,reviewer,organizations[0].id,organizations[0].name,
-        secondOwnerStoreId,rand+"-b",container,q,true),
-      restoreFixture:async()=>suspendSellerWorkflow(container).run({input:{
-        seller_id:secondOwnerStoreId,reason:"Task-only Store isolated after name recovery"
-      }})
-    })
-
-    await verifyConcurrentCrossOrganizationStoreNames(
-      browser,organizations[0].id,sellerGamma.id,rand,q)
 
     await browser.send("Page.bringToFront")
     await browser.wait("document.visibilityState==='visible'")
