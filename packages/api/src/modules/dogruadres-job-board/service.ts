@@ -80,8 +80,18 @@ export default class JobBoardModuleService extends MedusaService({
         and m.status='active' and m.deleted_at is null
        where o.id=? and o.status='active' and o.deleted_at is null
        and exists(
-         select 1 from da_audit_event e join da_security_outbox so on so.audit_event_id=e.id
-         where e.organization_id=o.id and e.action in ('organization.provisioned','organization.owner_assigned')
+         select 1
+         from da_audit_event e
+         join da_security_outbox so on so.audit_event_id=e.id
+         where e.organization_id=o.id
+           and e.action='organization.provisioned'
+           and e.module='dogruadres-access'
+           and e.role_context='platform_staff'
+           and e.resource='organization'
+           and e.target_id=o.id
+           and e.new_values->>'staff_grant_id' is not null
+           and e.new_values->>'staff_resource'='platform'
+           and e.new_values->>'staff_task' in ('organization.provision','organization.review')
            and e.deleted_at is null
        )
        limit 2 for share of o,m`,
