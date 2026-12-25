@@ -136,8 +136,8 @@ async function seedFoundation(tx: Query) {
     [ORG,FOREIGN_ORG],
   )
   await tx.unsafe(
-    "insert into da_person(id,display_name,mobile_phone) values ($1,'PG16 Owner',null),($2,'PG16 Member',null),($3,'PG16 Moderator',null),($4,'PG16 Candidate',null)",
-    [OWNER,MEMBER_WITHOUT_GRANT,MODERATOR,CANDIDATE],
+    "insert into da_person(id,display_name,mobile_phone) values ($1,'PG16 Owner',null),($2,'PG16 Member',null),($3,'PG16 Moderator',null),($4,'PG16 Candidate',null),($5,'PG16 Race Candidate',null)",
+    [OWNER,MEMBER_WITHOUT_GRANT,MODERATOR,CANDIDATE,"daprs_jobpg_race"],
   )
   await tx.unsafe(
     `insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner)
@@ -356,6 +356,30 @@ async function main() {
       const detail = await service.fullListing(CANDIDATE,listingId,ctx)
       assert.equal(detail.id,listingId)
       assert.equal(detail.description,LISTING_INPUT.description)
+    })
+
+    await check("concurrent first-time candidate profile writes commit exactly once and map the unique loser to conflict", async () => {
+      const racePerson = "daprs_jobpg_race"
+      const raceActor = { personId:racePerson,actorType:"user" as const,actorId:"usr_jobpg_race" }
+      const input = {
+        summary:"Concurrent profile fixture",
+        no_prior_experience:true,
+        expected_version:0,
+        employment_history:[],
+      }
+      const results = await Promise.allSettled([
+        service.saveCandidateProfile(racePerson,raceActor,input,ctx),
+        service.saveCandidateProfile(racePerson,raceActor,input,ctx),
+      ])
+      const fulfilled = results.filter(result=>result.status==="fulfilled")
+      const rejected = results.filter(result=>result.status==="rejected")
+      assert.equal(fulfilled.length,1)
+      assert.equal(rejected.length,1)
+      assert.ok((rejected[0] as PromiseRejectedResult).reason instanceof JobBoardError)
+      assert.equal((rejected[0] as PromiseRejectedResult).reason.code,"CONFLICT")
+      const rows = await db.unsafe("select count(*)::int as n, max(version)::int as version from da_job_candidate_profile where person_id=$1 and deleted_at is null",[racePerson])
+      assert.equal(rows[0].n,1)
+      assert.equal(rows[0].version,1)
     })
 
     let applicationId = ""
