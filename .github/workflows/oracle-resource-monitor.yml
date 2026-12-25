@@ -7,8 +7,7 @@ on:
       timezone: "Europe/Istanbul"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: oracle-resource-monitor
@@ -76,6 +75,7 @@ jobs:
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE' | tee "$REPORT"
           set -euo pipefail
+          export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.npm-global/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
           echo "Captured at (UTC): $(date -u '+%Y-%m-%d %H:%M:%S')"
           echo
