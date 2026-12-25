@@ -22,6 +22,7 @@ import {
 } from "../../../modules/dogruadres-audit-index/envelope"
 import QuoteModuleService, { quoteIdempotencyHash_ } from "../../../modules/dogruadres-quote/service"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote/constants"
+import { Migration20261225000002 } from "../../../modules/dogruadres-quote/migrations/Migration20261225000002"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle/constants"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { relayOneQuoteAudit } from "../../../workflows/dogruadres-audit-relay/relay"
@@ -632,16 +633,110 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(capturedTitle.endsWith(" (Kopya)")).toBe(true)
 
     // Pagination >100 quotes
-    const all120 = Array.from({ length: 120 }, (_, i) => ({ id: `daqt_${i}`, deleted_at: null }))
+    const all120 = Array.from({ length: 120 }, (_, i) => ({
+      id: `daqt_${i}`,
+      status: "draft",
+      valid_until: i === 0 ? new Date(Date.now() - 1000) : new Date(Date.now() + 86400000),
+      deleted_at: null,
+    }))
     ;(svc as any).listQuotes = async (_f: any, cfg: any) => all120.slice(cfg.skip ?? 0, (cfg.skip ?? 0) + (cfg.take ?? 100))
-    ;(svc as any).listQuoteVersions = async () => []
+    ;(svc as any).listQuoteVersions = async () => [
+      {
+        quote_id: "daqt_0",
+        version_number: 1,
+        status: "sent",
+        valid_until: new Date(Date.now() - 1000),
+        deleted_at: null,
+      },
+      {
+        quote_id: "daqt_1",
+        version_number: 1,
+        status: "accepted",
+        valid_until: new Date(Date.now() - 1000),
+        deleted_at: null,
+      },
+    ]
     const page1 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 0 })
     expect(page1.total).toBe(120)
     expect(page1.quotes.length).toBe(100)
+    expect(page1.quotes[0].effective_status).toBe("expired")
+    expect(page1.quotes[0].versions[0].effective_status).toBe("expired")
+    expect(page1.quotes[1].effective_status).toBe("draft")
+    expect(page1.quotes[1].versions[0].effective_status).toBe("accepted")
     expect(page1.has_more).toBe(true)
     const page2 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 100 })
     expect(page2.quotes.length).toBe(20)
     expect(page2.has_more).toBe(false)
+
+    // Cursor pagination remains stable when a newer quote is inserted between
+    // page requests. The second page is anchored to the exact (created_at,id)
+    // cursor, not to a mutable OFFSET.
+    const cursorRows = Array.from({ length: 101 }, (_, index) => {
+      const time = new Date(Date.UTC(2026, 11, 25, 12, 0, 0)).getTime() - index * 1000
+      return {
+        id: `daqt_cur_${String(index).padStart(3, "0")}`,
+        status: "draft",
+        valid_until: new Date(Date.now() + 86400000),
+        created_at: new Date(time),
+        _cursor_created_at: new Date(time).toISOString().replace(".000Z", ".000001Z"),
+        deleted_at: null,
+      }
+    })
+    ;(svc as any).listQuotes = async () => [[], cursorRows.length]
+    ;(svc as any).listQuoteVersions = async () => []
+    let capturedCursorSql = ""
+    let capturedCursorParams: unknown[] = []
+    ;(svc as any).quoteListPgExecute_ = async (sql: string, params: unknown[]) => {
+      capturedCursorSql = sql
+      capturedCursorParams = params
+      const cursorTime = params[5] as string | null
+      const cursorId = params[7] as string | null
+      let eligible = cursorRows
+      if (cursorTime && cursorId) {
+        eligible = eligible.filter(row =>
+          row._cursor_created_at < cursorTime ||
+          (row._cursor_created_at === cursorTime && row.id < cursorId)
+        )
+      }
+      return eligible.slice(0, Number(params[8]))
+    }
+    const cursorPage1 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, useCursor: true })
+    expect(cursorPage1.quotes).toHaveLength(100)
+    expect(cursorPage1.has_more).toBe(true)
+    expect(cursorPage1.next_cursor).toBeTruthy()
+    expect(capturedCursorSql).toContain('(q."created_at", q."id") <')
+    expect(capturedCursorParams[5]).toBeNull()
+    expect(cursorPage1.quotes[0]).not.toHaveProperty("_cursor_created_at")
+
+    // A new top-of-list row appears after page one; it must not shift page two.
+    cursorRows.unshift({
+      id: "daqt_cur_new",
+      status: "draft",
+      valid_until: new Date(Date.now() + 86400000),
+      created_at: new Date(Date.UTC(2026, 11, 25, 12, 1, 0)),
+      _cursor_created_at: "2026-12-25T12:01:00.000001Z",
+      deleted_at: null,
+    })
+    const cursorPage2 = await svc.listLiveQuotes("daorg_01", null, {
+      limit: 100,
+      useCursor: true,
+      cursor: cursorPage1.next_cursor,
+    })
+    expect(cursorPage2.quotes.map(q => q.id)).toEqual(["daqt_cur_100"])
+    expect(cursorPage2.has_more).toBe(false)
+    expect(cursorPage2.next_cursor).toBeNull()
+    expect(capturedCursorParams[5]).toBe("2026-12-25T11:58:21.000001Z")
+    expect(capturedCursorParams[7]).toBe("daqt_cur_099")
+
+    // Cursor mode fails closed rather than falling back to millisecond Date
+    // serialization when PostgreSQL omits the precise ordering projection.
+    ;(svc as any).quoteListPgExecute_ = async () => [
+      { id: "daqt_no_precision_1", status: "draft", valid_until: new Date(Date.now() + 86400000), deleted_at: null },
+      { id: "daqt_no_precision_2", status: "draft", valid_until: new Date(Date.now() + 86400000), deleted_at: null },
+    ]
+    await expect(
+      svc.listLiveQuotes("daorg_01", null, { limit: 1, useCursor: true })
+    ).rejects.toThrow("QUOTE_CURSOR_ROW_INVALID")
 
     // Pre-send approval gate: draft cannot be sent directly; approveQuote -> approved -> recordSend -> sent; updateQuoteVersion resets to draft
     let updatedSendPayload: any = null
@@ -783,6 +878,24 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       )
     ).rejects.toThrow("QUOTE_EXPIRED")
 
+    // The API must reject commercial responses to expired sent quotes too;
+    // the UI's effective_status projection is not an authorization boundary.
+    ;(svc as any).listQuotes = async () => [{
+      id: "daqt_exp_sent", status: "sent", active_version: 1,
+      valid_until: new Date(Date.now() - 1000), deleted_at: null,
+    }]
+    for (const status of ["accepted", "rejected"] as const) {
+      await expect(
+        svc.transitionStatus(
+          "daorg_01",
+          "daqt_exp_sent",
+          { status, expected_version: 1 },
+          async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+          { transactionManager: { execute: async () => [] } } as any
+        )
+      ).rejects.toThrow("QUOTE_EXPIRED")
+    }
+
     // Editing an approved/sent quote creates a new unapproved draft version
     let updatedVersionPayload: any = null
     ;(svc as any).listQuotes = async () => [{
@@ -821,6 +934,21 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     // validity_business_days must PRESERVE the stored valid_until exactly
     // (N4 regression would recompute from today and extend expiry).
     expect(new Date(updatedVersionPayload.valid_until).toISOString()).toBe("2026-12-16T20:59:59.999Z")
+
+    // Explicit renewal recalculates expiry from today even when the business-day
+    // count is unchanged; the prior call above proves omission preserves history.
+    let renewalAuditFields: string[] = []
+    ;(svc as any).emitAudit_ = async (...args: any[]) => { renewalAuditFields = args[5] }
+    await svc.updateQuoteVersion(
+      "daorg_01",
+      "daqt_send",
+      { title: "Yeni Surum Baslik (Yenile)", validity_business_days: 7, renew_validity: true, expected_version: 1 },
+      async () => ({ organizationId: "daorg_01", personId: "p2", actorType: "customer", actorId: "c2", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(updatedVersionPayload.validity_business_days).toBe(7)
+    expect(new Date(updatedVersionPayload.valid_until).getTime()).toBeGreaterThan(Date.now())
+    expect(renewalAuditFields).toContain("valid_until")
 
     // #779 strict matrix: transition can never set sent/approved/draft;
     // cancelled->accepted and rejected->sent are invalid transitions.
@@ -1453,12 +1581,75 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(html).toContain("loadCompanyQuotes")
     expect(html).toContain("loadVehicleQuotes")
     expect(html).toContain("refreshQuoteTargets")
+    expect(html).toContain("loadAllQuoteContacts")
+    expect(html).toContain("&limit=100")
+    expect(html).toContain("effective_status")
+    expect(html).toContain('name="renew_validity"')
     expect(html).toContain("submitQuoteCreateForm")
 
     const quotesScript = readFileSync(join(__dirname, "../../../workspaces/features/quotes/script.ts"), "utf8")
+    expect(quotesScript).toContain("cachedQuoteContacts=Array.isArray(contacts)?contacts:[]")
+    expect(quotesScript).toContain("quoteContactsCacheOrg===orgId")
+    expect(quotesScript).toContain("&status=active&limit=100")
+    expect(quotesScript).toContain("Date.now()-quoteContactsCacheAt<30_000")
+    expect(quotesScript).toContain("quoteContactsCacheAt=Date.now()")
+    expect(quotesScript).toContain("quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId")
+    expect(quotesScript.indexOf("quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId")).toBeLessThan(
+      quotesScript.indexOf("quoteContactsCacheOrg===orgId&&Date.now()-quoteContactsCacheAt<30_000")
+    )
+    expect(quotesScript).toContain("loadAllQuoteContacts(orgId,true)")
+    expect(quotesScript).toContain("quoteContactsLoadSeq++")
+    const clearCompanyBlock = quotesScript.slice(quotesScript.indexOf("function clearCompanyQuotes()"), quotesScript.indexOf("function formatTryKurus("))
+    expect(clearCompanyBlock).toContain("quoteContactsCacheOrg=''")
+    expect(clearCompanyBlock).not.toContain("cachedQuoteContactsOrg")
+    expect(quotesScript).toContain("let nextCursor=data.next_cursor||null")
+    expect(quotesScript).toContain("&cursor='+encodeURIComponent(nextCursor)")
+    expect(quotesScript).toContain("page.has_more&&!page.next_cursor")
     const clearBlock = quotesScript.slice(quotesScript.indexOf("function clearVehicleQuotes()"), quotesScript.indexOf("function clearCompanyQuotes()"))
     expect(clearBlock).toContain("quoteSubmitting=false")
     const loadVehBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("async function loadVehicleQuotes(") + 220)
     expect(loadVehBlock).toContain("if(!vehicleId||vehicleId!==detailVehicleId)return;")
+    const companyLoadBlock = quotesScript.slice(quotesScript.indexOf("async function loadCompanyQuotes("), quotesScript.indexOf("async function loadVehicleQuotes("))
+    const vehicleLoadBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("if(el('company-quote-add-item'))"))
+    expect(companyLoadBlock).toContain("loadAllQuoteContacts(orgId).catch(err=>{")
+    expect(companyLoadBlock).toContain("if(!Array.isArray(contactsRes)){")
+    expect(vehicleLoadBlock).toContain("loadAllQuoteContacts(org).catch(()=>null)")
+    expect(vehicleLoadBlock).toContain("if(!Array.isArray(contactsRes)){")
+
+    // Rehber writes that can archive, replace or add target cards must
+    // invalidate the quote selector cache, including CSV/XLSX and merge flows.
+    const contactsScript = readFileSync(join(__dirname, "../../../workspaces/features/contacts/script.ts"), "utf8")
+    const mergeBlock = contactsScript.slice(contactsScript.indexOf("const unmergeBtn"), contactsScript.indexOf("// CSV/XLSX import flow"))
+    expect(mergeBlock).toContain("refreshQuoteTargets(orgId,orgReq)")
+    const importBlock = contactsScript.slice(contactsScript.indexOf("// CSV/XLSX import flow"), contactsScript.length)
+    expect(importBlock).toContain("refreshQuoteTargets(orgId,organizationRequest)")
   })
+  test("Migration20261225000002 creates and drops every live quote-list index", async () => {
+    const upStatements: string[] = []
+    const upMigration: any = new Migration20261225000002(null as any, null as any)
+    upMigration.addSql = (sql: string) => { upStatements.push(sql) }
+
+    await upMigration.up()
+
+    expect(upStatements).toHaveLength(3)
+    expect(upStatements.join("\n")).toContain('"IDX_da_quote_org_created_live"')
+    expect(upStatements.join("\n")).toContain('"IDX_da_quote_org_vehicle_created_live"')
+    expect(upStatements.join("\n")).toContain('"IDX_da_quote_org_target_created_live"')
+    for (const sql of upStatements) {
+      expect(sql).toContain('ON "da_quote"')
+      expect(sql).toContain('WHERE "deleted_at" IS NULL')
+    }
+
+    const downStatements: string[] = []
+    const downMigration: any = new Migration20261225000002(null as any, null as any)
+    downMigration.addSql = (sql: string) => { downStatements.push(sql) }
+
+    await downMigration.down()
+
+    expect(downStatements).toHaveLength(3)
+    expect(downStatements.join("\n")).toContain('DROP INDEX IF EXISTS "IDX_da_quote_org_target_created_live"')
+    expect(downStatements.join("\n")).toContain('DROP INDEX IF EXISTS "IDX_da_quote_org_vehicle_created_live"')
+    expect(downStatements.join("\n")).toContain('DROP INDEX IF EXISTS "IDX_da_quote_org_created_live"')
+  })
+
 })

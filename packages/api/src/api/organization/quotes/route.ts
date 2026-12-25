@@ -6,6 +6,7 @@ import type QuoteModuleService from "../../../modules/dogruadres-quote/service"
 import {
   quoteHasUnknownLegacyTarget_,
   trustedQuoteTarget_,
+  decodeQuoteCursor,
   type QuoteAuthorizationAdapter,
 } from "../../../modules/dogruadres-quote/service"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
@@ -267,9 +268,21 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const quoteSvc = req.scope.resolve(DOGRUADRES_QUOTE_MODULE) as QuoteModuleService
   const limitRaw = req.query?.limit !== undefined ? Number(req.query.limit) : 100
   const offsetRaw = req.query?.offset !== undefined ? Number(req.query.offset) : 0
+  const cursorRaw = req.query?.cursor
   if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100 || !Number.isInteger(offsetRaw) || offsetRaw < 0) {
     return res.status(400).json({ message: "Geçersiz sayfalama parametresi" })
   }
+  if (cursorRaw !== undefined && (typeof cursorRaw !== "string" || cursorRaw.length > 512)) {
+    return res.status(400).json({ message: "Geçersiz teklif listesi imleci" })
+  }
+  try {
+    decodeQuoteCursor(cursorRaw)
+  } catch {
+    return res.status(400).json({ message: "Geçersiz teklif listesi imleci" })
+  }
+  // New clients without an explicit offset use stable keyset pagination.
+  // Supplying offset keeps the previous API contract available.
+  const useCursor = cursorRaw !== undefined || req.query?.offset === undefined
   let contactId: string | null = null
   // #779 G02: recipient_contact_id query name is kept for compatibility
   // but now selects by commercial TARGET; target_contact_id is the
@@ -280,8 +293,28 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     if (!/^[A-Za-z0-9_-]{4,128}$/.test(v)) return res.status(400).json({ message: "Geçerli rehber kişi kimliği gerekli" })
     contactId = v
   }
-  const [page, settings, names, companySnapshot] = await Promise.all([
-    quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw, targetContactId: contactId }),
+  // Initialize explicitly so the coverage report can attribute this
+  // runtime binding; a type-only declaration emits no JavaScript statement.
+  let page: Awaited<ReturnType<QuoteModuleService["listLiveQuotes"]>> = undefined as unknown as Awaited<ReturnType<QuoteModuleService["listLiveQuotes"]>>
+  try {
+    page = await quoteSvc.listLiveQuotes(
+      activeOrg.id,
+      vehicleId,
+      useCursor
+        ? { limit: limitRaw, cursor: (cursorRaw as string | undefined) ?? null, useCursor: true, targetContactId: contactId }
+        : { limit: limitRaw, offset: offsetRaw, targetContactId: contactId }
+    )
+  } catch (err: any) {
+    const message = String(err?.message ?? "")
+    if (message === "QUOTE_CURSOR_INVALID") {
+      return res.status(400).json({ message: "Geçersiz teklif listesi imleci" })
+    }
+    if (message === "QUOTE_HISTORY_PG_UNAVAILABLE" || message === "QUOTE_CURSOR_ROW_INVALID") {
+      return res.status(503).json({ message: "Teklif listesi sayfalama hizmeti kullanılamıyor" })
+    }
+    throw err
+  }
+  const [settings, names, companySnapshot] = await Promise.all([
     quoteSvc.getOrgSettings(activeOrg.id),
     resolveDisplayNames(req, orgParam),
     resolveCompanySnapshot(req, orgParam),
@@ -342,6 +375,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     limit: page.limit,
     offset: page.offset,
     has_more: page.has_more,
+    next_cursor: page.next_cursor ?? null,
   })
 }
 
