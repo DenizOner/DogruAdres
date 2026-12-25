@@ -166,9 +166,9 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_owner",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner" }],
       }),
-      getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_owner" }),
+      getActiveMembership: jest.fn(),
       personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
 
@@ -208,9 +208,9 @@ describe("GET /organization/vehicles — route handler access control", () => {
     const mockAccess = {
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_member",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "member" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_member", role: "member" }],
       }),
-      getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_member" }),
+      getActiveMembership: jest.fn(),
       personalEffectivePermission: jest.fn().mockResolvedValue(true),
     }
     ;(access as jest.Mock).mockReturnValue(mockAccess)
@@ -223,6 +223,7 @@ describe("GET /organization/vehicles — route handler access control", () => {
     await GET(req, res)
     expect(res._status).toBe(200)
     expect(mockAccess.personalEffectivePermission).toHaveBeenCalledWith("daomem_member", "vehicle.delete")
+    expect(mockAccess.getActiveMembership).not.toHaveBeenCalled()
     expect(res._body.permissions).toEqual({ vehicle_delete: true })
   })
 
@@ -230,7 +231,7 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_member",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "member" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_member", role: "member" }],
       }),
       getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_member" }),
       personalEffectivePermission: jest.fn().mockRejectedValue(new Error("permission store unavailable")),
@@ -250,7 +251,7 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_owner",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner" }],
       }),
       getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_owner" }),
       personalEffectivePermission: jest.fn().mockResolvedValue(true),
