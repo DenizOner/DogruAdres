@@ -233,7 +233,7 @@ describe("GET /organization/vehicles — route handler access control", () => {
         person_id: "daprs_member",
         organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_member", role: "member" }],
       }),
-      getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_member" }),
+      getActiveMembership: jest.fn(),
       personalEffectivePermission: jest.fn().mockRejectedValue(new Error("permission store unavailable")),
     })
     const mockVehicleService = { listLiveVehicles: jest.fn().mockResolvedValue([]) }
@@ -253,7 +253,7 @@ describe("GET /organization/vehicles — route handler access control", () => {
         person_id: "daprs_owner",
         organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner" }],
       }),
-      getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_owner" }),
+      getActiveMembership: jest.fn(),
       personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
     const mockVehicleService = {
