@@ -32,6 +32,8 @@ export default function VehiclesPage() {
   const [organizations, setOrganizations] = useState<OrgInfo[]>([])
   const [activeOrg, setActiveOrg] = useState<OrgInfo | null>(null)
   const [vehicles, setVehicles] = useState<VehicleItem[]>([])
+  // Current permission projection for the selected Organization; never inferred from role labels.
+  const [canDelete, setCanDelete] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
 
   const [modalMode, setModalMode] = useState<"none" | "detail" | "create" | "edit" | "delete">("none")
@@ -139,6 +141,7 @@ export default function VehiclesPage() {
     setLoadingVehicles(true)
     setErrorMessage("")
     setVehicles([]) // Clear immediately to prevent cross-org vehicle display
+    setCanDelete(false)
 
     try {
       const res = await fetch(
@@ -158,6 +161,7 @@ export default function VehiclesPage() {
       if (res.status === 401) {
         setErrorMessage(tRef.current("vehicles.errorSessionExpired"))
         setVehicles([])
+        setCanDelete(false)
         setModalMode("none")
         setSelectedVehicle(null)
         return
@@ -176,11 +180,13 @@ export default function VehiclesPage() {
       const data = await res.json()
       if (activeOrgFetchRef.current === orgId) {
         setVehicles(Array.isArray(data.vehicles) ? data.vehicles : [])
+        setCanDelete(canDeleteVehicle(data?.permissions?.vehicle_delete))
       }
     } catch (err: unknown) {
       const error = err as { name?: string }
       if (error?.name === "AbortError") return // Intentional cancellation — not an error
       if (activeOrgFetchRef.current === orgId) {
+        setCanDelete(false)
         setErrorMessage(tRef.current("vehicles.errorVehicleConnection"))
       }
     } finally {
@@ -529,12 +535,25 @@ export default function VehiclesPage() {
       : t("vehicles.roleMember")
 
   const handleSelectOrg = useCallback((org: OrgInfo) => {
+    // Invalidate the previous organization synchronously, before React's
+    // effect starts the next request. This also fences pending mutations.
+    if (activeOrgFetchRef.current !== org.id) {
+      abortControllerRef.current?.abort()
+      abortControllerRef.current = null
+      activeOrgFetchRef.current = ""
+      setVehicles([])
+      setCanDelete(false)
+      setModalMode("none")
+      setSelectedVehicle(null)
+      setFormValues(initialFormValues)
+      setFormErrors({})
+      setModalErrorMessage("")
+      pendingFocusRestoreRef.current = false
+    }
     setStatusMessage("")
     setErrorMessage("")
     setActiveOrg(org)
   }, [])
-
-  const canDelete = canDeleteVehicle(activeOrg?.role || "")
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto p-4 md:p-6 pb-20">
