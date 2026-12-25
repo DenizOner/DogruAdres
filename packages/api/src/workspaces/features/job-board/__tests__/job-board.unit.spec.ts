@@ -32,6 +32,12 @@ describe("Job Board workspace composition", () => {
     expect(scriptJobBoard).toContain("Başvuru için gerçek kişi kimlik doğrulaması gerekiyor.")
   })
 
+  it("keeps read-only application access available after a published listing is suspended or removed", () => {
+    expect(scriptJobBoard).toContain("capabilities.can_read_applications===true&&['published','closed','suspended','removed'].includes(item.status)")
+    expect(scriptJobBoard).toContain("data.can_manage_applications===true")
+    expect(scriptJobBoard).toContain("Numara sahipliği doğrulanmamış.")
+  })
+
   it("offers published listings for edit and returns their updates to moderation", () => {
     expect(scriptJobBoard).toContain("['draft','rejected','closed','published']")
     expect(scriptJobBoard).toContain("Yayımlanmış ilandaki değişiklik kaydedildi ve yeniden platform incelemesine alındı.")
