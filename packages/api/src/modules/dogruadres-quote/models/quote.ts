@@ -38,4 +38,15 @@ export const Quote = model.define("da_quote", {
   active_version: model.number().default(1),
   created_by_person_id: model.text(),
   notes: model.text().nullable(),
-})
+}).indexes([
+  {
+    name: "IDX_da_quote_org_created_live",
+    on: ["organization_id", "created_at", "id"],
+    where: "deleted_at IS NULL",
+  },
+  {
+    name: "IDX_da_quote_org_target_created_live",
+    on: ["organization_id", "target_contact_id", "created_at", "id"],
+    where: "deleted_at IS NULL",
+  },
+])
