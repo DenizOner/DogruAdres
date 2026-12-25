@@ -155,7 +155,7 @@ describe("dogruadres-audit-relay scheduled job", () => {
     })
     ;(relayJobBoardAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: jobBoardRunSpy })
 
-    const outcome = await runJobBoardAuditRelayBatch({} as any, 10)
+    const outcome = await runJobBoardAuditRelayBatch({} as any)
     expect(jobBoardRunSpy).toHaveBeenCalledTimes(3)
     expect(outcome.delivered).toBe(2)
     expect(outcome.idle).toBe(true)
