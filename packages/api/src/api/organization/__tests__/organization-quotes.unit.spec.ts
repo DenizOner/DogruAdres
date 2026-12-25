@@ -1588,6 +1588,10 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
 
     const quotesScript = readFileSync(join(__dirname, "../../../workspaces/features/quotes/script.ts"), "utf8")
     expect(quotesScript).toContain("cachedQuoteContacts=Array.isArray(contacts)?contacts:[]")
+    expect(quotesScript).toContain("quoteContactsCacheOrg===orgId")
+    expect(quotesScript).toContain("quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId")
+    expect(quotesScript).toContain("loadAllQuoteContacts(orgId,true)")
+    expect(quotesScript).toContain("quoteContactsLoadSeq++")
     expect(quotesScript).toContain("let nextCursor=data.next_cursor||null")
     expect(quotesScript).toContain("&cursor='+encodeURIComponent(nextCursor)")
     expect(quotesScript).toContain("page.has_more&&!page.next_cursor")
