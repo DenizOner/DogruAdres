@@ -16,8 +16,8 @@ export class Migration20261225190000 extends Migration {
     const actionArray = `ARRAY[${JOB_ACTIONS.map(action => `'${action}'`).join(",")}]`
     this.addSql(`update da_organization_permission_group g
       set actions = coalesce(g.actions, '[]'::jsonb) || coalesce((
-        select jsonb_agg(to_jsonb(required.action) order by required.position)
-        from unnest(${actionArray}::text[]) with ordinality as required(action,position)
+        select jsonb_agg(to_jsonb(required.action) order by required.ordinal)
+        from unnest(${actionArray}::text[]) with ordinality as required(action,ordinal)
         where not (coalesce(g.actions, '[]'::jsonb) ? required.action)
       ), '[]'::jsonb),
       version = version + 1, updated_at = clock_timestamp()
