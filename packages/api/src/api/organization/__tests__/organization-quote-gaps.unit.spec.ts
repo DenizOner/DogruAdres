@@ -584,6 +584,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
   const CONTACT = "dacnt_history_target"
   const makePage = () => [{
     id: "daqt_history_adapter", organization_id: ORG, quote_number: "TKL-HISTORY-ADAPTER",
+    status: "sent", valid_until: new Date(Date.now() - 1000),
     target_contact_id: null, target_name: null, created_at: "2026-12-17T10:00:00.000Z",
     deleted_at: null, _is_recipient: "t",
   }]
@@ -608,6 +609,8 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     expect(calls[1].params).toEqual([ORG, CONTACT, "daqt_history_adapter"])
     expect(result.quotes).toHaveLength(1)
     expect(result.quotes[0].relation).toBe("recipient")
+    expect(result.quotes[0].status).toBe("sent")
+    expect(result.quotes[0].effective_status).toBe("expired")
     expect(result.quotes[0].sends).toEqual(makeSend())
     expect(result.has_more).toBe(false)
     expect(result.next_cursor).toBeNull()
