@@ -449,7 +449,8 @@ export default class VehicleModuleService extends VehicleBaseService {
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertVehicleActor_(actor, organizationId, "update")
     // Normal user mutations must not alter historical assignments once a
-    // vehicle has been archived. System compensation uses a separate path.
+    // vehicle has been archived. Any future system compensation must use a
+    // separately authorized internal path, not this public user mutation.
     const vehicles = await this.listVehicles(
       { id: vehicleId, organization_id: organizationId, deleted_at: null },
       { take: 2 },
