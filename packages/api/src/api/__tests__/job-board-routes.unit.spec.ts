@@ -513,10 +513,12 @@ describe("Platform Job Board moderation routes", () => {
     await getPlatformJobs(request(svc), res)
     expectStatus(res, 403)
 
-    configureAccess()
+    const port = configureAccess()
     res = response()
     await getPlatformJobs(request(svc), res)
     expectStatus(res, 200)
+    expect(port.personalStaff).toHaveBeenCalledWith("session-token", "job.moderate", "platform")
+    expect(port.personalSession).toHaveBeenCalledWith("session-token")
     expect(svc.moderationQueue).toHaveBeenCalledWith(expect.objectContaining({ role: "platform_staff" }))
   })
 
@@ -552,7 +554,7 @@ describe("Platform Job Board moderation routes", () => {
     await postPlatformJobs(request(svc, { body: { action: "approve", listing_id: LISTING, expected_version: 1 } }), res)
     expectStatus(res, 403)
 
-    configureAccess()
+    const port = configureAccess()
     for (const action of ["approve", "reject", "suspend", "remove"] as const) {
       const body = { action, listing_id: LISTING, expected_version: 1, reason: action === "approve" ? null : "Ürün politikası" }
       res = response()
@@ -560,6 +562,8 @@ describe("Platform Job Board moderation routes", () => {
       expectStatus(res, 200)
       expect(svc.moderateListing).toHaveBeenLastCalledWith(expect.objectContaining({ role: "platform_staff" }), LISTING, action, 1, body.reason)
     }
+    expect(port.personalStaff).toHaveBeenCalledTimes(4)
+    for (const call of port.personalStaff.mock.calls) expect(call).toEqual(["session-token", "job.moderate", "platform"])
 
     svc.moderateListing.mockRejectedValueOnce(new JobBoardError("INVALID_INPUT"))
     res = response()
