@@ -39,7 +39,15 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
  try{
   const view=p.data.view??"listings"
   if(view==="applications"&&!p.data.listing_id)return res.status(400).json({message:"Invalid input"})
-  const actor=await actorFor(req,p.data.organization_id,view==="applications"?"job.applications.read":"job.listings.manage")
+  let actor:JobActor|null
+  if(view==="applications") {
+   actor=await actorFor(req,p.data.organization_id,"job.applications.read")
+  } else {
+   // Application reviewers need a safe listing directory to choose the
+   // relevant application queue; it does not grant listing mutation rights.
+   actor=await actorFor(req,p.data.organization_id,"job.listings.manage")
+     ??await actorFor(req,p.data.organization_id,"job.applications.read")
+  }
   if(!actor)return res.status(403).json({message:"Access denied"})
   const service=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
   if(view==="applications")return res.status(200).json({applications:await service.organizationApplications(actor,p.data.organization_id,p.data.listing_id!)})

@@ -372,7 +372,8 @@ export const scriptLaunchers: string = `  let companyMove=null;
     'session-policy':{label:'Oturum zaman aşımı politikası',target:'platform-session-policy-panel'},
     'platform-smtp':{label:'Platform SMTP ve bildirim ayarları',target:'smtp-platform'},
     'store-policy':{label:'Şirket mağaza başvuru hakkı yönetimi',target:'platform-store-policy-panel'},
-    'catalog-merges':{label:'Kanonik ürün eşleme',target:'catalog-merges-panel',href:'/dashboard/catalog-merges'}
+    'catalog-merges':{label:'Kanonik ürün eşleme',target:'catalog-merges-panel',href:'/dashboard/catalog-merges'},
+    'job-moderation':{label:'İş ilanları moderasyonu',target:'platform-job-board-panel'}
   };
   function clearPlatformLauncher(){
     if(typeof clearNameTransfer==='function')clearNameTransfer();

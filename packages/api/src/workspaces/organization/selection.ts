@@ -12,6 +12,7 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
     if(typeof clearInventory==='function')clearInventory();
     if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();
     if(typeof clearCompanyQuotes==='function')clearCompanyQuotes();
+    if(typeof clearJobBoardOrganization==='function')clearJobBoardOrganization();
     el('company-vehicles-panel').hidden=true;
     if(el('company-quotes-panel'))el('company-quotes-panel').hidden=true;
     const request=++organizationRequest;currentOrg='';timelineCursor=null;timelineOrg='';++timelineRequest;el('audit-timeline-section').hidden=true;el('audit-timeline-entries').replaceChildren();el('audit-timeline-status').textContent='';clearInvitationForm();clearPendingInvitations();el('detail').textContent='';el('actor-result').textContent='';if(typeof el('seller').reset==='function')el('seller').reset();clearMemberships();clearOrganizationStores();history.replaceState(null,'','/organization');
@@ -24,6 +25,7 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
       const managerRole=result.organizations[0]?.role;
       if(['owner','admin','member'].includes(managerRole))void loadCompanyVehicles(id,request);
       if(['owner','admin','member'].includes(managerRole)&&typeof loadCompanyQuotes==='function')void loadCompanyQuotes(id,request,managerRole);
+      if(typeof loadJobBoardOrganization==='function')void loadJobBoardOrganization(id,request);
       el('notification-bell').hidden=false;void notifications();
       selectedStoreOwner=managerRole==='owner';
       if(managerRole==='owner'){
@@ -64,7 +66,7 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
       if(request===organizationRequest&&currentOrg===id&&!el('pending-invitations-panel').hidden)
         void pendingInvitations(id,request);
       if(request===organizationRequest)status('Kuruluş erişimi doğrulandı');
-    }catch(e){if(request!==organizationRequest)return;currentOrg='';timelineCursor=null;timelineOrg='';++timelineRequest;if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();if(typeof clearCompanyQuotes==='function')clearCompanyQuotes();el('company-vehicles-panel').hidden=true;el('audit-timeline-section').hidden=true;el('audit-timeline-entries').replaceChildren();el('audit-timeline-status').textContent='';el('detail').textContent='';clearMemberships();clearOrganizationStores();clearPendingInvitations();el('memberships-status').textContent=membershipError(e);
+    }catch(e){if(request!==organizationRequest)return;currentOrg='';timelineCursor=null;timelineOrg='';++timelineRequest;if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();if(typeof clearCompanyQuotes==='function')clearCompanyQuotes();if(typeof clearJobBoardOrganization==='function')clearJobBoardOrganization();el('company-vehicles-panel').hidden=true;el('audit-timeline-section').hidden=true;el('audit-timeline-entries').replaceChildren();el('audit-timeline-status').textContent='';el('detail').textContent='';clearMemberships();clearOrganizationStores();clearPendingInvitations();el('memberships-status').textContent=membershipError(e);
       // A removed Organization must remain denied, but its former Member
       // still has a Person-scoped inbox for the revocation notice.
       // The server independently checks the live personal session.

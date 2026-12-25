@@ -1,0 +1,30 @@
+import { htmlJobBoardPersonal, htmlJobBoardOrganization, htmlJobBoardPlatform } from "../html"
+import { scriptJobBoard } from "../script"
+
+describe("Job Board workspace composition", () => {
+  it("provides separate candidate, company and platform surfaces", () => {
+    expect(htmlJobBoardPersonal).toContain('id="personal-job-board-panel"')
+    expect(htmlJobBoardPersonal).toContain('id="personal-job-profile-form"')
+    expect(htmlJobBoardOrganization).toContain('id="company-job-board-panel"')
+    expect(htmlJobBoardPlatform).toContain('id="platform-job-board-panel"')
+  })
+
+  it("keeps the Company Job Board permission UI independent from the HR panel", () => {
+    expect(htmlJobBoardOrganization).toContain('id="company-job-permissions"')
+    expect(htmlJobBoardOrganization).toContain('value="job.listings.manage"')
+    expect(htmlJobBoardOrganization).toContain('value="job.applications.read"')
+    expect(htmlJobBoardOrganization).toContain('value="job.applications.manage"')
+    expect(scriptJobBoard).toContain("loadJobBoardPermissions(org,request)")
+    expect(scriptJobBoard).toContain("filter(action=>!String(action).startsWith('job.'))")
+  })
+
+  it("does not bypass the real-person identity gate in the candidate UI", () => {
+    expect(scriptJobBoard).toContain("Gerçek kişi kimlik doğrulaması gerekir")
+    expect(scriptJobBoard).toContain("Başvuru için gerçek kişi kimlik doğrulaması gerekiyor")
+  })
+
+  it("exposes a platform moderation action through the authorized launcher", () => {
+    expect(scriptJobBoard).toContain("moderatePlatformJobListing")
+    expect(scriptJobBoard).toContain("expected_version:item.version")
+  })
+})

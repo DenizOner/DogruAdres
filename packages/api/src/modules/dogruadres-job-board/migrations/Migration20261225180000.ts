@@ -39,7 +39,7 @@ export class Migration20261225180000 extends Migration {
     this.addSql(`create table if not exists "da_job_candidate_employment" (
       "id" text primary key,"profile_id" text not null,"person_id" text not null,
       "employer_name" text not null,"position_title" text not null,
-      "start_date" date not null,"end_date" date,"description" text,"sort_order" integer not null default 0,
+      "start_date" timestamptz not null,"end_date" timestamptz,"description" text,"sort_order" integer not null default 0,
       "created_at" timestamptz not null default now(),"updated_at" timestamptz not null default now(),"deleted_at" timestamptz,
       constraint "da_job_candidate_employment_date_order" check("end_date" is null or "end_date">="start_date"),
       constraint "da_job_candidate_employment_employer_nonempty" check(length(btrim("employer_name"))>0),

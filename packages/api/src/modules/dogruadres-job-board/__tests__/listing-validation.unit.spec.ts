@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { projectJobBoardAudit } from "../audit-envelope"
 import { validateJobListingInput } from "../service"
 
 describe("Job Board listing validation", () => {
@@ -33,5 +33,27 @@ describe("Job Board listing validation", () => {
   it("rejects overlong values rather than silently truncating data", () => {
     expect(() => validateJobListingInput({ ...valid, title: "x".repeat(161) })).toThrow("INVALID_INPUT")
     expect(() => validateJobListingInput({ ...valid, description: "x".repeat(12001) })).toThrow("INVALID_INPUT")
+  })
+
+  it("projects the minimum append-only audit envelope without copying private changes", () => {
+    const projected = projectJobBoardAudit({
+      id: "dajbe_event", module: "dogruadres-job-board", organization_id: "daorg_example",
+      actor_person_id: "daprs_actor", actor_type: "user", actor_id: "usr_actor",
+      role_context: "owner", action: "listing.created", resource: "job_listing",
+      target_id: "dajob_example", occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+      changed_fields: { private_reason: "must-not-be-projected" },
+    })
+    expect(projected.source_module).toBe("dogruadres-job-board")
+    expect(projected.action).toBe("listing.created")
+    expect(JSON.stringify(projected)).not.toContain("must-not-be-projected")
+  })
+
+  it("rejects a moderator action attributed to a non-staff actor", () => {
+    expect(() => projectJobBoardAudit({
+      id: "dajbe_event", module: "dogruadres-job-board", organization_id: "daorg_example",
+      actor_person_id: "daprs_actor", actor_type: "user", actor_id: "usr_actor",
+      role_context: "owner", action: "listing.approved", resource: "job_listing",
+      target_id: "dajob_example", occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+    })).toThrow("INVALID_JOB_BOARD_AUDIT_ENVELOPE")
   })
 })

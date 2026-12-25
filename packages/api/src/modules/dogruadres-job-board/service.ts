@@ -1,9 +1,12 @@
 import { randomUUID } from "node:crypto"
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
-import { securitySql, type SecuritySql } from "../dogruadres-access/sessions/identity-session"
-import { JobApplication, JobCandidateEmployment, JobCandidateProfile, JobListing, JobRealPersonProof } from "./models"
-import { JOB_APPLICATION_RETENTION_CLASS, JOB_BOARD_SOURCE, JOB_PROFILE_RETENTION_CLASS } from "./constants"
+import { retryDelaySeconds, type DeliveryErrorCode, type OutboxClaim } from "../dogruadres-audit-index/delivery-policy"
+import { projectJobBoardAudit } from "./audit-envelope"
+import { JobApplication, JobBoardAuditEvent, JobBoardAuditOutbox, JobCandidateEmployment, JobCandidateProfile, JobListing, JobRealPersonProof } from "./models"
+import { JOB_APPLICATION_RETENTION_CLASS, JOB_BOARD_PLATFORM_SCOPE, JOB_BOARD_SOURCE, JOB_PROFILE_RETENTION_CLASS } from "./constants"
+
+type JobSql = { execute(sql:string,params?:unknown[]):Promise<any[]> }
 
 export type JobActor = {
   organizationId:string; personId:string; actorType:"user"|"member"|"customer";
@@ -23,7 +26,7 @@ const PERSON_RE=/^daprs_[A-Za-z0-9_-]{1,80}$/
 const ORG_RE=/^daorg_[A-Za-z0-9_-]{1,80}$/
 const LISTING_RE=/^dajob_[A-Za-z0-9_-]{1,80}$/
 const APP_RE=/^dajapp_[A-Za-z0-9_-]{1,80}$/
-const text=(v:unknown,max:number)=>typeof v==="string"?v.trim().slice(0,max):""
+const text=(v:unknown,max:number)=>typeof v==="string"&&v.trim().length<=max?v.trim():""
 const isoDate=(v:string)=>v+"T00:00:00.000Z"
 
 export class JobBoardError extends Error {
@@ -46,39 +49,50 @@ export function validateJobListingInput(input:JobListingInput):JobListingInput {
 }
 
 export default class JobBoardModuleService extends MedusaService({
-  JobListing,JobApplication,JobCandidateProfile,JobCandidateEmployment,JobRealPersonProof,
+  JobListing,JobApplication,JobCandidateProfile,JobCandidateEmployment,JobRealPersonProof,JobBoardAuditEvent,JobBoardAuditOutbox,
 }) {
-  private db(ctx:Context):SecuritySql {
-    if(!ctx?.transactionManager)throw new JobBoardError("TRANSACTION_REQUIRED")
-    return securitySql(ctx.transactionManager)
+  private db(ctx:Context):JobSql {
+    const manager = ctx?.transactionManager as JobSql | undefined
+    if(!manager || typeof manager.execute !== "function")throw new JobBoardError("TRANSACTION_REQUIRED")
+    return manager
   }
 
-  /** Platform approval is the canonical provisioning audit/outbox pair.
-   * HR activation and Store/Seller approval are deliberately irrelevant. */
-  private async assertOrganization(db:SecuritySql,actor:JobActor,organizationId:string) {
-    if(!ORG_RE.test(organizationId)||actor.organizationId!==organizationId||!PERSON_RE.test(actor.personId))throw denied()
+  /** The HTTP adapter obtains a fresh Access-module decision for every
+   * operation (active membership, Organization status and exact job action).
+   * This module accepts only that verified principal and never imports
+   * Access internals or duplicates its session/permission policy. */
+  private async assertOrganization(db:JobSql,actor:JobActor,organizationId:string) {
+    // The route has already obtained a fresh, centralized permission decision.
+    // Re-check the live membership and platform provisioning proof inside the
+    // Job Board transaction to close the gap between authorization and write.
+    if(!ORG_RE.test(organizationId)||actor.organizationId!==organizationId||
+      !PERSON_RE.test(actor.personId)||!actor.actorId||
+      !["user","member","customer"].includes(actor.actorType)||
+      !["owner","admin","member"].includes(actor.role))throw denied()
     const rows=await db.execute(
       `select o.id,m.role from da_organization o
        join da_organization_membership m on m.organization_id=o.id and m.person_id=?
         and m.status='active' and m.deleted_at is null
        where o.id=? and o.status='active' and o.deleted_at is null
-       and exists(select 1 from da_audit_event e join da_security_outbox so on so.audit_event_id=e.id
+       and exists(
+         select 1 from da_audit_event e join da_security_outbox so on so.audit_event_id=e.id
          where e.organization_id=o.id and e.action in ('organization.provisioned','organization.owner_assigned')
-           and e.deleted_at is null)
+           and e.deleted_at is null
+       )
        limit 2`,
       [actor.personId,organizationId],
     ) as Array<{id:string;role:string}>
     if(rows.length!==1||rows[0].id!==organizationId||rows[0].role!==actor.role)throw denied()
   }
 
-  private async assertCandidate(db:SecuritySql,personId:string) {
+  private async assertCandidate(db:JobSql,personId:string) {
     if(!PERSON_RE.test(personId))throw denied()
     const rows=await db.execute("select id from da_person where id=? and disabled_at is null and deleted_at is null limit 2",[personId])
     if(rows.length!==1)throw denied()
   }
 
   /** Only a trusted identity-provider adapter may write this proof. */
-  private async assertRealPersonIdentity(db:SecuritySql,personId:string) {
+  private async assertRealPersonIdentity(db:JobSql,personId:string) {
     const rows=await db.execute(
       `select id from da_job_real_person_proof where person_id=? and deleted_at is null
        and revoked_at is null and verified_at<=clock_timestamp() order by verified_at desc limit 1`,
@@ -87,21 +101,29 @@ export default class JobBoardModuleService extends MedusaService({
     if(rows.length!==1)throw identityRequired()
   }
 
-  /** Append-only source event + central audit outbox in the same transaction. */
-  private async audit(db:SecuritySql,actor:JobCandidateActor & {role:string},organizationId:string|null,
-    action:string,resource:string,targetId:string,newValues:Record<string,unknown>) {
-    const eventId=id("daa")
-    await db.execute(
-      `insert into da_audit_event
-       (id,actor_person_id,actor_type,actor_id,role_context,organization_id,action,module,resource,target_id,new_values,occurred_at)
-       values (?,?,?,?,?,?,?,?,?,?,?::jsonb,clock_timestamp())`,
-      [eventId,actor.personId,actor.actorType,actor.actorId,actor.role,organizationId,action,
-        JOB_BOARD_SOURCE,resource,targetId,JSON.stringify(newValues)],
-    )
-    await db.execute(
-      "insert into da_security_outbox(id,audit_event_id,created_at) values (?,?,clock_timestamp())",
-      [id("security"),eventId],
-    )
+  /** Module-owned append-only audit source + durable relay outbox. The
+   * public timeline is populated only after the central relay validates and
+   * projects this source event; private change fields are never copied. */
+  private async audit(db:JobSql,actor:JobCandidateActor & {role:string},organizationId:string|null,
+    action:string,resource:"job_listing"|"job_application"|"job_candidate_profile",targetId:string,newValues:Record<string,unknown>) {
+    const eventId=id("dajbe")
+    const eventRows=await db.execute(
+      `insert into da_job_board_audit_event
+       (id,module,organization_id,actor_person_id,actor_type,actor_id,role_context,action,resource,target_id,occurred_at,changed_fields)
+       values(?,?,?,?,?,?,?,?,?,?,clock_timestamp(),?::jsonb) returning *`,
+      [eventId,JOB_BOARD_SOURCE,organizationId??JOB_BOARD_PLATFORM_SCOPE,actor.personId,actor.actorType,
+        actor.actorId,actor.role,action,resource,targetId,JSON.stringify(newValues)],
+    ) as Array<Record<string,unknown>>
+    if(eventRows.length!==1)throw new JobBoardError("AUDIT_SOURCE_CARDINALITY")
+    const envelope=projectJobBoardAudit(eventRows[0])
+    const outboxRows=await db.execute(
+      `insert into da_job_board_audit_outbox
+       (id,source_audit_event_id,source_module,envelope_version,envelope,status)
+       values(?,?,?,1,?::jsonb,'pending') returning id,source_audit_event_id`,
+      [id("dajbo"),eventId,JOB_BOARD_SOURCE,JSON.stringify(envelope)],
+    ) as Array<{id:string;source_audit_event_id:string}>
+    if(outboxRows.length!==1||outboxRows[0].source_audit_event_id!==eventId)
+      throw new JobBoardError("AUDIT_OUTBOX_CARDINALITY")
   }
 
   @InjectTransactionManager()
@@ -124,7 +146,7 @@ export default class JobBoardModuleService extends MedusaService({
        values(?,?,?,?,?,?,?,?,'draft',1,?,?)`,
       [listingId,organizationId,v.title,v.summary,v.description,v.employment_type,v.workplace_type,v.location,actor.personId,actor.personId],
     )
-    await this.audit(db,actor,organizationId,"job.listing_created","listing",listingId,{status:"draft",title:v.title})
+    await this.audit(db,actor,organizationId,"listing.created","job_listing",listingId,{status:"draft",title:v.title})
     return {id:listingId,status:"draft",version:1}
   }
 
@@ -148,7 +170,7 @@ export default class JobBoardModuleService extends MedusaService({
         actor.personId,listingId,organizationId,expectedVersion],
     ) as Array<{version:number;status:string}>
     if(rows.length!==1)throw conflict()
-    await this.audit(db,actor,organizationId,"job.listing_updated","listing",listingId,{status:next,version:rows[0].version})
+    await this.audit(db,actor,organizationId,"listing.updated","job_listing",listingId,{status:next,version:rows[0].version})
     return {id:listingId,status:rows[0].status,version:Number(rows[0].version)}
   }
 
@@ -164,7 +186,7 @@ export default class JobBoardModuleService extends MedusaService({
       [actor.personId,listingId,organizationId,expectedVersion],
     ) as Array<{version:number}>
     if(rows.length!==1)throw conflict()
-    await this.audit(db,actor,organizationId,"job.listing_submitted","listing",listingId,{status:"pending_review"})
+    await this.audit(db,actor,organizationId,"listing.submitted","job_listing",listingId,{status:"pending_review"})
     return {id:listingId,status:"pending_review",version:Number(rows[0].version)}
   }
 
@@ -179,7 +201,7 @@ export default class JobBoardModuleService extends MedusaService({
       [actor.personId,listingId,organizationId,expectedVersion],
     ) as Array<{version:number}>
     if(rows.length!==1)throw conflict()
-    await this.audit(db,actor,organizationId,"job.listing_closed","listing",listingId,{status:"closed"})
+    await this.audit(db,actor,organizationId,"listing.closed","job_listing",listingId,{status:"closed"})
     return {id:listingId,status:"closed",version:Number(rows[0].version)}
   }
 
@@ -190,8 +212,8 @@ export default class JobBoardModuleService extends MedusaService({
       `select l.id,l.organization_id,o.name as organization_name,l.title,l.summary,l.description,
        l.employment_type,l.workplace_type,l.location,l.status,l.version,l.submitted_at
        from da_job_listing l join da_organization o on o.id=l.organization_id and o.status='active'
-       where l.status in ('pending_review','published','suspended') and l.deleted_at is null and o.deleted_at is null
-       order by case l.status when 'pending_review' then 0 when 'published' then 1 else 2 end,l.submitted_at asc,l.id asc limit 100`,
+       where l.status in ('pending_review','published','suspended','closed') and l.deleted_at is null and o.deleted_at is null
+       order by case l.status when 'pending_review' then 0 when 'published' then 1 when 'suspended' then 2 else 3 end,l.submitted_at asc,l.id asc limit 100`,
     )
   }
 
@@ -214,7 +236,8 @@ export default class JobBoardModuleService extends MedusaService({
       [status,status,moderator.personId,reason?.trim()??null,listingId,expectedVersion],
     ) as Array<{version:number}>
     if(updated.length!==1)throw conflict()
-    await this.audit(db,{...moderator,role:"platform_staff"},rows[0].organization_id,"job.listing_"+decision,"listing",listingId,{status,reason:reason?.trim()??null})
+    const auditAction = decision==="approve"?"listing.approved":decision==="reject"?"listing.rejected":decision==="suspend"?"listing.suspended":"listing.removed"
+    await this.audit(db,{...moderator,role:"platform_staff"},rows[0].organization_id,auditAction,"job_listing",listingId,{status,reason:reason?.trim()??null})
     return {id:listingId,status,version:Number(updated[0].version)}
   }
 
@@ -299,10 +322,10 @@ export default class JobBoardModuleService extends MedusaService({
     }
     for(const e of employment)await db.execute(
       `insert into da_job_candidate_employment(id,profile_id,person_id,employer_name,position_title,start_date,end_date,description,sort_order)
-       values(?,?,?,?,?,?::date,?::date,?,?)`,
+       values(?,?,?,?,?,?::timestamptz,?::timestamptz,?,?)`,
       [id("dajce"),profileId,personId,e.employer,e.position,isoDate(e.start),e.end?isoDate(e.end):null,e.description,e.sort],
     )
-    await this.audit(db,{...actor,role:"candidate"},null,"job.candidate_profile_updated","candidate-profile",profileId,{version})
+    await this.audit(db,{...actor,role:"candidate"},null,"candidate_profile.updated","job_candidate_profile",profileId,{version})
     return {id:profileId,version,profile_completed:true}
   }
 
@@ -327,7 +350,7 @@ export default class JobBoardModuleService extends MedusaService({
         [appId,listingId,listings[0].organization_id,personId,profiles[0].version,JOB_APPLICATION_RETENTION_CLASS],
       )
     }catch(e){if(/23505|duplicate key|unique constraint/i.test(String((e as any)?.message??e)))throw conflict();throw e}
-    await this.audit(db,{...actor,role:"candidate"},listings[0].organization_id,"job.application_submitted","application",appId,{listing_id:listingId,profile_version:profiles[0].version})
+    await this.audit(db,{...actor,role:"candidate"},listings[0].organization_id,"application.submitted","job_application",appId,{listing_id:listingId,profile_version:profiles[0].version})
     return {id:appId,status:"submitted"}
   }
 
@@ -362,7 +385,77 @@ export default class JobBoardModuleService extends MedusaService({
     if(!transitions[current[0].status]?.includes(status))throw conflict()
     const rows=await db.execute("update da_job_application set status=?,version=version+1,updated_at=clock_timestamp() where id=? and organization_id=? and version=? returning version",[status,applicationId,organizationId,expectedVersion]) as Array<{version:number}>
     if(rows.length!==1)throw conflict()
-    await this.audit(db,actor,organizationId,"job.application_"+status,"application",applicationId,{status})
+    await this.audit(db,actor,organizationId,"application."+status,"job_application",applicationId,{status})
     return {id:applicationId,status,version:Number(rows[0].version)}
+  }
+
+  // Durable audit relay ports. These are internal service methods only; no
+  // HTTP endpoint accepts or fabricates source events.
+  @InjectTransactionManager()
+  async claimJobBoardAuditOutbox(@MedusaContext() ctx:Context={}) {
+    const db=this.db(ctx),token=randomUUID().replace(/-/g,"")
+    const rows=await db.execute(
+      `with candidate as (
+         select id,attempt_count as previous_attempt from da_job_board_audit_outbox
+         where status='pending' and deleted_at is null
+           and (next_attempt_at is null or next_attempt_at<=now())
+           and (lease_expires_at is null or lease_expires_at<=now())
+         order by created_at asc,id asc limit 1 for update skip locked
+       )
+       update da_job_board_audit_outbox o
+       set attempt_count=least(o.attempt_count+1,5),lease_token=?,
+         lease_expires_at=now()+interval '60 seconds',updated_at=now()
+       from candidate c where o.id=c.id
+       returning o.id,o.attempt_count,c.previous_attempt`,
+      [token],
+    ) as Array<{id:string;attempt_count:number;previous_attempt:number}>
+    if(rows.length!==1)return null
+    return {id:rows[0].id,leaseToken:token,attempt:Number(rows[0].attempt_count),reconcileOnly:Number(rows[0].previous_attempt)>=5} satisfies OutboxClaim
+  }
+
+  @InjectTransactionManager()
+  async readClaimedJobBoardAudit(claim:OutboxClaim,@MedusaContext() ctx:Context={}) {
+    const rows=await this.db(ctx).execute(
+      `select o.source_audit_event_id,e.* from da_job_board_audit_outbox o
+       left join da_job_board_audit_event e on e.id=o.source_audit_event_id
+       where o.id=? and o.status='pending' and o.lease_token=? and o.lease_expires_at>now()`,
+      [claim.id,claim.leaseToken],
+    ) as Array<Record<string,unknown>>
+    if(rows.length!==1)return {state:"lost" as const}
+    if(!rows[0].id||rows[0].deleted_at!=null)return {state:"invalid" as const}
+    return {state:"valid" as const,event:rows[0]}
+  }
+
+  @InjectTransactionManager()
+  async acknowledgeJobBoardAudit(claim:OutboxClaim,@MedusaContext() ctx:Context={}) {
+    const rows=await this.db(ctx).execute(
+      `update da_job_board_audit_outbox set status='delivered',delivered_at=now(),
+       lease_token=null,lease_expires_at=null,next_attempt_at=null,last_error_code=null,updated_at=now()
+       where id=? and status='pending' and lease_token=? and lease_expires_at>now() returning id`,
+      [claim.id,claim.leaseToken],
+    )
+    return rows.length===1
+  }
+
+  @InjectTransactionManager()
+  async deferJobBoardAudit(claim:OutboxClaim,code:DeliveryErrorCode,@MedusaContext() ctx:Context={}) {
+    const rows=await this.db(ctx).execute(
+      `update da_job_board_audit_outbox set lease_token=null,lease_expires_at=null,
+       next_attempt_at=now()+(? * interval '1 second'),last_error_code=?,updated_at=now()
+       where id=? and status='pending' and lease_token=? and lease_expires_at>now() returning id`,
+      [retryDelaySeconds(claim.attempt),code,claim.id,claim.leaseToken],
+    )
+    return rows.length===1
+  }
+
+  @InjectTransactionManager()
+  async quarantineJobBoardAudit(claim:OutboxClaim,code:DeliveryErrorCode,@MedusaContext() ctx:Context={}) {
+    const rows=await this.db(ctx).execute(
+      `update da_job_board_audit_outbox set status='quarantined',lease_token=null,
+       lease_expires_at=null,next_attempt_at=null,last_error_code=?,updated_at=now()
+       where id=? and status='pending' and lease_token=? and lease_expires_at>now() returning id`,
+      [code,claim.id,claim.leaseToken],
+    )
+    return rows.length===1
   }
 }
