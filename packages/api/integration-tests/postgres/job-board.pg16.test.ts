@@ -18,6 +18,8 @@ import { randomUUID } from "node:crypto"
 import JobBoardModuleService, { JobBoardError } from "../../src/modules/dogruadres-job-board/service"
 import { Migration20261225180000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225180000"
 import { Migration20261225200000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225200000"
+import { Migration20261225190000 } from "../../src/modules/dogruadres-access/migrations/Migration20261225190000"
+import { Migration20261225210000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261225210000"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -110,6 +112,24 @@ async function seedFoundation(tx: Query) {
   await tx.unsafe(`create table da_security_outbox(
     id text primary key,audit_event_id text not null unique,created_at timestamptz not null default now()
   )`)
+  // Minimal existing permission-group and derived-index tables let this
+  // acceptance run the cross-module Job Board migrations as shipped.
+  await tx.unsafe(`create table da_organization_permission_group(
+    id text primary key,actions jsonb not null default '[]'::jsonb,version integer not null default 1,
+    updated_at timestamptz not null default now(),is_system_owner_group boolean not null default false,deleted_at timestamptz
+  )`)
+  await tx.unsafe(`create table da_audit_index_entry(
+    id text primary key,source_module text not null,
+    constraint da_audit_index_entry_source_module_check check(source_module in (
+      'dogruadres-access','dogruadres-vehicle','dogruadres-rehber',
+      'dogruadres-catalog-merge','dogruadres-inventory','dogruadres-quote','dogruadres-hr'
+    ))
+  )`)
+  await tx.unsafe(`insert into da_organization_permission_group(id,actions,is_system_owner_group)
+    values ('daopg_jobpg_owner','["organization.read"]'::jsonb,true),
+           ('daopg_jobpg_standard','["organization.read"]'::jsonb,false),
+           ('daopg_jobpg_deleted','["organization.read"]'::jsonb,true)`)
+  await tx.unsafe(`update da_organization_permission_group set deleted_at=now() where id='daopg_jobpg_deleted'`)
   await tx.unsafe(
     "insert into da_organization(id,name,status) values ($1,'Job Board PG16 Company','active'),($2,'Foreign Company','active')",
     [ORG,FOREIGN_ORG],
@@ -153,6 +173,33 @@ async function main() {
     await seedFoundation(db)
     await migrate(db, Migration20261225180000)
     await migrate(db, Migration20261225200000)
+    // Cross-module migrations are part of the same Job Board feature boundary.
+    await migrate(db, Migration20261225190000)
+    await migrate(db, Migration20261225210000)
+
+    await check("Owner permission migration updates only live protected Owner groups", async () => {
+      const rows = await db.unsafe("select id,actions,version from da_organization_permission_group order by id")
+      const owner = rows.find((row: any) => row.id==="daopg_jobpg_owner")
+      const standard = rows.find((row: any) => row.id==="daopg_jobpg_standard")
+      const deleted = rows.find((row: any) => row.id==="daopg_jobpg_deleted")
+      for (const action of ["job.listings.manage","job.applications.read","job.applications.manage"]) {
+        assert.ok(owner.actions.includes(action),"Owner receives "+action)
+        assert.equal(standard.actions.includes(action),false,"standard groups retain explicit opt-in")
+        assert.equal(deleted.actions.includes(action),false,"deleted groups stay untouched")
+      }
+      assert.equal(owner.version,2)
+      assert.equal(standard.version,1)
+      assert.equal(deleted.version,1)
+    })
+
+    await check("Audit Index accepts Job Board source and rejects an unknown source", async () => {
+      await db.unsafe("insert into da_audit_index_entry(id,source_module) values ('daai_jobpg_board','dogruadres-job-board')")
+      await assert.rejects(
+        db.unsafe("insert into da_audit_index_entry(id,source_module) values ('daai_jobpg_unknown','untrusted-module')"),
+      )
+      const rows = await db.unsafe("select source_module from da_audit_index_entry where id='daai_jobpg_board'")
+      assert.equal(rows[0].source_module,"dogruadres-job-board")
+    })
 
     const service: any = Object.create(JobBoardModuleService.prototype)
     const ctx = contextFor(db)
