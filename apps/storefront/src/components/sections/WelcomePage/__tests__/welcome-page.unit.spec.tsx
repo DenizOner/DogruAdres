@@ -1,6 +1,8 @@
 import { describe, it, expect, mock, beforeAll } from "bun:test"
 import React from "react"
 
+let activeLocale = "tr"
+
 mock.module("next/image", () => ({
   default: ({ src, alt, ...props }: Record<string, unknown>) =>
     React.createElement("img", { src: String(src), alt: String(alt), ...props }),
@@ -11,9 +13,13 @@ mock.module("next/link", () => ({
     React.createElement("a", { href: String(href), ...props }, children as React.ReactNode),
 }))
 
-const setTestLocale = (locale: string) => {
-  ;(globalThis as typeof globalThis & { __daTestLocale?: string }).__daTestLocale = locale
-}
+mock.module("next/navigation", () => ({
+  useRouter: () => ({ push: () => {}, replace: () => {} }),
+  usePathname: () => `/${activeLocale}`,
+  useParams: () => ({ locale: activeLocale }),
+  useSearchParams: () => ({ get: () => "synthetic-verification-token" }),
+  redirect: () => {},
+}))
 
 import { renderToString } from "react-dom/server"
 
@@ -231,7 +237,7 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
       const noActionStates = ["loading", "pending", "submitting"] as const
 
       for (const locale of locales) {
-        setTestLocale(locale)
+        activeLocale = locale
 
         for (const state of loginStates) {
           const html = renderToString(
@@ -258,7 +264,7 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
         }
       }
 
-      setTestLocale("tr")
+      activeLocale = "tr"
     })
   })
 
