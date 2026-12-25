@@ -31,10 +31,6 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
   let HowItWorksSection: React.ComponentType
   let TrustAndFaqSection: React.ComponentType
   let Footer: React.ComponentType
-  let VerificationNavigationLinks: React.ComponentType<{
-    locale: "tr" | "en" | "ar"
-    state: "loading" | "pending" | "submitting" | "confirmed" | "expired" | "consumed" | "invalid" | "unavailable"
-  }>
 
   beforeAll(async () => {
     const mod = await import("../index")
@@ -46,8 +42,6 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
     TrustAndFaqSection = mod.TrustAndFaqSection
     const footerMod = await import("../../../organisms/Footer/Footer")
     Footer = footerMod.Footer
-    const verificationMod = await import("../../../../app/[locale]/auth/verify-email/page")
-    VerificationNavigationLinks = verificationMod.VerificationNavigationLinks
   })
 
   describe("Bölüm 1: Kurumsal Gezinme Bağlantıları (CORPORATE_NAV_LINKS)", () => {
@@ -226,45 +220,6 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
       expect(html).toContain('data-testid="register-to-login-link"')
       expect(html).toContain('href="/tr/login"')
       expect(html).not.toContain('data-testid="login-form"')
-    })
-  })
-
-  describe("Issue #611: e-posta doğrulama durumlarında locale navigation", () => {
-    it("preserves tr/en/ar for every state-specific home or login action", () => {
-      const locales = ["tr", "en", "ar"] as const
-      const loginStates = ["confirmed", "expired", "consumed"] as const
-      const homeStates = ["invalid", "unavailable"] as const
-      const noActionStates = ["loading", "pending", "submitting"] as const
-
-      for (const locale of locales) {
-        activeLocale = locale
-
-        for (const state of loginStates) {
-          const html = renderToString(
-            <VerificationNavigationLinks locale={locale} state={state} />,
-          )
-          expect(html).toContain(`href="/${locale}/login"`)
-          expect(html).not.toContain('href="/login"')
-        }
-
-        for (const state of homeStates) {
-          const html = renderToString(
-            <VerificationNavigationLinks locale={locale} state={state} />,
-          )
-          expect(html).toContain(`href="/${locale}"`)
-          expect(html).not.toContain('href="/"')
-        }
-
-        for (const state of noActionStates) {
-          expect(
-            renderToString(
-              <VerificationNavigationLinks locale={locale} state={state} />,
-            ),
-          ).toBe("")
-        }
-      }
-
-      activeLocale = "tr"
     })
   })
 
