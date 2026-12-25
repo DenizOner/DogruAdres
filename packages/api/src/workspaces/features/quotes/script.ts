@@ -645,16 +645,32 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
         if(data.has_more){
           const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';
           moreBtn.textContent='Tümünü Göster ('+(data.total||0)+')';
+          let nextCursor=data.next_cursor||null;
           moreBtn.onclick=async()=>{
-            let nextOff=(data.quotes||[]).length;
-            while(nextOff<(data.total||0)){
-              const page=await api('/organization/quotes?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&limit=100&offset='+nextOff);
-              if(epoch!==quoteEpoch()||req!==vehicleQuotesReq||orgReq!==quoteOrgReq()||org!==currentOrg||detailVehicleId!==vehicleId)return;
-              for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshVeh,ro);
-              nextOff+=(page.quotes||[]).length;
-              if(!page.has_more||!(page.quotes||[]).length)break;
+            if(!nextCursor){
+              moreBtn.textContent='Sayfa imleci alınamadı';
+              moreBtn.disabled=true;
+              return;
             }
-            moreBtn.remove();
+            moreBtn.disabled=true;
+            moreBtn.textContent='Yükleniyor…';
+            try{
+              while(nextCursor){
+                const page=await api('/organization/quotes?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&limit=100&cursor='+encodeURIComponent(nextCursor));
+                if(epoch!==quoteEpoch()||req!==vehicleQuotesReq||orgReq!==quoteOrgReq()||org!==currentOrg||detailVehicleId!==vehicleId)return;
+                for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshVeh,ro);
+                if(page.has_more&&!page.next_cursor)throw new Error('Araç teklifleri sayfalaması devam imlecini döndürmedi.');
+                nextCursor=page.next_cursor||null;
+                if(!page.has_more)break;
+              }
+              moreBtn.remove();
+            }catch(err){
+              if(epoch===quoteEpoch()&&req===vehicleQuotesReq&&orgReq===quoteOrgReq()&&org===currentOrg&&detailVehicleId===vehicleId){
+                if(st)st.textContent=err.message||'Araç tekliflerinin devamı yüklenemedi.';
+                moreBtn.disabled=false;
+                moreBtn.textContent='Tekrar Dene';
+              }
+            }
           };
           list.append(moreBtn);
         }
