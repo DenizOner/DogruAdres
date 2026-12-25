@@ -8,6 +8,11 @@ on:
         required: false
         default: false
         type: boolean
+      scheduled_run:
+        description: "Internal scheduled trigger; leave unchecked for manual deployment"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -22,7 +27,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: production
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        (
+          github.actor == github.repository_owner &&
+          github.triggering_actor == github.repository_owner
+        ) ||
+        (
+          inputs.scheduled_run == true &&
+          github.actor_id == '41898282' &&
+          github.run_attempt == 1
+        )
+      )
 
     steps:
       - name: Checkout exact main revision

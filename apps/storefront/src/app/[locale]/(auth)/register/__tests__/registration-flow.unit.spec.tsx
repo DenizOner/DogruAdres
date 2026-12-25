@@ -8,7 +8,7 @@ mock.module("next/link", () => ({
 
 import { renderToString } from "react-dom/server"
 import { evaluatePasswordStrength } from "../password-strength"
-import { createRegistrationSubmitter, textInputChange, toggleValue } from "../registration-flow"
+import { createRegistrationSubmitter, textInputChange, toggleValue, type RegistrationSubmissionState } from "../registration-flow"
 
 let RegisterClient: React.ComponentType
 let RegistrationSuccessPanel: React.ComponentType<{
@@ -23,14 +23,26 @@ let RegistrationPasswordStrength: React.ComponentType<{
 }>
 
 beforeAll(async () => {
-  const module = await import("../RegisterClient")
-  RegisterClient = module.RegisterClient
-  RegistrationSuccessPanel = module.RegistrationSuccessPanel
-  RegistrationPasswordStrength = module.RegistrationPasswordStrength
+  const registerClientModule = await import("../RegisterClient")
+  RegisterClient = registerClientModule.RegisterClient
+  RegistrationSuccessPanel = registerClientModule.RegistrationSuccessPanel
+  RegistrationPasswordStrength = registerClientModule.RegistrationPasswordStrength
 })
 
-function createState(overrides: Record<string, unknown> = {}) {
-  const values = {
+type RegistrationStateValues = Pick<
+  RegistrationSubmissionState,
+  | "firstName"
+  | "lastName"
+  | "email"
+  | "mobilePhone"
+  | "password"
+  | "confirmPassword"
+  | "strength"
+  | "submitting"
+>
+
+function createState(overrides: Partial<RegistrationStateValues> = {}) {
+  const values: RegistrationStateValues = {
     firstName: "  Ada  ",
     lastName: "  Yılmaz  ",
     email: "  ada@example.invalid  ",
@@ -40,28 +52,41 @@ function createState(overrides: Record<string, unknown> = {}) {
     strength: evaluatePasswordStrength("Kamyon9!Oto"),
     submitting: false,
     ...overrides,
-  } as any
+  }
   const changes: Record<string, unknown[]> = {}
-  const setter = (key: string) => (value: unknown) => {
+
+  // Keep each setter tied to the corresponding production state field type.
+  const valueSetter = <K extends keyof RegistrationStateValues,>(key: K) =>
+    (value: RegistrationStateValues[K]) => {
+      ;(changes[key] ??= []).push(value)
+      values[key] = value
+    }
+
+  const textEffectSetter = (key: "errorMessage") => (value: string) => {
     ;(changes[key] ??= []).push(value)
-    if (key in values) values[key] = value
   }
-  const state = {
+
+  const booleanEffectSetter =
+    (key: "registered" | "emailVerificationPending") => (value: boolean) => {
+      ;(changes[key] ??= []).push(value)
+    }
+
+  const state: RegistrationSubmissionState = {
     ...values,
-    setSubmitting: setter("submitting"),
-    setErrorMessage: setter("errorMessage"),
-    setRegistered: setter("registered"),
-    setEmailVerificationPending: setter("emailVerificationPending"),
-    setFirstName: setter("firstName"),
-    setLastName: setter("lastName"),
-    setEmail: setter("email"),
-    setMobilePhone: setter("mobilePhone"),
-    setPassword: setter("password"),
-    setConfirmPassword: setter("confirmPassword"),
+    setSubmitting: valueSetter("submitting"),
+    setErrorMessage: textEffectSetter("errorMessage"),
+    setRegistered: booleanEffectSetter("registered"),
+    setEmailVerificationPending: booleanEffectSetter("emailVerificationPending"),
+    setFirstName: valueSetter("firstName"),
+    setLastName: valueSetter("lastName"),
+    setEmail: valueSetter("email"),
+    setMobilePhone: valueSetter("mobilePhone"),
+    setPassword: valueSetter("password"),
+    setConfirmPassword: valueSetter("confirmPassword"),
   }
+
   return { state, values, changes }
 }
-
 function response(status: number, body: unknown) {
   return {
     ok: status >= 200 && status < 300,

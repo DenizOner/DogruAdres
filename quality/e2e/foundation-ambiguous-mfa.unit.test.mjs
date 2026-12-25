@@ -88,11 +88,22 @@ test('core workflow inventory and feature-owned workflows remain merge-order ind
     { workflow: 'medusa-redis-event-bus-integration.yml', source: '../../packages/api/src/infrastructure/config/event-bus-config.ts' },
   ];
   const presentFeatures = optional.filter(({ source }) => existsSync(new URL(source, import.meta.url)));
+  // The core inventory now includes the three dedicated Oracle operations
+  // workflows. Keep them explicit so new scheduled entry points cannot silently
+  // disappear while the directory count still happens to match.
+  const oracleWorkflows = [
+    'scheduled-deploy-oracle.yml',
+    'oracle-scheduled-health-check.yml',
+    'oracle-resource-monitor.yml',
+  ];
   assert.equal(
     files.length,
-    12 + presentFeatures.length,
+    15 + presentFeatures.length,
     `workflow inventory drift: ${files.join(',')}`
   );
+  for (const workflow of oracleWorkflows) {
+    assert.ok(files.includes(workflow), `Oracle operations workflow missing: ${workflow}`);
+  }
   for (const { workflow } of presentFeatures) {
     assert.ok(files.includes(workflow), `feature source exists but workflow is missing: ${workflow}`);
   }
