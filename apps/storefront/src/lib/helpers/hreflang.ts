@@ -1,3 +1,29 @@
+// These are the only locale prefixes exposed by the current public Storefront.
+// Keep crawler discovery and runtime locale negotiation on this same contract.
+export const SUPPORTED_STOREFRONT_LOCALES = ["tr", "en", "ar"] as const
+
+export const getPublicSiteOrigin = (baseUrl?: string | null): string | null => {
+  if (!baseUrl?.trim()) return null
+
+  try {
+    const parsed = new URL(baseUrl)
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null
+    }
+
+    return parsed.origin
+  } catch {
+    return null
+  }
+}
+
 export const toHreflang = (code: string): string => {
   const map: Record<string, string> = {
     tr: "tr-TR",
