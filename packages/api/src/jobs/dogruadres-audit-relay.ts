@@ -68,7 +68,8 @@ export async function runJobBoardAuditRelayBatch(
   container: MedusaContainer,
   max = MAX_RELAY_BATCH_PER_RUN
 ): Promise<{ delivered: number; idle: boolean; lastOutcome: string }> {
-  return drainRelayBatch(() => relayJobBoardAuditWorkflow(container).run(), max)
+  const runOne = () => relayJobBoardAuditWorkflow(container).run()
+  return drainRelayBatch(runOne, max)
 }
 
 export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
