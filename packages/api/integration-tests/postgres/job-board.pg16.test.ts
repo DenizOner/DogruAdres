@@ -35,7 +35,14 @@ if (
 }
 const SQL = (globalThis as any).Bun?.SQL
 if (typeof SQL !== "function") throw Error("Bun PostgreSQL driver unavailable")
-const db = new SQL(url.toString())
+// The workflow's mfa_ci_ephemeral database is shared with later MFA,
+// backup/restore and Foundation tests. Never drop/reset its public schema.
+// Create a task-owned child database for this destructive schema acceptance.
+const admin = new SQL(url.toString())
+const databaseName = "da_job_board_ci_" + randomUUID().replace(/-/g,"")
+const isolatedUrl = new URL(url.toString())
+isolatedUrl.pathname = "/" + databaseName
+const db = new SQL(isolatedUrl.toString())
 
 type Query = { unsafe(sql: string, params?: readonly unknown[]): Promise<any[]> }
 const sql = (tx: Query, text: string, params: unknown[] = []) => {
@@ -177,15 +184,22 @@ async function main() {
     count++
     process.stdout.write("PASS real PG16 DA-JOB: " + name + "\n")
   }
+  let databaseCreated = false
   try {
-    const identity = (await db.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
+    const identity = (await admin.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
     assert.equal(identity.name, "mfa_ci_ephemeral")
     assert.match(identity.ver, /^16\d{4}$/)
+    const collision = await admin.unsafe("select count(*)::int as n from pg_database where datname=$1",[databaseName])
+    assert.equal(collision[0].n,0,"task-owned Job Board database name must be unused")
+    await admin.unsafe('create database "'+databaseName+'"')
+    databaseCreated = true
 
-    // Existing PG16 workflow nodes intentionally share a disposable database.
-    // This test resets only that guarded ephemeral public schema before seeding.
-    await db.unsafe("drop schema if exists public cascade")
-    await db.unsafe("create schema public")
+    // All synthetic Foundation fixtures and the real Job Board migrations
+    // live in the random task database; the shared workflow database remains
+    // untouched for subsequent Foundation/MFA acceptance steps.
+    const isolated = (await db.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
+    assert.equal(isolated.name,databaseName)
+    assert.match(isolated.ver,/^16\d{4}$/)
     await seedFoundation(db)
     // Apply the exact migrations in their production timestamp order.
     await migrate(db, Migration20261225180000)
@@ -550,6 +564,10 @@ async function main() {
     process.stdout.write("PASS all "+count+" real PG16 DA-JOB checks\n")
   } finally {
     await db.close()
+    if(databaseCreated) {
+      await admin.unsafe('drop database "'+databaseName+'" with (force)')
+    }
+    await admin.close()
   }
 }
 main().then(()=>process.exit(0)).catch(error=>{console.error(error);process.exit(1)})
