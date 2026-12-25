@@ -662,6 +662,10 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: apps/storefront
         run: bun test 'src/components/molecules/ForgotPasswordForm/__tests__/forgot-password-form.unit.spec.tsx' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-forgot
+      - name: Storefront password-reset server action unit contract (isolated SDK mock)
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+        working-directory: apps/storefront
+        run: bun test 'src/lib/data/__tests__/customer-password-reset.unit.spec.ts' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-reset-action
       - name: Storefront LoginForm navigation unit test (node)
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: apps/storefront
@@ -811,7 +815,7 @@ jobs:
             add_report "coverage/$name/lcov.info" required "$API_ABS" "$API_SRC" "$API_INTEG"
           done
           add_report "coverage/bun-storefront-price/lcov.info" optional 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
-          for name in bun-storefront-all bun-storefront-navigation bun-storefront-forgot; do
+          for name in bun-storefront-all bun-storefront-navigation bun-storefront-forgot bun-storefront-reset-action; do
             add_report "coverage/$name/lcov.info" required 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
           done
           add_report "coverage/bun-admin/lcov.info" required 's|^SF:.*/apps/admin/|SF:apps/admin/|' 's|^SF:src/|SF:apps/admin/src/|'
