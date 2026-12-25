@@ -23,7 +23,7 @@ mock.module("next/navigation", () => ({
 // Use a test-file-relative path so Bun resolves the mock to the same physical
 // module as the aliased production import. Its cookies/server-only dependency
 // must never be evaluated by this render-only navigation contract.
-mock.module("../../../../lib/data/customer.ts", () => ({
+mock.module("../../../../lib/data/customer-password-reset.ts", () => ({
   sendResetPasswordEmail: async () => ({ success: true }),
 }))
 

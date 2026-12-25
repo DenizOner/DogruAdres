@@ -7,7 +7,7 @@ import { FieldError, FormProvider, useForm, useFormContext } from 'react-hook-fo
 import { Button } from '@/components/atoms';
 import { LabeledInput } from '@/components/cells';
 import LocalizedClientLink from '@/components/molecules/LocalizedLink/LocalizedLink';
-import { sendResetPasswordEmail } from '@/lib/data/customer';
+import { sendResetPasswordEmail } from '@/lib/data/customer-password-reset';
 
 import { ForgotPasswordFormData, forgotPasswordSchema } from './schema';
 

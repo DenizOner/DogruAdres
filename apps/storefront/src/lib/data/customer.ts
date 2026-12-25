@@ -319,20 +319,4 @@ export const updateCustomerPassword = async (password: string, token: string): P
   return { success: true, error: null };
 };
 
-export const sendResetPasswordEmail = async (email: string) => {
-  const res = await (sdk.auth.$actorType.$authProvider.resetPassword
-    .mutate({
-      $actorType: 'customer',
-      $authProvider: 'emailpass',
-      identifier: email
-    } as never) as unknown as Promise<unknown>)
-    .then(() => {
-      return { success: true, error: null };
-    })
-    .catch(() => {
-      // The public reset request must not expose provider errors, accounts or internal detail.
-      return { success: false, error: 'Password reset is temporarily unavailable. Please try again.' };
-    });
-
-  return res;
-};
+export { sendResetPasswordEmail } from './customer-password-reset';
