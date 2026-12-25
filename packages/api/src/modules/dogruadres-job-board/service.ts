@@ -253,10 +253,12 @@ export default class JobBoardModuleService extends MedusaService({
     // Explicit allow-list: full description, internal moderation fields,
     // contacts, and applications are excluded from this preview projection.
     return db.execute(
-      `select id,title,summary,employment_type,workplace_type,location,published_at
-       from da_job_listing where status='published' and deleted_at is null
-       and (?='' or title ilike '%'||?||'%' or summary ilike '%'||?||'%' or location ilike '%'||?||'%')
-       order by published_at desc,id desc limit 50`,
+      `select l.id,l.title,l.summary,l.employment_type,l.workplace_type,l.location,l.published_at
+       from da_job_listing l
+       join da_organization o on o.id=l.organization_id and o.status='active' and o.deleted_at is null
+       where l.status='published' and l.deleted_at is null
+       and (?='' or l.title ilike '%'||?||'%' or l.summary ilike '%'||?||'%' or l.location ilike '%'||?||'%')
+       order by l.published_at desc,l.id desc limit 50`,
       [q,q,q,q],
     )
   }
@@ -266,7 +268,10 @@ export default class JobBoardModuleService extends MedusaService({
     const db=this.db(ctx);await this.assertCandidate(db,personId);await this.assertRealPersonIdentity(db,personId)
     if(!LISTING_RE.test(listingId))throw bad()
     const rows=await db.execute(
-      "select id,title,summary,description,employment_type,workplace_type,location,published_at from da_job_listing where id=? and status='published' and deleted_at is null",
+      `select l.id,l.title,l.summary,l.description,l.employment_type,l.workplace_type,l.location,l.published_at
+       from da_job_listing l
+       join da_organization o on o.id=l.organization_id and o.status='active' and o.deleted_at is null
+       where l.id=? and l.status='published' and l.deleted_at is null`,
       [listingId],
     )
     if(rows.length!==1)throw missing()
@@ -357,7 +362,12 @@ export default class JobBoardModuleService extends MedusaService({
     if(profiles.length!==1)throw profileRequired()
     const history=await db.execute("select id from da_job_candidate_employment where person_id=? and profile_id=? and deleted_at is null limit 1",[personId,profiles[0].id])
     if(!profiles[0].no_prior_experience&&history.length===0)throw profileRequired()
-    const listings=await db.execute("select id,organization_id from da_job_listing where id=? and status='published' and deleted_at is null",[listingId]) as Array<{id:string;organization_id:string}>
+    const listings=await db.execute(
+      `select l.id,l.organization_id from da_job_listing l
+       join da_organization o on o.id=l.organization_id and o.status='active' and o.deleted_at is null
+       where l.id=? and l.status='published' and l.deleted_at is null`,
+      [listingId],
+    ) as Array<{id:string;organization_id:string}>
     if(listings.length!==1)throw missing()
     const appId=id("dajapp")
     try{
