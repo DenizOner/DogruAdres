@@ -113,6 +113,28 @@ export async function verifyVehicleAndQuoteE2E(
     f.elements.business_email.value = 'ahmet-e2e@example.invalid';
   })()`)
   await browser.click("#company-contact-form button[type='submit']")
+  // The form submits asynchronously and triggers a background list refresh.
+  // Re-run the same visible Rehber search action so the following assertions
+  // observe a completed first page, not the previous organization's stale DOM.
+  await browser.click("#company-contacts-search-btn")
+  await browser.wait(
+    "document.getElementById('company-contacts-status').textContent !== 'Rehber yükleniyor…' && document.getElementById('company-contacts-status').textContent !== 'Devamı yükleniyor…'",
+    "B06 Rehber first-page refresh"
+  )
+  const firstContactPage = await browser.eval(`(async () => {
+    const response = await fetch('/organization/contacts?organization_id=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&limit=50');
+    const body = await response.json().catch(() => ({}));
+    return {
+      status: response.status,
+      count: Array.isArray(body.contacts) ? body.contacts.length : 0,
+      hasMore: body.page?.has_more === true,
+      hasCursor: typeof body.page?.next_cursor === 'string' && body.page.next_cursor.length > 0,
+    };
+  })()`)
+  assert.equal(firstContactPage.status, 200, "Rehber first page must be readable over the real browser session")
+  assert.equal(firstContactPage.count, 50, "Rehber first page must contain the requested 50 records")
+  assert.equal(firstContactPage.hasMore, true, "The 105 seeded records must produce a next page")
+  assert.equal(firstContactPage.hasCursor, true, "Rehber must provide an opaque cursor for the next page")
   // The Rehber UI loads 50 cards per page; follow its real cursor until the
   // newly-created contact appears (the 105 fixtures place it on page three).
   for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
