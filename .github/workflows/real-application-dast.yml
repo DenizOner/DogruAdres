@@ -85,6 +85,10 @@ jobs:
             zap-baseline.py -t "${BASE_URL}/" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I
           test -s "$RUNNER_TEMP/zap-anon/zap-anon.json"
 
+      - name: Test ZAP API client transport retry policy
+        shell: bash
+        run: python3 quality/dast/test_zap_api_client.py
+
       - name: Authenticated passive scan (real login via ZAP context)
         shell: bash
         env:
