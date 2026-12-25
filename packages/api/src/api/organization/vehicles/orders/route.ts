@@ -391,23 +391,23 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
             for (const ord of og.orders) {
               const ordSt = normalizeOrderStatus(ord?.status)
               if (!ord?.id || !linkedOrderIds.has(ord.id) || !ordSt || CANCELLED_ORDER_STATUSES.has(ordSt)) continue
-            for (const item of ord.items || []) {
-              if (!item?.id || !Number.isSafeInteger(item.quantity) || item.quantity < 1) continue
-              const assigned = assignedByItem.get(item.id) || 0
-              const remaining = Math.max(0, item.quantity - assigned)
-              if (remaining > 0 || assignedToCurrentVehicle.has(item.id)) {
-                availableItems.push({
-                  order_group_id: g.id,
-                  order_id: ord.id,
-                  order_item_id: item.id,
-                  order_display_id: Number.isSafeInteger(ord.display_id) ? ord.display_id : null,
-                  item_title: typeof item.title === "string" && item.title ? item.title : item.id,
-                  total_quantity: item.quantity,
-                  assigned_quantity: assigned,
-                  remaining_quantity: remaining,
-                })
+              for (const item of ord.items || []) {
+                if (!item?.id || !Number.isSafeInteger(item.quantity) || item.quantity < 1) continue
+                const assigned = assignedByItem.get(item.id) || 0
+                const remaining = Math.max(0, item.quantity - assigned)
+                if (remaining > 0 || assignedToCurrentVehicle.has(item.id)) {
+                  availableItems.push({
+                    order_group_id: g.id,
+                    order_id: ord.id,
+                    order_item_id: item.id,
+                    order_display_id: Number.isSafeInteger(ord.display_id) ? ord.display_id : null,
+                    item_title: typeof item.title === "string" && item.title ? item.title : item.id,
+                    total_quantity: item.quantity,
+                    assigned_quantity: assigned,
+                    remaining_quantity: remaining,
+                  })
+                }
               }
-            }
             }
           }
           if (groups.length < pageSize) {
