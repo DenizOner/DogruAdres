@@ -790,6 +790,24 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       )
     ).rejects.toThrow("QUOTE_EXPIRED")
 
+    // The API must reject commercial responses to expired sent quotes too;
+    // the UI's effective_status projection is not an authorization boundary.
+    ;(svc as any).listQuotes = async () => [{
+      id: "daqt_exp_sent", status: "sent", active_version: 1,
+      valid_until: new Date(Date.now() - 1000), deleted_at: null,
+    }]
+    for (const status of ["accepted", "rejected"] as const) {
+      await expect(
+        svc.transitionStatus(
+          "daorg_01",
+          "daqt_exp_sent",
+          { status, expected_version: 1 },
+          async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+          { transactionManager: { execute: async () => [] } } as any
+        )
+      ).rejects.toThrow("QUOTE_EXPIRED")
+    }
+
     // Editing an approved/sent quote creates a new unapproved draft version
     let updatedVersionPayload: any = null
     ;(svc as any).listQuotes = async () => [{
