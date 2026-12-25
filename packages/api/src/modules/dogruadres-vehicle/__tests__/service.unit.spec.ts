@@ -60,9 +60,14 @@ describe("Closed Vehicle mutation foundation", () => {
     await expect(f.service.mutateVehicle_("update", "org_one", { plate: "34 ABC" }, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_NO_CHANGE")
     expect(f.createVehicleAuditEvents).not.toHaveBeenCalled()
   })
-  it("rejects deleted resources, Organization injection, and member deletion", async () => {
+  it("trusts the verified Policy A decision for a group-authorized Member delete and still rejects invalid resources", async () => {
     const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => ({ ...f.actor, role: "member" }))
-    await expect(f.service.mutateVehicle_("delete", "org_one", {}, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_ACCESS_DENIED")
+    await expect(f.service.mutateVehicle_("delete", "org_one", {}, f.existing.id, undefined, f.context)).resolves.toEqual(f.existing)
+    expect(f.softDeleteVehicles).toHaveBeenCalledTimes(1)
+    expect(f.createVehicleAuditEvents).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "vehicle.deleted", actor_person_id: "person_one" }),
+      expect.anything()
+    )
     f.listVehicles.mockResolvedValueOnce([{ ...f.existing, deleted_at: new Date() }] as never)
     await expect(f.service.mutateVehicle_("update", "org_one", { label: "x" }, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
     await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34", organization_id: "org_other" }, undefined, undefined, f.context)).rejects.toThrow()
@@ -243,6 +248,26 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(await f2.service.listLiveVehicles("org_one", f2.context)).toEqual([])
     const f3 = fixture(); f3.listVehicles.mockResolvedValueOnce(undefined as never)
     expect(await f3.service.listLiveVehicles("org_one", f3.context)).toEqual([])
+  })
+
+  it("listAllVehicles paginates live and archived rows in descending creation order", async () => {
+    const f = fixture()
+    const batch = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `v${i}` }))
+    f.listVehicles.mockResolvedValueOnce(batch(100) as never).mockResolvedValueOnce(batch(2) as never)
+    const all = await f.service.listAllVehicles("org_one", f.context)
+    expect(all).toHaveLength(102)
+    expect(f.listVehicles).toHaveBeenNthCalledWith(
+      1,
+      { organization_id: "org_one" },
+      { withDeleted: true, order: { created_at: "DESC" }, take: 100, skip: 0 },
+      expect.objectContaining({ transactionManager: f.context.transactionManager })
+    )
+    expect(f.listVehicles).toHaveBeenNthCalledWith(
+      2,
+      { organization_id: "org_one" },
+      { withDeleted: true, order: { created_at: "DESC" }, take: 100, skip: 100 },
+      expect.anything()
+    )
   })
 
   it("getLiveVehicle returns the single scoped row or null", async () => {
