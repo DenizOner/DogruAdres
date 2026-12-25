@@ -1009,6 +1009,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const csrfHash = digest(csrfToken)
     let cloneCalled = false
     let listQuotesCalled = false
+    let capturedCloneOptions: any = null
 
     const baseReq: any = {
       headers: {
@@ -1017,7 +1018,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         origin: "https://example.com",
       },
       query: { organization: "daorg_01" },
-      body: { action: "clone", source_quote_id: "daqt_src" },
+      body: { action: "clone", source_quote_id: "daqt_src", idempotency_key: "clone-key-01" },
       scope: {
         resolve: (key: string) => {
           if (key === "dogruadresAccess") {
@@ -1035,8 +1036,9 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
                 listQuotesCalled = true
                 return [{ id: "daqt_src", vehicle_id: "daveh_01", title: "Source", target_contact_id: null, deleted_at: null }]
               },
-              cloneQuote: async (..._args: any[]) => {
+              cloneQuote: async (...args: any[]) => {
                 cloneCalled = true
+                capturedCloneOptions = args[4]
                 return { id: "daqt_clone", versions: [] }
               },
             }
@@ -1067,6 +1069,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       expect(res.statusCode).toBe(201)
       expect(listQuotesCalled).toBe(true)
       expect(cloneCalled).toBe(true)
+      expect(capturedCloneOptions.idempotencyKey).toBe("clone-key-01")
     } finally {
       if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
       else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
