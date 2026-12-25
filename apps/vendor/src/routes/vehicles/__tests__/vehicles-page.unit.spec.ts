@@ -314,9 +314,17 @@ describe("VehiclesPage - VEH-01..06 regression coverage", () => {
     }
   })
 
-  it("VEH-01: separator-only search does not match via plate_key", () => {
-    expect(filterVehicles(sampleVehicles, "---")).toHaveLength(0)
+  it("VEH-01: separator-only search does not match dashed plate display values", () => {
+    const dashedPlate = { ...sampleVehicles[0], plate: "34-ABC-123" }
+    expect(filterVehicles([dashedPlate], "---")).toHaveLength(0)
+    expect(filterVehicles([dashedPlate], "-")).toHaveLength(0)
+    expect(filterVehicles([dashedPlate], "34-ABC")).toHaveLength(1)
     expect(filterVehicles(sampleVehicles, "   ")).toHaveLength(1)
+  })
+
+  it("VEH-01: keeps valid VIN hyphen searches independent from plate normalization", () => {
+    const vinOnly = { ...sampleVehicles[0], plate: null, plate_key: null, vin: "WVW-ZZZ-123", vin_key: "WVW-ZZZ-123" }
+    expect(filterVehicles([vinOnly], "-")).toHaveLength(1)
   })
 
   it("VEH-02 & VEH-03: rejects non-ASCII Unicode lookalikes and control/tab whitespace before normalization", () => {
