@@ -31,6 +31,7 @@ mock.module("../../client", () => ({
 }))
 
 const { sendResetPasswordEmail } = await import("../customer-password-reset")
+const customerModule = await import("../customer")
 
 describe("public password-reset email server action", () => {
   it("uses the customer emailpass reset endpoint and returns success", async () => {
@@ -43,6 +44,17 @@ describe("public password-reset email server action", () => {
     expect(actualInput.$actorType).toBe("customer")
     expect(actualInput.$authProvider).toBe("emailpass")
     expect(actualInput.identifier).toBe("synthetic@example.invalid")
+    expect(result).toEqual({ success: true, error: null })
+  })
+
+  it("keeps the existing customer data API compatible through the isolated action", async () => {
+    rejectReset = false
+    receivedInput = undefined
+
+    const result = await customerModule.sendResetPasswordEmail("profile@example.invalid")
+
+    const actualInput = receivedInput as ResetPasswordInput
+    expect(actualInput.identifier).toBe("profile@example.invalid")
     expect(result).toEqual({ success: true, error: null })
   })
 

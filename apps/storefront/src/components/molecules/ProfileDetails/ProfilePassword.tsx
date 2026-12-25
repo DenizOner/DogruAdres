@@ -7,7 +7,7 @@ import { Divider, Heading } from "@medusajs/ui"
 import { useState } from "react"
 import { Modal } from "../Modal/Modal"
 import { HttpTypes } from "@medusajs/types"
-import { sendResetPasswordEmail } from "@/lib/data/customer-password-reset"
+import { sendResetPasswordEmail } from "@/lib/data/customer"
 
 export const ProfilePassword = ({
   user,
