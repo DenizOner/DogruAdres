@@ -1,0 +1,332 @@
+/**
+ * DA-JOB (#585) real PostgreSQL 16 acceptance.
+ *
+ * Runs the production JobBoardModuleService and the two real Job Board
+ * migrations against the task-owned disposable CI PG16 database. Only the
+ * minimal pre-existing Foundation tables used by the Job Board boundary are
+ * created as fixtures; the Job Board-owned schema and all feature SQL are
+ * production code.
+ *
+ * Covers listing/moderation lifecycle, active Organization isolation,
+ * preview field minimization, real-person proof gates, candidate profile and
+ * employment history, mobile-phone presence, application uniqueness,
+ * Organization-scoped application access, status transitions and the
+ * module-owned append-only audit/outbox.
+ */
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import JobBoardModuleService, { JobBoardError } from "../../src/modules/dogruadres-job-board/service"
+import { Migration20261225180000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225180000"
+import { Migration20261225200000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225200000"
+
+const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
+if (
+  process.env.CI !== "true" ||
+  process.env.PG_MFA_TEST_SENTINEL !== "mfa-pg16-disposable-ci-v1" ||
+  url.protocol !== "postgres:" ||
+  url.hostname !== "127.0.0.1" ||
+  url.port !== "5432" ||
+  url.username !== "mfa_test" ||
+  url.pathname !== "/mfa_ci_ephemeral"
+) {
+  throw Error("REFUSED: only the task-owned disposable PG16 CI service is permitted")
+}
+const SQL = (globalThis as any).Bun?.SQL
+if (typeof SQL !== "function") throw Error("Bun PostgreSQL driver unavailable")
+const db = new SQL(url.toString())
+
+type Query = { unsafe(sql: string, params?: readonly unknown[]): Promise<any[]> }
+const sql = (tx: Query, text: string, params: unknown[] = []) => {
+  let n = 0
+  const statement = text.replace(/\?/g, () => "$" + ++n)
+  assert.equal(n, params.length, "SQL bind count")
+  return tx.unsafe(statement, params)
+}
+async function migrate(tx: Query, Ctor: new (...args: any[]) => any) {
+  const migration = new Ctor()
+  const statements: string[] = []
+  migration.addSql = (statement: string) => statements.push(statement)
+  await migration.up()
+  for (const statement of statements) await tx.unsafe(statement)
+}
+function contextFor(tx: Query) {
+  const manager = {
+    execute: (statement: string, params: unknown[] = []) => sql(tx, statement, params),
+    flush: async () => undefined,
+  }
+  return { transactionManager: manager } as any
+}
+function expectJobError(error: unknown, code: string) {
+  assert.ok(error instanceof JobBoardError, "expected a typed Job Board service error")
+  assert.equal((error as JobBoardError).code, code)
+}
+async function rejectsJob(promise: Promise<unknown>, code: string) {
+  await assert.rejects(promise, error => {
+    expectJobError(error, code)
+    return true
+  })
+}
+
+const ORG = "daorg_jobpg_company"
+const FOREIGN_ORG = "daorg_jobpg_foreign"
+const OWNER = "daprs_jobpg_owner"
+const MEMBER_WITHOUT_GRANT = "daprs_jobpg_member"
+const MODERATOR = "daprs_jobpg_moderator"
+const CANDIDATE = "daprs_jobpg_candidate"
+const LISTING_INPUT = {
+  title: "Parça Satış Uzmanı",
+  summary: "B2B yedek parça satış ekibi için.",
+  description: "Müşteri taleplerinin yönetimi ve teklif hazırlanması.",
+  employment_type: "full_time" as const,
+  workplace_type: "hybrid" as const,
+  location: "İstanbul",
+}
+const UPDATED_LISTING_INPUT = {
+  ...LISTING_INPUT,
+  title: "Kıdemli Parça Satış Uzmanı",
+  summary: "Kıdemli B2B yedek parça satış ekibi için.",
+}
+const owner = { organizationId: ORG, personId: OWNER, actorType: "user" as const, actorId: "usr_jobpg_owner", role: "owner" as const }
+const moderator = { personId: MODERATOR, actorType: "user" as const, actorId: "usr_jobpg_moderator", role: "platform_staff" as const }
+const candidate = { personId: CANDIDATE, actorType: "user" as const, actorId: "usr_jobpg_candidate" }
+
+async function seedFoundation(tx: Query) {
+  // These are the smallest pre-existing Foundation records queried by the
+  // Job Board boundary. Their data is synthetic and confined to this PG16 DB.
+  await tx.unsafe(`create table da_organization(
+    id text primary key,name text not null,status text not null default 'active',deleted_at timestamptz
+  )`)
+  await tx.unsafe(`create table da_person(
+    id text primary key,display_name text,mobile_phone text,disabled_at timestamptz,deleted_at timestamptz
+  )`)
+  await tx.unsafe(`create table da_organization_membership(
+    id text primary key,organization_id text not null,person_id text not null,
+    role text not null,status text not null default 'active',protected_owner boolean not null default false,
+    deleted_at timestamptz
+  )`)
+  await tx.unsafe(`create table da_audit_event(
+    id text primary key,organization_id text,action text not null,deleted_at timestamptz
+  )`)
+  await tx.unsafe(`create table da_security_outbox(
+    id text primary key,audit_event_id text not null unique,created_at timestamptz not null default now()
+  )`)
+  await tx.unsafe(
+    "insert into da_organization(id,name,status) values ($1,'Job Board PG16 Company','active'),($2,'Foreign Company','active')",
+    [ORG,FOREIGN_ORG],
+  )
+  await tx.unsafe(
+    "insert into da_person(id,display_name,mobile_phone) values ($1,'PG16 Owner',null),($2,'PG16 Member',null),($3,'PG16 Moderator',null),($4,'PG16 Candidate',null)",
+    [OWNER,MEMBER_WITHOUT_GRANT,MODERATOR,CANDIDATE],
+  )
+  await tx.unsafe(
+    `insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner)
+     values ('daomem_jobpg_owner',$1,$2,'owner','active',true),
+            ('daomem_jobpg_member',$1,$3,'member','active',false)`,
+    [ORG,OWNER,MEMBER_WITHOUT_GRANT],
+  )
+  // A real platform provisioning evidence pair is required by the service.
+  await tx.unsafe(
+    "insert into da_audit_event(id,organization_id,action) values ('daa_jobpg_provision',$1,'organization.provisioned')",
+    [ORG],
+  )
+  await tx.unsafe(
+    "insert into da_security_outbox(id,audit_event_id) values ('daout_jobpg_provision','daa_jobpg_provision')",
+  )
+}
+
+async function main() {
+  let count = 0
+  const check = async (name: string, fn: () => Promise<void>) => {
+    await fn()
+    count++
+    process.stdout.write("PASS real PG16 DA-JOB: " + name + "\n")
+  }
+  try {
+    const identity = (await db.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
+    assert.equal(identity.name, "mfa_ci_ephemeral")
+    assert.match(identity.ver, /^16\d{4}$/)
+
+    // Existing PG16 workflow nodes intentionally share a disposable database.
+    // This test resets only that guarded ephemeral public schema before seeding.
+    await db.unsafe("drop schema if exists public cascade")
+    await db.unsafe("create schema public")
+    await seedFoundation(db)
+    await migrate(db, Migration20261225180000)
+    await migrate(db, Migration20261225200000)
+
+    const service: any = Object.create(JobBoardModuleService.prototype)
+    const ctx = contextFor(db)
+
+    await check("real migrations create independent Job Board and audit/outbox tables", async () => {
+      const rows = await db.unsafe(
+        "select to_regclass('da_job_listing') as listing,to_regclass('da_job_candidate_profile') as profile,to_regclass('da_job_application') as application,to_regclass('da_job_board_audit_event') as audit,to_regclass('da_job_board_audit_outbox') as outbox",
+      )
+      assert.equal(rows.length, 1)
+      for (const key of ["listing","profile","application","audit","outbox"]) assert.ok(rows[0][key], key+" table exists")
+      const hrRows = await db.unsafe("select to_regclass('da_hr_employee') as hr_employee")
+      assert.equal(hrRows[0].hr_employee, null, "Job Board migration must not create or activate HR tables")
+    })
+
+    let listingId = ""
+    await check("active provisioned Owner creates a draft with one source audit and outbox", async () => {
+      const created = await service.createListing(owner,ORG,LISTING_INPUT,ctx)
+      listingId = created.id
+      assert.match(listingId,/^dajob_[A-Za-z0-9_-]+$/)
+      assert.deepEqual({status:created.status,version:created.version},{status:"draft",version:1})
+      const events = await db.unsafe(
+        "select count(*)::int as n from da_job_board_audit_event where organization_id=$1 and action='listing.created'",
+        [ORG],
+      )
+      const outboxes = await db.unsafe(
+        "select count(*)::int as n from da_job_board_audit_outbox where source_module='dogruadres-job-board'",
+      )
+      assert.equal(events[0].n,1)
+      assert.equal(outboxes[0].n,1)
+    })
+
+    await check("foreign or unlisted Company membership is denied by the Job Board transaction", async () => {
+      await rejectsJob(service.organizationListings({...owner,organizationId:FOREIGN_ORG},FOREIGN_ORG,ctx),"ACCESS_DENIED")
+      // The candidate has a valid Person record but no active membership in the Company.
+      await rejectsJob(service.organizationListings({...owner,personId:CANDIDATE},ORG,ctx),"ACCESS_DENIED")
+    })
+
+    await check("listing moves draft -> moderation -> published", async () => {
+      const submitted = await service.submitListing(owner,ORG,listingId,1,ctx)
+      assert.deepEqual({status:submitted.status,version:submitted.version},{status:"pending_review",version:2})
+      const approved = await service.moderateListing(moderator,listingId,"approve",2,null,ctx)
+      assert.deepEqual({status:approved.status,version:approved.version},{status:"published",version:3})
+      const listing = await db.unsafe("select status,published_at from da_job_listing where id=$1",[listingId])
+      assert.equal(listing[0].status,"published")
+      assert.ok(listing[0].published_at)
+    })
+
+    await check("published preview is allow-listed and does not disclose full description", async () => {
+      const previews = await service.candidatePreviews(CANDIDATE,undefined,ctx)
+      assert.equal(previews.length,1)
+      assert.equal(previews[0].id,listingId)
+      assert.equal(previews[0].title,LISTING_INPUT.title)
+      assert.equal("description" in previews[0],false)
+      assert.equal("moderation_reason" in previews[0],false)
+    })
+
+    await check("full listing is denied without authoritative real-person proof", async () => {
+      await rejectsJob(service.fullListing(CANDIDATE,listingId,ctx),"REAL_PERSON_IDENTITY_REQUIRED")
+    })
+
+    await check("candidate saves a Person-owned profile and structured employment history", async () => {
+      const saved = await service.saveCandidateProfile(CANDIDATE,candidate,{
+        summary:"Otomotiv yedek parça satış deneyimi.",
+        no_prior_experience:false,
+        expected_version:0,
+        employment_history:[{
+          employer_name:"PG16 Otomotiv",
+          position_title:"Satış Danışmanı",
+          start_date:"2023-01-01",
+          end_date:"2024-06-30",
+          description:"B2B satış ve ürün araştırması.",
+        }],
+      },ctx)
+      assert.equal(saved.profile_completed,true)
+      assert.equal(saved.version,1)
+      const profile = await service.candidateProfile(CANDIDATE,ctx)
+      assert.equal(profile.profile.summary,"Otomotiv yedek parça satış deneyimi.")
+      assert.equal(profile.employment_history.length,1)
+      assert.equal(profile.employment_history[0].employer_name,"PG16 Otomotiv")
+      assert.equal(profile.employment_history[0].position_title,"Satış Danışmanı")
+    })
+
+    await check("real-person proof is required; saved phone syntax is a separate application gate", async () => {
+      await db.unsafe(
+        "insert into da_job_real_person_proof(id,person_id,provider,provider_reference_hash,verified_at) values ('dajid_jobpg_candidate',$1,'test-provider','sha256-jobpg-candidate',clock_timestamp())",
+        [CANDIDATE],
+      )
+      await rejectsJob(service.apply(CANDIDATE,candidate,listingId,ctx),"PHONE_REQUIRED")
+      await db.unsafe("update da_person set mobile_phone='+905555123456' where id=$1",[CANDIDATE])
+      const detail = await service.fullListing(CANDIDATE,listingId,ctx)
+      assert.equal(detail.id,listingId)
+      assert.equal(detail.description,LISTING_INPUT.description)
+    })
+
+    let applicationId = ""
+    await check("candidate submits exactly one application linked to the Person profile version", async () => {
+      const submitted = await service.apply(CANDIDATE,candidate,listingId,ctx)
+      applicationId = submitted.id
+      assert.match(applicationId,/^dajapp_[A-Za-z0-9_-]+$/)
+      assert.equal(submitted.status,"submitted")
+      await rejectsJob(service.apply(CANDIDATE,candidate,listingId,ctx),"CONFLICT")
+      const rows = await db.unsafe(
+        "select count(*)::int as n,min(profile_version_at_submission)::int as profile_version from da_job_application where listing_id=$1 and person_id=$2",
+        [listingId,CANDIDATE],
+      )
+      assert.equal(rows[0].n,1)
+      assert.equal(rows[0].profile_version,1)
+    })
+
+    await check("only the listing Organization can read its applicants and their submission profile", async () => {
+      const apps = await service.organizationApplications(owner,ORG,listingId,ctx)
+      assert.equal(apps.length,1)
+      assert.equal(apps[0].id,applicationId)
+      assert.equal(apps[0].candidate_name,"PG16 Candidate")
+      assert.equal(apps[0].candidate_phone,"+905555123456")
+      const work = typeof apps[0].employment_history==="string"
+        ? JSON.parse(apps[0].employment_history) : apps[0].employment_history
+      assert.equal(work.length,1)
+      assert.equal(work[0].employer_name,"PG16 Otomotiv")
+      await rejectsJob(
+        service.organizationApplications({...owner,organizationId:FOREIGN_ORG},FOREIGN_ORG,listingId,ctx),
+        "ACCESS_DENIED",
+      )
+    })
+
+    await check("application status uses optimistic version and audited transitions", async () => {
+      const reviewing = await service.updateApplicationStatus(owner,ORG,applicationId,1,"reviewing",ctx)
+      assert.deepEqual({status:reviewing.status,version:reviewing.version},{status:"reviewing",version:2})
+      const accepted = await service.updateApplicationStatus(owner,ORG,applicationId,2,"accepted",ctx)
+      assert.deepEqual({status:accepted.status,version:accepted.version},{status:"accepted",version:3})
+      await rejectsJob(service.updateApplicationStatus(owner,ORG,applicationId,2,"rejected",ctx),"CONFLICT")
+    })
+
+    await check("published edit is returned to moderation before it can go live again", async () => {
+      const updated = await service.updateListing(owner,ORG,listingId,3,UPDATED_LISTING_INPUT,ctx)
+      assert.deepEqual({status:updated.status,version:updated.version},{status:"pending_review",version:4})
+      const afterEdit = await db.unsafe("select published_at,status from da_job_listing where id=$1",[listingId])
+      assert.equal(afterEdit[0].status,"pending_review")
+      assert.equal(afterEdit[0].published_at,null)
+      const reapproved = await service.moderateListing(moderator,listingId,"approve",4,null,ctx)
+      assert.deepEqual({status:reapproved.status,version:reapproved.version},{status:"published",version:5})
+    })
+
+    await check("Owner closes a published listing and Platform moderation queue retains the closed record", async () => {
+      const closed = await service.closeListing(owner,ORG,listingId,5,ctx)
+      assert.deepEqual({status:closed.status,version:closed.version},{status:"closed",version:6})
+      const queue = await service.moderationQueue(moderator,ctx)
+      assert.ok(queue.some((row: any) => row.id===listingId && row.status==="closed"))
+    })
+
+    await check("every committed mutation has exactly one append-only audit source and outbox row", async () => {
+      const events = await db.unsafe(
+        "select action,resource,role_context from da_job_board_audit_event where organization_id in ($1,'platform') order by created_at,id",
+        [ORG],
+      )
+      const outboxes = await db.unsafe(
+        "select source_audit_event_id,count(*)::int as n from da_job_board_audit_outbox group by source_audit_event_id",
+      )
+      assert.ok(events.some((row: any) => row.action==="candidate_profile.updated" && row.organization_id==="platform"))
+      assert.ok(events.some((row: any) => row.action==="application.submitted" && row.role_context==="candidate"))
+      assert.ok(events.some((row: any) => row.action==="listing.approved" && row.role_context==="platform_staff"))
+      assert.ok(events.some((row: any) => row.action==="application.accepted" && row.resource==="job_application"))
+      assert.equal(outboxes.length,events.length)
+      assert.ok(outboxes.every((row: any) => row.n===1))
+      const privacy = await db.unsafe(
+        "select changed_fields::text as fields from da_job_board_audit_event where action='candidate_profile.updated'",
+      )
+      assert.ok(privacy.length)
+      assert.equal(privacy.some((row: any) => String(row.fields).includes("Otomotiv yedek parça satış deneyimi.")),false)
+    })
+
+    process.stdout.write("PASS all "+count+" real PG16 DA-JOB checks\n")
+  } finally {
+    await db.close()
+  }
+}
+main().then(()=>process.exit(0)).catch(error=>{console.error(error);process.exit(1)})

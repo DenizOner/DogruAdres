@@ -1178,6 +1178,9 @@ jobs:
           # #779 G03: Organization official company profile (Owner gate,
           # audit+outbox atomicity, missing-field reporting) on real PG16.
           bun integration-tests/postgres/organization-profile.pg16.test.ts
+          # DA-JOB (#585): real module DDL, listing/moderation lifecycle,
+          # candidate profile, proof/phone gates, scoped application and audit outbox.
+          bun integration-tests/postgres/job-board.pg16.test.ts
       # KM-09 is a critical identity boundary: classifier-selected native PG16 proof is required on Draft as well as ready PRs.
       - name: KM-09 native personal registration and email ownership — HTTP/SMTP/Chrome/PG16
         if: github.event_name == 'pull_request'
