@@ -757,7 +757,7 @@ describe("#779 G03/G04 route surfaces", () => {
       id: "daqt_cursor_01",
     }), "utf8").toString("base64url")
     const calls: any[] = []
-    const makeRequest = (query: Record<string, unknown>) => ({
+    const makeRequest = (query: Record<string, unknown>, listError?: Error) => ({
       query: { organization: ORG, ...query },
       headers: { cookie: "da_session=tok_valid" },
       scope: {
@@ -773,6 +773,7 @@ describe("#779 G03/G04 route surfaces", () => {
             return {
               listLiveQuotes: async (_org: string, _vehicle: string | null, options: any) => {
                 calls.push(options)
+                if (listError) throw listError
                 return {
                   quotes: [], total: 0, limit: options.limit, offset: options.offset ?? 0,
                   has_more: false, next_cursor: null,
@@ -812,6 +813,34 @@ describe("#779 G03/G04 route surfaces", () => {
     await quoteGet(makeRequest({ cursor: "not-a-valid-base64url-cursor" }) as any, invalidRes)
     expect(invalidRes.statusCode).toBe(400)
     expect(calls).toHaveLength(beforeInvalid)
+
+    // The request-boundary guard must reject non-string/oversized cursors
+    // before the cursor decoder or service is invoked.
+    const oversizedRes = makeRes()
+    await quoteGet(makeRequest({ cursor: "x".repeat(513) }) as any, oversizedRes)
+    expect(oversizedRes.statusCode).toBe(400)
+    expect(calls).toHaveLength(beforeInvalid)
+
+    // A cursor can pass the route's structural check but fail in the service
+    // adapter. Preserve 400 for a malformed cursor and 503 for unavailable PG.
+    const serviceInvalidRes = makeRes()
+    await quoteGet(
+      makeRequest({ cursor }, new Error("QUOTE_CURSOR_INVALID")) as any,
+      serviceInvalidRes
+    )
+    expect(serviceInvalidRes.statusCode).toBe(400)
+
+    const pgUnavailableRes = makeRes()
+    await quoteGet(
+      makeRequest({ cursor }, new Error("QUOTE_HISTORY_PG_UNAVAILABLE")) as any,
+      pgUnavailableRes
+    )
+    expect(pgUnavailableRes.statusCode).toBe(503)
+
+    // Unexpected service failures are not masked as pagination errors.
+    await expect(
+      quoteGet(makeRequest({ cursor }, new Error("unexpected quote query failure")) as any, makeRes())
+    ).rejects.toThrow("unexpected quote query failure")
   })
 
   test("contact detail: quote history failure surfaces 502 instead of empty history; success maps relations without person ids", async () => {
