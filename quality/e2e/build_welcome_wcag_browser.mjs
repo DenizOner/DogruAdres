@@ -21,6 +21,10 @@ const entry = [
   'import { SkipToMainContent, MainContentTarget } from "./src/components/atoms/SkipToMainContent/SkipToMainContent";',
   'import { WelcomeHero, TargetAudienceSection, IntegratedSolutionsSection, HowItWorksSection, TrustAndFaqSection } from "./src/components/sections/WelcomePage";',
   'import { Footer } from "./src/components/organisms/Footer/Footer";',
+  'import { LoginClient } from "./src/app/[locale]/(auth)/login/LoginClient";',
+  'import { RegisterClient } from "./src/app/[locale]/(auth)/register/RegisterClient";',
+  'import VerifyEmailPage from "./src/app/[locale]/auth/verify-email/page";',
+  'import { ForgotPasswordForm } from "./src/components/molecules/ForgotPasswordForm/ForgotPasswordForm";',
   'import { __setMockPath } from "next/navigation";',
   'const mount = document.getElementById("welcome-test-root");',
   'if (!mount) throw new Error("Test mount #welcome-test-root not found");',
@@ -46,6 +50,17 @@ const entry = [
   '  root.render(React.createElement(App));',
   '};',
   'window.__daRenderWelcome("/tr");',
+  'const authViews = { login: LoginClient, register: RegisterClient, verify: VerifyEmailPage, forgot: ForgotPasswordForm };',
+  'window.__daRenderAuth = (path, view) => { __setMockPath(path); const Component = authViews[view]; if (!Component) throw new Error("Unknown auth test view: " + view); root.render(React.createElement(Component)); };',
+  'window.fetch = async (input, init = {}) => {',
+  '  const url = new URL(String(input), window.location.origin);',
+  '  const method = String(init.method || "GET").toUpperCase();',
+  '  if (url.pathname === "/personal/session" && method === "GET") return new Response("{}", { status: 401, headers: { "content-type": "application/json" } });',
+  '  if (url.pathname === "/personal/lock" && method === "GET") return new Response("{}", { status: 401, headers: { "content-type": "application/json" } });',
+  '  if (url.pathname === "/auth/verify-email" && method === "GET") return new Response(JSON.stringify({ ok: true, status: "pending" }), { status: 200, headers: { "content-type": "application/json" } });',
+  '  if (url.pathname === "/auth/verify-email" && method === "POST") return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });',
+  '  return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });',
+  '};',
 ].join("\n");
 
 const nextNavigationStub = `
@@ -66,6 +81,7 @@ export function usePathname() {
   }, []);
   return p;
 }
+export function useSearchParams() { return { get: (name) => name === "token" ? "synthetic-verification-token" : null }; }
 export function useParams() {
   const m = currentPath.match(/^\\/([a-z]{2})(?:\\/|$)/i);
   return { locale: m ? m[1] : "tr" };
@@ -84,6 +100,18 @@ export default function Link({ href, children, ...props }) {
 const isolatedNext = {
   name: "welcome-wcag-next-isolation",
   setup(plugin) {
+    plugin.onResolve({ filter: /^@\// }, (args) => ({
+      path: resolve(storefront, "src", args.path.slice(2)),
+    }));
+    plugin.onResolve({ filter: /customer-password-reset/ }, () => ({
+      path: "password-reset-stub",
+      namespace: "welcome-password-reset-stub",
+    }));
+    plugin.onLoad({ filter: /.*/, namespace: "welcome-password-reset-stub" }, () => ({
+      contents: 'export async function sendResetPasswordEmail() { return { success: true, error: null }; }',
+      loader: "js",
+      resolveDir: storefront,
+    }));
     plugin.onResolve({ filter: /^next\/navigation$/ }, () => ({
       path: "next-navigation-stub",
       namespace: "welcome-next-stub",
@@ -115,7 +143,7 @@ await build({
   target: "chrome120",
   jsx: "automatic",
   define: {
-    "process.env": JSON.stringify({ NODE_ENV: "test" }),
+    "process.env": JSON.stringify({ NODE_ENV: "test", NEXT_PUBLIC_MEDUSA_BACKEND_URL: "https://api.example.invalid", NEXT_PUBLIC_BASE_URL: "https://store.example.invalid" }),
   },
   plugins: [isolatedNext],
   logLevel: "warning",
