@@ -429,12 +429,21 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       actor_id: "mem_other",
       role: "member",
     })
-    accessService.personalOrganizations.mockResolvedValueOnce({
-      person_id: "daprs_01",
-      actor_type: "member",
-      actor_id: "mem_01",
-      organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
-    })
+    // POST reads Organization once before verifying the order and again at
+    // the post-lock Policy A L-point. Supply both observations explicitly.
+    accessService.personalOrganizations
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
     const identityMismatchRes = makeRes()
     await POST(req, identityMismatchRes)
     expect(identityMismatchRes.statusCode).toBe(403)
@@ -448,12 +457,19 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       actor_id: "service_01",
       role: "member",
     })
-    accessService.personalOrganizations.mockResolvedValueOnce({
-      person_id: "daprs_01",
-      actor_type: "service",
-      actor_id: "service_01",
-      organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
-    })
+    accessService.personalOrganizations
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "service",
+        actor_id: "service_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
+      .mockResolvedValueOnce({
+        person_id: "daprs_01",
+        actor_type: "service",
+        actor_id: "service_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
     const unsupportedActorRes = makeRes()
     await POST(req, unsupportedActorRes)
     expect(unsupportedActorRes.statusCode).toBe(403)
@@ -467,12 +483,21 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       actor_id: "mem_01",
       role: "member",
     })
-    accessService.personalOrganizations.mockResolvedValueOnce({
-      person_id: "daprs_01",
-      actor_type: "member",
-      actor_id: "mem_01",
-      organizations: [{ id: orgId, role: "member" }],
-    })
+    accessService.personalOrganizations
+      .mockResolvedValueOnce({
+        // The pre-order check only needs to establish an active Member.
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      })
+      .mockResolvedValueOnce({
+        // The fresh post-lock L-point must independently require membership ID.
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      })
     const missingMembershipRes = makeRes()
     await POST(req, missingMembershipRes)
     expect(missingMembershipRes.statusCode).toBe(403)
