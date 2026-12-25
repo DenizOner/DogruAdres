@@ -727,6 +727,16 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(capturedCursorParams[5]).toBe("2026-12-25T11:58:21.000001Z")
     expect(capturedCursorParams[7]).toBe("daqt_cur_099")
 
+    // Cursor mode fails closed rather than falling back to millisecond Date
+    // serialization when PostgreSQL omits the precise ordering projection.
+    ;(svc as any).quoteListPgExecute_ = async () => [
+      { id: "daqt_no_precision_1", status: "draft", valid_until: new Date(Date.now() + 86400000), deleted_at: null },
+      { id: "daqt_no_precision_2", status: "draft", valid_until: new Date(Date.now() + 86400000), deleted_at: null },
+    ]
+    await expect(
+      svc.listLiveQuotes("daorg_01", null, { limit: 1, useCursor: true })
+    ).rejects.toThrow("QUOTE_CURSOR_ROW_INVALID")
+
     // Pre-send approval gate: draft cannot be sent directly; approveQuote -> approved -> recordSend -> sent; updateQuoteVersion resets to draft
     let updatedSendPayload: any = null
     ;(svc as any).createQuoteSends = async (d: any) => d
