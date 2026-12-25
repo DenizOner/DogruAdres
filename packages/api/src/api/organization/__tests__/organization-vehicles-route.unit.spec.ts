@@ -165,8 +165,11 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_owner",
         organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "owner" }],
       }),
+      getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_owner" }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
 
     const mockVehicles = [
@@ -195,8 +198,76 @@ describe("GET /organization/vehicles — route handler access control", () => {
     expect(res._status).not.toBe(400)
     expect(res._status).not.toBe(403)
     expect(res._body).toHaveProperty("vehicles")
+    expect(res._body.permissions).toEqual({ vehicle_delete: true })
     expect(res._body.vehicles).toHaveLength(1)
     expect(res._body.vehicles[0].plate).toBe("34 ABC 123")
+  })
+
+  it("returns group-based delete capability for a Member from the live effective permission service", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_member")
+    const mockAccess = {
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_member",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "member" }],
+      }),
+      getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_member" }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    }
+    ;(access as jest.Mock).mockReturnValue(mockAccess)
+    const mockVehicleService = { listLiveVehicles: jest.fn().mockResolvedValue([]) }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(res._status).toBe(200)
+    expect(mockAccess.personalEffectivePermission).toHaveBeenCalledWith("daomem_member", "vehicle.delete")
+    expect(res._body.permissions).toEqual({ vehicle_delete: true })
+  })
+
+  it("fails closed for delete affordance when effective permission lookup fails", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_member",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "member" }],
+      }),
+      getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_member" }),
+      personalEffectivePermission: jest.fn().mockRejectedValue(new Error("permission store unavailable")),
+    })
+    const mockVehicleService = { listLiveVehicles: jest.fn().mockResolvedValue([]) }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(res._status).toBe(200)
+    expect(res._body.permissions).toEqual({ vehicle_delete: false })
+  })
+
+  it("uses paginated listAllVehicles when archived records are requested", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_owner",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "owner" }],
+      }),
+      getActiveMembership: jest.fn().mockResolvedValue({ id: "daomem_owner" }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
+    const mockVehicleService = {
+      listLiveVehicles: jest.fn(),
+      listAllVehicles: jest.fn().mockResolvedValue([{ id: "daveh_archived", deleted_at: new Date() }]),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", include_deleted: "1" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(mockVehicleService.listAllVehicles).toHaveBeenCalledWith("daorg_01JBMX1234567890ABCDEFGH0")
+    expect(mockVehicleService.listLiveVehicles).not.toHaveBeenCalled()
+    expect(res._body.vehicles).toHaveLength(1)
   })
 })
 
