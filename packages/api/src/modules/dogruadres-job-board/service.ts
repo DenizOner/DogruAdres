@@ -184,7 +184,7 @@ export default class JobBoardModuleService extends MedusaService({
     const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
     if(!LISTING_RE.test(listingId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw bad()
     const rows=await db.execute(
-      `update da_job_listing set status='pending_review',submitted_at=clock_timestamp(),moderation_reason=null,
+      `update da_job_listing set status='pending_review',submitted_at=clock_timestamp(),moderation_reason=null,closed_at=null,
        version=version+1,updated_by_person_id=?,updated_at=clock_timestamp()
        where id=? and organization_id=? and version=? and status in ('draft','rejected','closed')
        and length(btrim(title))>0 and length(btrim(summary))>0 and length(btrim(description))>0 and length(btrim(location))>0 returning version`,
