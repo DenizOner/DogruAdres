@@ -45,18 +45,18 @@ jobs:
             local code="000"
 
             for attempt in 1 2 3; do
-              code="$(curl --silent --show-error --connect-timeout 10 --max-time 25 \\
+              code="$(curl --silent --show-error --connect-timeout 10 --max-time 25 \
                 --output /dev/null --write-out '%{http_code}' "$url" 2>/dev/null || true)"
 
               if [[ " $accepted_codes " == *" $code "* ]]; then
-                printf 'PASS %s -> HTTP %s\\n' "$label" "$code"
+                printf 'PASS %s -> HTTP %s\n' "$label" "$code"
                 return 0
               fi
 
               [[ "$attempt" -eq 3 ]] || sleep 5
             done
 
-            printf 'FAIL %s -> HTTP %s after 3 attempts\\n' "$label" "$code" >&2
+            printf 'FAIL %s -> HTTP %s after 3 attempts\n' "$label" "$code" >&2
             return 1
           }
 
@@ -68,10 +68,10 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
           check_endpoint "/tr" "https://www.dogruadres.net/tr" "200 307"
-          echo "| \`/tr\` | PASS |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| /tr | PASS |" >> "$GITHUB_STEP_SUMMARY"
 
           check_endpoint "/tr/login" "https://www.dogruadres.net/tr/login" "200 307"
-          echo "| \`/tr/login\` | PASS |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| /tr/login | PASS |" >> "$GITHUB_STEP_SUMMARY"
 
           check_endpoint "/personal" "https://www.dogruadres.net/personal" "200"
-          echo "| \`/personal\` | PASS |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| /personal | PASS |" >> "$GITHUB_STEP_SUMMARY"
