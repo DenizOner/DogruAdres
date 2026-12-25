@@ -452,7 +452,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     }
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptVehicles}\\nthis.__test = {
+      `${scriptVehicles}\nthis.__test = {
         setVehicleUpdate: (allowed) => {
           vehicleCanUpdate = allowed
           detailVehicleId = "daveh_1"
