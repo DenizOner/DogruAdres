@@ -7,10 +7,10 @@ type ResetPasswordInput = {
 }
 
 let rejectReset = false
-let receivedInput: ResetPasswordInput | undefined
+const receivedInputs: ResetPasswordInput[] = []
 
 const resetPasswordMutate = async (input: ResetPasswordInput) => {
-  receivedInput = input
+  receivedInputs.push(input)
   if (rejectReset) throw new Error("synthetic provider detail must not escape")
   return { accepted: true }
 }
@@ -51,11 +51,11 @@ const customerModule = await import("../customer")
 describe("public password-reset email server action", () => {
   it("uses the customer emailpass reset endpoint and returns success", async () => {
     rejectReset = false
-    receivedInput = undefined
+    receivedInputs.length = 0
 
     const result = await sendResetPasswordEmail("synthetic@example.invalid")
 
-    const actualInput = receivedInput
+    const actualInput = receivedInputs[0]
     if (!actualInput) throw new Error("Customer password-reset SDK action was not called")
     expect(actualInput.$actorType).toBe("customer")
     expect(actualInput.$authProvider).toBe("emailpass")
@@ -65,11 +65,11 @@ describe("public password-reset email server action", () => {
 
   it("keeps the existing customer data API compatible through the isolated action", async () => {
     rejectReset = false
-    receivedInput = undefined
+    receivedInputs.length = 0
 
     const result = await customerModule.sendResetPasswordEmail("profile@example.invalid")
 
-    const actualInput = receivedInput
+    const actualInput = receivedInputs[0]
     if (!actualInput) throw new Error("Customer compatibility wrapper did not call the SDK action")
     expect(actualInput.identifier).toBe("profile@example.invalid")
     expect(result).toEqual({ success: true, error: null })
