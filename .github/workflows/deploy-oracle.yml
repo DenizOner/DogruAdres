@@ -7,6 +7,10 @@ on:
         description: "Rebuild and restart even if the server is already on the last successful SHA"
         required: false
         default: false
+        type: boolean      scheduled_run:
+        description: "Internal scheduled trigger; leave unchecked for manual deployment"
+        required: false
+        default: false
         type: boolean
 
 permissions:
@@ -22,7 +26,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: production
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      (
+        (
+          github.actor == github.repository_owner &&
+          github.triggering_actor == github.repository_owner
+        ) ||
+        (
+          inputs.scheduled_run == true &&
+          github.actor == 'github-actions[bot]'
+        )
+      )
 
     steps:
       - name: Checkout exact main revision
