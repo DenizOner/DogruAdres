@@ -211,7 +211,22 @@ async function main() {
       assert.equal(rows[0].source_module,"dogruadres-job-board")
     })
 
-    const service: any = Object.create(JobBoardModuleService.prototype)
+    // Invoke the real service methods with a real PostgreSQL transaction for
+    // each call. The Medusa decorator normally injects this transaction manager;
+    // this direct service harness supplies the equivalent Bun.SQL transaction.
+    const serviceTarget: any = Object.create(JobBoardModuleService.prototype)
+    const service: any = new Proxy(serviceTarget, {
+      get(target, property) {
+        const method = Reflect.get(target, property, target)
+        if (typeof method !== "function") return method
+        return (...args: any[]) => db.begin(async (tx: Query) => {
+          const txArgs = [...args]
+          if (txArgs.length === 0) txArgs.push(contextFor(tx))
+          else txArgs[txArgs.length - 1] = contextFor(tx)
+          return Reflect.apply(method, target, txArgs)
+        })
+      },
+    })
     const ctx = contextFor(db)
 
     await check("real migrations create independent Job Board and audit/outbox tables", async () => {
@@ -244,6 +259,23 @@ async function main() {
       ]) assert.ok(names.has(name),"Missing database constraint "+name)
       const hrRows = await db.unsafe("select to_regclass('da_hr_employee') as hr_employee")
       assert.equal(hrRows[0].hr_employee, null, "Job Board migration must not create or activate HR tables")
+    })
+
+    await check("a failed audit step rolls back the Job Board business mutation in the same PostgreSQL transaction", async () => {
+      const originalAudit = serviceTarget.audit
+      serviceTarget.audit = async () => { throw new Error("synthetic Job Board audit write failure") }
+      await assert.rejects(
+        service.createListing(owner,ORG,{
+          ...LISTING_INPUT,title:"Transaction Rollback Fixture",
+        },ctx),
+        /synthetic Job Board audit write failure/,
+      )
+      serviceTarget.audit = originalAudit
+      const rows = await db.unsafe(
+        "select id from da_job_listing where organization_id=$1 and title=$2 and deleted_at is null",
+        [ORG,"Transaction Rollback Fixture"],
+      )
+      assert.equal(rows.length,0,"a business row must not survive a failed audit write")
     })
 
     let listingId = ""
