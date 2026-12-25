@@ -6,5 +6,6 @@ export const QuoteIdempotency = model.define("da_quote_idempotency", {
   actor_person_id: model.text(),
   operation: model.enum(["create", "clone"]),
   idempotency_key: model.text(),
+  payload_hash: model.text().nullable(),
   quote_id: model.text(),
 })

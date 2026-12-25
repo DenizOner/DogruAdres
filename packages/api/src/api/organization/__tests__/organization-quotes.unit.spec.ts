@@ -10,7 +10,7 @@ import {
   pdfHexText,
   pdfHexToText,
 } from "../../../modules/dogruadres-quote/document-renderer"
-import { addBusinessDaysIstanbul, isQuoteExpired } from "../../../modules/dogruadres-quote/business-days"
+import { addBusinessDaysIstanbul, istanbulCalendarYear, isQuoteExpired } from "../../../modules/dogruadres-quote/business-days"
 import {
   projectQuoteAudit,
   validateQuoteEnvelope,
@@ -20,7 +20,7 @@ import {
   projectQuoteAuditEvent,
   validateAuditIndexEnvelope,
 } from "../../../modules/dogruadres-audit-index/envelope"
-import QuoteModuleService from "../../../modules/dogruadres-quote/service"
+import QuoteModuleService, { quoteIdempotencyHash_ } from "../../../modules/dogruadres-quote/service"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote/constants"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle/constants"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
@@ -50,6 +50,10 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
 
     const withExtra = addBusinessDaysIstanbul(friday, 1, { extraHolidayDates: ["2026-12-28"] })
     expect(withExtra.toISOString()).toBe("2026-12-29T20:59:59.999Z")
+
+    // Quote numbering follows Istanbul's calendar boundary, not UTC midnight.
+    expect(istanbulCalendarYear(new Date("2026-12-31T20:59:59.999Z"))).toBe(2026)
+    expect(istanbulCalendarYear(new Date("2026-12-31T21:00:00.000Z"))).toBe(2027)
 
     // #779 Slice 2: religious holidays built-in (Ramazan 2026-03-20..22).
     // 2026-03-19 Thu +1 business day must skip Fri 20th (holiday), Sat/Sun,
@@ -125,6 +129,11 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const jpgWm24 = renderQuoteJpg({ ...base, watermark_text: "123456789012345678901234" })
     const jpgWm16 = renderQuoteJpg({ ...base, watermark_text: "1234567890123456" })
     expect(jpgWm24.equals(jpgWm16)).toBe(false)
+
+    // Turkish characters must rasterize identically to their explicit ASCII transliteration.
+    const jpgTurkish = renderQuoteJpg({ ...base, title: "Şekerpınar" })
+    const jpgTransliterated = renderQuoteJpg({ ...base, title: "Sekerpinar" })
+    expect(jpgTurkish.equals(jpgTransliterated)).toBe(true)
   })
 
   test("renderQuotePdf paginates >25 items and wraps 200-char item descriptions cleanly", () => {
@@ -383,6 +392,37 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(acked).toBe(true)
   })
 
+  test("quote idempotency replays only matching normalized payload fingerprints", async () => {
+    const svc = new QuoteModuleService({} as any)
+    const payloadHash = quoteIdempotencyHash_({ title: "Teklif", items: [{ part_code: "A", quantity: 1 }] })
+    const samePayloadHash = quoteIdempotencyHash_({ items: [{ quantity: 1, part_code: "A" }], title: "Teklif" })
+    const differentPayloadHash = quoteIdempotencyHash_({ title: "Başka Teklif", items: [{ part_code: "A", quantity: 1 }] })
+    expect(samePayloadHash).toBe(payloadHash)
+    expect(differentPayloadHash).not.toBe(payloadHash)
+
+    ;(svc as any).listQuoteIdempotencies = async () => [{
+      quote_id: "daqt_idem_1",
+      payload_hash: payloadHash,
+      deleted_at: null,
+    }]
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_idem_1", deleted_at: null }]
+    ;(svc as any).listQuoteVersions = async () => [{ id: "daqtv_idem_1", deleted_at: null }]
+    const replay = await (svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "idem-key-0001", payloadHash, {}
+    )
+    expect(replay.id).toBe("daqt_idem_1")
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "idem-key-0001", differentPayloadHash, {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+
+    let recorded: any = null
+    ;(svc as any).createQuoteIdempotencies = async (data: any) => { recorded = data }
+    await (svc as any).recordIdempotency_(
+      "daorg_01", "daper_01", "create", "idem-key-0001", payloadHash, "daqt_idem_1", {}
+    )
+    expect(recorded.payload_hash).toBe(payloadHash)
+  })
+
   test("QuoteModuleService fails closed when Policy A adapter rejects, bounds cloned titles, and paginates >100 quotes", async () => {
     const svc = new QuoteModuleService({} as any)
     await expect(
@@ -478,7 +518,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(approved.status).toBe("approved")
     expect(approved.approved_by_person_id).toBe("p_approver")
 
-    // #779 four-eyes: creator cannot approve own quote; member cannot approve at all
+    // #779 four-eyes: creator cannot approve own quote; baseline Member/Admin approvers may approve
     await expect(
       svc.approveQuote(
         "daorg_01",
@@ -488,15 +528,15 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         { expected_version: 1 }
       )
     ).rejects.toThrow("QUOTE_SELF_APPROVAL_FORBIDDEN")
-    await expect(
-      svc.approveQuote(
-        "daorg_01",
-        "daqt_send",
-        async () => ({ organizationId: "daorg_01", personId: "p_member", actorType: "customer", actorId: "c1", role: "member" }),
-        { transactionManager: { execute: async () => [] } } as any,
-        { expected_version: 1 }
-      )
-    ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+    const baselineMemberApprove = await svc.approveQuote(
+      "daorg_01",
+      "daqt_send",
+      async () => ({ organizationId: "daorg_01", personId: "p_member", actorType: "customer", actorId: "c1", role: "member" }),
+      { transactionManager: { execute: async () => [] } } as any,
+      { expected_version: 1 }
+    )
+    expect(baselineMemberApprove.status).toBe("approved")
+    expect(baselineMemberApprove.approved_by_person_id).toBe("p_member")
 
     // #779 Slice 2: KM grant path — non-owner WITH adapter-proven grant
     // flag may approve (still four-eyes: grant holder != creator).
@@ -510,16 +550,16 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     )
     expect(grantedApprove.status).toBe("approved")
     expect(grantedApprove.approved_by_person_id).toBe("p_grantee")
-    // Legacy admin WITHOUT grant is still denied (A3 regression guard).
-    await expect(
-      svc.approveQuote(
-        "daorg_01",
-        "daqt_send",
-        async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin" }),
-        { transactionManager: { execute: async () => [] } } as any,
-        { expected_version: 1 }
-      )
-    ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+    // Legacy Admin shares the central quote.approve baseline and needs no separate group grant.
+    const baselineAdminApprove = await svc.approveQuote(
+      "daorg_01",
+      "daqt_send",
+      async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin" }),
+      { transactionManager: { execute: async () => [] } } as any,
+      { expected_version: 1 }
+    )
+    expect(baselineAdminApprove.status).toBe("approved")
+    expect(baselineAdminApprove.approved_by_person_id).toBe("p_legacy_admin")
 
     // #779 Slice 2/G04: send-history read returns append-only rows in
     // (sent_at, id) order, cursor-paged instead of silently capped.

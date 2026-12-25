@@ -701,7 +701,9 @@ function drawBitmapText(
   scale: number,
   color: [number, number, number]
 ) {
-  const up = String(text || "").toUpperCase()
+  // The bitmap font is ASCII-only; transliterate Turkish letters before lookup
+  // so they remain visible instead of being rendered as blank glyphs.
+  const up = toAsciiSafe(String(text || "").toLocaleUpperCase("tr-TR"))
   let cx = x0
   for (const ch of up) {
     const glyph = FONT_5X7[ch] ?? FONT_5X7[ch.toLowerCase()] ?? FONT_5X7[" "]

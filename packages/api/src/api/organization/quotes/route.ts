@@ -55,15 +55,11 @@ function buildPolicyAAdapter(
     const actorId = orgDecision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("QUOTE_ACCESS_DENIED")
     if (!["owner", "admin", "member"].includes(activeOrg.role)) throw new Error("QUOTE_ACCESS_DENIED")
-    // F3 (#780) + #779 approve grant: sensitive quote actions are
-    // Owner-only unless this membership holds an effective KM-02/KM-03
-    // group/personal grant, proven by a FRESH live read here (the
-    // service-layer assertActor_ backstop still requires Owner OR this
-    // adapter-proven grant flag on the returned actor). quote.approve
-    // is delegable in the central catalog (MEMBER_BASELINE), quote.delete
-    // and quote.settings are group-grant-only.
+    // Destructive settings/deletion actions require an explicit KM-02/KM-03
+    // group or personal grant. quote.approve intentionally follows the central
+    // MEMBER_BASELINE policy and still retains the service-level four-eyes rule.
     if (
-      (operation === "delete" || operation === "settings" || operation === "approve") &&
+      (operation === "delete" || operation === "settings") &&
       activeOrg.role !== "owner"
     ) {
       const membershipId = (activeOrg as any).membership_id ?? (activeOrg as any).id
@@ -72,7 +68,7 @@ function buildPolicyAAdapter(
         granted = typeof membershipId === "string" &&
           await accessSvc.personalEffectivePermission(
             membershipId,
-            operation === "delete" ? "quote.delete" : operation === "settings" ? "quote.settings" : "quote.approve",
+            operation === "delete" ? "quote.delete" : "quote.settings",
           )
       } catch {
         granted = false
@@ -437,6 +433,12 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
   } catch (err: any) {
     const msg = String(err?.message ?? "")
+    if (msg === "QUOTE_IDEMPOTENCY_CONFLICT") {
+      return res.status(409).json({
+        message: "Bu işlem anahtarı farklı veya doğrulanamayan bir istekle kullanıldı; yeni bir anahtar kullanın",
+        code: "QUOTE_IDEMPOTENCY_CONFLICT",
+      })
+    }
     if (msg === "QUOTE_ACCESS_DENIED") return res.status(403).json({ message: "Yetkisiz erişim" })
     if (msg === "QUOTE_NOT_FOUND") return res.status(404).json({ message: "Teklif bulunamadı" })
     if (msg === "QUOTE_TARGET_REQUIRED" || err?.name === "ZodError") {

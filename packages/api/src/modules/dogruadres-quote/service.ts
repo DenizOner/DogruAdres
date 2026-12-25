@@ -1,6 +1,6 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import {
   Quote,
   QuoteVersion,
@@ -16,6 +16,7 @@ import {
   updateQuoteSchema,
   transitionQuoteSchema,
   recordSendSchema,
+  idempotencyKeySchema,
   updateSettingsSchema,
   normalizeQuoteItems,
   companySnapshotSchema,
@@ -24,7 +25,7 @@ import {
   type QuoteVehicleSnapshotInput,
 } from "./validation"
 import { renderQuotePdf, renderQuoteJpgAsync } from "./document-renderer"
-import { addBusinessDaysIstanbul, isQuoteExpired } from "./business-days"
+import { addBusinessDaysIstanbul, istanbulCalendarYear, isQuoteExpired } from "./business-days"
 import { projectQuoteAudit } from "./audit-envelope"
 import { QUOTE_SOURCE } from "./constants"
 import { retryDelaySeconds, type OutboxClaim, type DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
@@ -113,6 +114,21 @@ const QuoteBaseService = MedusaService({
   QuoteIdempotency,
 }) as unknown as {
   new (...args: any[]): any
+}
+
+/** Canonical JSON keeps idempotency fingerprints stable across object key order. */
+function stableQuotePayloadJson_(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null"
+  if (Array.isArray(value)) return `[${value.map(stableQuotePayloadJson_).join(",")}]`
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, entry]) => entry !== undefined)
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableQuotePayloadJson_(entry)}`).join(",")}}`
+}
+
+/** SHA-256 fingerprint for a normalized create/clone request payload. */
+export function quoteIdempotencyHash_(payload: unknown): string {
+  return createHash("sha256").update(stableQuotePayloadJson_(payload)).digest("hex")
 }
 
 /**
@@ -257,8 +273,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) ||
       !["owner", "admin", "member"].includes(actor.role) ||
-      ((operation === "delete" || operation === "settings") && actor.role !== "owner" && actor.grantedViaPermissionGroups !== true) ||
-      (operation === "approve" && actor.role !== "owner" && actor.grantedViaPermissionGroups !== true)
+      ((operation === "delete" || operation === "settings") && actor.role !== "owner" && actor.grantedViaPermissionGroups !== true)
     ) {
       throw new Error("QUOTE_ACCESS_DENIED")
     }
@@ -290,6 +305,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     actorPersonId: string,
     operation: "create" | "clone",
     key: string | undefined,
+    payloadHash: string | undefined,
     sharedContext: QuoteMutationContext
   ): Promise<any | null> {
     if (!key) return null
@@ -304,14 +320,19 @@ export default class QuoteModuleService extends QuoteBaseService {
       sharedContext
     )
     const hit = (rows || []).find((r: any) => !r.deleted_at)
-    if (!hit?.quote_id) return null
+    if (!hit) return null
+    // A reused key is a replay only when its normalized request fingerprint matches.
+    // Legacy rows without a fingerprint are deliberately not guessed/replayed.
+    if (!hit.quote_id || !payloadHash || hit.payload_hash !== payloadHash) {
+      throw new Error("QUOTE_IDEMPOTENCY_CONFLICT")
+    }
     const quotes = await this.listQuotes(
       { id: hit.quote_id, organization_id: organizationId },
       { take: 2 },
       sharedContext
     )
     const live = (quotes || []).find((r: any) => !r.deleted_at)
-    if (!live) return null
+    if (!live) throw new Error("QUOTE_IDEMPOTENCY_CONFLICT")
     const versions = await this.listQuoteVersions(
       { organization_id: organizationId, quote_id: live.id },
       { order: { version_number: "DESC" }, take: 1 },
@@ -326,16 +347,19 @@ export default class QuoteModuleService extends QuoteBaseService {
     actorPersonId: string,
     operation: "create" | "clone",
     key: string | undefined,
+    payloadHash: string | undefined,
     quoteId: string,
     sharedContext: QuoteMutationContext
   ) {
     if (!key) return
+    if (!payloadHash) throw new Error("QUOTE_IDEMPOTENCY_CONFLICT")
     await this.createQuoteIdempotencies(
       {
         organization_id: organizationId,
         actor_person_id: actorPersonId,
         operation,
         idempotency_key: key,
+        payload_hash: payloadHash,
         quote_id: quoteId,
       },
       sharedContext
@@ -698,6 +722,17 @@ export default class QuoteModuleService extends QuoteBaseService {
     const targetContactId = parsed.target_contact_id ?? parsed.recipient_contact_id ?? null
     const targetName = parsed.recipient_name ?? null
     const totals = normalizeQuoteItems(parsed.items)
+    const idempotencyPayloadHash = parsed.idempotency_key ? quoteIdempotencyHash_({
+      vehicle_id: parsed.vehicle_id ?? null,
+      title: parsed.title,
+      items: totals.items,
+      validity_business_days: parsed.validity_business_days ?? null,
+      draft_watermark_enabled: parsed.draft_watermark_enabled ?? null,
+      watermark_text: parsed.watermark_text ?? null,
+      target_contact_id: targetContactId,
+      recipient_name: targetName,
+      notes: parsed.notes ?? null,
+    }) : undefined
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
     const preAuth = await this.authorizeMutation_("create", organizationId, adapter, sharedContext)
     this.assertActor_(preAuth, organizationId, "create")
@@ -713,7 +748,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     this.assertActor_(actor, organizationId, "create")
 
     if (parsed.idempotency_key) {
-      const existing = await this.findIdempotentQuote_(organizationId, actor.personId, "create", parsed.idempotency_key, sharedContext)
+      const existing = await this.findIdempotentQuote_(organizationId, actor.personId, "create", parsed.idempotency_key, idempotencyPayloadHash, sharedContext)
       if (existing) return existing
     }
 
@@ -740,7 +775,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     const draftWatermark = parsed.draft_watermark_enabled ?? settings?.default_draft_watermark ?? true
     const watermarkText = parsed.watermark_text ?? settings?.watermark_text ?? "TASLAK"
     const validUntil = addBusinessDaysIstanbul(new Date(), validityDays)
-    const year = new Date().getUTCFullYear()
+    const year = istanbulCalendarYear(new Date())
     const quoteNumber = `TKL-${year}-${String(seq).padStart(4, "0")}`
 
     const quote = await this.createQuotes(
@@ -818,7 +853,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       sharedContext
     )
 
-    await this.recordIdempotency_(organizationId, actor.personId, "create", parsed.idempotency_key, quote.id, sharedContext)
+    await this.recordIdempotency_(organizationId, actor.personId, "create", parsed.idempotency_key, idempotencyPayloadHash, quote.id, sharedContext)
 
     await this.emitAudit_(
       organizationId,
@@ -1079,13 +1114,26 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!source) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("clone", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "clone")
+    const idempotencyKey = options?.idempotencyKey === undefined
+      ? undefined
+      : idempotencyKeySchema.parse(options.idempotencyKey)
+    const idempotencyPayloadHash = idempotencyKey
+      ? quoteIdempotencyHash_({ source_quote_id: sourceQuoteId })
+      : undefined
 
-    if (options?.idempotencyKey) {
+    if (idempotencyKey) {
+      // Serialize competing clone requests that reuse the same key, even
+      // when they target different source quote rows.
+      await manager.execute(
+        `SELECT pg_advisory_xact_lock(hashtext('da_quote_idempotency'), hashtext(?))`,
+        [`${organizationId}:${actor.personId}:clone:${idempotencyKey}`]
+      )
       const existing = await this.findIdempotentQuote_(
         organizationId,
         actor.personId,
         "clone",
-        options.idempotencyKey,
+        idempotencyKey,
+        idempotencyPayloadHash,
         sharedContext
       )
       if (existing) return existing
@@ -1139,7 +1187,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       { id: cloned.id, cloned_from_quote_id: source.id },
       sharedContext
     )
-    await this.recordIdempotency_(organizationId, actor.personId, "clone", options?.idempotencyKey, cloned.id, sharedContext)
+    await this.recordIdempotency_(organizationId, actor.personId, "clone", idempotencyKey, idempotencyPayloadHash, cloned.id, sharedContext)
     await this.emitAudit_(
       organizationId,
       actor,
