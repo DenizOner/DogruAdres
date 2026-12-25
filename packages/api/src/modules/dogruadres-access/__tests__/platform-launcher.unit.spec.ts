@@ -42,6 +42,7 @@ describe("Platform launcher domain contract", () => {
     const full = platformLauncherAvailable(allTasks)
     expect(full).toEqual([
       "organization-review",
+      "organization-provision",
       "store-approvals",
       "store-renames",
       "store-name-transfers",
@@ -51,7 +52,6 @@ describe("Platform launcher domain contract", () => {
       "session-policy",
       "platform-smtp",
       "store-policy",
-      "organization-provision",
       "catalog-merges",
       "job-moderation",
     ])
