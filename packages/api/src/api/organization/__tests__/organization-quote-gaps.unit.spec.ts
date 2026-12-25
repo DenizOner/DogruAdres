@@ -17,7 +17,7 @@ import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import { GET as contactDetailGet } from "../contacts/[id]/detail/route"
 import { GET as profileGet, PATCH as profilePatch } from "../profile/route"
 import { GET as exportGet } from "../quotes/export/route"
-import { PATCH as quotePatch, POST as quotePost } from "../quotes/route"
+import { GET as quoteGet, PATCH as quotePatch, POST as quotePost } from "../quotes/route"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 const ORG = "daorg_01"
@@ -750,6 +750,69 @@ describe("#779 G03/G04 route surfaces", () => {
     res.type = () => res
     return res
   }
+
+  test("quote list route defaults to keyset cursor, preserves explicit offset clients, and rejects invalid cursors", async () => {
+    const cursor = Buffer.from(JSON.stringify({
+      t: "2026-12-25T12:00:00.000001Z",
+      id: "daqt_cursor_01",
+    }), "utf8").toString("base64url")
+    const calls: any[] = []
+    const makeRequest = (query: Record<string, unknown>) => ({
+      query: { organization: ORG, ...query },
+      headers: { cookie: "da_session=tok_valid" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: ORG, role: "owner" }],
+              }),
+            }
+          }
+          if (name === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              listLiveQuotes: async (_org: string, _vehicle: string | null, options: any) => {
+                calls.push(options)
+                return {
+                  quotes: [], total: 0, limit: options.limit, offset: options.offset ?? 0,
+                  has_more: false, next_cursor: null,
+                }
+              },
+              getOrgSettings: async () => ({ default_validity_business_days: 7 }),
+              listQuoteSendHistory: async () => ({ sends: [], has_more: false, next_cursor: null }),
+            }
+          }
+          if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+          return {}
+        },
+      },
+    })
+    const defaultRes = makeRes()
+    await quoteGet(makeRequest({ limit: "50" }) as any, defaultRes)
+    expect(defaultRes.statusCode).toBe(200)
+    expect(calls[0]).toEqual({
+      limit: 50, cursor: null, useCursor: true, targetContactId: null,
+    })
+    expect(defaultRes.body.next_cursor).toBeNull()
+
+    const cursorRes = makeRes()
+    await quoteGet(makeRequest({ limit: "25", cursor }) as any, cursorRes)
+    expect(cursorRes.statusCode).toBe(200)
+    expect(calls[1]).toEqual({
+      limit: 25, cursor, useCursor: true, targetContactId: null,
+    })
+
+    const legacyRes = makeRes()
+    await quoteGet(makeRequest({ limit: "25", offset: "50" }) as any, legacyRes)
+    expect(legacyRes.statusCode).toBe(200)
+    expect(calls[2]).toEqual({ limit: 25, offset: 50, targetContactId: null })
+
+    const beforeInvalid = calls.length
+    const invalidRes = makeRes()
+    await quoteGet(makeRequest({ cursor: "not-a-valid-base64url-cursor" }) as any, invalidRes)
+    expect(invalidRes.statusCode).toBe(400)
+    expect(calls).toHaveLength(beforeInvalid)
+  })
 
   test("contact detail: quote history failure surfaces 502 instead of empty history; success maps relations without person ids", async () => {
     const detailReq = (quoteSvc: any) => ({
