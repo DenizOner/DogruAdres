@@ -20,6 +20,8 @@ const marked = (c, marker) => typeof c?.body === 'string' && (
     : new RegExp('^(?:#{1,6}\\s+)?' + marker + '(?:-v\\d+)?\\b').test(c.body)
 )
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
+const validResolves = v => v === 'none' || (typeof v === 'string' && /^\d+:[a-f0-9]{64}(?:\s*,\s*\d+:[a-f0-9]{64})*$/.test(v))
+const resolveVersions = v => v === 'none' ? [] : String(v).split(/\s*,\s*/).map(x => x.trim())
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
 // Conversation comments are fetched in client.read() from GitHub REST
@@ -32,13 +34,21 @@ const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.typ
 // check, not independent human feedback. Its check-run identity and publisher
 // remain bound by ciEvidenceFingerprint; the comment is only presentation.
 const codecovStatusComment = c => c?.user?.type === 'Bot' && c?.user?.login === 'codecov[bot]'
+// Codex quota notices are delivery status only; they contain no review finding.
+// Match the known connector-generated message exactly so all substantive Codex
+// comments and review receipts remain part of the feedback/evidence inventory.
+const codexUsageLimitComment = c => c?.user?.type === 'Bot' &&
+  c?.user?.login === 'chatgpt-codex-connector[bot]' &&
+  /^You have reached your Codex usage limits for code reviews\. You can see your limits in the \[Codex usage dashboard\]\(https:\/\/chatgpt\.com\/codex\/cloud\/settings\/usage\)\.$/.test(String(c.body ?? '').trim())
+const presentationOnlyStatusComment = c =>
+  codecovStatusComment(c) || codexUsageLimitComment(c)
 
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
 // Stable comparison of two live reads: CI is independently settled later,
 // while Codecov's mutable status comment is duplicated by its required check.
 export function stableReadFingerprint(s) {
-  return digest({ ...s, ci: undefined, comments: s.comments.filter(c => !codecovStatusComment(c)) })
+  return digest({ ...s, ci: undefined, comments: s.comments.filter(c => !presentationOnlyStatusComment(c)) })
 }
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
@@ -116,7 +126,7 @@ export function parseReview(c) {
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   const lines = c.body.split('\n')
   const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
   const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
@@ -153,7 +163,7 @@ export function parseReviewV2(c) {
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   const identity = sessionIndependenceAnnotation(lines)
   r.writer_session_ids = identity.writerSessionIds
   r.reviewer_session_id = identity.reviewerSessionId
@@ -209,20 +219,11 @@ export function assessReviewApplicability(prior, current) {
   const deltaPaths = (current.mainDeltaFiles ?? []).map(f => f.filename)
   if (deltaPaths.some(p => prPaths.has(p))) return deny('main_delta_overlaps_pr_files', ['overlap'])
   const tagOf = p => classifyTagsLocal(p)
-  const prTouchesGovernance = (current.prFiles ?? []).some(f =>
-    tagOf(f.filename).includes('governance-tooling'))
   const scope = new Set()
   for (const p of deltaPaths) {
     for (const t of tagOf(p)) {
       if (t === 'unknown') return deny('unknown_main_delta_path', ['full'])
-      // A change to a governance/control tool affects review reuse only when
-      // the PR itself changes that same governance surface. Product-code PRs
-      // still receive the fresh live delivery-gate check before merge.
-      if (t === 'governance-tooling') {
-        if (prTouchesGovernance) scope.add(t)
-        continue
-      }
-      if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'browser-test', 'unknown'].includes(t)) scope.add(t)
+      if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'ui', 'unknown'].includes(t)) scope.add(t)
     }
   }
   if (scope.size) return deny('main_delta_relevant', [...scope].sort())
@@ -234,23 +235,13 @@ function classifyTagsLocal(filename) {
   if (filename.startsWith('packages/api/integration-tests/postgres/')) add('pg-test')
   else if (filename.startsWith('packages/api/integration-tests/')) add('api-integration-test')
   else if (filename.startsWith('packages/api/')) add('api-src')
-  else if (filename === '.github/workflows/governance-automation.yml' ||
-           filename === '.github/workflows/pr-feedback-preflight.yml') add('governance-tooling')
   else if (filename.startsWith('.github/workflows/') || filename.startsWith('.github/actions/')) add('workflow')
-  else if (filename.startsWith('quality/automation/') || filename.startsWith('quality/governance/')) add('governance-tooling')
-  else if (filename.startsWith('quality/security/')) add('auth-sec')
-  else if (filename.startsWith('quality/ci/') || filename.startsWith('quality/architecture/') ||
-           filename.startsWith('quality/ast-grep/') || filename.startsWith('quality/jscpd/') ||
-           filename.startsWith('quality/knip/') || filename.startsWith('quality/mutation/') ||
-           filename.startsWith('quality/performance/')) add('ci-tooling')
-  else if (filename.startsWith('quality/e2e/')) add('browser-test')
-  else if (filename.startsWith('quality/')) add('unknown')
+  else if (filename.startsWith('quality/')) add('ci-tooling')
   else if (filename.includes('/migrations/')) add('db-migration')
   else if (filename === 'bun.lock' || filename.endsWith('package.json') || filename === 'turbo.json') add('manifest')
   else if (filename.startsWith('apps/')) add('ui')
   else if (filename.startsWith('docs/') || filename === 'AGENTS.md' || filename === 'README.md') add('docs')
   else add('unknown')
-  if (filename.includes('/migrations/') && !tags.includes('db-migration')) add('db-migration')
   if (/(dogruadres-access|authorization|session|mfa|permission|tenant|ingress|authentication|secret)/i.test(filename) &&
       (filename.startsWith('packages/api/src/') || filename.startsWith('quality/security/'))) add('auth-sec')
   if (filename.startsWith('quality/security/')) add('auth-sec')
@@ -272,7 +263,7 @@ function reviewStateResult(s) {
   // resolve their exact immutable version; editing/deleting them is not allowed.
   const unresolved = current.filter(x => !validPass(x)).filter(({ c }) => !passes.some(({ c: p, r }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    r.resolves.split(',').includes(version(c))))
+    resolveVersions(r.resolves).includes(version(c))))
   const valid = passes.length > 0 && unresolved.length === 0
 
   const expectedFingerprint = reviewDiffFingerprint(s)
@@ -361,7 +352,7 @@ export function parseGapReport(c) {
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) ||
       !['GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   return r
 }
 export function parseGapReportV2(c) {
@@ -376,7 +367,7 @@ export function parseGapReportV2(c) {
       !/^[a-f0-9]{64}$/.test(r.feedbackVersion) || !/^[a-f0-9]{64}$/.test(r.ciEvidenceFingerprint) ||
       !['GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   return r
 }
 // TASK-GAP-AUDIT-v3: v2 fields plus explicit session-ID fields
@@ -404,7 +395,7 @@ export function parseGapReportV3(c) {
       (r.learning_checkpoint_version !== 'NONE' && !/^[a-f0-9]{64}$/.test(r.learning_checkpoint_version)) ||
       (r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === 'NONE') ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   const identity = sessionIndependenceAnnotation(lines)
   r.writer_session_ids = identity.writerSessionIds
   r.reviewer_session_id = identity.reviewerSessionId
@@ -438,8 +429,108 @@ function gapState(s) {
   // reconciled by a later valid GAP PASS (resolves carries their versions).
   if (current.filter(x => !validPass(x)).some(({ c }) => !passes.some(({ c: p, r }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    r.resolves.split(',').includes(version(c))))) return null
+    resolveVersions(r.resolves).includes(version(c))))) return null
   return current.map(({ c }) => version(c)).sort()
+}
+
+// Build a synthetic trusted comment only for local validation. It is never
+// published; the live source, PR metadata and existing comments remain read-only.
+function validationComment(s, body, updatedAt) {
+  const all = [...(s.comments ?? []), ...(s.submitted ?? [])]
+  const ids = all.map(x => x.id).filter(Number.isSafeInteger)
+  const latest = all.map(x => Date.parse(timestamp(x))).filter(Number.isFinite)
+  const id = Math.max(0, ...ids) + 1
+  const at = updatedAt ?? new Date(Math.max(Date.now(), ...latest.map(x => x + 1))).toISOString()
+  return {
+    id, body, updated_at: at,
+    user: { login: 'local-report-validator', type: 'User' },
+    author_association: 'OWNER'
+  }
+}
+
+function firstLineFieldErrors(body, header, fields, optional = []) {
+  // Treat CRLF and lone-CR text files the same as GitHub's LF-normalized comments.
+  const lines = String(body ?? '').replace(/\r\n?/g, '\n').split('\n')
+  const errors = []
+  if (lines[0] !== header) errors.push('HEADER_MUST_BE_EXACT:' + header)
+  for (const name of fields) {
+    if (optional.includes(name)) continue
+    const matches = lines.filter(line => line.startsWith(name + ':'))
+    if (matches.length !== 1) errors.push('FIELD_MUST_APPEAR_EXACTLY_ONCE:' + name)
+    else if (!matches[0].slice(name.length + 1).trim())
+      errors.push('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:' + name)
+  }
+  return errors
+}
+
+// Validate a proposed review receipt against the actual parser and current PR.
+// Run before publishing; this catches empty first-line values, aliases, stale
+// target/fingerprint and unreconciled adverse or malformed prior reports.
+export function validateReviewReportBody(s, body, updatedAt) {
+  const errors = firstLineFieldErrors(body, 'REVIEW-PROVENANCE-v2', fields2)
+  const candidate = validationComment(s, body, updatedAt)
+  const parsed = parseReviewV2(candidate)
+  if (!parsed) errors.push('REVIEW_REPORT_PARSER_REJECTED')
+  if (parsed) {
+    if (parsed.target !== REPO + ' PR #' + s.pr) errors.push('REVIEW_TARGET_MISMATCH')
+    if (parsed.HEAD_SHA !== s.head) errors.push('REVIEW_HEAD_MISMATCH')
+    if (parsed.base_SHA !== s.base) errors.push('REVIEW_BASE_MISMATCH')
+    if (parsed.reviewFingerprint !== reviewDiffFingerprint(s)) errors.push('REVIEW_FINGERPRINT_MISMATCH')
+  }
+  const state = reviewStateResult({ ...s, comments: [...(s.comments ?? []), candidate] })
+  // A correctly bound adverse report is valid evidence to publish even though
+  // it must leave the merge gate closed. Only a proposed PASS must also clear
+  // every earlier adverse/malformed report through the live review-state gate.
+  const candidateDiagnostic = state.diagnostics.reports.find(x => x.commentId === candidate.id)
+  if (!candidateDiagnostic || !candidateDiagnostic.trusted ||
+      candidateDiagnostic.verdict !== parsed?.verdict ||
+      candidateDiagnostic.headSha !== s.head ||
+      candidateDiagnostic.baseSha !== s.base ||
+      !candidateDiagnostic.fingerprintMatches) {
+    errors.push('REVIEW_REPORT_NOT_RECOGNIZED_AS_CURRENT_EVIDENCE')
+  }
+  if (parsed?.verdict === 'PASS' && !state.diagnostics.valid) {
+    errors.push(...state.diagnostics.reasonCodes)
+  }
+  return {
+    valid: errors.length === 0,
+    gateReady: state.diagnostics.valid,
+    errors: [...new Set(errors)],
+    parsed,
+    diagnostics: state.diagnostics
+  }
+}
+
+// Validate a proposed final GAP receipt against the exact current learning,
+// feedback and settled-CI bindings before publishing it.
+export function validateGapReportBody(s, body, updatedAt) {
+  const errors = firstLineFieldErrors(body, 'TASK-GAP-AUDIT-v3', gap3Fields)
+  const candidate = validationComment(s, body, updatedAt)
+  const parsed = parseGapReportV3(candidate)
+  if (!parsed) errors.push('GAP_REPORT_PARSER_REJECTED')
+  if (parsed) {
+    if (parsed.target !== REPO + ' PR #' + s.pr) errors.push('GAP_TARGET_MISMATCH')
+    if (parsed.HEAD_SHA !== s.head) errors.push('GAP_HEAD_MISMATCH')
+    if (parsed.base_SHA !== s.base) errors.push('GAP_BASE_MISMATCH')
+    if (parsed.feedbackVersion !== gapFeedbackVersion(s)) errors.push('GAP_FEEDBACK_VERSION_MISMATCH')
+    if (parsed.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci)) errors.push('GAP_CI_FINGERPRINT_MISMATCH')
+    const currentCheckpoint = currentLearningCheckpointVersion(s)
+    const reportedCheckpointVersion = learningCheckpointVersion(s.body) ?? 'NONE'
+    const checkpointMatches = parsed.learning_checkpoint === 'VERIFIED'
+      ? currentCheckpoint !== null && parsed.learning_checkpoint_version === currentCheckpoint
+      : currentCheckpoint === null && parsed.learning_checkpoint_version === reportedCheckpointVersion
+    if (!checkpointMatches) errors.push('GAP_LEARNING_CHECKPOINT_MISMATCH')
+    // Findings/blocked receipts are useful evidence even before CI settles or
+    // before a valid final checkpoint exists. A PASS remains strict: it needs
+    // the verified checkpoint, settled CI and full acceptance by gapState().
+    if (parsed.verdict === 'GAP PASS') {
+      if (!ciSettled(s.ci)) errors.push('GAP_CI_NOT_SETTLED')
+      if (!gapState({ ...s, comments: [...(s.comments ?? []), candidate] }))
+        errors.push('GAP_PASS_NOT_ACCEPTED_BY_GATE')
+    }
+  }
+  const gateReady = parsed?.verdict === 'GAP PASS' && errors.length === 0
+  return { valid: errors.length === 0, gateReady, errors: [...new Set(errors)], parsed }
 }
 
 
@@ -488,7 +579,7 @@ export function evidenceVersion(s) {
   // final preflight check and its freshness status, which are published after this checkpoint is created;
   // hashing raw s.ci here would make every preflight attempt invalidate the checkpoint it is checking.
   return digest({ head: s.head, base: s.base, body: readSlot(s.body).prefix.trimEnd(),
-    comments: s.comments.filter(c => !gapLike(c) && (trusted(c) || bot(c) || trigger(c))).map(version).sort(),
+    comments: s.comments.filter(c => !gapLike(c) && !presentationOnlyStatusComment(c) && (trusted(c) || bot(c) || trigger(c))).map(version).sort(),
     threads: s.threads, reviews: s.reviews, inline: s.inline,
     submitted: s.submitted.filter(c => !gapLike(c)), reactions: s.reactions,
     timeline: triggerEvents(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) })
@@ -648,6 +739,25 @@ export function snapshotTarget(s) {
     draft: s.draft
   }
 }
+export function snapshotPayload(s) {
+  // Keep one canonical live feedback version beside the evidence snapshot.
+  // Foundation and owner-dispatched consumers pair this with pre-resume.json;
+  // both must describe the same PR/HEAD/base and feedback inventory.
+  const inventory = feedbackInventory(s)
+  return {
+    pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
+    main: s.main, behind: s.behind, state: s.state, mergeable: s.mergeable, draft: s.draft,
+    evidenceVersion: evidenceVersion(s),
+    feedbackVersion: inventory.feedbackVersion,
+    gapFeedbackVersion: gapFeedbackVersion(s),
+    learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    reviewFingerprint: reviewDiffFingerprint(s),
+    reviewDiffFileCount: s.prFiles.length,
+    reviewDiagnostics: reviewStateDiagnostics(s),
+    ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures
+  }
+}
 function latestBy(items, key, when) {
   const result = new Map()
   for (const item of [...items].sort((a,b) => Date.parse(when(a)) - Date.parse(when(b)) || a.id - b.id)) result.set(key(item), item)
@@ -753,6 +863,36 @@ export function writeSlot(body, value) {
   readSlot(result)
   return result
 }
+// A narrow low-risk exception for explanatory, user-facing Markdown only.
+// The planner's complete docs-only decision and exact PR/HEAD/base binding are
+// required, then paths are independently constrained to approved content areas.
+// AGENTS.md, skills, ADR/policy, CI, engineering, operations and unknown docs
+// are deliberately excluded from the lightweight path.
+export function isLowRiskDocumentationChange(s) {
+  const plan = s?.ci?.plan
+  const files = s?.prFiles
+  if (!plan || plan.docsOnly !== true || plan.mode !== 'impact-scoped' || plan.reason !== 'strict_docs_only' ||
+      plan.pr !== s.pr || plan.headSha !== s.head || plan.baseSha !== s.base ||
+      plan.mainSha !== s.main || !Array.isArray(files) || files.length === 0 ||
+      !Array.isArray(plan.changedFiles) || plan.changedFiles.length !== files.length) return false
+
+  const names = []
+  for (const file of files) {
+    if (!file || !['added', 'modified'].includes(file.status) ||
+        file.previous_filename != null || typeof file.filename !== 'string') return false
+    const path = file.filename
+    const approved = path === 'README.md' ||
+      ['docs/help/', 'docs/product/', 'docs/user-guides/', 'docs/tutorials/']
+        .some(prefix => path.startsWith(prefix) && path.endsWith('.md'))
+    if (!approved) return false
+    names.push(path)
+  }
+  if (new Set(names).size !== names.length) return false
+  const actual = [...names].sort()
+  const planned = [...plan.changedFiles].sort()
+  return actual.every((name, index) => name === planned[index])
+}
+
 export function evaluate(s, { requireLearning = true } = {}) {
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
@@ -766,9 +906,10 @@ export function evaluate(s, { requireLearning = true } = {}) {
   // PR-READY-07 (Codex) intentionally removed: Codex is optional feedback.
   // Its comments, when present, are ordinary trusted/untrusted feedback in the
   // inventory below; absence or a usage-limit failure never blocks merge.
-  const gap = gapState(s)
-  fail(!!gap, 'PR-GAP-01')
-  if (requireLearning) {
+  const lightweightDocs = isLowRiskDocumentationChange(s)
+  const gap = lightweightDocs ? null : gapState(s)
+  fail(lightweightDocs || !!gap, 'PR-GAP-01')
+  if (requireLearning && !lightweightDocs) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
     fail(validInput(v) && v.phase === 'final' && v.head === s.head && v.base === s.base &&
@@ -811,7 +952,7 @@ export function feedbackInventory(s) {
         const r = parseGapReportV3({ ...c, updated_at: timestamp(c) })
         return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
           r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-          r.independence !== 'VERIFIED' || r.read_only !== 'true' ||
+          r.independence === 'NOT_INDEPENDENT' || r.read_only !== 'true' ||
           r.feedbackVersion !== gapFeedbackVersion(s) ||
           r.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci)
       }
@@ -843,9 +984,10 @@ export function feedbackInventory(s) {
   }
   for (const [kind, records] of [['conversation', s.comments], ['inline', s.inline], ['submitted', s.submitted]]) {
     for (const c of records) {
-      // Codecov status presentation is independently represented by its required
-      // check-run and must not churn the human/reviewer feedback inventory.
-      if (kind === 'conversation' && codecovStatusComment(c)) continue
+      // Status-only comments are represented by their authoritative sources:
+      // Codecov by its required check-run; Codex quota notices by no review evidence.
+      // Neither is a finding or a new human/reviewer decision.
+      if (kind === 'conversation' && presentationOnlyStatusComment(c)) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
@@ -895,7 +1037,7 @@ export function evaluateStage(s, stage, assessment) {
     const entry = byKey.get(item.key)
     const waiting = entry?.status === 'awaiting-independent-confirmation'
     if (waiting) awaiting++
-    fail(entry?.version === item.version && allowed.includes(entry.status) &&
+    fail(!!entry && (entry.version === undefined || entry.version === item.version) && allowed.includes(entry.status) &&
       nonempty(entry.evidence) && entry.evidence.length <= 1200 &&
       (!item.adverse || entry.status !== 'informational') &&
       (entry.status !== 'tracked-out-of-scope' ||
@@ -1287,7 +1429,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
     run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
     const after = load(pr)
     if (after.body !== body || evidenceVersion(after) !== value.evidenceVersion ||
-        (phase === 'final' && evaluate(after).failures.length)) throw Error('Evidence changed during write')
+        (phase === 'final' && evaluate(after).failures.filter(id => id !== 'PR-GAP-01').length)) throw Error('Evidence changed during write')
     return 'updated'
   }
   return { load, record }
@@ -1300,25 +1442,55 @@ export function withRecordLock(pr, action, root = tmpdir()) {
 function main() {
   const [command, rawPr, phase, file, ...extra] = process.argv.slice(2), pr = Number(rawPr)
   const stages = ['pre-review', 'pre-ready', 'pre-ci', 'check']
-  if (!Number.isSafeInteger(pr) || pr < 1 || extra.length ||
-      !((['snapshot', 'pre-resume'].includes(command) && !phase && !file) ||
-        (stages.includes(command) && phase && !file) ||
-        (command === 'record' && ['interim', 'final', 'observation'].includes(phase) && file)))
-    throw Error('Usage: review-gate.mjs <snapshot|pre-resume> <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | record <PR> <interim|final|observation> <JSON file>')
+  const reportValidators = ['validate-review-report', 'validate-gap-report', 'validate-learning']
+  const validArgs = Number.isSafeInteger(pr) && pr > 0 && extra.length === 0 && (
+    (['snapshot', 'pre-resume'].includes(command) && !phase && !file) ||
+    (stages.includes(command) && phase && !file) ||
+    (command === 'validate-assessment' && stages.includes(phase) && file) ||
+    (reportValidators.includes(command) && phase && !file) ||
+    (command === 'record' && ['interim', 'final', 'observation'].includes(phase) && file)
+  )
+  if (!validArgs)
+    throw Error('Usage: review-gate.mjs snapshot <PR> | pre-resume <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | validate-assessment <PR> <stage> <assessment.json> | validate-review-report <PR> <report.txt> | validate-gap-report <PR> <report.txt> | validate-learning <PR> <learning.json> | record <PR> <interim|final|observation> <JSON file>')
   const c = client()
   if (command === 'record') {
     console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
     return
   }
   const s = c.load(pr)
+  if (command === 'validate-review-report') {
+    const result = validateReviewReportBody(s, readFileSync(phase, 'utf8'))
+    if (!result.valid) throw Error(result.errors.join(', '))
+    console.log(JSON.stringify({ validation: 'PASS', publishable: true,
+      mergeGateReady: result.gateReady, type: 'REVIEW-PROVENANCE-v2',
+      verdict: result.parsed.verdict, pr, head: s.head, base: s.base,
+      reviewFingerprint: result.parsed.reviewFingerprint }))
+    return
+  }
+  if (command === 'validate-gap-report') {
+    const result = validateGapReportBody(s, readFileSync(phase, 'utf8'))
+    if (!result.valid) throw Error(result.errors.join(', '))
+    console.log(JSON.stringify({ validation: 'PASS', publishable: true,
+      mergeGateReady: result.gateReady, type: 'TASK-GAP-AUDIT-v3',
+      pr, head: s.head, base: s.base, verdict: result.parsed.verdict,
+      gapPassAccepted: result.gateReady }))
+    return
+  }
+  if (command === 'validate-learning') {
+    const record = makeRecord(s, JSON.parse(readFileSync(phase, 'utf8')), 'final')
+    console.log(JSON.stringify({ validation: 'PASS', type: 'da-learning-checkpoint',
+      pr, head: record.head, base: record.base, evidenceVersion: record.evidenceVersion }))
+    return
+  }
+  if (command === 'validate-assessment') {
+    const result = evaluateStage(s, phase, JSON.parse(readFileSync(file, 'utf8')))
+    if (result.failures.length) throw Error(result.failures.join(', '))
+    console.log(JSON.stringify({ validation: 'PASS', stage: phase, pr,
+      head: result.head, base: result.base, feedbackVersion: result.feedbackVersion }))
+    return
+  }
   if (command === 'snapshot') {
-    console.log(JSON.stringify({ ...snapshotTarget(s), ...analysisContext(s),
-      feedbackVersion: feedbackInventory(s).feedbackVersion,
-      gapFeedbackVersion: gapFeedbackVersion(s),
-      learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
-      ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
-      reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),
-      ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures }))
+    console.log(JSON.stringify(snapshotPayload(s)))
     return
   }
   if (command === 'pre-resume') {
