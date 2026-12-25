@@ -1,6 +1,10 @@
 import { describe, it, expect, mock, beforeAll } from "bun:test"
 import React from "react"
 
+// Shared locale switch for Next navigation mocks used by the Storefront test run.
+const getTestLocale = () =>
+  (globalThis as typeof globalThis & { __daTestLocale?: string }).__daTestLocale ?? "tr"
+
 mock.module("next/link", () => ({
   default: ({ href, children, ...props }: Record<string, unknown>) =>
     React.createElement("a", { href: String(href), ...props }, children as React.ReactNode),
@@ -8,8 +12,9 @@ mock.module("next/link", () => ({
 
 mock.module("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {} }),
-  usePathname: () => "/tr/lock-screen",
-  useParams: () => ({ locale: "tr" }),
+  usePathname: () => `/${getTestLocale()}/lock-screen`,
+  useParams: () => ({ locale: getTestLocale() }),
+  useSearchParams: () => ({ get: () => "synthetic-verification-token" }),
   redirect: () => {},
 }))
 
