@@ -548,12 +548,17 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       let contactsWarning='';
       const [data,contactsRes,vehiclesRes]=await Promise.all([
         api('/organization/quotes?organization='+encodeURIComponent(orgId)),
-        loadAllQuoteContacts(orgId).catch(err=>{contactsWarning=err&&err.httpStatus===403?'':' (Rehber listesi okunamadı)';return [];}),
+        loadAllQuoteContacts(orgId).catch(err=>{contactsWarning=err&&err.httpStatus===403?'':' (Rehber listesi okunamadı)';return null;}),
         api('/organization/vehicles?organization='+encodeURIComponent(orgId)).catch(()=>({vehicles:[]}))
       ]);
       if(epoch!==quoteEpoch()||req!==quoteReq||orgReq!==quoteOrgReq()||orgId!==currentOrg)return;
       quotesLoadedOrg=orgId;
-      // loadAllQuoteContacts updates the shared cache only for its latest request.
+      // A failed contact refresh must clear old archived/inaccessible cards.
+      // The successful helper path already writes the cache atomically.
+      if(!Array.isArray(contactsRes)){
+        cachedQuoteContacts=[];
+        quoteContactsCacheOrg='';
+      }
       cachedQuoteVehicles=vehiclesRes.vehicles||[];
       syncQuoteTargetSelects();
       setQuoteFormState('company-quote-create-form',true);
@@ -650,12 +655,16 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     try{
       const [data,contactsRes]=await Promise.all([
         api('/organization/quotes?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)),
-        loadAllQuoteContacts(org).catch(()=>[])
+        loadAllQuoteContacts(org).catch(()=>null)
       ]);
       if(epoch!==quoteEpoch()||req!==vehicleQuotesReq||orgReq!==quoteOrgReq()||org!==currentOrg||detailVehicleId!==vehicleId)return;
       vehicleQuotesLoadedId=vehicleId;
       if(data&&data.settings)cachedQuoteSettings=data.settings;
-      // loadAllQuoteContacts updates the shared cache only for its latest request.
+      // A failed contact refresh must clear old archived/inaccessible cards.
+      if(!Array.isArray(contactsRes)){
+        cachedQuoteContacts=[];
+        quoteContactsCacheOrg='';
+      }
       populateQuoteSelectPreserve('company-vehicle-quote-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
       if(lastInitializedVehicleQuoteId!==vehicleId){
         lastInitializedVehicleQuoteId=vehicleId;
