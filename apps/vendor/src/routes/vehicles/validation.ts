@@ -183,6 +183,8 @@ export function validateVehicleForm(
   return errors
 }
 
-export function canDeleteVehicle(role: "owner" | "admin" | "member" | string): boolean {
-  return role === "owner" || role === "admin"
+/** UI-only capability projection returned by GET /organization/vehicles.
+ * The API re-evaluates the permission after the row lock on every mutation. */
+export function canDeleteVehicle(permission: unknown): boolean {
+  return permission === true
 }
