@@ -20,6 +20,11 @@ function istanbulNowParts(at: Date): { year: number; month: number; day: number 
   return { year: get("year"), month: get("month"), day: get("day") }
 }
 
+/** Calendar year as observed in Istanbul, not the server/UTC year. */
+export function istanbulCalendarYear(at: Date = new Date()): number {
+  return istanbulNowParts(at).year
+}
+
 function isoDateUTC(year: number, month: number, day: number): string {
   const mm = String(month).padStart(2, "0")
   const dd = String(day).padStart(2, "0")

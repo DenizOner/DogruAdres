@@ -25,6 +25,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from zap_api_client import request_json
+
 BASE = os.environ["REALAPP_BASE_URL"]
 PASSWORD = os.environ.get("REALAPP_SEED_PASSWORD", "RealAppCIUser2026!")
 EMAIL = "realapp-owner@example.invalid"
@@ -36,9 +38,16 @@ def api(path: str, params: dict | None = None):
     url = f"{API}/{path}/" + (f"?{urllib.parse.urlencode(params)}" if params else "")
     req = urllib.request.Request(url, headers={"X-ZAP-API-Key": KEY})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode())
+        return request_json(
+            req,
+            attempts=12,
+            on_retry=lambda attempt, delay, error: print(
+                f"ZAP API transport reset for {path}; retry {attempt}/12 after {delay}s"
+            ),
+        )
     except urllib.error.HTTPError as e:
+        # HTTP responses are authoritative and are never retried or normalized
+        # into a successful result.
         detail = ""
         try:
             body = json.loads(e.read().decode())
