@@ -537,6 +537,42 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(res.body.available_items_truncated).toBe(false)
   })
 
+  it("GET treats an empty first order-group page as a complete, available-empty result", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+    })
+    const vehicleSvc = {
+      listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
+    }
+    const sellerSvc = { listOrderGroups: jest.fn().mockResolvedValue([]) }
+    const req: any = {
+      query: { organization: orgId, vehicle_id: vehicleId, include_available: "true" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "seller") return sellerSvc
+          return null
+        },
+      },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(false)
+    expect(res.body.available_items_truncated).toBe(false)
+    expect(sellerSvc.listOrderGroups).toHaveBeenCalledTimes(1)
+    expect(sellerSvc.listOrderGroups).toHaveBeenCalledWith({ customer_id: "cus_01" }, { take: 50, skip: 0 })
+  })
+
   it("GET marks assignment discovery as truncated when more than 5,000 order groups exist", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
