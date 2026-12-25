@@ -1,14 +1,64 @@
-import { IdentityAccessDenied, isCurrentProtectedOwner, type SecuritySql } from "../../sessions/identity-session"
+import {
+  IdentityAccessDenied,
+  IdentitySessions,
+  isCurrentProtectedOwner,
+  type SecuritySql,
+} from "../../sessions/identity-session"
 import {
   effectiveGroupOrPersonalAllowed, organizationActionAllowed,
   type OrganizationAction, type PersonalPermissionMode,
 } from "../../authorization/role-action-policy"
-import { verifiedActiveOrganizationMembership, type VerifiedOrganizationMembership } from "../organization/organization-membership-proof"
 
 export const JOB_PERMISSIONS = ["job.listings.manage","job.applications.read","job.applications.manage"] as const
 export type JobPermission = (typeof JOB_PERMISSIONS)[number]
+
+type VerifiedJobMembership = {
+  person_id:string
+  organization_id:string
+  actor_type:string
+  actor_id:string
+  role:string
+  membership_id:string
+  protected_owner:boolean
+}
+
 export function isJobPermission(value: unknown): value is JobPermission {
   return typeof value === "string" && (JOB_PERMISSIONS as readonly string[]).includes(value)
+}
+
+/**
+ * Resolve the current Person and one active Organization membership through
+ * the Access-owned IdentitySessions boundary. Do not read auth/session tables
+ * from the Job Board feature module or trust request actor claims.
+ */
+async function verifiedActiveJobMembership(
+  db:SecuritySql,token:string,organizationId:string,
+):Promise<VerifiedJobMembership|null>{
+  if(!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))throw new IdentityAccessDenied()
+  const membership=await new IdentitySessions(db).organizations(token,organizationId,false)
+  if(!membership||membership.organizations.length!==1||
+     membership.organizations[0].id!==organizationId)return null
+
+  const selected=membership.organizations[0]
+  const rows=await db.execute(
+    `select id,role,protected_owner,status
+       from da_organization_membership
+      where id=? and person_id=? and organization_id=?
+        and status='active' and revoked_at is null and deleted_at is null
+      limit 2`,
+    [selected.membership_id,membership.person_id,organizationId],
+  ) as Array<{id:string;role:string;protected_owner:boolean;status:string}>
+  if(rows.length!==1||rows[0].status!=="active"||
+     rows[0].role!==selected.role)return null
+  return {
+    person_id:membership.person_id,
+    organization_id:organizationId,
+    actor_type:membership.actor_type??"",
+    actor_id:membership.actor_id??"",
+    role:rows[0].role,
+    membership_id:rows[0].id,
+    protected_owner:rows[0].protected_owner===true,
+  }
 }
 
 /** Personal "allow" is not an authority source for sensitive Job Board data;
@@ -35,9 +85,9 @@ export async function effectiveJobAllowed(db: SecuritySql, membershipId: string,
 
 export async function authorizedJobOrganizationDecision(
   db: SecuritySql, token: string, organizationId: string, action: JobPermission,
-): Promise<Omit<VerifiedOrganizationMembership,"protected_owner"> | null> {
+): Promise<Omit<VerifiedJobMembership,"protected_owner"> | null> {
   if (!isJobPermission(action)) throw new IdentityAccessDenied()
-  const verified = await verifiedActiveOrganizationMembership(db,token,organizationId)
+  const verified = await verifiedActiveJobMembership(db,token,organizationId)
   if (!verified) return null
   const protectedOwner = verified.role === "owner" && verified.protected_owner &&
     await isCurrentProtectedOwner(db,verified.person_id,organizationId)
