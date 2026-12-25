@@ -46,6 +46,18 @@ export class Migration20261225200000 extends Migration {
     );`)
     this.addSql(`create index if not exists "IDX_da_job_board_audit_event_org_time"
       on "da_job_board_audit_event"("organization_id","occurred_at","id") where deleted_at is null;`)
+    this.addSql(`create function "da_job_board_audit_event_reject_mutation"() returns trigger
+      language plpgsql as $guard$
+      begin
+        raise exception using errcode='55000',message='Job Board audit evidence is append-only';
+      end;
+      $guard$;`)
+    this.addSql(`create trigger "da_job_board_audit_event_append_only_rows"
+      before update or delete on "da_job_board_audit_event"
+      for each row execute function "da_job_board_audit_event_reject_mutation"();`)
+    this.addSql(`create trigger "da_job_board_audit_event_append_only_truncate"
+      before truncate on "da_job_board_audit_event"
+      for each statement execute function "da_job_board_audit_event_reject_mutation"();`)
 
     this.addSql(`create table if not exists "da_job_board_audit_outbox" (
       "id" text not null,
@@ -75,6 +87,18 @@ export class Migration20261225200000 extends Migration {
     this.addSql(`create index if not exists "IDX_da_job_board_outbox_delivery_due"
       on "da_job_board_audit_outbox"("status","next_attempt_at","lease_expires_at","created_at","id")
       where deleted_at is null;`)
+    this.addSql(`create function "da_job_board_audit_outbox_reject_delete"() returns trigger
+      language plpgsql as $guard$
+      begin
+        raise exception using errcode='55000',message='Job Board audit outbox evidence cannot be deleted';
+      end;
+      $guard$;`)
+    this.addSql(`create trigger "da_job_board_audit_outbox_no_delete"
+      before delete on "da_job_board_audit_outbox"
+      for each row execute function "da_job_board_audit_outbox_reject_delete"();`)
+    this.addSql(`create trigger "da_job_board_audit_outbox_no_truncate"
+      before truncate on "da_job_board_audit_outbox"
+      for each statement execute function "da_job_board_audit_outbox_reject_delete"();`)
   }
 
   override async down(): Promise<void> {
