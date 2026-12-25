@@ -1,5 +1,5 @@
 // Kişisel konsol istemci betiği: vehicles.ts
-export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,vehicleSubmitSeq=0,vehicleContactsReq=0,vehicleOrdersReq=0,vehicleContactSubmitSeq=0,vehicleOrderSubmitSeq=0,vehicleItems=[],vehicleCanDelete=false,editingVehicleId='',detailVehicleId='',contactsLoadedVehicleId='',ordersLoadedVehicleId='',vehicleSubmitting=false;
+export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,vehicleSubmitSeq=0,vehicleContactsReq=0,vehicleOrdersReq=0,vehicleContactSubmitSeq=0,vehicleOrderSubmitSeq=0,vehicleItems=[],vehicleCanCreate=false,vehicleCanUpdate=false,vehicleCanDelete=false,editingVehicleId='',detailVehicleId='',contactsLoadedVehicleId='',ordersLoadedVehicleId='',vehicleSubmitting=false;
   function setDetailFormState(formId,enabled){
     const f=el(formId);
     if(!f)return;
@@ -60,7 +60,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
   }
   function clearCompanyVehicles(){
     ++vehicleRequest;++vehicleFormSeq;++vehicleSubmitSeq;++vehicleContactsReq;++vehicleOrdersReq;++vehicleContactSubmitSeq;++vehicleOrderSubmitSeq;
-    vehicleItems=[];vehicleCanDelete=false;vehicleSubmitting=false;contactsLoadedVehicleId='';ordersLoadedVehicleId='';
+    vehicleItems=[];vehicleCanCreate=false;vehicleCanUpdate=false;vehicleCanDelete=false;vehicleSubmitting=false;contactsLoadedVehicleId='';ordersLoadedVehicleId='';
     el('company-vehicles-search').value='';
     el('company-vehicles-status').textContent='';
     el('company-vehicles-list').replaceChildren();
@@ -94,7 +94,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       wrap.append(dt,dd);dl.append(wrap);
     }
     const editBtn=el('company-vehicle-detail-edit');
-    if(editBtn){editBtn.hidden=detailVehicleArchived;editBtn.onclick=()=>openVehicleForm(v);}
+    if(editBtn){editBtn.hidden=detailVehicleArchived||!vehicleCanUpdate;editBtn.onclick=()=>openVehicleForm(v);}
     const delBtn=el('company-vehicle-detail-delete');
     delBtn.hidden=detailVehicleArchived||!vehicleCanDelete;
     el('company-vehicle-detail-card').hidden=false;
@@ -347,7 +347,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     };
   }
   function openVehicleForm(v){
-    if(vehicleSubmitting)return;
+    if(vehicleSubmitting||(v&&!vehicleCanUpdate)||(!v&&!vehicleCanCreate))return;
     ++vehicleFormSeq;
     closeVehicleDetail();
     editingVehicleId=v?v.id:'';
@@ -379,7 +379,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       const empty=document.createElement('li');empty.textContent=vehicleItems.length?'Aramaya uygun araç bulunamadı.':'Henüz kayıtlı şirket aracı yok.';
       list.append(empty);return;
     }
-    const canDel=vehicleCanDelete;
+    const canDel=vehicleCanDelete,canEdit=vehicleCanUpdate;
     for(const v of filtered){
       const li=document.createElement('li');
       const row=document.createElement('div');
@@ -389,7 +389,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       const btns=document.createElement('div');btns.className='da-action-row';
       const det=document.createElement('button');det.type='button';det.textContent='Detay';if(typeof det.setAttribute==='function')det.setAttribute('aria-label',labelId+' araç detay kartını aç');det.onclick=()=>openVehicleDetail(v);
       btns.append(det);
-      if(!v.deleted_at){
+      if(!v.deleted_at&&canEdit){
         const edt=document.createElement('button');edt.type='button';edt.textContent='Düzenle';if(typeof edt.setAttribute==='function')edt.setAttribute('aria-label',labelId+' aracını düzenle');edt.onclick=()=>openVehicleForm(v);
         btns.append(edt);
       }
@@ -404,7 +404,8 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     }
   }
   async function loadCompanyVehicles(orgId,orgReq){
-    vehicleCanDelete=false;
+    vehicleCanCreate=false;vehicleCanUpdate=false;vehicleCanDelete=false;
+    el('company-vehicles-create-open').hidden=true;
     const req=++vehicleRequest,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0);
     el('company-vehicles-status').textContent='Araçlar yükleniyor…';
     try{
@@ -412,7 +413,10 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       const data=await api('/organization/vehicles?organization='+encodeURIComponent(orgId)+(showArchived?'&include_deleted=1':''));
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==organizationRequest||currentOrg!==orgId||req!==vehicleRequest)return;
       vehicleItems=Array.isArray(data.vehicles)?data.vehicles:[];
+      vehicleCanCreate=data?.permissions?.vehicle_create===true;
+      vehicleCanUpdate=data?.permissions?.vehicle_update===true;
       vehicleCanDelete=data?.permissions?.vehicle_delete===true;
+      el('company-vehicles-create-open').hidden=!vehicleCanCreate;
       el('company-vehicles-status').textContent='Toplam '+vehicleItems.length+' araç kayıtlı.';
       renderCompanyVehicles();
       if(detailVehicleId){
@@ -422,14 +426,15 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       }
     }catch(e){
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==organizationRequest||currentOrg!==orgId||req!==vehicleRequest)return;
-      vehicleItems=[];vehicleCanDelete=false;el('company-vehicles-list').replaceChildren();
+      vehicleItems=[];vehicleCanCreate=false;vehicleCanUpdate=false;vehicleCanDelete=false;
+      el('company-vehicles-create-open').hidden=true;el('company-vehicles-list').replaceChildren();
       closeVehicleDetail();
       closeVehicleForm();
       el('company-vehicles-status').textContent=e&&e.httpStatus===403?'Bu kuruluşun araçlarını görme yetkiniz yok.':'Araç listesi yüklenemedi.';
     }
   }
   async function archiveCompanyVehicle(v){
-    if(vehicleSubmitting||!currentOrg)return;
+    if(vehicleSubmitting||!currentOrg||!vehicleCanDelete)return;
     const labelId=v.plate||v.vin||v.id;
     if(typeof confirm==='function'&&!confirm(labelId+' kimlikli aracı arşivlemek istediğinizden emin misiniz?'))return;
     const targetOrg=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),submitSeq=++vehicleSubmitSeq;
@@ -449,6 +454,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
   el('company-vehicles-search').oninput=()=>renderCompanyVehicles();
   if(el('company-vehicles-show-archived'))el('company-vehicles-show-archived').onchange=()=>{if(currentOrg)void loadCompanyVehicles(currentOrg,organizationRequest);};
   el('company-vehicles-create-open').onclick=()=>openVehicleForm(null);
+  el('company-vehicles-create-open').hidden=!vehicleCanCreate;
   el('company-vehicles-refresh').onclick=()=>{if(currentOrg)void loadCompanyVehicles(currentOrg,organizationRequest);};
   el('company-vehicle-detail-close').onclick=()=>closeVehicleDetail();
   el('company-vehicle-cancel').onclick=()=>closeVehicleForm();
@@ -456,7 +462,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
   el('company-vehicle-vin').oninput=()=>updateVehiclePreviews();
   el('company-vehicle-form').onsubmit=async ev=>{
     ev.preventDefault();
-    if(vehicleSubmitting||!currentOrg)return;
+    if(vehicleSubmitting||!currentOrg||(editingVehicleId?!vehicleCanUpdate:!vehicleCanCreate))return;
     const targetOrg=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),formSeq=vehicleFormSeq,submitSeq=++vehicleSubmitSeq,errEl=el('company-vehicle-form-error');
     errEl.textContent='';
     const rawPlate=el('company-vehicle-plate').value||'',rawVin=el('company-vehicle-vin').value||'';
