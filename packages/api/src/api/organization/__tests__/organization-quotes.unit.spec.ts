@@ -632,12 +632,19 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(capturedTitle.endsWith(" (Kopya)")).toBe(true)
 
     // Pagination >100 quotes
-    const all120 = Array.from({ length: 120 }, (_, i) => ({ id: `daqt_${i}`, deleted_at: null }))
+    const all120 = Array.from({ length: 120 }, (_, i) => ({
+      id: `daqt_${i}`,
+      status: "draft",
+      valid_until: i === 0 ? new Date(Date.now() - 1000) : new Date(Date.now() + 86400000),
+      deleted_at: null,
+    }))
     ;(svc as any).listQuotes = async (_f: any, cfg: any) => all120.slice(cfg.skip ?? 0, (cfg.skip ?? 0) + (cfg.take ?? 100))
     ;(svc as any).listQuoteVersions = async () => []
     const page1 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 0 })
     expect(page1.total).toBe(120)
     expect(page1.quotes.length).toBe(100)
+    expect(page1.quotes[0].effective_status).toBe("expired")
+    expect(page1.quotes[1].effective_status).toBe("draft")
     expect(page1.has_more).toBe(true)
     const page2 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 100 })
     expect(page2.quotes.length).toBe(20)
@@ -821,6 +828,21 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     // validity_business_days must PRESERVE the stored valid_until exactly
     // (N4 regression would recompute from today and extend expiry).
     expect(new Date(updatedVersionPayload.valid_until).toISOString()).toBe("2026-12-16T20:59:59.999Z")
+
+    // Explicit renewal recalculates expiry from today even when the business-day
+    // count is unchanged; the prior call above proves omission preserves history.
+    let renewalAuditFields: string[] = []
+    ;(svc as any).emitAudit_ = async (...args: any[]) => { renewalAuditFields = args[5] }
+    await svc.updateQuoteVersion(
+      "daorg_01",
+      "daqt_send",
+      { title: "Yeni Surum Baslik (Yenile)", validity_business_days: 7, renew_validity: true, expected_version: 1 },
+      async () => ({ organizationId: "daorg_01", personId: "p2", actorType: "customer", actorId: "c2", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(updatedVersionPayload.validity_business_days).toBe(7)
+    expect(new Date(updatedVersionPayload.valid_until).getTime()).toBeGreaterThan(Date.now())
+    expect(renewalAuditFields).toContain("valid_until")
 
     // #779 strict matrix: transition can never set sent/approved/draft;
     // cancelled->accepted and rejected->sent are invalid transitions.
@@ -1453,6 +1475,10 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(html).toContain("loadCompanyQuotes")
     expect(html).toContain("loadVehicleQuotes")
     expect(html).toContain("refreshQuoteTargets")
+    expect(html).toContain("loadAllQuoteContacts")
+    expect(html).toContain("&limit=100")
+    expect(html).toContain("effective_status")
+    expect(html).toContain('name="renew_validity"')
     expect(html).toContain("submitQuoteCreateForm")
 
     const quotesScript = readFileSync(join(__dirname, "../../../workspaces/features/quotes/script.ts"), "utf8")
