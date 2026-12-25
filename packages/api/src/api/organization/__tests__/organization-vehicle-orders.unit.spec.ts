@@ -363,6 +363,40 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(missingOrderRes.statusCode).toBe(404)
     expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
 
+    // A present order with no matching line item must also fail closed.
+    querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+      if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+      return { data: [{
+        id: orderGroupId,
+        cart_id: "cart_01",
+        customer_id: "cus_01",
+        orders: [{ id: orderId, status: "completed", items: [] }],
+      }] }
+    })
+    const missingItemRes = makeRes()
+    await POST(req, missingItemRes)
+    expect(missingItemRes.statusCode).toBe(404)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+
+    // A malformed quantity must not be treated as an assignable line item.
+    querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+      if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+      return { data: [{
+        id: orderGroupId,
+        cart_id: "cart_01",
+        customer_id: "cus_01",
+        orders: [{
+          id: orderId,
+          status: "completed",
+          items: [{ id: orderItemId, title: "Filtre Seti", quantity: 1.5, unit_price: 450 }],
+        }],
+      }] }
+    })
+    const invalidQuantityRes = makeRes()
+    await POST(req, invalidQuantityRes)
+    expect(invalidQuantityRes.statusCode).toBe(404)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+
     // The post-lock Policy A check must fail closed when the live Vehicle
     // permission service is unavailable.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
@@ -384,6 +418,64 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     await POST(req, permissionUnavailableRes)
     expect(permissionUnavailableRes.statusCode).toBe(403)
     expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
+
+    const accessService = (access as jest.Mock).mock.results[0].value as any
+    // Buyer and Organization identity observations must be the same actor at
+    // the post-lock Policy A point.
+    accessService.personalBuyerOrganizationDecision.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      organization_id: orgId,
+      actor_type: "member",
+      actor_id: "mem_other",
+      role: "member",
+    })
+    accessService.personalOrganizations.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      actor_type: "member",
+      actor_id: "mem_01",
+      organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+    })
+    const identityMismatchRes = makeRes()
+    await POST(req, identityMismatchRes)
+    expect(identityMismatchRes.statusCode).toBe(403)
+
+    // Matching identity observations with an unsupported actor type must
+    // still fail the adapter's actor allowlist.
+    accessService.personalBuyerOrganizationDecision.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      organization_id: orgId,
+      actor_type: "service",
+      actor_id: "service_01",
+      role: "member",
+    })
+    accessService.personalOrganizations.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      actor_type: "service",
+      actor_id: "service_01",
+      organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+    })
+    const unsupportedActorRes = makeRes()
+    await POST(req, unsupportedActorRes)
+    expect(unsupportedActorRes.statusCode).toBe(403)
+
+    // A missing active membership identifier cannot be replaced by the
+    // organization ID or a role label.
+    accessService.personalBuyerOrganizationDecision.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      organization_id: orgId,
+      actor_type: "member",
+      actor_id: "mem_01",
+      role: "member",
+    })
+    accessService.personalOrganizations.mockResolvedValueOnce({
+      person_id: "daprs_01",
+      actor_type: "member",
+      actor_id: "mem_01",
+      organizations: [{ id: orgId, role: "member" }],
+    })
+    const missingMembershipRes = makeRes()
+    await POST(req, missingMembershipRes)
+    expect(missingMembershipRes.statusCode).toBe(403)
   })
 
   it("POST returns 409 when split quantities exceed line item quantity", async () => {
@@ -1046,6 +1138,60 @@ describe("Vehicle purchase history read permission", () => {
     const res = makeRes()
     await GET(req, res)
     expect(effective).toHaveBeenCalledWith("damem_vehicle_test", "vehicle.read")
+    expect(res.statusCode).toBe(403)
+  })
+
+  it("fails closed when the Vehicle read permission lookup throws", async () => {
+    const readOrgId = "daorg_01JBMX1234567890ABCDEFGH0"
+    const readVehicleId = "daveh_01JBMX1234567890ABCDEFGH1"
+    const effective = jest.fn().mockRejectedValue(new Error("permission store unavailable"))
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: readOrgId, membership_id: "damem_vehicle_test", role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        organization_id: readOrgId,
+      }),
+      personalEffectivePermission: effective,
+    })
+    const req: any = {
+      query: { organization: readOrgId, vehicle_id: readVehicleId },
+      scope: { resolve: jest.fn() },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(effective).toHaveBeenCalledWith("damem_vehicle_test", "vehicle.read")
+    expect(res.statusCode).toBe(403)
+  })
+
+  it("fails closed when the active Organization has no membership identifier", async () => {
+    const readOrgId = "daorg_01JBMX1234567890ABCDEFGH0"
+    const readVehicleId = "daveh_01JBMX1234567890ABCDEFGH1"
+    const effective = jest.fn().mockResolvedValue(true)
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: readOrgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        organization_id: readOrgId,
+      }),
+      personalEffectivePermission: effective,
+    })
+    const req: any = {
+      query: { organization: readOrgId, vehicle_id: readVehicleId },
+      scope: { resolve: jest.fn() },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(effective).not.toHaveBeenCalled()
     expect(res.statusCode).toBe(403)
   })
 })

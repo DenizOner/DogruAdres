@@ -158,6 +158,26 @@ describe("buildWorkflowPolicyAAdapter (ADR-0007 L-point)", () => {
     await expect(adapter("create", "daorg_1")).rejects.toThrow("VEHICLE_ACCESS_DENIED")
   })
 
+  it("fails closed for an unsupported membership role", async () => {
+    const { container, accessSvc } = makeContainer({
+      membership: {
+        id: "damem_1",
+        organization_id: "daorg_1",
+        person_id: "daper_1",
+        role: "auditor",
+        status: "active",
+        protected_owner: false,
+      },
+    })
+    const adapter = buildWorkflowPolicyAAdapter(container, {
+      organization_id: "daorg_1",
+      actor_type: "user",
+      actor_id: "usr_1",
+    })
+    await expect(adapter("create", "daorg_1")).rejects.toThrow("VEHICLE_ACCESS_DENIED")
+    expect(accessSvc.personalEffectivePermission).not.toHaveBeenCalled()
+  })
+
   it("fails closed on organization mismatch", async () => {
     const { container } = makeContainer({})
     const adapter = buildWorkflowPolicyAAdapter(container, {

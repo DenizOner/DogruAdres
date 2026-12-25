@@ -489,6 +489,11 @@ describe("Vehicle-Rehber cross-module authorization failure coverage", () => {
   it("rejects mismatched identity at the post-lock Policy A point", async () => {
     await post(jest.fn().mockResolvedValue(organization({ actor_id: "usr_other" })))
   })
+  it("fails closed when the post-lock Organization has no membership identifier", async () => {
+    await post(jest.fn().mockResolvedValue(organization({
+      organizations: [{ id: "daorg_1", role: "owner", protected_owner: true }],
+    })))
+  })
   it("fails closed when organization identity lookup fails at the L-point", async () => {
     await post(jest.fn().mockRejectedValue(new Error("identity store unavailable")))
   })

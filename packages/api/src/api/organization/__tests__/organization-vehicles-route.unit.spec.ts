@@ -817,6 +817,37 @@ describe("Vehicle Policy A adapter failure paths", () => {
     await POST(req, res)
     expect(res._status).toBe(403)
   })
+
+  it("rejects an unsupported organization role at the Policy A L-point", async () => {
+    const effectivePermission = jest.fn().mockResolvedValue(true)
+    const accessService = {
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_member",
+        actor_type: "user",
+        actor_id: "usr_member",
+        organizations: [{
+          id: organizationId,
+          membership_id: "damem_unsupported_role",
+          role: "auditor",
+          protected_owner: false,
+        }],
+      }),
+      personalEffectivePermission: effectivePermission,
+    }
+    ;(access as jest.Mock).mockReturnValue(accessService)
+    const vehicleService = {
+      createVehicle: jest.fn(async (_org: string, _input: unknown, adapter: any) => adapter("create", organizationId)),
+    }
+    const req = makeReq({
+      query: { organization: organizationId },
+      body: { plate: "34 ABC 123" },
+      scope: { resolve: jest.fn().mockReturnValue(vehicleService) },
+    })
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(403)
+    expect(effectivePermission).not.toHaveBeenCalled()
+  })
 })
 
 
