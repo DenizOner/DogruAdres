@@ -537,6 +537,39 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(res.body.available_items_truncated).toBe(false)
   })
 
+  it("GET marks assignment discovery as truncated when more than 5,000 order groups exist", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+    })
+    const vehicleSvc = {
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
+    }
+    const groupsPage = Array.from({ length: 50 }, (_, i) => ({ id: `group_${i}` }))
+    const sellerSvc = {
+      listOrderGroups: jest.fn(async (_filter: any, config: { skip: number }) =>
+        config.skip === 5000 ? [{ id: "group_beyond_limit" }] : groupsPage
+      ),
+    }
+    const req: any = {
+      query: { organization: orgId, include_available: "true" },
+      scope: { resolve: (name: string) => name === DOGRUADRES_VEHICLE_MODULE ? vehicleSvc : name === "seller" ? sellerSvc : null },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(false)
+    expect(res.body.available_items_truncated).toBe(true)
+    expect(sellerSvc.listOrderGroups).toHaveBeenCalledTimes(101)
+  })
+
   it("GET with include_available=true paginates beyond 50 order groups", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
