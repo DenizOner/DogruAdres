@@ -160,6 +160,9 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/personal/challenge" && req.method==="POST") ||
       (anonymous && path==="/personal/register" && req.method==="POST") ||
        (path==="/personal/profile" && ["GET","POST"].includes(req.method)) ||
+       (path==="/personal/jobs" && req.method==="GET") ||
+       (path==="/personal/job-profile" && ["GET","POST"].includes(req.method)) ||
+       (/^\/personal\/jobs\/dajob_[A-Za-z0-9_-]{1,80}$/.test(path) && ["GET","POST"].includes(req.method)) ||
        (path==="/personal/account-deletion" && ["GET","POST"].includes(req.method)) ||
        (path==="/personal/email-change" && req.method==="POST") ||
        (path==="/personal/exceptional-recovery" && req.method==="POST") ||
@@ -172,7 +175,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
        (anonymous && LEGACY_GONE_PATHS.has(path) && ["GET","POST","PUT","PATCH","DELETE"].includes(req.method)) ||
       (path==="/organization/product-drafts" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization" && req.method==="GET") ||
-       (/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|profile|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups|owner-removals|hr)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && req.method==="GET") ||
+       (/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|profile|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups|owner-removals|hr|jobs)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && req.method==="GET") ||
       (path==="/organization/vehicles" && ["GET","POST","PATCH","DELETE"].includes(req.method)) ||
       (path==="/organization/vehicles/contacts" && ["GET","POST","DELETE"].includes(req.method)) ||
       (path==="/organization/vehicles/orders" && ["GET","POST","DELETE"].includes(req.method)) ||
@@ -183,6 +186,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
        (path==="/organization/permission-groups" && ["GET","POST"].includes(req.method)) ||
        (path==="/organization/owner-removals" && ["GET","POST"].includes(req.method)) ||
        (path==="/organization/hr" && ["GET","POST"].includes(req.method)) ||
+       (path==="/organization/jobs" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/invitations" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/launcher" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/audit-timeline" && req.method==="GET") ||
@@ -219,6 +223,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/platform/session-policy" && ["GET","POST"].includes(req.method)) ||
        (path==="/platform/smtp" && ["GET","POST"].includes(req.method)) ||
        (path==="/platform/staff-grants" && ["GET","POST"].includes(req.method)) ||
+       (path==="/platform/jobs" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/launcher" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/stores" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/store-renames" && ["GET","POST"].includes(req.method)) ||

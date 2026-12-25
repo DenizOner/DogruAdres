@@ -12,6 +12,7 @@ import { scriptContacts } from "../../features/contacts/script";
 import { scriptInventory } from "../../features/inventory/script";
 import { scriptVehicles } from "../../features/vehicles/script";
 import { scriptQuotes } from "../../features/quotes/script";
+import { scriptJobBoard } from "../../features/job-board/script";
 import { scriptInvitations } from "../../features/invitations/script";
 import { scriptLaunchers } from "../../features/launchers/script";
 import { scriptPlatform } from "../../platform/script";
@@ -28,6 +29,7 @@ export const personalConsoleScripts: string = [
   scriptApiClient,
   scriptNotifications,
   scriptHr,
+  scriptJobBoard,
   scriptOrganizationsDrafts,
   scriptInvitations,
   scriptLaunchers,
@@ -53,6 +55,7 @@ export const organizationConsoleScripts: string = [
   scriptInventory,
   scriptVehicles,
   scriptQuotes,
+  scriptJobBoard,
   scriptMfa,
   scriptLifecycle,
   scriptInitialization,
@@ -67,6 +70,7 @@ export const platformConsoleScripts: string = [
   scriptPlatformStoreReviews,
   scriptPlatformOrganizationReviews,
   scriptPlatformExtras,
+  scriptJobBoard,
   scriptMfa,
   scriptLifecycle,
   scriptInitialization,
@@ -87,6 +91,7 @@ export const consoleScripts: string = [
   scriptInventory,
   scriptVehicles,
   scriptQuotes,
+  scriptJobBoard,
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,
@@ -115,6 +120,7 @@ export {
   scriptInventory,
   scriptVehicles,
   scriptQuotes,
+  scriptJobBoard,
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,

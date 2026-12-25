@@ -552,14 +552,14 @@ export class PermissionGroupOperations {
     await this.lockOrg(db, org)
     await this.systemGroup(db, org, owner.current.person_id)
     const target = await this.resolveTargetMembership(db, org, membershipId)
-    const hrActions = (Object.keys(PERMISSION_CATALOG) as OrganizationAction[])
-      .filter((a) => a.startsWith("hr."))
+    const workspaceActions = (Object.keys(PERMISSION_CATALOG) as OrganizationAction[])
+      .filter((a) => a.startsWith("hr.") || a.startsWith("job."))
     const isProtectedOwner = target.role === "owner" && target.protected_owner === true
     const active = target.status === "active"
     type Row = { action: OrganizationAction; allowed: boolean; source: string; personal_mode: PersonalPermissionMode | null; via_groups: { id: string; name: string }[] }
     const permissions: Row[] = []
     if (isProtectedOwner) {
-      for (const action of hrActions) {
+      for (const action of workspaceActions) {
         permissions.push({
           action,
           allowed: active && organizationActionAllowed("owner", action, true, false),
@@ -569,7 +569,7 @@ export class PermissionGroupOperations {
         })
       }
     } else if (!active) {
-      for (const action of hrActions) {
+      for (const action of workspaceActions) {
         permissions.push({ action, allowed: false, source: "inactive-membership", personal_mode: null, via_groups: [] })
       }
     } else {
@@ -598,7 +598,7 @@ export class PermissionGroupOperations {
           (a: unknown) => typeof a === "string" && PERMISSION_CATALOG[a as OrganizationAction],
         ) as OrganizationAction[],
       }))
-      for (const action of hrActions) {
+      for (const action of workspaceActions) {
         const mode = personalByAction.get(action) ?? null
         const via = groups.filter((g) => g.actions.includes(action)).map((g) => ({ id: g.id, name: g.name }))
         const allowed = effectiveGroupOrPersonalAllowed({

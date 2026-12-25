@@ -1,0 +1,78 @@
+import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { z } from "@medusajs/framework/zod"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
+import { DOGRUADRES_JOB_BOARD_MODULE } from "../../../modules/dogruadres-job-board"
+import JobBoardModuleService,{JobBoardError,type JobActor,type JobListingInput} from "../../../modules/dogruadres-job-board/service"
+export const AUTHENTICATE=false
+const org=z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
+const listing=z.string().regex(/^dajob_[A-Za-z0-9_-]{1,80}$/)
+const app=z.string().regex(/^dajapp_[A-Za-z0-9_-]{1,80}$/)
+const fields={
+ title:z.string().trim().min(1).max(160),summary:z.string().trim().min(1).max(500),
+ description:z.string().trim().min(1).max(12000),
+ employment_type:z.enum(["full_time","part_time","contract","temporary","internship"]),
+ workplace_type:z.enum(["on_site","hybrid","remote"]),location:z.string().trim().min(1).max(160),
+}
+const body=z.discriminatedUnion("action",[
+ z.object({action:z.literal("create_listing"),organization_id:org,...fields}).strict(),
+ z.object({action:z.literal("update_listing"),organization_id:org,listing_id:listing,expected_version:z.number().int().min(1),...fields}).strict(),
+ z.object({action:z.literal("submit_listing"),organization_id:org,listing_id:listing,expected_version:z.number().int().min(1)}).strict(),
+ z.object({action:z.literal("close_listing"),organization_id:org,listing_id:listing,expected_version:z.number().int().min(1)}).strict(),
+ z.object({action:z.literal("update_application"),organization_id:org,application_id:app,expected_version:z.number().int().min(1),status:z.enum(["reviewing","accepted","rejected"])}).strict(),
+])
+function statusFor(e:unknown){
+ if(e instanceof JobBoardError)return e.code==="INVALID_INPUT"?400:e.code==="NOT_FOUND"?404:e.code==="CONFLICT"||e.code==="PROFILE_INCOMPLETE"||e.code==="PHONE_REQUIRED"?409:e.code==="ACCESS_DENIED"||e.code==="REAL_PERSON_IDENTITY_REQUIRED"?403:503
+ if(e instanceof IdentityAccessDenied)return 403
+ return 503
+}
+async function actorFor(req:MedusaRequest,organizationId:string,action:"job.listings.manage"|"job.applications.read"|"job.applications.manage"):Promise<JobActor|null>{
+ const d=await access(req).personalAuthorizedJobDecision(sessionToken(req),organizationId,action)
+ if(!d||d.organization_id!==organizationId||!["user","member","customer"].includes(d.actor_type)||!["owner","admin","member"].includes(d.role)||!d.actor_id)return null
+ return {organizationId,personId:d.person_id,actorType:d.actor_type as JobActor["actorType"],actorId:d.actor_id,role:d.role as JobActor["role"]}
+}
+export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
+ res.setHeader("Cache-Control","no-store")
+ if(!enabled())return res.status(503).json({message:"Unavailable"})
+ const p=z.object({organization_id:org,view:z.enum(["listings","applications"]).optional(),listing_id:listing.optional()}).strict().safeParse(req.query)
+ if(!p.success)return res.status(400).json({message:"Invalid input"})
+ try{
+  const view=p.data.view??"listings"
+  if(view==="applications"&&!p.data.listing_id)return res.status(400).json({message:"Invalid input"})
+  let actor:JobActor|null
+  if(view==="applications") {
+   // Manage includes the ability to read the applications being managed.
+   actor=await actorFor(req,p.data.organization_id,"job.applications.read")
+     ??await actorFor(req,p.data.organization_id,"job.applications.manage")
+  } else {
+   // Listing directory is a safe navigation surface for listing managers
+   // and authorized application reviewers; neither path grants mutations.
+   actor=await actorFor(req,p.data.organization_id,"job.listings.manage")
+     ??await actorFor(req,p.data.organization_id,"job.applications.read")
+     ??await actorFor(req,p.data.organization_id,"job.applications.manage")
+  }
+  if(!actor)return res.status(403).json({message:"Access denied"})
+  const service=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
+  if(view==="applications")return res.status(200).json({applications:await service.organizationApplications(actor,p.data.organization_id,p.data.listing_id!)})
+  return res.status(200).json({listings:await service.organizationListings(actor,p.data.organization_id)})
+ }catch(e){const s=statusFor(e);return res.status(s).json({message:s===403?"Access denied":"Job Board data unavailable"})}
+}
+export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
+ res.setHeader("Cache-Control","no-store")
+ if(!enabled())return res.status(503).json({message:"Unavailable"})
+ let allowed=false;try{allowed=await csrf(req)}catch{}
+ if(!allowed)return res.status(403).json({message:"Access denied"})
+ const p=body.safeParse(req.body);if(!p.success)return res.status(400).json({message:"Invalid input"})
+ try{
+  const v=p.data,permission=v.action==="update_application"?"job.applications.manage":"job.listings.manage"
+  const actor=await actorFor(req,v.organization_id,permission);if(!actor)return res.status(403).json({message:"Access denied"})
+  const service=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
+  let result:unknown
+  if(v.action==="create_listing")result=await service.createListing(actor,v.organization_id,v as JobListingInput)
+  else if(v.action==="update_listing")result=await service.updateListing(actor,v.organization_id,v.listing_id,v.expected_version,v as JobListingInput)
+  else if(v.action==="submit_listing")result=await service.submitListing(actor,v.organization_id,v.listing_id,v.expected_version)
+  else if(v.action==="close_listing")result=await service.closeListing(actor,v.organization_id,v.listing_id,v.expected_version)
+  else result=await service.updateApplicationStatus(actor,v.organization_id,v.application_id,v.expected_version,v.status)
+  return res.status(200).json(result)
+ }catch(e){const s=statusFor(e);return res.status(s).json({message:s===403?"Access denied":s===409?"Conflict":s===400?"Invalid input":"Job Board operation unavailable"})}
+}

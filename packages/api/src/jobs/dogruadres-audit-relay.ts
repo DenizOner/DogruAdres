@@ -1,5 +1,5 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow } from "../workflows/dogruadres-audit-relay"
+import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow, relayJobBoardAuditWorkflow } from "../workflows/dogruadres-audit-relay"
 
 const MAX_RELAY_BATCH_PER_RUN = 25
 
@@ -63,6 +63,14 @@ export async function runCatalogMergeAuditRelayBatch(
   return drainRelayBatch(() => relayCatalogMergeAuditWorkflow(container).run(), max)
 }
 
+
+export async function runJobBoardAuditRelayBatch(
+  container: MedusaContainer,
+  max = MAX_RELAY_BATCH_PER_RUN
+): Promise<{ delivered: number; idle: boolean; lastOutcome: string }> {
+  return drainRelayBatch(() => relayJobBoardAuditWorkflow(container).run(), max)
+}
+
 export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
   await runAuditRelayBatch(container)
   await runVehicleAuditRelayBatch(container)
@@ -70,6 +78,7 @@ export default async function dogruadresAuditRelayJob(container: MedusaContainer
   await runInventoryAuditRelayBatch(container)
   await runQuoteAuditRelayBatch(container)
   await runCatalogMergeAuditRelayBatch(container)
+  await runJobBoardAuditRelayBatch(container)
 }
 
 export const config = {
