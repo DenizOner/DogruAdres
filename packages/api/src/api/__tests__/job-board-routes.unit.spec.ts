@@ -466,7 +466,7 @@ describe("Personal candidate profile routes", () => {
     expectStatus(res, 400)
 
     res = response()
-    await postPersonalProfile(request(svc, { body: { ...PROFILE_INPUT, employment_history: [{ ...PROFILE_INPUT.employment_history[0], start_date: "2026-02-31" }] } }), res)
+    await postPersonalProfile(request(svc, { body: { ...PROFILE_INPUT, employment_history: [{ ...PROFILE_INPUT.employment_history[0], start_date: "2026-2-31" }] } }), res)
     expectStatus(res, 400)
 
     configureAccess({ session: null })
