@@ -100,9 +100,6 @@ export default function Link({ href, children, ...props }) {
 const isolatedNext = {
   name: "welcome-wcag-next-isolation",
   setup(plugin) {
-    plugin.onResolve({ filter: /^@\// }, (args) => ({
-      path: resolve(storefront, "src", args.path.slice(2)),
-    }));
     plugin.onResolve({ filter: /customer-password-reset/ }, () => ({
       path: "password-reset-stub",
       namespace: "welcome-password-reset-stub",
@@ -111,6 +108,9 @@ const isolatedNext = {
       contents: 'export async function sendResetPasswordEmail() { return { success: true, error: null }; }',
       loader: "js",
       resolveDir: storefront,
+    }));
+    plugin.onResolve({ filter: /^@\// }, (args) => ({
+      path: resolve(storefront, "src", args.path.slice(2)),
     }));
     plugin.onResolve({ filter: /^next\/navigation$/ }, () => ({
       path: "next-navigation-stub",
