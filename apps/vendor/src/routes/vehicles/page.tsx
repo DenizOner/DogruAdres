@@ -397,6 +397,9 @@ export default function VehiclesPage() {
 
     try {
       const token = csrfToken || (await fetchCsrfToken())
+      // Organization selection may have changed while the CSRF token was read.
+      // Never send a write captured under a stale organization context.
+      if (activeOrgFetchRef.current !== targetOrgId) return
       const headers: Record<string, string> = {
         Accept: "application/json",
         "Content-Type": "application/json",
