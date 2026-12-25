@@ -305,7 +305,7 @@ async function main() {
 
     await check("every committed mutation has exactly one append-only audit source and outbox row", async () => {
       const events = await db.unsafe(
-        "select action,resource,role_context from da_job_board_audit_event where organization_id in ($1,'platform') order by created_at,id",
+        "select organization_id,action,resource,role_context from da_job_board_audit_event where organization_id in ($1,'platform') order by created_at,id",
         [ORG],
       )
       const outboxes = await db.unsafe(
