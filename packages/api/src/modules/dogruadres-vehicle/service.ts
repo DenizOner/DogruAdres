@@ -36,7 +36,7 @@ export default class VehicleModuleService extends VehicleBaseService {
   // container (medusa-app-loader: asValue). The former setAuthorizationAdapter() pattern
   // stored request-scoped identity on a shared instance field — a concurrency hazard.
   // The adapter is now passed explicitly as a call parameter; no instance state is mutated.
-  private assertVehicleActor_(actor: VerifiedMutation, organizationId: string) {
+  private assertVehicleActor_(actor: VerifiedMutation, organizationId: string, _operation?: string) {
     // The request-scoped Policy A adapter is the sole authority for the action.
     // Do not re-apply a legacy role shortcut here: current permission groups may
     // explicitly grant vehicle.delete to a Member/Admin, and the L-point has
