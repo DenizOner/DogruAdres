@@ -371,6 +371,26 @@ async function main() {
       assert.equal(privacy.some((row: any) => String(row.fields).includes("Otomotiv yedek parça satış deneyimi.")),false)
     })
 
+    await check("audit outbox claims, reads, defers, quarantines and acknowledges with a lease fence", async () => {
+      const deferredClaim = await service.claimJobBoardAuditOutbox(ctx)
+      assert.ok(deferredClaim)
+      assert.equal(deferredClaim.attempt,1)
+      const claimed = await service.readClaimedJobBoardAudit(deferredClaim,ctx)
+      assert.equal(claimed.state,"valid")
+      if (claimed.state==="valid") assert.equal(claimed.event.module,"dogruadres-job-board")
+      const lost = await service.readClaimedJobBoardAudit({...deferredClaim,leaseToken:"wrong-lease"},ctx)
+      assert.equal(lost.state,"lost")
+      assert.equal(await service.deferJobBoardAudit(deferredClaim,"INDEX_UNAVAILABLE",ctx),true)
+
+      const quarantinedClaim = await service.claimJobBoardAuditOutbox(ctx)
+      assert.ok(quarantinedClaim)
+      assert.equal(await service.quarantineJobBoardAudit(quarantinedClaim,"SOURCE_INVALID",ctx),true)
+
+      const acknowledgedClaim = await service.claimJobBoardAuditOutbox(ctx)
+      assert.ok(acknowledgedClaim)
+      assert.equal(await service.acknowledgeJobBoardAudit(acknowledgedClaim,ctx),true)
+    })
+
     process.stdout.write("PASS all "+count+" real PG16 DA-JOB checks\n")
   } finally {
     await db.close()
