@@ -257,6 +257,26 @@ async function main() {
         "da_job_application_listing_org_fk","da_job_application_org_fk","da_job_application_person_fk",
         "da_job_board_audit_event_actor_person_fk",
       ]) assert.ok(names.has(name),"Missing database constraint "+name)
+      await assert.rejects(
+        db.unsafe("update da_job_board_audit_event set changed_fields='{}'::jsonb"),
+        /Job Board audit evidence is append-only/,
+      )
+      await assert.rejects(
+        db.unsafe("delete from da_job_board_audit_event"),
+        /Job Board audit evidence is append-only/,
+      )
+      await assert.rejects(
+        db.unsafe("truncate da_job_board_audit_event"),
+        /Job Board audit evidence is append-only/,
+      )
+      await assert.rejects(
+        db.unsafe("delete from da_job_board_audit_outbox"),
+        /Job Board audit outbox evidence cannot be deleted/,
+      )
+      await assert.rejects(
+        db.unsafe("truncate da_job_board_audit_outbox"),
+        /Job Board audit outbox evidence cannot be deleted/,
+      )
       const hrRows = await db.unsafe("select to_regclass('da_hr_employee') as hr_employee")
       assert.equal(hrRows[0].hr_employee, null, "Job Board migration must not create or activate HR tables")
     })
