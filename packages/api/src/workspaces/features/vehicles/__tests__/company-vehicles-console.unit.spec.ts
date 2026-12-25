@@ -399,6 +399,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     }
 
     let contactsUpdateAllowed = false
+    let availabilityUnavailable = false
     const context: Record<string, any> = {
       el: getEl,
       document: {
@@ -436,7 +437,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
               quantity: 1,
               unassigned_at: null,
             }],
-            available_items: [{
+            available_items: availabilityUnavailable ? [] : [{
               order_group_id: "og_1",
               order_id: "order_1",
               order_item_id: "oi_1",
@@ -445,6 +446,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
               remaining_quantity: 1,
               total_quantity: 1,
             }],
+            available_items_unavailable: availabilityUnavailable,
           }
         }
         return {}
@@ -474,6 +476,13 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicle-orders-list").children[0].children).toHaveLength(1)
     expect(getEl("company-vehicle-order-assign-form").hidden).toBe(true)
     expect(getEl("company-vehicle-order-assign-form").disabled).toBe(true)
+
+    // An unavailable order source must not be presented as a verified empty list.
+    availabilityUnavailable = true
+    await vmCtx.__test.loadVehicleOrders("daveh_1")
+    expect(getEl("company-vehicle-order-item-select").children[0].textContent).toBe("Sipariş kalemleri okunamadı; yeniden deneyin")
+    expect(getEl("company-vehicle-orders-status").textContent).toContain("Sipariş kalemleri okunamadı")
+    availabilityUnavailable = false
 
     // Vehicle.update alone does not authorize Rehber contact changes.
     vmCtx.__test.setVehicleUpdate(true)

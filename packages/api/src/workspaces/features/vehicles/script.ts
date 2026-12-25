@@ -220,7 +220,11 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       if(sel){
         sel.replaceChildren();
         if(!avail.length){
-          const opt=document.createElement('option');opt.value='';opt.textContent='Atanabilir tamamlanmış sipariş kalemi yok';sel.append(opt);
+          const opt=document.createElement('option');opt.value='';
+          opt.textContent=res.available_items_unavailable
+            ? 'Sipariş kalemleri okunamadı; yeniden deneyin'
+            : 'Atanabilir tamamlanmış sipariş kalemi yok';
+          sel.append(opt);
         }else{
           const ph=document.createElement('option');ph.value='';ph.textContent='Sipariş kalemi seçin…';sel.append(ph);
           for(const item of avail){
