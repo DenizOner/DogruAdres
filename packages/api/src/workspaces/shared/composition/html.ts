@@ -11,7 +11,6 @@ import {
   htmlOrganizationLauncherAndDetail,
   htmlPlatformClosingPanels,
   htmlCompanyModules,
-  htmlOrganizationJobs,
   htmlOrganizationsLaunchers,
 } from "./organizations-launchers";
 import { htmlOrgMemberships, htmlPlatformMemberships, htmlMemberships } from "../../features/memberships/html";
@@ -49,6 +48,7 @@ export const organizationConsoleHtml: string = [
   htmlOrganizationsList,
   htmlOrganizationLauncherAndDetail,
   htmlCompanyModules,
+  htmlOrganizationJobs,
   htmlOrgStores,
   htmlBuyer,
   htmlAudit,
