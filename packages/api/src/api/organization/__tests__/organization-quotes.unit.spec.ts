@@ -1602,6 +1602,12 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(clearBlock).toContain("quoteSubmitting=false")
     const loadVehBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("async function loadVehicleQuotes(") + 220)
     expect(loadVehBlock).toContain("if(!vehicleId||vehicleId!==detailVehicleId)return;")
+    const companyLoadBlock = quotesScript.slice(quotesScript.indexOf("async function loadCompanyQuotes("), quotesScript.indexOf("async function loadVehicleQuotes("))
+    const vehicleLoadBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("if(el('company-quote-add-item'))"))
+    expect(companyLoadBlock).toContain("loadAllQuoteContacts(orgId).catch(err=>{")
+    expect(companyLoadBlock).toContain("if(!Array.isArray(contactsRes)){")
+    expect(vehicleLoadBlock).toContain("loadAllQuoteContacts(org).catch(()=>null)")
+    expect(vehicleLoadBlock).toContain("if(!Array.isArray(contactsRes)){")
 
     // Rehber writes that can archive, replace or add target cards must
     // invalidate the quote selector cache, including CSV/XLSX and merge flows.
