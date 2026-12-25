@@ -281,7 +281,10 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
     }
     const vehicleSvc = {
-      assignOrderItemToVehicle: jest.fn().mockResolvedValue({ id: "davoa_01", quantity: 3 }),
+      assignOrderItemToVehicle: jest.fn().mockImplementation(async (_input: unknown, adapter: any) => {
+        await adapter("update", orgId)
+        return { id: "davoa_01", quantity: 3 }
+      }),
     }
     const req: any = {
       body: {
@@ -341,6 +344,22 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const cancelledRes = makeRes()
     await POST(req, cancelledRes)
     expect(cancelledRes.statusCode).toBe(409)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+
+    // A linked order group that no longer contains the requested order is
+    // distinct from a missing cart/ownership proof and returns 404.
+    querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+      if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+      return [{
+        id: orderGroupId,
+        cart_id: "cart_01",
+        customer_id: "cus_01",
+        orders: [],
+      }]
+    })
+    const missingOrderRes = makeRes()
+    await POST(req, missingOrderRes)
+    expect(missingOrderRes.statusCode).toBe(404)
     expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
   })
 
@@ -977,4 +996,33 @@ describe("VehicleModuleService order assignment & split-qty logic", () => {
     expect(svc.createVehicleAuditEvents).not.toHaveBeenCalled()
     expect(svc.createVehicleAuditOutboxes).not.toHaveBeenCalled()
   })
+
+
+describe("Vehicle purchase history read permission", () => {
+  it("denies GET when the buyer can read purchases but Vehicle read permission is denied", async () => {
+    const effective = jest.fn().mockResolvedValue(false)
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        organization_id: orgId,
+      }),
+      personalEffectivePermission: effective,
+    })
+    const req: any = {
+      query: { organization: orgId, vehicle_id: vehicleId },
+      scope: { resolve: jest.fn() },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(effective).toHaveBeenCalledWith("damem_vehicle_test", "vehicle.read")
+    expect(res.statusCode).toBe(403)
+  })
+})
+
 })

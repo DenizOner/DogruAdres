@@ -384,7 +384,10 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
       updated_at: "2024-01-01T00:00:00.000Z",
     }
     const mockVehicleService = {
-      createVehicle: jest.fn().mockResolvedValue(created),
+      createVehicle: jest.fn().mockImplementation(async (organizationId: string, _input: unknown, adapter: any) => {
+        await adapter("create", organizationId)
+        return created
+      }),
     }
     const req = makeReq({
       query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
@@ -755,4 +758,65 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
       expect.any(Function)  // Policy A adapter (ADR-0007 L-point closure)
     )
   })
+
+
+describe("Vehicle Policy A adapter failure paths", () => {
+  const organizationId = "daorg_01JBMX1234567890ABCDEFGH0"
+
+  beforeEach(() => {
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_policy")
+    ;(csrf as jest.Mock).mockResolvedValue(true)
+  })
+
+  it("rejects an Owner role without protected Owner evidence at the L-point", async () => {
+    const accessService = {
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_owner",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        organizations: [{ id: organizationId, membership_id: "damem_owner", role: "owner", protected_owner: false }],
+      }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    }
+    ;(access as jest.Mock).mockReturnValue(accessService)
+    const vehicleService = {
+      createVehicle: jest.fn(async (_org: string, _input: unknown, adapter: any) => adapter("create", organizationId)),
+    }
+    const req = makeReq({
+      query: { organization: organizationId },
+      body: { plate: "34 ABC 123" },
+      scope: { resolve: jest.fn().mockReturnValue(vehicleService) },
+    })
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(403)
+    expect(accessService.personalEffectivePermission).not.toHaveBeenCalled()
+  })
+
+  it("fails closed when the effective Vehicle permission store throws at the L-point", async () => {
+    const accessService = {
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_owner",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        organizations: [{ id: organizationId, membership_id: "damem_owner", role: "owner", protected_owner: true }],
+      }),
+      personalEffectivePermission: jest.fn().mockRejectedValue(new Error("permission store unavailable")),
+    }
+    ;(access as jest.Mock).mockReturnValue(accessService)
+    const vehicleService = {
+      createVehicle: jest.fn(async (_org: string, _input: unknown, adapter: any) => adapter("create", organizationId)),
+    }
+    const req = makeReq({
+      query: { organization: organizationId },
+      body: { plate: "34 ABC 123" },
+      scope: { resolve: jest.fn().mockReturnValue(vehicleService) },
+    })
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(403)
+  })
+})
+
 })

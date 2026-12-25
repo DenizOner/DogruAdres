@@ -34,13 +34,16 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
   })
 
   it("links an active same-org Rehber contact to a vehicle and hydrates GET", async () => {
-    const linkContactToVehicle = jest.fn().mockResolvedValue({
-      id: "davcl_1",
-      organization_id: "daorg_1",
-      vehicle_id: "daveh_1",
-      contact_id: "dacnt_1",
-      role_label: "driver",
-      unlinked_at: null,
+    const linkContactToVehicle = jest.fn().mockImplementation(async (...args: any[]) => {
+      await args[5]("update", "daorg_1")
+      return {
+        id: "davcl_1",
+        organization_id: "daorg_1",
+        vehicle_id: "daveh_1",
+        contact_id: "dacnt_1",
+        role_label: "driver",
+        unlinked_at: null,
+      }
     })
     const listVehicleContactLinks = jest.fn().mockResolvedValue([
       {
@@ -370,9 +373,9 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
   })
 
   it("preserves history on DELETE (unlink) and rejects missing CSRF", async () => {
-    const unlinkContactFromVehicle = jest.fn().mockResolvedValue({
-      id: "davcl_1",
-      unlinked_at: "2026-12-04T01:00:00.000Z",
+    const unlinkContactFromVehicle = jest.fn().mockImplementation(async (_org: string, _vehicle: string, _contact: string, adapter: any) => {
+      await adapter("update", "daorg_1")
+      return { id: "davcl_1", unlinked_at: "2026-12-04T01:00:00.000Z" }
     })
     ;(access as jest.Mock).mockReturnValue({
       personalAuthorizedRehberDecision: jest.fn().mockResolvedValue({ person_id: "daprs_1", organization_id: "daorg_1", actor_type: "user", actor_id: "usr_1", role: "owner" }),
@@ -403,4 +406,57 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     )
     expect(noCsrfRes.status).toHaveBeenCalledWith(403)
   })
+
+
+describe("Vehicle-Rehber permission alignment", () => {
+  const validDecision = {
+    person_id: "daprs_1",
+    organization_id: "daorg_1",
+    actor_type: "user",
+    actor_id: "usr_1",
+    role: "owner",
+  }
+  const orgDecision = {
+    person_id: "daprs_1",
+    actor_type: "user",
+    actor_id: "usr_1",
+    organizations: [{ id: "daorg_1", membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
+  }
+
+  it("denies contact linking when Vehicle update permission is not granted", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn().mockResolvedValue(validDecision),
+      personalOrganizations: jest.fn().mockResolvedValue(orgDecision),
+      personalEffectivePermission: jest.fn().mockResolvedValue(false),
+    })
+    const link = jest.fn(async (...args: any[]) => args[5]("update", "daorg_1"))
+    const res = makeRes()
+    await POST({
+      body: { organization_id: "daorg_1", vehicle_id: "daveh_1", contact_id: "dacnt_1", role_label: "driver" },
+      scope: {
+        resolve: (key: string) => key === DOGRUADRES_VEHICLE_MODULE
+          ? { linkContactToVehicle: link }
+          : { listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_1", status: "active" }]) },
+      },
+    } as any, res)
+    expect(res.status).toHaveBeenCalledWith(403)
+  })
+
+  it("denies contact listing when Vehicle read permission is not granted", async () => {
+    const permission = jest.fn().mockResolvedValue(false)
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn().mockResolvedValue(validDecision),
+      personalOrganizations: jest.fn().mockResolvedValue(orgDecision),
+      personalEffectivePermission: permission,
+    })
+    const res = makeRes()
+    await GET({
+      query: { organization: "daorg_1", vehicle_id: "daveh_1" },
+      scope: { resolve: jest.fn() },
+    } as any, res)
+    expect(permission).toHaveBeenCalledWith("damem_vehicle_test", "vehicle.read")
+    expect(res.status).toHaveBeenCalledWith(403)
+  })
+})
+
 })
