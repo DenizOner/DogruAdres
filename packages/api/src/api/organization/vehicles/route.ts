@@ -110,15 +110,24 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   let canDeleteVehicle = false
   try {
     canReadVehicle = await svc.personalEffectivePermission(membershipId, "vehicle.read")
-    if (!canReadVehicle) return res.status(403).json({ message: "Access denied" })
-    [canCreateVehicle, canUpdateVehicle, canDeleteVehicle] = await Promise.all([
-      svc.personalEffectivePermission(membershipId, "vehicle.create"),
-      svc.personalEffectivePermission(membershipId, "vehicle.update"),
-      svc.personalEffectivePermission(membershipId, "vehicle.delete"),
-    ])
   } catch {
     return res.status(403).json({ message: "Access denied" })
   }
+  if (!canReadVehicle) return res.status(403).json({ message: "Access denied" })
+  // Mutation capabilities are UI projections only; their lookup failures
+  // must hide the corresponding controls, not deny an otherwise readable list.
+  const projectPermission = async (action: OrganizationAction): Promise<boolean> => {
+    try {
+      return (await svc.personalEffectivePermission(membershipId, action)) === true
+    } catch {
+      return false
+    }
+  }
+  [canCreateVehicle, canUpdateVehicle, canDeleteVehicle] = await Promise.all([
+    projectPermission("vehicle.create"),
+    projectPermission("vehicle.update"),
+    projectPermission("vehicle.delete"),
+  ])
 
   const includeDeleted = req.query?.include_deleted === "true" || req.query?.include_deleted === "1"
   const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)

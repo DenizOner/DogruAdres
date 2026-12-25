@@ -27,7 +27,11 @@ describe("buildWorkflowPolicyAAdapter (ADR-0007 L-point)", () => {
               protected_owner: true,
             }
       ),
-      personalEffectivePermission: jest.fn(async () => overrides.effectivePermission === true),
+      personalEffectivePermission: jest.fn(async (_membershipId: string, action: string) => {
+        if (overrides.effectivePermission !== undefined) return overrides.effectivePermission
+        const role = overrides.membership?.role ?? "owner"
+        return role === "owner" || ["vehicle.read", "vehicle.create", "vehicle.update"].includes(action)
+      }),
     }
     return {
       accessSvc,
@@ -100,6 +104,27 @@ describe("buildWorkflowPolicyAAdapter (ADR-0007 L-point)", () => {
       role: "member",
     })
     expect(accessSvc.personalEffectivePermission).toHaveBeenCalledWith("damem_1", "vehicle.delete")
+  })
+
+  it("honors explicit personal deny for baseline create/update at the L-point", async () => {
+    const { container } = makeContainer({
+      effectivePermission: false,
+      membership: {
+        id: "damem_1",
+        organization_id: "daorg_1",
+        person_id: "daper_1",
+        role: "member",
+        status: "active",
+        protected_owner: false,
+      },
+    })
+    const adapter = buildWorkflowPolicyAAdapter(container, {
+      organization_id: "daorg_1",
+      actor_type: "user",
+      actor_id: "usr_1",
+    })
+    await expect(adapter("create", "daorg_1")).rejects.toThrow("VEHICLE_ACCESS_DENIED")
+    await expect(adapter("update", "daorg_1")).rejects.toThrow("VEHICLE_ACCESS_DENIED")
   })
 
   it("fails closed when membership is revoked before L-point", async () => {

@@ -198,7 +198,12 @@ describe("GET /organization/vehicles — route handler access control", () => {
     expect(res._status).not.toBe(400)
     expect(res._status).not.toBe(403)
     expect(res._body).toHaveProperty("vehicles")
-    expect(res._body.permissions).toEqual({ vehicle_delete: true })
+    expect(res._body.permissions).toEqual({
+      vehicle_read: true,
+      vehicle_create: true,
+      vehicle_update: true,
+      vehicle_delete: true,
+    })
     expect(res._body.vehicles).toHaveLength(1)
     expect(res._body.vehicles[0].plate).toBe("34 ABC 123")
   })
@@ -222,7 +227,9 @@ describe("GET /organization/vehicles — route handler access control", () => {
     const res = makeRes()
     await GET(req, res)
     expect(res._status).toBe(200)
-    expect(mockAccess.personalEffectivePermission).toHaveBeenCalledWith("daomem_member", "vehicle.delete")
+    for (const action of ["vehicle.read", "vehicle.create", "vehicle.update", "vehicle.delete"]) {
+      expect(mockAccess.personalEffectivePermission).toHaveBeenCalledWith("daomem_member", action)
+    }
     expect(mockAccess.getActiveMembership).not.toHaveBeenCalled()
     expect(res._body.permissions).toEqual({ vehicle_delete: true })
   })
@@ -234,7 +241,10 @@ describe("GET /organization/vehicles — route handler access control", () => {
         organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_member", role: "member" }],
       }),
       getActiveMembership: jest.fn(),
-      personalEffectivePermission: jest.fn().mockRejectedValue(new Error("permission store unavailable")),
+      personalEffectivePermission: jest.fn(async (_membershipId: string, action: string) => {
+        if (action === "vehicle.read") return true
+        throw new Error("permission store unavailable")
+      }),
     })
     const mockVehicleService = { listLiveVehicles: jest.fn().mockResolvedValue([]) }
     const req = makeReq({
@@ -244,7 +254,12 @@ describe("GET /organization/vehicles — route handler access control", () => {
     const res = makeRes()
     await GET(req, res)
     expect(res._status).toBe(200)
-    expect(res._body.permissions).toEqual({ vehicle_delete: false })
+    expect(res._body.permissions).toEqual({
+      vehicle_read: true,
+      vehicle_create: false,
+      vehicle_update: false,
+      vehicle_delete: false,
+    })
   })
 
   it("uses paginated listAllVehicles when archived records are requested", async () => {

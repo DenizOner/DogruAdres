@@ -68,6 +68,19 @@ describe("effectiveGroupOrPersonalAllowed (KM-02/KM-03)", () => {
     ).toBe(false)
   })
 
+  it("baseline vehicle permissions remain effective unless explicit personal deny overrides them", () => {
+    const baseline: OrganizationAction[] = ["vehicle.read", "vehicle.create", "vehicle.update"]
+    for (const action of baseline) {
+      expect(organizationActionAllowed("member", action, false, false)).toBe(true)
+      expect(organizationActionAllowed("admin", action, false, false)).toBe(true)
+    }
+    expect(effectiveGroupOrPersonalAllowed({
+      action: "vehicle.create",
+      personalMode: "deny",
+      groupActions: ["vehicle.create"],
+    })).toBe(false)
+  })
+
   it("unknown action fails closed", () => {
     expect(
       effectiveGroupOrPersonalAllowed({
