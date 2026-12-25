@@ -469,11 +469,13 @@ export const scriptContacts: string = `  let contactsRequest = 0;
                     else throw err;
                   }
                   void loadContacts(orgId,orgReq);
+                  if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(orgId,orgReq);
                   unmergeBtn.disabled=true;unmergeBtn.textContent='Ayrıldı';
                 };
                 box.append(unmergeBtn);
               }
               void loadContacts(orgId,orgReq);
+              if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(orgId,orgReq);
             }catch(err){title.textContent=err?.message||'Birleştirme başarısız.';}
           };
           box.append(mergeBtn);
