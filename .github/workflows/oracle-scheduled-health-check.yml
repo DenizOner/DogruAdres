@@ -7,8 +7,7 @@ on:
       timezone: "Europe/Istanbul"
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: oracle-scheduled-health-check
