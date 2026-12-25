@@ -54,6 +54,10 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     // Quote numbering follows Istanbul's calendar boundary, not UTC midnight.
     expect(istanbulCalendarYear(new Date("2026-12-31T20:59:59.999Z"))).toBe(2026)
     expect(istanbulCalendarYear(new Date("2026-12-31T21:00:00.000Z"))).toBe(2027)
+    const expectedIstanbulYear = Number(
+      new Intl.DateTimeFormat("en", { timeZone: "Europe/Istanbul", year: "numeric" }).format(new Date())
+    )
+    expect(istanbulCalendarYear()).toBe(expectedIstanbulYear)
 
     // #779 Slice 2: religious holidays built-in (Ramazan 2026-03-20..22).
     // 2026-03-19 Thu +1 business day must skip Fri 20th (holiday), Sat/Sun,
@@ -134,6 +138,10 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const jpgTurkish = renderQuoteJpg({ ...base, title: "Şekerpınar" })
     const jpgTransliterated = renderQuoteJpg({ ...base, title: "Sekerpinar" })
     expect(jpgTurkish.equals(jpgTransliterated)).toBe(true)
+
+    const allTurkish = renderQuoteJpg({ ...base, title: "ğĞüÜşŞıİöÖçÇ—" })
+    const asciiEquivalent = renderQuoteJpg({ ...base, title: "gGuUsSiIoOcC " })
+    expect(allTurkish.equals(asciiEquivalent)).toBe(true)
   })
 
   test("renderQuotePdf paginates >25 items and wraps 200-char item descriptions cleanly", () => {
@@ -400,6 +408,31 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(samePayloadHash).toBe(payloadHash)
     expect(differentPayloadHash).not.toBe(payloadHash)
 
+    // Undefined top-level values canonicalize to JSON null rather than an
+    // invalid hash input. Undefined object fields are omitted deterministically.
+    expect(quoteIdempotencyHash_(undefined)).toBe(quoteIdempotencyHash_(null))
+    expect(quoteIdempotencyHash_({ optional: undefined, value: null })).toBe(
+      quoteIdempotencyHash_({ value: null })
+    )
+    expect(quoteIdempotencyHash_([null, false, 0, "text"])).toBe(
+      quoteIdempotencyHash_([null, false, 0, "text"])
+    )
+
+    const memberActor = {
+      organizationId: "daorg_01",
+      personId: "p_member",
+      actorType: "customer",
+      actorId: "c1",
+      role: "member",
+    }
+    expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "approve")).not.toThrow()
+    expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "delete")).toThrow("QUOTE_ACCESS_DENIED")
+    expect(() => (svc as any).assertActor_(
+      { ...memberActor, grantedViaPermissionGroups: true },
+      "daorg_01",
+      "delete"
+    )).not.toThrow()
+
     ;(svc as any).listQuoteIdempotencies = async () => [{
       quote_id: "daqt_idem_1",
       payload_hash: payloadHash,
@@ -414,12 +447,52 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     await expect((svc as any).findIdempotentQuote_(
       "daorg_01", "daper_01", "create", "idem-key-0001", differentPayloadHash, {}
     )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "idem-key-0001", undefined, {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+
+    // Missing keys and absent rows are safe no-op lookups.
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", undefined, undefined, {}
+    )).resolves.toBeNull()
+    ;(svc as any).listQuoteIdempotencies = async () => []
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "missing-key-01", payloadHash, {}
+    )).resolves.toBeNull()
+
+    // A key whose quote row disappeared, or whose historical row has no
+    // quote_id, is a conflict; it must never silently create a second quote.
+    ;(svc as any).listQuoteIdempotencies = async () => [{ payload_hash: payloadHash, deleted_at: null }]
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "orphan-key-01", payloadHash, {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
+    ;(svc as any).listQuoteIdempotencies = async () => [{
+      quote_id: "daqt_missing",
+      payload_hash: payloadHash,
+      deleted_at: null,
+    }]
+    ;(svc as any).listQuotes = async () => []
+    await expect((svc as any).findIdempotentQuote_(
+      "daorg_01", "daper_01", "create", "orphan-key-02", payloadHash, {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
 
     let recorded: any = null
-    ;(svc as any).createQuoteIdempotencies = async (data: any) => { recorded = data }
+    let recordCalls = 0
+    ;(svc as any).createQuoteIdempotencies = async (data: any) => {
+      recordCalls += 1
+      recorded = data
+    }
+    await (svc as any).recordIdempotency_(
+      "daorg_01", "daper_01", "create", undefined, undefined, "daqt_idem_1", {}
+    )
+    expect(recordCalls).toBe(0)
+    await expect((svc as any).recordIdempotency_(
+      "daorg_01", "daper_01", "create", "bad-key-01", undefined, "daqt_idem_1", {}
+    )).rejects.toThrow("QUOTE_IDEMPOTENCY_CONFLICT")
     await (svc as any).recordIdempotency_(
       "daorg_01", "daper_01", "create", "idem-key-0001", payloadHash, "daqt_idem_1", {}
     )
+    expect(recordCalls).toBe(1)
     expect(recorded.payload_hash).toBe(payloadHash)
   })
 
@@ -853,6 +926,94 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         expect(resolved).toBe(false)
       }
     } finally {
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("DELETE /organization/quotes checks explicit delegated delete permission for non-owners", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let grantAllowed = false
+    let requestedPermission = ""
+    let deleteCalls = 0
+
+    const runDelete = async () => {
+      const res: any = {
+        statusCode: 0,
+        body: null,
+        setHeader: () => res,
+        status: (c: number) => { res.statusCode = c; return res },
+        json: (b: any) => { res.body = b; return res },
+      }
+      const req: any = {
+        headers: {
+          cookie: "da_session=tok_valid",
+          "x-csrf-token": csrfToken,
+          origin: "https://example.com",
+        },
+        query: { organization: "daorg_01", quote_id: "daqt_01" },
+        scope: {
+          resolve: (key: string) => {
+            if (key === "dogruadresAccess") {
+              return {
+                personalOrganizations: async () => ({
+                  organizations: [{
+                    id: "daorg_01",
+                    role: "admin",
+                    membership_id: "mem_admin_01",
+                    person_id: "p_admin_01",
+                  }],
+                  actor_type: "customer",
+                  actor_id: "customer_01",
+                  person_id: "p_admin_01",
+                }),
+                personalSession: async () => ({ csrf_hash: csrfHash }),
+                personalEffectivePermission: async (membershipId: string, permission: string) => {
+                  expect(membershipId).toBe("mem_admin_01")
+                  requestedPermission = permission
+                  return grantAllowed
+                },
+              }
+            }
+            if (key === DOGRUADRES_QUOTE_MODULE) {
+              return {
+                deleteQuote: async (_org: string, _quote: string, adapter: any) => {
+                  const actor = await adapter("delete", "daorg_01")
+                  expect(actor.grantedViaPermissionGroups).toBe(true)
+                  deleteCalls += 1
+                },
+              }
+            }
+            return {}
+          },
+        },
+      }
+      await quoteDelete(req, res)
+      return res
+    }
+
+    try {
+      grantAllowed = false
+      const denied = await runDelete()
+      expect(denied.statusCode).toBe(403)
+      expect(requestedPermission).toBe("quote.delete")
+      expect(deleteCalls).toBe(0)
+
+      grantAllowed = true
+      const allowed = await runDelete()
+      expect(allowed.statusCode).toBe(200)
+      expect(allowed.body.deleted).toBe(true)
+      expect(requestedPermission).toBe("quote.delete")
+      expect(deleteCalls).toBe(1)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
       if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
       else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
     }

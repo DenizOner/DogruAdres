@@ -122,7 +122,7 @@ function stableQuotePayloadJson_(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableQuotePayloadJson_).join(",")}]`
   const entries = Object.entries(value as Record<string, unknown>)
     .filter(([, entry]) => entry !== undefined)
-    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+    .sort(([left], [right]) => left < right ? -1 : 1)
   return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${stableQuotePayloadJson_(entry)}`).join(",")}}`
 }
 
