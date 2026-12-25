@@ -3,7 +3,7 @@
 // Only next/link and next/navigation are isolated for browser mounting.
 // This is a component accessibility regression, not full Next.js SSR or AT acceptance.
 import { build } from "esbuild";
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -121,7 +121,14 @@ const isolatedNext = {
         ...extensions.map((extension) => target + extension),
         ...extensions.map((extension) => join(target, "index" + extension)),
       ];
-      const resolvedPath = candidates.find((candidate) => existsSync(candidate));
+      const isFile = (candidate) => {
+        try {
+          return statSync(candidate).isFile();
+        } catch {
+          return false;
+        }
+      };
+      const resolvedPath = candidates.find(isFile);
       if (!resolvedPath) {
         return { errors: [{ text: "Unable to resolve Storefront alias: " + args.path }] };
       }
