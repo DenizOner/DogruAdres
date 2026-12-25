@@ -650,6 +650,40 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
     expect(res._status).toBe(403)
   })
 
+  it("returns 204 for a Member with an active vehicle.delete group permission", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_member")
+    const effectivePermission = jest.fn().mockResolvedValue(true)
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{
+          id: "daorg_01JBMX1234567890ABCDEFGH0",
+          membership_id: "damem_1",
+          role: "member",
+        }],
+      }),
+      personalEffectivePermission: effectivePermission,
+    })
+    const mockVehicleService = {
+      deleteVehicle: jest.fn(async (_org: string, _vehicle: string, adapter: any) =>
+        adapter("delete", "daorg_01JBMX1234567890ABCDEFGH0")
+      ),
+    }
+    const req = makeReq({
+      query: {
+        organization: "daorg_01JBMX1234567890ABCDEFGH0",
+        vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1",
+      },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await DELETE(req, res)
+    expect(effectivePermission).toHaveBeenCalledWith("damem_1", "vehicle.delete")
+    expect(res._status).toBe(204)
+  })
+
   it("returns 204 on successful delete (owner)", async () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
     ;(access as jest.Mock).mockReturnValue({
