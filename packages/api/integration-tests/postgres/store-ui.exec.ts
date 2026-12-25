@@ -35,7 +35,7 @@ import {verifyB22RealOrderedSellerDay31WithGrant} from "./platform-closing-appea
 import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staff-race.accept"
 import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
 import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
-import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./native-member-private-notice.accept"
+import { runCoownerClosingNoticeSuite } from "./fixtures/coowner-closing-notice-suite"
 import type {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard.mjs" with { "resolution-mode": "import" }
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
@@ -6921,16 +6921,20 @@ export default async function({container}:any){
         [organizations[0].id,ownerStoreId,B.person]))[0].n,1,
         "Idempotent native link must not duplicate canonical audit")
       process.stdout.write("PASS B22 Chrome: native Store member connection via Owner UI persisted one SellerMember and one canonical audit; replay unchanged\n")
-      await verifyB22CoownerNativeMemberReadback({
-        browser,reviewer,container,q,personA:A.person,personB:B.person,
-        memberMembershipId:alphaMember.id,orgA:organizations[0].id,
-        orgB:organizations[1].id,orgName:organizations[0].name,
-        ownerStoreId,emailA:A.email,emailB:B.email
-      })
-      await verifyB22LateProtectedOwnerClosingNotice({
-        browser,reviewer,container,q,personA:A.person,personB:B.person,
-        memberMembershipId:alphaMember.id,
-        organizationId:organizations[0].id,sellerId:ownerStoreId
+      await runCoownerClosingNoticeSuite({
+        browser,
+        reviewer,
+        container,
+        q,
+        personA: A.person,
+        personB: B.person,
+        memberMembershipId: alphaMember.id,
+        orgA: organizations[0].id,
+        orgB: organizations[1].id,
+        orgName: organizations[0].name,
+        ownerStoreId,
+        emailA: A.email,
+        emailB: B.email,
       })
       await reviewer.send("Page.bringToFront")
       await reviewer.wait("document.visibilityState==='visible'")
