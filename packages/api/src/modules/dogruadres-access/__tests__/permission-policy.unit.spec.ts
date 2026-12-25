@@ -154,6 +154,46 @@ describe("PermissionGroupOperations.personalEffectivePermission", () => {
     await expect(operations.personalEffectivePermission(db, membershipId, "vehicle.create")).resolves.toBe(true)
   })
 
+  it("uses the protected Owner catalog decision before reading personal or group overrides", async () => {
+    const db = makeDb({
+      membership: [{
+        id: membershipId,
+        organization_id: "daorg_1",
+        role: "owner",
+        protected_owner: true,
+        status: "active",
+      }],
+      personal: [{ mode: "deny" }],
+      groups: [],
+    })
+
+    // Protected Owner is determined by the central immutable catalog and
+    // is not narrowed by personal or ordinary permission-group overrides.
+    await expect(
+      operations.personalEffectivePermission(db, membershipId, "vehicle.delete"),
+    ).resolves.toBe(true)
+    expect(db.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it("fails closed for an inactive membership before reading grants", async () => {
+    const db = makeDb({
+      membership: [{
+        id: membershipId,
+        organization_id: "daorg_1",
+        role: "member",
+        protected_owner: false,
+        status: "suspended",
+      }],
+      personal: [{ mode: "allow" }],
+      groups: [{ actions: ["vehicle.read"] }],
+    })
+
+    await expect(
+      operations.personalEffectivePermission(db, membershipId, "vehicle.read"),
+    ).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(1)
+  })
+
   it("fails closed for a deleted/inactive or unknown membership/action", async () => {
     await expect(operations.personalEffectivePermission(makeDb({ membership: [] }), membershipId, "vehicle.read")).resolves.toBe(false)
     const db = makeDb()
