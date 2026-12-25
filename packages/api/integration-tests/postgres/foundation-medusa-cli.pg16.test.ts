@@ -594,6 +594,12 @@ async function run(){
           assert.ok(result.includes("PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200"))
           return
         }
+        const chromeShard=(process.env.CHROME_CORE_SHARD?.trim()||"all").toLowerCase()
+        if(chromeShard==="q1-q2"){
+          assert.ok(result.includes("PASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis"),
+            "Missing Chrome Core q1-q2 midpoint marker")
+          return
+        }
         for(const marker of [
           "PASS B22 Chrome: Organization notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus",
           "PASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus",
