@@ -14,7 +14,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(platformConsoleHtml).not.toContain('id="company-vehicles-panel"')
   })
 
-  it("loads org vehicles, enforces role-based archive visibility, and clears state on org switch", async () => {
+  it("uses server-authorized archive capability and clears state on org switch", async () => {
     const elements = new Map<string, any>()
     const makeEl = (id = "") => {
       const node: any = {
@@ -48,6 +48,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     let currentOrg = "daorg_1"
     let organizationRequest = 1
     const apiCalls: Array<{ path: string; method?: string }> = []
+    let deleteAllowed = false
     const vehiclesByOrg: Record<string, any[]> = {
       daorg_1: [
         {
@@ -91,7 +92,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
         apiCalls.push({ path, method: opts?.method })
         if (path.startsWith("/organization/vehicles?organization=")) {
           const orgId = decodeURIComponent(path.split("=")[1])
-          return { vehicles: vehiclesByOrg[orgId] || [] }
+          return { vehicles: vehiclesByOrg[orgId] || [], permissions: { vehicle_delete: deleteAllowed } }
         }
         return {}
       },
@@ -115,13 +116,14 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(apiCalls[0].path).toBe("/organization/vehicles?organization=daorg_1")
     expect(getEl("company-vehicles-list").children).toHaveLength(1)
 
-    // Member opens detail card -> archive button must remain hidden
+    // An Owner role label alone is not the delete decision.
     vmCtx.__test.openVehicleDetail(vehiclesByOrg.daorg_1[0])
     expect(getEl("company-vehicle-detail-card").hidden).toBe(false)
     expect(getEl("company-vehicle-detail-delete").hidden).toBe(true)
 
-    // Owner opens detail card -> archive button is visible
-    await vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "owner")
+    // A Member with an effective group permission receives the archive affordance.
+    deleteAllowed = true
+    await vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "member")
     vmCtx.__test.openVehicleDetail(vehiclesByOrg.daorg_1[0])
     expect(getEl("company-vehicle-detail-delete").hidden).toBe(false)
 
