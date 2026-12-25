@@ -51,6 +51,13 @@ function bindQuoteServiceToTx(tx: Query) {
       },
     },
   }
+  // The main quote-list keyset path executes the exact production SQL via
+  // the same PostgreSQL transaction used by the rest of this PG16 harness.
+  svc.quoteListPgExecute_ = async (query: string, params: unknown[] = []) => {
+    let n = 0
+    const stmt = query.replace(/\?/g, () => "$" + ++n)
+    return tx.unsafe(stmt, params)
+  }
 
   svc.listQuoteOrgSettings = async (filter: Record<string, any>) => {
     return tx.unsafe(`SELECT * FROM "da_quote_org_settings" WHERE organization_id = $1 AND deleted_at IS NULL`, [
@@ -1284,6 +1291,38 @@ async function run() {
       allowOwner,
       ctx as any
     )
+
+    // Real PostgreSQL 16 keyset pagination for the main quote list.
+    const liveQuotePage1 = await svc.listLiveQuotes(orgId, null, { limit: 1, useCursor: true })
+    assert.equal(liveQuotePage1.quotes.length, 1)
+    assert.equal(liveQuotePage1.has_more, true)
+    assert.ok(liveQuotePage1.next_cursor)
+    assert.equal(Object.prototype.hasOwnProperty.call(liveQuotePage1.quotes[0], "_cursor_created_at"), false)
+    // Add a newer quote after page one. The next page must still return the
+    // prior second row; OFFSET-based pagination would be shifted by this insert.
+    const insertedAfterCursor = await svc.createQuote(
+      orgId,
+      {
+        vehicle_id: "daveh_test1",
+        title: "Imleç sonrası yeni teklif",
+        target_contact_id: "dact_keep_99",
+        recipient_name: "Ali",
+        items: [{ description: "Concurrent insert", quantity: 1, unit_price_kurus: 2000 }],
+      },
+      allowOwner,
+      ctx as any
+    )
+    const liveQuotePage2 = await svc.listLiveQuotes(orgId, null, {
+      limit: 1,
+      useCursor: true,
+      cursor: liveQuotePage1.next_cursor,
+    })
+    assert.equal(liveQuotePage2.quotes.length, 1)
+    assert.equal(liveQuotePage2.quotes[0].id, quoteId)
+    assert.notEqual(liveQuotePage2.quotes[0].id, insertedAfterCursor.id)
+    assert.equal(liveQuotePage2.has_more, false)
+    assert.equal(liveQuotePage2.next_cursor, null)
+
     const contactHistoryPage1 = await svc.listContactQuoteHistory(
       orgId, "dact_veli_99", { limit: 1 }, ctx as any
     )
