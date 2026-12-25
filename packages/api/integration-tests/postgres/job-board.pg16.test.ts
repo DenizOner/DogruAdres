@@ -318,6 +318,10 @@ async function main() {
       assert.equal(previews[0].title,LISTING_INPUT.title)
       assert.equal("description" in previews[0],false)
       assert.equal("moderation_reason" in previews[0],false)
+      await db.unsafe("update da_organization set status='suspended' where id=$1",[ORG])
+      const hidden = await service.candidatePreviews(CANDIDATE,undefined,ctx)
+      assert.equal(hidden.length,0,"inactive Organization listings must disappear from previews")
+      await db.unsafe("update da_organization set status='active' where id=$1",[ORG])
     })
 
     await check("full listing is denied without authoritative real-person proof", async () => {
@@ -353,6 +357,10 @@ async function main() {
       )
       await rejectsJob(service.apply(CANDIDATE,candidate,listingId,ctx),"PHONE_REQUIRED")
       await db.unsafe("update da_person set mobile_phone='+905555123456' where id=$1",[CANDIDATE])
+      await db.unsafe("update da_organization set status='suspended' where id=$1",[ORG])
+      await rejectsJob(service.fullListing(CANDIDATE,listingId,ctx),"NOT_FOUND")
+      await rejectsJob(service.apply(CANDIDATE,candidate,listingId,ctx),"NOT_FOUND")
+      await db.unsafe("update da_organization set status='active' where id=$1",[ORG])
       const detail = await service.fullListing(CANDIDATE,listingId,ctx)
       assert.equal(detail.id,listingId)
       assert.equal(detail.description,LISTING_INPUT.description)
