@@ -81,6 +81,9 @@ async function run() {
         contacts: orgId === "daorg_alpha"
           ? [{ link_id: "davcl_1", contact_id: "dacnt_1", role_label: "driver", contact: { id: "dacnt_1", display_name: "Ali Kaya", status: "active" }, unlinked_at: null }]
           : [],
+        // Alpha is a protected Owner fixture; mirror the server-owned
+        // contacts.update capability used by the real Rehber GET endpoint.
+        permissions: { contacts_update: orgId === "daorg_alpha" },
       }))
       return
     }
