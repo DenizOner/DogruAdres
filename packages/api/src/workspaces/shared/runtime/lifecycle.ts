@@ -276,7 +276,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     const link=node instanceof Element?node.closest('a[href^="#"]'):null;
     if(!link||!el('personal-entry').contains(link))return;
     const hash=link.getAttribute('href');
-    if(hash!=='#organizations-title'&&hash!=='#organization-draft-title'&&hash!=='#bindings'&&hash!=='#personal-appearance-panel')return;
+    if(hash!=='#organizations-title'&&hash!=='#organization-draft-title'&&hash!=='#bindings'&&hash!=='#personal-appearance-panel'&&hash!=='#personal-job-board-panel')return;
     const heading=el(hash.slice(1));if(!heading)return;
     event.preventDefault();
     heading.scrollIntoView({block:'start'});
