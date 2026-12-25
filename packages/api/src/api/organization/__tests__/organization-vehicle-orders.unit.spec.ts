@@ -505,6 +505,38 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(res.statusCode).toBe(403)
   })
 
+  it("GET keeps purchase history but reports an unavailable assignment list when order discovery fails", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+      personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
+    })
+    const vehicleSvc = {
+      listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([
+        { id: "davoa_history", organization_id: orgId, vehicle_id: vehicleId, order_item_id: orderItemId, quantity: 1, item_title_snapshot: "Filtre", unassigned_at: null },
+      ]),
+    }
+    const sellerSvc = { listOrderGroups: jest.fn().mockRejectedValue(new Error("orders unavailable")) }
+    const req: any = {
+      query: { organization: orgId, vehicle_id: vehicleId, include_history: "true", include_available: "true" },
+      scope: { resolve: (name: string) => name === DOGRUADRES_VEHICLE_MODULE ? vehicleSvc : name === "seller" ? sellerSvc : null },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.assignments).toHaveLength(1)
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(true)
+    expect(res.body.available_items_truncated).toBe(false)
+  })
+
   it("GET with include_available=true paginates beyond 50 order groups", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
@@ -740,22 +772,23 @@ describe("VehicleModuleService order assignment & split-qty logic", () => {
     expect(svc.createVehicleAuditEvents).not.toHaveBeenCalled()
   })
 
-  it("unassigns by setting unassigned_at and emits vehicle.order_unassigned audit/outbox (even on archived vehicle)", async () => {
+  it("refuses normal order unassignment after the vehicle has been archived", async () => {
     const { svc, ctx } = makeServiceFixture([
       { id: "davoa_02", organization_id: "daorg_01", vehicle_id: "daveh_02", order_item_id: "ordli_01", quantity: 2 },
     ])
-    svc.listVehicles = jest.fn(async () => [{ id: "daveh_02", organization_id: "daorg_01", deleted_at: new Date() }])
-    const res = await svc.unassignOrderItemFromVehicle("daorg_01", "daveh_02", "ordli_01", undefined, ctx)
-    expect(res.unassigned_at).toBeInstanceOf(Date)
+    // A deleted_at IS NULL query excludes an archived row, even if it exists
+    // in the historical assignment table.
+    svc.listVehicles = jest.fn(async () => [])
+    await expect(
+      svc.unassignOrderItemFromVehicle("daorg_01", "daveh_02", "ordli_01", undefined, ctx)
+    ).rejects.toThrow("VEHICLE_NOT_FOUND")
     expect(svc.listVehicles).toHaveBeenCalledWith(
-      { id: "daveh_02", organization_id: "daorg_01" },
-      { withDeleted: true, take: 2 },
+      { id: "daveh_02", organization_id: "daorg_01", deleted_at: null },
+      { take: 2 },
       ctx
     )
-    expect(svc.createVehicleAuditEvents).toHaveBeenCalledWith(
-      expect.objectContaining({ action: "vehicle.order_unassigned", target_id: "daveh_02" }),
-      ctx
-    )
-    expect(svc.createVehicleAuditOutboxes).toHaveBeenCalledTimes(1)
+    expect(svc.updateVehicleOrderAssignments).not.toHaveBeenCalled()
+    expect(svc.createVehicleAuditEvents).not.toHaveBeenCalled()
+    expect(svc.createVehicleAuditOutboxes).not.toHaveBeenCalled()
   })
 })
