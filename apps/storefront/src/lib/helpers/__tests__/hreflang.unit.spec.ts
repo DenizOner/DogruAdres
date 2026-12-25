@@ -16,8 +16,14 @@ describe('hreflang Turkey defaults (#180)', () => {
     expect(getPublicSiteOrigin('https://store.example.invalid')).toBe('https://store.example.invalid');
     expect(getPublicSiteOrigin('http://localhost:3000')).toBe('http://localhost:3000');
     expect(getPublicSiteOrigin('https://user:secret@store.example.invalid')).toBeNull();
+    // Exercise the password check separately (username is empty in this URL).
+    expect(getPublicSiteOrigin('https://:secret@store.example.invalid')).toBeNull();
     expect(getPublicSiteOrigin('https://store.example.invalid/path')).toBeNull();
+    expect(getPublicSiteOrigin('https://store.example.invalid?campaign=private')).toBeNull();
+    expect(getPublicSiteOrigin('https://store.example.invalid#fragment')).toBeNull();
     expect(getPublicSiteOrigin('javascript:alert(1)')).toBeNull();
+    expect(getPublicSiteOrigin('not a valid URL')).toBeNull();
+    expect(getPublicSiteOrigin('   ')).toBeNull();
     expect(getPublicSiteOrigin(undefined)).toBeNull();
   });
   it('serves only the approved localized welcome pages and excludes private routes', async () => {
