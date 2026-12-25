@@ -1,6 +1,8 @@
 import { describe, it, expect, mock, beforeAll } from "bun:test"
 import React from "react"
 
+let activeLocale = "tr"
+
 mock.module("next/link", () => ({
   default: ({ href, children, ...props }: Record<string, unknown>) =>
     React.createElement("a", { href: String(href), ...props }, children as React.ReactNode),
