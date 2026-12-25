@@ -113,6 +113,9 @@ export async function verifyVehicleAndQuoteE2E(
     f.elements.business_email.value = 'ahmet-e2e@example.invalid';
   })()`)
   await browser.click("#company-contact-form button[type='submit']")
+  // The new contact sorts after the 105 older fixtures, so follow the real Rehber cursor.
+  await browser.wait("document.querySelector('#company-contacts-list .da-contacts-more')")
+  await browser.click("#company-contacts-list .da-contacts-more")
   await browser.wait("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
   const contactRows = await q("SELECT id FROM da_org_contact WHERE organization_id=$1 AND display_name='Ahmet Filo E2E' AND deleted_at IS NULL", [organizationId])
   assert.equal(contactRows.length, 1, "Real PG16 must persist Rehber contact")
