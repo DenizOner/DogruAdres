@@ -225,18 +225,22 @@ async function main() {
       const constraints = await db.unsafe(
         "select conname from pg_constraint where conname = any($1::text[])",
         [[
-          "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_id_org_unique",
+          "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_updated_by_person_fk",
+          "da_job_listing_moderated_by_person_fk","da_job_listing_id_org_unique",
           "da_job_candidate_profile_person_fk","da_job_candidate_profile_id_person_unique",
           "da_job_candidate_employment_profile_person_fk","da_job_real_person_proof_person_fk",
           "da_job_application_listing_org_fk","da_job_application_org_fk","da_job_application_person_fk",
+          "da_job_board_audit_event_actor_person_fk",
         ]],
       )
       const names = new Set(constraints.map((row:any)=>row.conname))
       for (const name of [
-        "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_id_org_unique",
+        "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_updated_by_person_fk",
+        "da_job_listing_moderated_by_person_fk","da_job_listing_id_org_unique",
         "da_job_candidate_profile_person_fk","da_job_candidate_profile_id_person_unique",
         "da_job_candidate_employment_profile_person_fk","da_job_real_person_proof_person_fk",
         "da_job_application_listing_org_fk","da_job_application_org_fk","da_job_application_person_fk",
+        "da_job_board_audit_event_actor_person_fk",
       ]) assert.ok(names.has(name),"Missing database constraint "+name)
       const hrRows = await db.unsafe("select to_regclass('da_hr_employee') as hr_employee")
       assert.equal(hrRows[0].hr_employee, null, "Job Board migration must not create or activate HR tables")
