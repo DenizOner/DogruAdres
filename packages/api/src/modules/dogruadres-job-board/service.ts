@@ -84,7 +84,7 @@ export default class JobBoardModuleService extends MedusaService({
          where e.organization_id=o.id and e.action in ('organization.provisioned','organization.owner_assigned')
            and e.deleted_at is null
        )
-       limit 2`,
+       limit 2 for share of o,m`,
       [actor.personId,organizationId],
     ) as Array<{id:string;role:string}>
     if(rows.length!==1||rows[0].id!==organizationId||rows[0].role!==actor.role)throw denied()
@@ -92,7 +92,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   private async assertCandidate(db:JobSql,personId:string) {
     if(!PERSON_RE.test(personId))throw denied()
-    const rows=await db.execute("select id from da_person where id=? and disabled_at is null and deleted_at is null limit 2",[personId])
+    const rows=await db.execute("select id from da_person where id=? and disabled_at is null and deleted_at is null limit 2 for share",[personId])
     if(rows.length!==1)throw denied()
   }
 
@@ -100,7 +100,7 @@ export default class JobBoardModuleService extends MedusaService({
   private async assertRealPersonIdentity(db:JobSql,personId:string) {
     const rows=await db.execute(
       `select id from da_job_real_person_proof where person_id=? and deleted_at is null
-       and revoked_at is null and verified_at<=clock_timestamp() order by verified_at desc limit 1`,
+       and revoked_at is null and verified_at<=clock_timestamp() order by verified_at desc limit 1 for share`,
       [personId],
     )
     if(rows.length!==1)throw identityRequired()
@@ -212,7 +212,8 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async moderationQueue(moderator:JobModeratorActor,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);if(!PERSON_RE.test(moderator.personId))throw denied()
+    const db=this.db(ctx);if(moderator.role!=="platform_staff"||!PERSON_RE.test(moderator.personId)||!moderator.actorId||
+      !["user","member","customer"].includes(moderator.actorType))throw denied()
     return db.execute(
       `select l.id,l.organization_id,o.name as organization_name,l.title,l.summary,l.description,
        l.employment_type,l.workplace_type,l.location,l.status,l.version,l.submitted_at
@@ -226,7 +227,9 @@ export default class JobBoardModuleService extends MedusaService({
   async moderateListing(moderator:JobModeratorActor,listingId:string,decision:"approve"|"reject"|"suspend"|"remove",
     expectedVersion:number,reason:string|null,@MedusaContext() ctx:Context={}) {
     const db=this.db(ctx)
-    if(!PERSON_RE.test(moderator.personId)||!LISTING_RE.test(listingId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw bad()
+    if(moderator.role!=="platform_staff"||!PERSON_RE.test(moderator.personId)||!moderator.actorId||
+       !["user","member","customer"].includes(moderator.actorType)||!LISTING_RE.test(listingId)||
+       !Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw denied()
     if(["reject","suspend","remove"].includes(decision)&&(!reason||reason.trim().length<5||reason.trim().length>500))throw bad()
     const rows=await db.execute("select organization_id,status,version from da_job_listing where id=? and deleted_at is null for update",[listingId]) as Array<{organization_id:string;status:string;version:number}>
     if(rows.length!==1)throw missing()
@@ -356,9 +359,9 @@ export default class JobBoardModuleService extends MedusaService({
     const db=this.db(ctx);await this.assertCandidate(db,personId)
     if(actor.personId!==personId||!LISTING_RE.test(listingId))throw denied()
     await this.assertRealPersonIdentity(db,personId)
-    const people=await db.execute("select mobile_phone from da_person where id=? and disabled_at is null and deleted_at is null",[personId]) as Array<{mobile_phone:string|null}>
+    const people=await db.execute("select mobile_phone from da_person where id=? and disabled_at is null and deleted_at is null for share",[personId]) as Array<{mobile_phone:string|null}>
     if(people.length!==1||typeof people[0].mobile_phone!=="string"||!/^\+?[0-9]{6,20}$/.test(people[0].mobile_phone))throw phoneRequired()
-    const profiles=await db.execute("select id,version,no_prior_experience from da_job_candidate_profile where person_id=? and profile_completed_at is not null and deleted_at is null",[personId]) as Array<{id:string;version:number;no_prior_experience:boolean}>
+    const profiles=await db.execute("select id,version,no_prior_experience from da_job_candidate_profile where person_id=? and profile_completed_at is not null and deleted_at is null for share",[personId]) as Array<{id:string;version:number;no_prior_experience:boolean}>
     if(profiles.length!==1)throw profileRequired()
     const history=await db.execute("select id from da_job_candidate_employment where person_id=? and profile_id=? and deleted_at is null limit 1",[personId,profiles[0].id])
     if(!profiles[0].no_prior_experience&&history.length===0)throw profileRequired()
