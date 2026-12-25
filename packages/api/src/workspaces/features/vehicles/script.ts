@@ -370,7 +370,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     const pq=P1_RE.test(rawQ)?rawQ.replace(/[ \\u00a0-]/g,'').toUpperCase():'';
     const filtered=vehicleItems.filter(v=>{
       if(!q&&!pq)return true;
-      return (q&&v.plate&&v.plate.toLowerCase().includes(q))||(pq&&v.plate_key&&v.plate_key.includes(pq))||
+      return (pq&&q&&v.plate&&v.plate.toLowerCase().includes(q))||(pq&&v.plate_key&&v.plate_key.includes(pq))||
         (q&&v.vin&&v.vin.toLowerCase().includes(q))||(q&&v.vin_key&&v.vin_key.toLowerCase().includes(q))||
         (q&&v.make&&v.make.toLowerCase().includes(q))||(q&&v.model&&v.model.toLowerCase().includes(q))||
         (q&&v.label&&v.label.toLowerCase().includes(q))||(q&&v.model_year&&String(v.model_year).includes(q));
