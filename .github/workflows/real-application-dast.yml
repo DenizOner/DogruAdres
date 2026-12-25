@@ -75,14 +75,31 @@ jobs:
         run: |
           set -euo pipefail
           # Real server, passive baseline only. -I: WARN-only findings do not
-          # fail the job; FAIL-level alerts (exit 1) always fail it. The JSON
-          # report is uploaded as a (synthetic-data-only) artifact.
+          # fail the job; FAIL-level alerts (exit 1) always fail it. Debug is
+          # enabled so a missing Automation Framework summary is diagnosable.
+          # The JSON report remains mandatory; diagnostics never turn a failed
+          # scan into a pass.
           mkdir -p "$RUNNER_TEMP/zap-anon"
           chmod 777 "$RUNNER_TEMP/zap-anon"
+          set +e
           docker run --rm --network host \
             -v "$RUNNER_TEMP/zap-anon:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
-            zap-baseline.py -t "${BASE_URL}/" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I
+            zap-baseline.py -t "${BASE_URL}/" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I -d
+          scan_status=$?
+          set -e
+          if [ "$scan_status" -ne 0 ]; then
+            echo "ZAP baseline exit: $scan_status"
+            echo "--- generated Automation Framework plan ---"
+            if [ -f "$RUNNER_TEMP/zap-anon/zap.yaml" ]; then
+              sed -n '1,240p' "$RUNNER_TEMP/zap-anon/zap.yaml"
+            else
+              echo "zap.yaml was not generated in /zap/wrk"
+            fi
+            echo "--- generated report files ---"
+            find "$RUNNER_TEMP/zap-anon" -maxdepth 1 -type f -printf '%f %s bytes\\n' | sort
+            exit "$scan_status"
+          fi
           test -s "$RUNNER_TEMP/zap-anon/zap-anon.json"
 
       - name: Test ZAP API client transport retry policy
