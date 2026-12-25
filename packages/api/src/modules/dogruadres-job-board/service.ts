@@ -365,7 +365,7 @@ export default class JobBoardModuleService extends MedusaService({
     if(!LISTING_RE.test(listingId))throw bad()
     return db.execute(
       `select a.id,a.listing_id,a.status,a.submitted_at,a.version,p.display_name as candidate_name,
-       p.mobile_phone as candidate_phone,cp.summary as candidate_summary,cp.no_prior_experience,cp.version as profile_version,
+       p.mobile_phone as candidate_phone,false as phone_verified,cp.summary as candidate_summary,cp.no_prior_experience,cp.version as profile_version,
        coalesce((select json_agg(json_build_object('employer_name',e.employer_name,'position_title',e.position_title,
           'start_date',e.start_date,'end_date',e.end_date,'description',e.description) order by e.sort_order,e.start_date desc)
         from da_job_candidate_employment e where e.person_id=a.person_id and e.profile_id=cp.id and e.deleted_at is null),'[]'::json) as employment_history
