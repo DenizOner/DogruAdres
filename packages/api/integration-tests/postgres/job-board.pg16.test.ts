@@ -127,6 +127,7 @@ async function seedFoundation(tx: Query) {
   )`)
   await tx.unsafe(`insert into da_organization_permission_group(id,actions,is_system_owner_group)
     values ('daopg_jobpg_owner','["organization.read"]'::jsonb,true),
+           ('daopg_jobpg_partial','["organization.read","job.applications.read"]'::jsonb,true),
            ('daopg_jobpg_standard','["organization.read"]'::jsonb,false),
            ('daopg_jobpg_deleted','["organization.read"]'::jsonb,true)`)
   await tx.unsafe(`update da_organization_permission_group set deleted_at=now() where id='daopg_jobpg_deleted'`)
@@ -180,6 +181,7 @@ async function main() {
     await check("Owner permission migration updates only live protected Owner groups", async () => {
       const rows = await db.unsafe("select id,actions,version from da_organization_permission_group order by id")
       const owner = rows.find((row: any) => row.id==="daopg_jobpg_owner")
+      const partial = rows.find((row: any) => row.id==="daopg_jobpg_partial")
       const standard = rows.find((row: any) => row.id==="daopg_jobpg_standard")
       const deleted = rows.find((row: any) => row.id==="daopg_jobpg_deleted")
       for (const action of ["job.listings.manage","job.applications.read","job.applications.manage"]) {
@@ -188,6 +190,8 @@ async function main() {
         assert.equal(deleted.actions.includes(action),false,"deleted groups stay untouched")
       }
       assert.equal(owner.version,2)
+      assert.equal(partial.version,2)
+      assert.equal(partial.actions.filter((action: string)=>action==="job.applications.read").length,1)
       assert.equal(standard.version,1)
       assert.equal(deleted.version,1)
     })
