@@ -36,10 +36,10 @@ jobs:
     steps:
       - name: Validate Oracle SSH configuration
         env:
-          ORACLE_HOST: \${{ secrets.ORACLE_HOST }}
-          ORACLE_USER: \${{ secrets.ORACLE_USER }}
-          ORACLE_SSH_KEY: \${{ secrets.ORACLE_SSH_KEY }}
-          ORACLE_SSH_KNOWN_HOSTS: \${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           test -n "$ORACLE_HOST"
@@ -49,8 +49,8 @@ jobs:
 
       - name: Configure strict SSH credentials
         env:
-          ORACLE_SSH_KEY: \${{ secrets.ORACLE_SSH_KEY }}
-          ORACLE_SSH_KNOWN_HOSTS: \${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.ssh"
@@ -62,18 +62,18 @@ jobs:
 
       - name: Collect operating-system metrics
         env:
-          ORACLE_HOST: \${{ secrets.ORACLE_HOST }}
-          ORACLE_USER: \${{ secrets.ORACLE_USER }}
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
         run: |
           set -euo pipefail
           REPORT="$RUNNER_TEMP/oracle-resource-snapshot.txt"
 
-          ssh \\
-            -i "$HOME/.ssh/deploy_key" \\
-            -o BatchMode=yes \\
-            -o ConnectTimeout=15 \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \\
+          ssh \
+            -i "$HOME/.ssh/deploy_key" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE' | tee "$REPORT"
           set -euo pipefail
 
