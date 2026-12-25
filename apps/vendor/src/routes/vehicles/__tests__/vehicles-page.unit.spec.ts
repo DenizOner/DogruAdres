@@ -555,7 +555,7 @@ describe("VehiclesPage component authorization and organization races", () => {
       tree = renderVehiclePage()
       vehiclePageHooks.effects[2]?.()
       await flushVehiclePagePromises()
-      expect(vehiclePageHooks.states[5]).toBe(false)
+      expect(vehiclePageHooks.states[7]).toBe(false)
 
       // A network failure on another organization clears the capability as well.
       header = findVehiclePageElement(tree, VehiclePageHeaderStub)
@@ -563,7 +563,7 @@ describe("VehiclesPage component authorization and organization races", () => {
       tree = renderVehiclePage()
       vehiclePageHooks.effects[2]?.()
       await flushVehiclePagePromises()
-      expect(vehiclePageHooks.states[5]).toBe(false)
+      expect(vehiclePageHooks.states[7]).toBe(false)
       expect(vehiclePageHooks.states[15]).toBe("vehicles.errorVehicleConnection")
 
       // Re-initialize with a healthy active organization, but defer CSRF so an
@@ -582,7 +582,7 @@ describe("VehiclesPage component authorization and organization races", () => {
         }
         if (url.startsWith("/organization/vehicles?")) {
           if (method !== "GET") mutationCalls.push(method)
-          return vehiclePageResponse(200, { vehicles: [vehicle], permissions: { vehicle_delete: true } }) as Response
+          return vehiclePageResponse(200, { vehicles: [vehicle], permissions: { vehicle_create: true, vehicle_update: true, vehicle_delete: true } }) as Response
         }
         return vehiclePageResponse(200, {}) as Response
       }) as typeof fetch
