@@ -109,6 +109,9 @@ describe("Job Board Audit Index service adapters", () => {
       actor_person_id:envelope.actor.person_id,actor_type:envelope.actor.type,actor_id:envelope.actor.id,
       action:envelope.action,resource:envelope.resource,target_id:envelope.target_id,
       occurred_at:new Date(envelope.occurred_at),envelope_version:envelope.version,
+      // Idempotency requires the persisted envelope and projection columns to
+      // match, not merely the source identity.
+      envelope,deleted_at:null,indexed_at:new Date(envelope.occurred_at),
     }
     service.listAuditIndexEntries = jest.fn().mockResolvedValue([existing])
     service.createAuditIndexEntries = jest.fn()
