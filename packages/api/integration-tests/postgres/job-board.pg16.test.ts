@@ -107,7 +107,10 @@ async function seedFoundation(tx: Query) {
     deleted_at timestamptz
   )`)
   await tx.unsafe(`create table da_audit_event(
-    id text primary key,organization_id text,action text not null,deleted_at timestamptz
+    id text primary key,module text not null,actor_person_id text not null,actor_type text not null,
+    actor_id text not null,role_context text not null,organization_id text not null,
+    action text not null,resource text not null,target_id text not null,new_values jsonb not null,
+    deleted_at timestamptz
   )`)
   await tx.unsafe(`create table da_security_outbox(
     id text primary key,audit_event_id text not null unique,created_at timestamptz not null default now()
@@ -142,16 +145,28 @@ async function seedFoundation(tx: Query) {
   await tx.unsafe(
     `insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner)
      values ('daomem_jobpg_owner',$1,$2,'owner','active',true),
-            ('daomem_jobpg_member',$1,$3,'member','active',false)`,
-    [ORG,OWNER,MEMBER_WITHOUT_GRANT],
+            ('daomem_jobpg_member',$1,$3,'member','active',false),
+            ('daomem_jobpg_foreign_owner',$4,$2,'owner','active',true)`,
+    [ORG,OWNER,MEMBER_WITHOUT_GRANT,FOREIGN_ORG],
   )
   // A real platform provisioning evidence pair is required by the service.
   await tx.unsafe(
-    "insert into da_audit_event(id,organization_id,action) values ('daa_jobpg_provision',$1,'organization.provisioned')",
-    [ORG],
+    `insert into da_audit_event
+      (id,module,actor_person_id,actor_type,actor_id,role_context,organization_id,action,resource,target_id,new_values)
+     values
+      ('daa_jobpg_provision','dogruadres-access',$1,'user','usr_jobpg_platform_provisioner','platform_staff',$2,
+       'organization.provisioned','organization',$2,
+       '{"staff_grant_id":"dastaff_jobpg_provision","staff_task":"organization.provision","staff_resource":"platform"}'::jsonb),
+      ('daa_jobpg_foreign_owner','dogruadres-access',$1,'user','usr_jobpg_platform_provisioner','platform_administrator',$3,
+       'organization.provisioned','organization',$3,
+       '{"staff_grant_id":"dastaff_jobpg_provision","staff_task":"organization.provision","staff_resource":"platform"}'::jsonb),
+      ('daa_jobpg_foreign_owner_only','dogruadres-access',$1,'user','usr_jobpg_platform_provisioner','platform_staff',$3,
+       'organization.owner_assigned','membership','daomem_jobpg_foreign_owner',
+       '{"staff_grant_id":"dastaff_jobpg_provision","staff_task":"organization.provision","staff_resource":"platform"}'::jsonb)`,
+    [MODERATOR,ORG,FOREIGN_ORG],
   )
   await tx.unsafe(
-    "insert into da_security_outbox(id,audit_event_id) values ('daout_jobpg_provision','daa_jobpg_provision')",
+    "insert into da_security_outbox(id,audit_event_id) values ('daout_jobpg_provision','daa_jobpg_provision'),('daout_jobpg_foreign','daa_jobpg_foreign_owner'),('daout_jobpg_foreign_owner_only','daa_jobpg_foreign_owner_only')",
   )
 }
 
@@ -293,6 +308,26 @@ async function main() {
         [ORG,"Transaction Rollback Fixture"],
       )
       assert.equal(rows.length,0,"a business row must not survive a failed audit write")
+    })
+
+    await check("Organization access requires a canonical platform approval record, not merely an active membership or Owner assignment", async () => {
+      await rejectsJob(
+        service.organizationListings({
+          ...owner,organizationId:FOREIGN_ORG,
+        },FOREIGN_ORG,ctx),
+        "ACCESS_DENIED",
+      )
+      await rejectsJob(
+        service.createListing({
+          ...owner,organizationId:FOREIGN_ORG,
+        },FOREIGN_ORG,LISTING_INPUT,ctx),
+        "ACCESS_DENIED",
+      )
+      const foreignRows = await db.unsafe(
+        "select count(*)::int as n from da_job_listing where organization_id=$1 and deleted_at is null",
+        [FOREIGN_ORG],
+      )
+      assert.equal(foreignRows[0].n,0)
     })
 
     let listingId = ""
