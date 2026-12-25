@@ -877,7 +877,7 @@ describe("#779 G03/G04 route surfaces", () => {
     await contactDetailGet(detailReq({
       listContactQuoteHistory: async () => ({
         quotes: [{
-          id: "daqt_both1", quote_number: "TKL-BOTH", title: "İkili", status: "sent", total_kurus: 200, currency: "TRY",
+          id: "daqt_both1", quote_number: "TKL-BOTH", title: "İkili", status: "sent", effective_status: "expired", total_kurus: 200, currency: "TRY",
           target_contact_id: "dacnt_01", target_name: "Ahmet", relation: "both",
           sends: [{ version_number: 1, recipient_name: "Ahmet", recipient_channel: "manual", sent_at: "2026-12-01T10:00:00Z", sent_by_person_id: "p_sender" }],
           created_at: "2026-12-01T09:00:00Z", sent_at: "2026-12-01T10:00:00Z",
@@ -887,6 +887,7 @@ describe("#779 G03/G04 route surfaces", () => {
     }) as any, okRes)
     expect(okRes.statusCode).toBe(200)
     expect(okRes.body.quote_history[0].relation).toBe("both")
+    expect(okRes.body.quote_history[0].status).toBe("expired")
     expect(okRes.body.quote_history[0].sends[0].recipient_name).toBe("Ahmet")
     expect(okRes.body.quote_history[0].sends[0].sent_by_display_name).toBe("Gönderen Adı")
     expect(JSON.stringify(okRes.body)).not.toContain("p_sender")
