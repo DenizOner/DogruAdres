@@ -6,7 +6,7 @@ import {
   toHreflang,
 } from '../hreflang';
 
-describe('hreflang Turkey defaults (#180)', () => {
+describe('hreflang and public crawler route contracts', () => {
   it('shares the only supported public locales with the middleware', () => {
     expect(SUPPORTED_STOREFRONT_LOCALES).toEqual(['tr', 'en', 'ar']);
   });
@@ -54,6 +54,32 @@ describe('hreflang Turkey defaults (#180)', () => {
             '/cart',
             '/checkout',
             '/order',
+            '/sellers',
+            '/user',
+            '/tr/products',
+            '/tr/categories',
+            '/tr/collections',
+            '/tr/cart',
+            '/tr/checkout',
+            '/tr/order',
+            '/tr/sellers',
+            '/tr/user',
+            '/en/products',
+            '/en/categories',
+            '/en/collections',
+            '/en/cart',
+            '/en/checkout',
+            '/en/order',
+            '/en/sellers',
+            '/en/user',
+            '/ar/products',
+            '/ar/categories',
+            '/ar/collections',
+            '/ar/cart',
+            '/ar/checkout',
+            '/ar/order',
+            '/ar/sellers',
+            '/ar/user',
           ],
         },
       ]);
