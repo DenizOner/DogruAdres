@@ -234,7 +234,12 @@ describe("GET /organization/vehicles — route handler access control", () => {
       expect(mockAccess.personalEffectivePermission).toHaveBeenCalledWith("daomem_member", action)
     }
     expect(mockAccess.getActiveMembership).not.toHaveBeenCalled()
-    expect(res._body.permissions).toEqual({ vehicle_delete: true })
+    expect(res._body.permissions).toEqual({
+      vehicle_read: true,
+      vehicle_create: true,
+      vehicle_update: true,
+      vehicle_delete: true,
+    })
   })
 
   it("fails closed for delete affordance when effective permission lookup fails", async () => {
