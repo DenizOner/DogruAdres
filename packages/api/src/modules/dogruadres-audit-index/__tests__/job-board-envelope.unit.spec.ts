@@ -62,20 +62,58 @@ describe("Job Board audit-index contract", () => {
 
 
 describe("Job Board Audit Index service adapters", () => {
-  it("routes Job Board inspection through the shared projection comparator", async () => {
+  it("inspects a real projected envelope inside the index-owned transaction", async () => {
     const service: any = Object.create(AuditIndexModuleService.prototype)
-    const inspect = jest.spyOn(service, "inspectEnvelope_").mockResolvedValue("missing")
-    const result = await service.inspectJobBoardAuditEvent(source, { transactionManager: {} })
+    const transaction = { execute: jest.fn().mockResolvedValue([]) }
+    const context = { transactionManager: transaction }
+    service.listAuditIndexEntries = jest.fn().mockResolvedValue([])
+    const result = await service.inspectJobBoardAuditEvent(source, context)
     expect(result).toBe("missing")
-    expect(inspect).toHaveBeenCalledWith(projectJobBoardAuditEvent(source), { transactionManager: {} })
+    expect(transaction.execute).toHaveBeenCalledWith(
+      expect.stringContaining("pg_advisory_xact_lock"),
+      [expect.stringContaining("dogruadres-job-board")],
+    )
+    expect(service.listAuditIndexEntries).toHaveBeenCalledWith(
+      { source_module:"dogruadres-job-board", source_event_id:"dajbe_test" },
+      { withDeleted:true },
+      context,
+    )
   })
 
-  it("routes Job Board persistence through the shared idempotent index writer", async () => {
+  it("persists the projected Job Board envelope through the idempotent index writer", async () => {
     const service: any = Object.create(AuditIndexModuleService.prototype)
-    const entry = { id: "daai_job_board" }
-    const index = jest.spyOn(service, "indexEnvelope_").mockResolvedValue({ entry, created: true })
-    const result = await service.indexJobBoardAuditEvent(source, { transactionManager: {} })
-    expect(result).toEqual({ entry, created: true })
-    expect(index).toHaveBeenCalledWith(projectJobBoardAuditEvent(source), { transactionManager: {} })
+    const transaction = { execute: jest.fn().mockResolvedValue([]) }
+    const context = { transactionManager: transaction }
+    const entry = { id:"daai_job_board",source_module:"dogruadres-job-board",source_event_id:"dajbe_test" }
+    service.listAuditIndexEntries = jest.fn().mockResolvedValue([])
+    service.createAuditIndexEntries = jest.fn().mockResolvedValue([entry])
+    const result = await service.indexJobBoardAuditEvent(source, context)
+    expect(result).toEqual({ entry,created:true })
+    expect(service.createAuditIndexEntries).toHaveBeenCalledWith([
+      expect.objectContaining({
+        source_module:"dogruadres-job-board",source_event_id:"dajbe_test",
+        organization_id:"daorg_company",actor_person_id:"daprs_actor",
+        action:"listing.created",resource:"job_listing",target_id:"dajob_listing",
+      }),
+    ],context)
+  })
+
+  it("does not create a second index row when a matching source identity already exists", async () => {
+    const service: any = Object.create(AuditIndexModuleService.prototype)
+    const transaction = { execute: jest.fn().mockResolvedValue([]) }
+    const context = { transactionManager: transaction }
+    const envelope = projectJobBoardAuditEvent(source)
+    const existing = {
+      id:"daai_job_board",source_module:envelope.source_module,
+      source_event_id:envelope.source_event_id,organization_id:envelope.organization_id,
+      actor_person_id:envelope.actor.person_id,actor_type:envelope.actor.type,actor_id:envelope.actor.id,
+      action:envelope.action,resource:envelope.resource,target_id:envelope.target_id,
+      occurred_at:new Date(envelope.occurred_at),envelope_version:envelope.version,
+    }
+    service.listAuditIndexEntries = jest.fn().mockResolvedValue([existing])
+    service.createAuditIndexEntries = jest.fn()
+    const result = await service.indexJobBoardAuditEvent(source,context)
+    expect(result).toEqual({ entry:existing,created:false })
+    expect(service.createAuditIndexEntries).not.toHaveBeenCalled()
   })
 })
