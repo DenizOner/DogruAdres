@@ -537,7 +537,10 @@ async function run() {
       for (let pageNo = 0; pageNo < 5; pageNo++) {
         const page = await svc.listContactsPage(ORG, { q: "mikrosaniye fixture", limit: 1, cursor: microCursor }, ctx)
         microSeen.push(...page.contacts.map((c: any) => c.id))
-        if (!page.has_more) break
+        if (!page.has_more) {
+          microCursor = null
+          break
+        }
         microCursor = page.next_cursor
       }
       assert.deepEqual(microSeen, microIds, "PG16 keyset cursor must preserve six-digit timestamp precision")

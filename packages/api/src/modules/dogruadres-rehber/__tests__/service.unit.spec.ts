@@ -1091,7 +1091,10 @@ describe("RehberModuleService", () => {
     for (let pageNo = 0; pageNo < 5; pageNo++) {
       const page = await svc.listContactsPage("daorg_1", { limit: 1, q: "mikrosaniye fixture", cursor: microCursor }, {} as any)
       microSeen.push(...page.contacts.map((row: any) => row.id))
-      if (!page.has_more) break
+      if (!page.has_more) {
+        microCursor = null
+        break
+      }
       microCursor = page.next_cursor
     }
     expect(microSeen).toEqual(microIds)
