@@ -413,6 +413,13 @@ async function main() {
       assert.deepEqual({status:closed.status,version:closed.version},{status:"closed",version:6})
       const queue = await service.moderationQueue(moderator,ctx)
       assert.ok(queue.some((row: any) => row.id===listingId && row.status==="closed"))
+      const resubmitted = await service.submitListing(owner,ORG,listingId,6,ctx)
+      assert.deepEqual({status:resubmitted.status,version:resubmitted.version},{status:"pending_review",version:7})
+      const reopened = await db.unsafe("select closed_at,status from da_job_listing where id=$1",[listingId])
+      assert.equal(reopened[0].status,"pending_review")
+      assert.equal(reopened[0].closed_at,null)
+      const republished = await service.moderateListing(moderator,listingId,"approve",7,null,ctx)
+      assert.deepEqual({status:republished.status,version:republished.version},{status:"published",version:8})
     })
 
     await check("every committed mutation has exactly one append-only audit source and outbox row", async () => {
