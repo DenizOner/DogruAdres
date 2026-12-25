@@ -1,7 +1,15 @@
 import { htmlJobBoardPersonal, htmlJobBoardOrganization, htmlJobBoardPlatform } from "../html"
 import { scriptJobBoard } from "../script"
+import JobBoardModule, { DOGRUADRES_JOB_BOARD_MODULE } from "../../../../modules/dogruadres-job-board"
+import { JobBoardAuditOutbox } from "../../../../modules/dogruadres-job-board/models/job-board-audit-outbox"
 
 describe("Job Board workspace composition", () => {
+  it("registers a standalone Medusa module and its durable audit outbox model", () => {
+    expect(DOGRUADRES_JOB_BOARD_MODULE).toBe("dogruadresJobBoard")
+    expect(JobBoardModule).toBeDefined()
+    expect(JobBoardAuditOutbox).toBeDefined()
+  })
+
   it("provides separate candidate, company and platform surfaces", () => {
     expect(htmlJobBoardPersonal).toContain('id="personal-job-board-panel"')
     expect(htmlJobBoardPersonal).toContain('id="personal-job-profile-form"')
