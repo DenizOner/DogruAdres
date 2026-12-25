@@ -807,13 +807,17 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(f2.updateVehicleOrderAssignments).not.toHaveBeenCalled()
   })
 
-  it("unassign authorizes via adapter, reads withDeleted take-2 and exact assignments filter; quarantine SQL names quarantined status", async () => {
+  it("unassign authorizes via adapter, requires a live vehicle and applies the exact assignments filter; quarantine SQL names quarantined status", async () => {
     const f = fixture()
     Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davassign_one", vehicle_id: "daveh_one", order_item_id: "oi_1" }]) })
     const adapter = jest.fn(async () => f.actor)
     await f.service.unassignOrderItemFromVehicle("org_one", "daveh_one", "oi_1", adapter, f.context)
     expect(adapter).toHaveBeenCalledWith("update", "org_one", f.context)
-    expect(f.listVehicles).toHaveBeenCalledWith({ id: "daveh_one", organization_id: "org_one" }, { withDeleted: true, take: 2 }, expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    expect(f.listVehicles).toHaveBeenCalledWith(
+      { id: "daveh_one", organization_id: "org_one", deleted_at: null },
+      { take: 2 },
+      expect.objectContaining({ transactionManager: f.context.transactionManager })
+    )
     expect((f.service as any).listVehicleOrderAssignments_).toHaveBeenCalledWith(
       { organization_id: "org_one", vehicle_id: "daveh_one", order_item_id: "oi_1", unassigned_at: null, deleted_at: null },
       expect.objectContaining({ transactionManager: f.context.transactionManager }),
