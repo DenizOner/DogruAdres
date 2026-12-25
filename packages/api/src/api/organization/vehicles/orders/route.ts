@@ -49,6 +49,7 @@ function buildPolicyAAdapter(
     }
     const activeOrg = orgDecision?.organizations?.[0]
     if (!buyer || buyer.organization_id !== orgId || !buyer.person_id ||
+        !orgDecision || !orgDecision.organizations || orgDecision.organizations.length !== 1 ||
         !activeOrg || activeOrg.id !== orgId ||
         buyer.person_id !== orgDecision.person_id ||
         buyer.actor_type !== orgDecision.actor_type ||

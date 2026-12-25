@@ -39,7 +39,9 @@ function buildPolicyAAdapter(
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
     const activeOrg = vehicleDecision?.organizations?.[0]
-    if (!decision || decision.organization_id !== orgId ||
+    if (!decision || !vehicleDecision || !vehicleDecision.organizations ||
+        vehicleDecision.organizations.length !== 1 ||
+        decision.organization_id !== orgId ||
         !activeOrg || activeOrg.id !== orgId ||
         decision.person_id !== vehicleDecision.person_id ||
         decision.actor_type !== vehicleDecision.actor_type ||
@@ -96,7 +98,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
   const vehicleOrg = vehicleDecision?.organizations?.[0]
   const membershipId = (vehicleOrg as any)?.membership_id
-  if (!vehicleOrg || vehicleOrg.id !== orgParam ||
+  if (!vehicleDecision || !vehicleDecision.organizations ||
+      vehicleDecision.organizations.length !== 1 ||
+      !vehicleOrg || vehicleOrg.id !== orgParam ||
       vehicleDecision.person_id !== rehberDecision.person_id ||
       vehicleDecision.actor_type !== rehberDecision.actor_type ||
       vehicleDecision.actor_id !== rehberDecision.actor_id ||
