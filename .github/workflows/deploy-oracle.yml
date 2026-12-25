@@ -37,7 +37,8 @@ jobs:
         ) ||
         (
           inputs.scheduled_run == true &&
-          github.actor == 'github-actions[bot]'
+          github.actor_id == '41898282' &&
+          github.triggering_actor == 'github-actions[bot]'
         )
       )
 
