@@ -135,5 +135,19 @@ class WelcomeWcagChromiumTest(unittest.TestCase):
         self.assertNotIn("Fleek", text)
         self.assertNotIn("yakında", text)
         self.assertNotIn("fail-closed", text)
-        self.assertGreaterEqual(self.page.locator('a[href="/login"]').count(), 2)
-        self.assertGreaterEqual(self.page.locator('a[href="/register"]').count(), 2)
+        for path, locale in [("/tr", "tr"), ("/en", "en"), ("/ar", "ar")]:
+            self.page.evaluate("(value) => window.__daRenderWelcome(value)", path)
+            self.page.wait_for_function(
+                "(locale) => document.querySelector('[data-testid=\"welcome-hero-login-cta\"]')?.getAttribute('href') === '/' + locale + '/login'",
+                arg=locale,
+            )
+            self.assertEqual(
+                self.page.locator('[data-testid="welcome-hero-login-cta"]').get_attribute("href"),
+                f"/{locale}/login",
+            )
+            self.assertEqual(
+                self.page.locator('[data-testid="welcome-hero-register-cta"]').get_attribute("href"),
+                f"/{locale}/register",
+            )
+            self.assertEqual(self.page.locator(f'footer a[href="/{locale}/login"]').count(), 1)
+            self.assertEqual(self.page.locator(f'footer a[href="/{locale}/register"]').count(), 1)
