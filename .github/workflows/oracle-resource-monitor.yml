@@ -1,0 +1,120 @@
+name: Oracle Resource Monitor
+
+on:
+  schedule:
+    # Run shortly after the daily scheduled deployment.
+    - cron: "20 0 * * *"
+      timezone: "Europe/Istanbul"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oracle-resource-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    name: Collect Oracle VM resource snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (
+        (
+          github.event_name == 'schedule' &&
+          vars.ORACLE_SCHEDULE_ENABLED != 'false'
+        ) ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.actor == github.repository_owner &&
+          github.triggering_actor == github.repository_owner
+        )
+      )
+    steps:
+      - name: Validate Oracle SSH configuration
+        env:
+          ORACLE_HOST: \${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: \${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: \${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_SSH_KNOWN_HOSTS: \${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$ORACLE_HOST"
+          test -n "$ORACLE_USER"
+          test -n "$ORACLE_SSH_KEY"
+          test -n "$ORACLE_SSH_KNOWN_HOSTS"
+
+      - name: Configure strict SSH credentials
+        env:
+          ORACLE_SSH_KEY: \${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_SSH_KNOWN_HOSTS: \${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$ORACLE_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 644 "$HOME/.ssh/known_hosts"
+
+      - name: Collect operating-system metrics
+        env:
+          ORACLE_HOST: \${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: \${{ secrets.ORACLE_USER }}
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/oracle-resource-snapshot.txt"
+
+          ssh \\
+            -i "$HOME/.ssh/deploy_key" \\
+            -o BatchMode=yes \\
+            -o ConnectTimeout=15 \\
+            -o StrictHostKeyChecking=yes \\
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \\
+            "$ORACLE_USER@$ORACLE_HOST" 'bash -s' <<'REMOTE' | tee "$REPORT"
+          set -euo pipefail
+
+          echo "Captured at (UTC): $(date -u '+%Y-%m-%d %H:%M:%S')"
+          echo
+          echo "=== Uptime and load average ==="
+          uptime
+          cat /proc/loadavg
+          echo
+          echo "=== Memory ==="
+          free -h
+          echo
+          echo "=== Filesystems ==="
+          df -hT
+          echo
+          echo "=== CPU counters (/proc/stat) ==="
+          awk '/^cpu / { print; exit }' /proc/stat
+          echo
+          echo "=== Network interface counters ==="
+          cat /proc/net/dev
+          echo
+          echo "=== Top processes by CPU ==="
+          ps -eo pid,comm,%cpu,%mem,rss --sort=-%cpu | head -n 11
+          echo
+          echo "=== PM2 process status ==="
+          if command -v pm2 >/dev/null 2>&1; then
+            pm2 status
+          else
+            echo "PM2 command not found in the non-login PATH."
+          fi
+          REMOTE
+
+          {
+            echo "## Oracle VM resource snapshot"
+            echo
+            echo "This is an OS-level snapshot, not Oracle's authoritative 7-day reclaim metric."
+            echo
+            cat "$REPORT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up SSH credentials
+        if: always()
+        run: |
+          rm -f "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
