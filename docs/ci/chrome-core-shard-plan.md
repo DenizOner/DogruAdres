@@ -13,6 +13,33 @@ Because subsequent sections reuse in-memory state (`A`, `B`, `browser`, `staff`,
 | `chrome-platform-closing-appeal` | `5700–6999` | Platform closing appeal, independent staff closing decision, co-owner member notice |
 | `chrome-document-scanner` | `7000–11172` | MFA policy transitions, foreign draft, reviewer approval, document scanner (ClamAV), day-31 seller, real-TLS visitor-quota & forged-header checks |
 
+## Completed Reusable Extractions
+
+1. **PR #915:** `packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts` (`verifyAndFinalizePersonRegistration`)
+2. **PR #921:** `packages/api/integration-tests/postgres/fixtures/platform-closing-appeal-suite.ts` (`runPlatformClosingAppealSuite`)
+3. **PR #924:** `packages/api/integration-tests/postgres/fixtures/coowner-closing-notice-suite.ts` (`runCoownerClosingNoticeSuite`)
+4. **PR #925:** `packages/api/integration-tests/postgres/fixtures/buyer-order-history-suite.ts` (`runBuyerOrderHistorySuite`)
+5. **PR #926:** `packages/api/integration-tests/postgres/fixtures/seller-day31-approval-suite.ts` (`runSellerDay31ApprovalSuite`, preserving the `chrome-scenario-manifest.json` marker via `onDay31Verified`)
+
+## Remaining Prerequisite Before Workflow Splitting
+
+The remaining inline sections of `store-ui.exec.ts` still share live in-memory browser, Person, Organization, Store, and Cart state. Before splitting `.github/workflows/identity-organization-foundation.yml` into 4 separate CI jobs (which would multiply PostgreSQL/Redis/Medusa/ClamAV startup overhead 4×), capture per-section timing evidence (`B22_SCENARIO_TIMING_REQUIRED`) and only extract standalone CI shard jobs that measurably reduce wall-clock runtime without duplicating full inline setup.
+
+## Measured Baseline (`B22-SCENARIO-TIMING-v1`, Run `51780401866`)
+
+- **Total runtime:** `1,307,858 ms` (**21.8 min**), `231` markers (limit: `45 min`).
+- **Time-balanced quartiles:**
+  - **Q1 (0–25%, 0.0–5.5 min, `#1–#50`):** Boot + M0 Person mobile through `PASS B22 two platform-approved Stores`
+  - **Q2 (25–50%, 5.5–11.0 min, `#51–#125`):** Store applications, name transfer, staff race through `PASS B22 official Redis provider`
+  - **Q3 (50–75%, 11.0–16.6 min, `#126–#183`):** `PASS B22 native Cart TTL units` (135.0s) through `PASS B22 Chrome+HTTP+PG16 E2E: full Vehicle, Rehber-Vehicle, multi-item Manual Quote lifecycle`
+  - **Q4 (75–100%, 16.6–21.8 min, `#184–#231`):** MFA session differential, observer lock, delayed reviewer response, OrderGroup history, real-TLS visitor-quota checks
+- **Slowest single steps:**
+  1. `135.0s` (`#126`) — `PASS B22 native Cart TTL units` (real 120s PG lease wait)
+  2. `66.3s` (`#1`) — First boot + M0 canonical Person private mobile GET
+  3. `64.2s` (`#193`) — `PASS B22 Store price group F-01/F-02`
+  4. `56.4s` (`#107`) — `PASS B22 Chrome/HTTPS/PG16: two independent strong Staff Persons race`
+  5. `51.4s` (`#23`) — `PASS B22 Chrome: same-name active Members`
+
 ## Contract Files to Update per Extracted Shard
 
 1. `.github/workflows/identity-organization-foundation.yml` (add shard job + wire into aggregate job)
