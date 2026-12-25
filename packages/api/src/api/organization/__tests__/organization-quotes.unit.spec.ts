@@ -831,6 +831,8 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
 
     // Explicit renewal recalculates expiry from today even when the business-day
     // count is unchanged; the prior call above proves omission preserves history.
+    let renewalAuditFields: string[] = []
+    ;(svc as any).emitAudit_ = async (...args: any[]) => { renewalAuditFields = args[5] }
     await svc.updateQuoteVersion(
       "daorg_01",
       "daqt_send",
@@ -840,6 +842,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     )
     expect(updatedVersionPayload.validity_business_days).toBe(7)
     expect(new Date(updatedVersionPayload.valid_until).getTime()).toBeGreaterThan(Date.now())
+    expect(renewalAuditFields).toContain("valid_until")
 
     // #779 strict matrix: transition can never set sent/approved/draft;
     // cancelled->accepted and rejected->sent are invalid transitions.
