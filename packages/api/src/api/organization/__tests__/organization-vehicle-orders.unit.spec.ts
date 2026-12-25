@@ -173,7 +173,16 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     }
     const querySvc = {
       graph: jest.fn().mockImplementation(async ({ entity }: { entity: string }) => {
-        if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+        if (entity === "order_cart") return {
+          data: [
+            { cart_id: "cart_01", order_id: orderId },
+            { cart_id: "cart_01", order_id: "order_missing_status" },
+            { cart_id: "cart_01", order_id: "order_blank_status" },
+            { cart_id: "cart_01", order_id: "order_cancelled_whitespace" },
+            { cart_id: "cart_01", order_id: "order_canceled_whitespace" },
+            { cart_id: "cart_foreign", order_id: "order_foreign_cart" },
+          ],
+        }
         return {
           data: [
             {
@@ -187,6 +196,11 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
                   status: "completed",
                   items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
                 },
+                { id: "order_missing_status", status: undefined, items: [{ id: "ordli_missing", title: "Eksik durum", quantity: 1 }] },
+                { id: "order_blank_status", status: "   ", items: [{ id: "ordli_blank", title: "Boş durum", quantity: 1 }] },
+                { id: "order_cancelled_whitespace", status: " CANCELLED ", items: [{ id: "ordli_cancelled", title: "İptal", quantity: 1 }] },
+                { id: "order_canceled_whitespace", status: " canceled ", items: [{ id: "ordli_canceled", title: "İptal", quantity: 1 }] },
+                { id: "order_foreign_cart", status: "completed", items: [{ id: "ordli_foreign", title: "Başka sepet", quantity: 1 }] },
               ],
             },
           ],
@@ -209,6 +223,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     await GET(req, res)
     expect(res.statusCode).toBe(200)
     expect(res.body.available_items).toHaveLength(1)
+    expect(res.body.available_items.map((item: any) => item.order_item_id)).toEqual([orderItemId])
     expect(res.body.available_items[0]).toEqual(
       expect.objectContaining({
         order_group_id: orderGroupId,
@@ -219,6 +234,29 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         remaining_quantity: 3,
       })
     )
+
+    cartSvc.listCarts.mockResolvedValue([{ id: "cart_foreign", customer_id: "cus_01", completed_at: "2026-12-04T09:00:00Z" }])
+    const foreignCartRes = makeRes()
+    await GET(req, foreignCartRes)
+    expect(foreignCartRes.statusCode).toBe(200)
+    expect(foreignCartRes.body.available_items).toEqual([])
+    expect(foreignCartRes.body.available_items_unavailable).toBe(true)
+
+    cartSvc.listCarts.mockResolvedValue([{ id: "cart_01", customer_id: "cus_01", completed_at: "2026-12-04T09:00:00Z" }])
+    querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+      if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+      return { data: [{
+        id: orderGroupId,
+        cart_id: "cart_foreign",
+        customer_id: "cus_01",
+        orders: [{ id: orderId, display_id: 42, status: "completed", items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5 }] }],
+      }] }
+    })
+    const foreignOrderGroupRes = makeRes()
+    await GET(req, foreignOrderGroupRes)
+    expect(foreignOrderGroupRes.statusCode).toBe(200)
+    expect(foreignOrderGroupRes.body.available_items).toEqual([])
+    expect(foreignOrderGroupRes.body.available_items_unavailable).toBe(true)
   })
 
   it("POST rejects missing CSRF with 403", async () => {
@@ -227,6 +265,45 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const res = makeRes()
     await POST(req, res)
     expect(res.statusCode).toBe(403)
+  })
+
+  it("POST rejects denied or unavailable vehicle.update before reading Buyer/order details", async () => {
+    for (const decision of [false, new Error("permission store unavailable")]) {
+      const personalBuyerOrganization = jest.fn()
+      const resolve = jest.fn()
+      const personalEffectivePermission = jest.fn(async () => {
+        if (decision instanceof Error) throw decision
+        return decision
+      })
+      ;(access as jest.Mock).mockReturnValue({
+        personalOrganizations: jest.fn().mockResolvedValue({
+          person_id: "daprs_01",
+          actor_type: "member",
+          actor_id: "mem_01",
+          organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+        }),
+        personalBuyerOrganization,
+        personalEffectivePermission,
+      })
+      const req: any = {
+        body: {
+          organization_id: orgId,
+          vehicle_id: vehicleId,
+          order_group_id: orderGroupId,
+          order_id: orderId,
+          order_item_id: orderItemId,
+          quantity: 1,
+        },
+        scope: { resolve },
+      }
+      const res = makeRes()
+      await POST(req, res)
+
+      expect(res.statusCode).toBe(403)
+      expect(personalEffectivePermission).toHaveBeenCalledWith("damem_vehicle_test", "vehicle.update")
+      expect(personalBuyerOrganization).not.toHaveBeenCalled()
+      expect(resolve).not.toHaveBeenCalled()
+    }
   })
 
   it("POST assigns order line item to vehicle with verified Buyer Org ownership", async () => {

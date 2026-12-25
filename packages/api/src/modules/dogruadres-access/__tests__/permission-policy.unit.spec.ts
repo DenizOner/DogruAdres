@@ -168,6 +168,21 @@ describe("PermissionGroupOperations.personalEffectivePermission", () => {
     ).resolves.toBe(false)
   })
 
+  it("fails closed when personal permission rows are duplicated or malformed", async () => {
+    for (const personal of [
+      [{ mode: "deny" }, { mode: "allow" }],
+      [{ mode: "corrupt" }],
+    ]) {
+      const db = makeDb({
+        personal,
+        groups: [{ actions: ["vehicle.update"] }],
+      })
+      await expect(
+        operations.personalEffectivePermission(db, membershipId, "vehicle.update"),
+      ).resolves.toBe(false)
+    }
+  })
+
   it("uses the protected Owner catalog decision before reading personal or group overrides", async () => {
     const db = makeDb({
       membership: [{

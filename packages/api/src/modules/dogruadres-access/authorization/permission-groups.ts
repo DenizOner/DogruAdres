@@ -486,8 +486,8 @@ export class PermissionGroupOperations {
   }
 
   /** KM-02/KM-03 effective decision for ONE membership+action, read live
-   * on every call (no cache): protected Owner via central catalog, else
-   * deny > allow > group-union via effectiveGroupOrPersonalAllowed. */
+   * on every call (no cache): protected Owner via central catalog; otherwise
+   * deny > personal/group grants > the Member/Admin baseline. */
   async personalEffectivePermission(
     db: SecuritySql,
     membershipId: string,
@@ -509,6 +509,10 @@ export class PermissionGroupOperations {
        where membership_id = ? and action = ? and deleted_at is null`,
       [membershipId, action],
     )
+    // Duplicate or malformed active rows indicate corrupted permission state;
+    // never reinterpret them as "inherit" and accidentally restore a baseline.
+    if (personal.length > 1) return false
+    if (personal.length === 1 && !["allow", "deny", "inherit"].includes(personal[0].mode)) return false
     const mode = (personal.length === 1 ? personal[0].mode : null) as PersonalPermissionMode | null
     const groups = await db.execute(
       `select g.actions from da_organization_permission_group_member gm

@@ -33,6 +33,15 @@ const unassignBodySchema = z
   })
   .strict()
 
+// Keep the selector and authoritative POST validator on one interpretation.
+const CANCELLED_ORDER_STATUSES: ReadonlySet<string> = new Set(["canceled", "cancelled"])
+
+function normalizeOrderStatus(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const normalized = value.trim().toLowerCase()
+  return normalized.length > 0 ? normalized : null
+}
+
 function buildPolicyAAdapter(
   accessSvc: ReturnType<typeof access>,
   token: string,
@@ -197,11 +206,11 @@ async function verifyCompletedOrderLineItem(
   if (!order) {
     return { ok: false, status: 404, message: "Order line item not found" }
   }
-  if (typeof order.status !== "string" || order.status.trim().length === 0) {
+  const orderStatus = normalizeOrderStatus(order.status)
+  if (!orderStatus) {
     return { ok: false, status: 409, message: "Order status is unavailable for vehicle assignment" }
   }
-  const orderStatus = order.status.trim().toLowerCase()
-  if (["canceled", "cancelled"].includes(orderStatus)) {
+  if (CANCELLED_ORDER_STATUSES.has(orderStatus)) {
     return { ok: false, status: 409, message: "Cancelled orders cannot be assigned to a vehicle" }
   }
   if (!item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
@@ -213,7 +222,7 @@ async function verifyCompletedOrderLineItem(
     itemTitle: typeof item.title === "string" && item.title.length > 0 ? item.title.slice(0, 500) : orderItemId,
     itemQuantity: item.quantity,
     orderDisplayId: Number.isSafeInteger(order.display_id) ? order.display_id : null,
-    orderStatus: typeof order.status === "string" ? order.status.slice(0, 60) : null,
+    orderStatus: (order.status as string).trim().slice(0, 60),
     unitPrice: item.unit_price != null ? String(item.unit_price) : null,
   }
 }
@@ -335,7 +344,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
           listOrderGroups(filter: { customer_id: string }, config?: object): Promise<Array<{ id: string; cart_id: string; customer_id?: string | null }>>
         }>("seller")
         const carts = req.scope.resolve<{
-          listCarts(filter: { id: string; customer_id: string }): Promise<Array<{ id: string; completed_at?: string | Date | null }>>
+          listCarts(filter: { id: string; customer_id: string }): Promise<Array<{ id: string; customer_id?: string | null; completed_at?: string | Date | null }>>
         }>("cart")
         const query = req.scope.resolve<{ graph(input: object): Promise<{ data: any[] }> }>("query")
         const pageSize = 50
@@ -349,22 +358,39 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
             break
           }
           for (const g of groups) {
-          if (!g?.id || !g.cart_id) continue
-          if ((await svc.personalBuyerCartAttribution(token, activeOrg.id, g.cart_id, customerId)) !== true) continue
-          const cartRows = await carts.listCarts({ id: g.cart_id, customer_id: customerId })
-          if (cartRows.length !== 1 || cartRows[0]?.completed_at == null) continue
-          const linked = await query.graph({ entity: "order_cart", filters: { cart_id: g.cart_id }, fields: ["cart_id", "order_id"] })
-          const linkedOrderIds = new Set((linked?.data || []).map((e: any) => e?.order_id).filter(Boolean))
-          const ogRes = await query.graph({
-            entity: "order_group",
-            filters: { id: g.id },
-            fields: ["id", "orders.id", "orders.status", "orders.display_id", "orders.items.id", "orders.items.title", "orders.items.quantity"],
-          })
-          const og = ogRes?.data?.[0]
-          for (const ord of og?.orders || []) {
-            if (!ord?.id || !linkedOrderIds.has(ord.id)) continue
-            const ordSt = String(ord.status || "").toLowerCase()
-            if (ordSt === "canceled" || ordSt === "cancelled") continue
+            // A service result that does not preserve the queried Buyer Org
+            // ownership is not a safe source for the assignment selector.
+            if (!g || typeof g.id !== "string" || typeof g.cart_id !== "string" || g.customer_id !== customerId) {
+              throw new Error("ORDER_GROUP_SOURCE_MISMATCH")
+            }
+            if ((await svc.personalBuyerCartAttribution(token, activeOrg.id, g.cart_id, customerId)) !== true) continue
+            const cartRows = await carts.listCarts({ id: g.cart_id, customer_id: customerId })
+            if (!Array.isArray(cartRows)) throw new Error("ORDER_CART_LIST_INVALID")
+            if (cartRows.length === 0) continue
+            if (cartRows.length !== 1 || cartRows[0]?.id !== g.cart_id || cartRows[0]?.customer_id !== customerId) {
+              throw new Error("ORDER_CART_SOURCE_MISMATCH")
+            }
+            if (cartRows[0].completed_at == null) continue
+
+            const linked = await query.graph({ entity: "order_cart", filters: { cart_id: g.cart_id }, fields: ["cart_id", "order_id"] })
+            if (!Array.isArray(linked?.data)) throw new Error("ORDER_CART_LINKS_INVALID")
+            const linkedOrderIds = new Set(
+              linked.data
+                .filter((entry: any) => entry?.cart_id === g.cart_id && typeof entry?.order_id === "string")
+                .map((entry: any) => entry.order_id as string)
+            )
+            const ogRes = await query.graph({
+              entity: "order_group",
+              filters: { id: g.id },
+              fields: ["id", "cart_id", "customer_id", "orders.id", "orders.status", "orders.display_id", "orders.items.id", "orders.items.title", "orders.items.quantity"],
+            })
+            const og = ogRes?.data?.[0]
+            if (!og || og.id !== g.id || og.cart_id !== g.cart_id || og.customer_id !== customerId || !Array.isArray(og.orders)) {
+              throw new Error("ORDER_GROUP_SOURCE_MISMATCH")
+            }
+            for (const ord of og.orders) {
+              const ordSt = normalizeOrderStatus(ord?.status)
+              if (!ord?.id || !linkedOrderIds.has(ord.id) || !ordSt || CANCELLED_ORDER_STATUSES.has(ordSt)) continue
             for (const item of ord.items || []) {
               if (!item?.id || !Number.isSafeInteger(item.quantity) || item.quantity < 1) continue
               const assigned = assignedByItem.get(item.id) || 0
@@ -382,7 +408,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
                 })
               }
             }
-          }
+            }
           }
           if (groups.length < pageSize) {
             reachedEnd = true
@@ -451,8 +477,20 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
     return res.status(403).json({ message: "Access denied" })
   }
+  if (orgDecision.organizations.length !== 1) return res.status(403).json({ message: "Access denied" })
   const activeOrg = orgDecision.organizations[0]
-  if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+  if (activeOrg.id !== orgId || !["owner", "admin", "member"].includes(activeOrg.role)) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const membershipId = (activeOrg as any).membership_id
+  if (typeof membershipId !== "string") return res.status(403).json({ message: "Access denied" })
+  try {
+    // Preliminary permission check prevents order-existence/status disclosure.
+    // The mutation service still repeats Policy A after its vehicle row lock.
+    if (!(await svc.personalEffectivePermission(membershipId, "vehicle.update"))) {
+      return res.status(403).json({ message: "Access denied" })
+    }
+  } catch {
     return res.status(403).json({ message: "Access denied" })
   }
 
