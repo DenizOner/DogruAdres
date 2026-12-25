@@ -426,6 +426,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
           if (!Array.isArray(probe)) throw new Error("ORDER_GROUP_LIST_INVALID")
           availableItemsTruncated = probe.length > 0
         }
+      } else {
+        // No valid Buyer customer binding means we could not prove that the
+        // available-order selector is complete; do not report it as empty.
+        availableItemsUnavailable = true
       }
     } catch {
       // Purchase history remains usable, but the UI must distinguish a failed

@@ -137,6 +137,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
   })
 
   it("GET with include_available=true returns completed Buyer Org items with remaining_quantity", async () => {
+    const personalActorBinding = jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null })
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -155,7 +156,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         actor_id: "mem_01",
         role: "member",
       }),
-      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+      personalActorBinding,
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
     
       personalEffectivePermission: jest.fn().mockResolvedValue(true),})
@@ -257,6 +258,15 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(foreignOrderGroupRes.statusCode).toBe(200)
     expect(foreignOrderGroupRes.body.available_items).toEqual([])
     expect(foreignOrderGroupRes.body.available_items_unavailable).toBe(true)
+
+    // Without a current Buyer customer binding, an empty selector is not a
+    // verified empty purchase list; the client must distinguish unavailable.
+    personalActorBinding.mockResolvedValue(null)
+    const missingBindingRes = makeRes()
+    await GET(req, missingBindingRes)
+    expect(missingBindingRes.statusCode).toBe(200)
+    expect(missingBindingRes.body.available_items).toEqual([])
+    expect(missingBindingRes.body.available_items_unavailable).toBe(true)
   })
 
   it("POST rejects missing CSRF with 403", async () => {
