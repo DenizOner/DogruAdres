@@ -451,8 +451,20 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       },
       adapter,
       { transactionManager: { execute: async () => [] } } as any,
-      {},
-      {}
+      {
+        legal_name: null,
+        tax_identifier: null,
+        phone: null,
+        address: null,
+      },
+      {
+        plate: null,
+        vin: null,
+        make: null,
+        model: null,
+        model_year: null,
+        label: null,
+      }
     )
     expect(result).toBe(replay)
     expect(calls).toHaveLength(1)
