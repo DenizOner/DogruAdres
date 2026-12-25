@@ -478,6 +478,9 @@ export default function VehiclesPage() {
     setStatusMessage("")
     try {
       const token = csrfToken || (await fetchCsrfToken())
+      // The detail modal may have been cleared by an Organization switch
+      // while CSRF was loading; fence the stale delete before issuing fetch.
+      if (activeOrgFetchRef.current !== targetOrgId) return
       const headers: Record<string, string> = {
         Accept: "application/json",
         "Content-Type": "application/json",
