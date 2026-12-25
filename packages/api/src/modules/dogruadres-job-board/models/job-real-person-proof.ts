@@ -14,7 +14,6 @@ export const JobRealPersonProof = model.define("da_job_real_person_proof", {
   verified_at: model.dateTime(),
   revoked_at: model.dateTime().nullable(),
   retention_class: model.text().default("job-identity-proof"),
-  created_at: model.dateTime(),
 }).indexes([
   { name: "IDX_da_job_real_person_proof_person_live", on: ["person_id", "verified_at"], where: "deleted_at IS NULL AND revoked_at IS NULL" },
   { name: "IDX_da_job_real_person_proof_provider_reference_unique", on: ["provider", "provider_reference_hash"], unique: true, where: "deleted_at IS NULL" },
