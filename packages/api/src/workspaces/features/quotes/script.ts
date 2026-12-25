@@ -1,5 +1,5 @@
 // Kişisel konsol istemci betiği: quotes.ts
-export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTargetsReq=0,quoteSubmitSeq=0,quoteOrgRole='',quotesLoadedOrg='',vehicleQuotesLoadedId='',lastInitializedVehicleQuoteId='',quoteSubmitting=false,editingQuoteObj=null,sendingQuoteObj=null,cachedQuoteContacts=[],cachedQuoteVehicles=[],cachedQuoteSettings={};
+export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTargetsReq=0,quoteSubmitSeq=0,quoteContactsLoadSeq=0,quoteContactsLoadPromise=null,quoteContactsLoadOrg='',quoteContactsCacheOrg='',quoteOrgRole='',quotesLoadedOrg='',vehicleQuotesLoadedId='',lastInitializedVehicleQuoteId='',quoteSubmitting=false,editingQuoteObj=null,sendingQuoteObj=null,cachedQuoteContacts=[],cachedQuoteVehicles=[],cachedQuoteSettings={};
   const quoteEpoch=()=>typeof viewEpoch!=='undefined'?viewEpoch:0;
   const quoteOrgReq=()=>typeof organizationRequest!=='undefined'?organizationRequest:0;
   const QUOTE_STATUS_LABELS={draft:'Taslak',approved:'Onaylı',sent:'Gönderildi',accepted:'Kabul Edildi',rejected:'Reddedildi',expired:'Süresi Doldu',cancelled:'İptal Edildi'};
@@ -118,7 +118,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
   }
   function clearCompanyQuotes(){
     ++quoteReq;++vehicleQuotesReq;++quoteTargetsReq;++quoteSubmitSeq;
-    quoteOrgRole='';quotesLoadedOrg='';vehicleQuotesLoadedId='';quoteSubmitting=false;editingQuoteObj=null;sendingQuoteObj=null;cachedQuoteContacts=[];cachedQuoteVehicles=[];cachedQuoteSettings={};
+    quoteOrgRole='';quotesLoadedOrg='';vehicleQuotesLoadedId='';quoteSubmitting=false;editingQuoteObj=null;sendingQuoteObj=null;cachedQuoteContacts=[];cachedQuoteContactsOrg='';cachedQuoteVehicles=[];cachedQuoteSettings={};quoteContactsLoadSeq++;quoteContactsLoadPromise=null;quoteContactsLoadOrg='';
     const panel=el('company-quotes-panel');if(panel)panel.hidden=true;
     const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
     for(const id of ['company-quotes-list','company-quote-edit-items-container']){const n=el(id);if(n&&typeof n.replaceChildren==='function')n.replaceChildren();}
@@ -161,28 +161,55 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
   }
   // Rehber returns cursor-paged contacts. Fetch every active page so quote
   // target and send-recipient selectors do not silently stop at page one.
-  async function loadAllQuoteContacts(orgId){
-    const contactsById=new Map(),seenCursors=new Set();
-    let cursor=null;
-    while(true){
-      // Stop wasting requests as soon as the user changes Organization.
-      if(orgId!==currentOrg)return [];
-      let path='/organization/contacts?organization='+encodeURIComponent(orgId)+'&limit=100';
-      if(cursor)path+='&cursor='+encodeURIComponent(cursor);
-      const response=await api(path);
-      if(!response||!Array.isArray(response.contacts)||!response.page||typeof response.page.has_more!=='boolean'){
-        throw new Error('Rehber kişi sayfalaması doğrulanamadı.');
+  async function loadAllQuoteContacts(orgId,forceRefresh){
+    // Reuse a successful organization-scoped snapshot, or share the same
+    // in-flight request when company and vehicle panels load together.
+    if(!forceRefresh&&quoteContactsCacheOrg===orgId)return cachedQuoteContacts;
+    if(!forceRefresh&&quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId)return quoteContactsLoadPromise;
+    const seq=++quoteContactsLoadSeq;
+    const loadPromise=(async()=>{
+      const contactsById=new Map(),seenCursors=new Set();
+      let cursor=null;
+      while(true){
+        // Stop wasting requests as soon as the user changes Organization.
+        if(orgId!==currentOrg)return [];
+        let path='/organization/contacts?organization='+encodeURIComponent(orgId)+'&limit=100';
+        if(cursor)path+='&cursor='+encodeURIComponent(cursor);
+        const response=await api(path);
+        if(!response||!Array.isArray(response.contacts)||!response.page||typeof response.page.has_more!=='boolean'){
+          throw new Error('Rehber kişi sayfalaması doğrulanamadı.');
+        }
+        for(const contact of response.contacts){
+          if(contact&&contact.id&&contact.status==='active')contactsById.set(String(contact.id),contact);
+        }
+        if(!response.page.has_more){
+          const result=[...contactsById.values()];
+          // Only the latest request for the still-active organization may
+          // replace the cache. A superseded cursor walk cannot resurrect
+          // stale contacts after a forced refresh or organization switch.
+          if(seq===quoteContactsLoadSeq&&orgId===currentOrg){
+            cachedQuoteContacts=result;
+            quoteContactsCacheOrg=orgId;
+          }
+          return result;
+        }
+        const nextCursor=response.page.next_cursor;
+        if(typeof nextCursor!=='string'||!nextCursor||nextCursor===cursor||seenCursors.has(nextCursor)){
+          throw new Error('Rehber kişi sayfalaması tamamlanamadı; yinelenen veya eksik imleç alındı.');
+        }
+        seenCursors.add(nextCursor);
+        cursor=nextCursor;
       }
-      for(const contact of response.contacts){
-        if(contact&&contact.id&&contact.status==='active')contactsById.set(String(contact.id),contact);
+    })();
+    quoteContactsLoadPromise=loadPromise;
+    quoteContactsLoadOrg=orgId;
+    try{
+      return await loadPromise;
+    }finally{
+      if(seq===quoteContactsLoadSeq){
+        quoteContactsLoadPromise=null;
+        quoteContactsLoadOrg='';
       }
-      if(!response.page.has_more)return [...contactsById.values()];
-      const nextCursor=response.page.next_cursor;
-      if(typeof nextCursor!=='string'||!nextCursor||nextCursor===cursor||seenCursors.has(nextCursor)){
-        throw new Error('Rehber kişi sayfalaması tamamlanamadı; yinelenen veya eksik imleç alındı.');
-      }
-      seenCursors.add(nextCursor);
-      cursor=nextCursor;
     }
   }
   async function refreshQuoteTargets(orgId,orgReq){
@@ -191,13 +218,14 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     const expectedOrgReq=orgReq!==undefined?orgReq:quoteOrgReq();
     try{
       const [contacts,vehiclesRes]=await Promise.all([
-        loadAllQuoteContacts(orgId).catch(()=>null),
+        loadAllQuoteContacts(orgId,true).catch(()=>null),
         api('/organization/vehicles?organization='+encodeURIComponent(orgId)).catch(()=>null)
       ]);
       if(epoch!==quoteEpoch()||req!==quoteTargetsReq||expectedOrgReq!==quoteOrgReq()||orgId!==currentOrg)return;
       // A failed/stale Rehber refresh must not leave archived or
       // inaccessible contacts selectable from an earlier cache snapshot.
       cachedQuoteContacts=Array.isArray(contacts)?contacts:[];
+      quoteContactsCacheOrg=Array.isArray(contacts)?orgId:'';
       if(vehiclesRes&&Array.isArray(vehiclesRes.vehicles)){
         cachedQuoteVehicles=vehiclesRes.vehicles;
       }
@@ -525,7 +553,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       ]);
       if(epoch!==quoteEpoch()||req!==quoteReq||orgReq!==quoteOrgReq()||orgId!==currentOrg)return;
       quotesLoadedOrg=orgId;
-      cachedQuoteContacts=Array.isArray(contactsRes)?contactsRes:[];
+      // loadAllQuoteContacts updates the shared cache only for its latest request.
       cachedQuoteVehicles=vehiclesRes.vehicles||[];
       syncQuoteTargetSelects();
       setQuoteFormState('company-quote-create-form',true);
@@ -627,7 +655,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(epoch!==quoteEpoch()||req!==vehicleQuotesReq||orgReq!==quoteOrgReq()||org!==currentOrg||detailVehicleId!==vehicleId)return;
       vehicleQuotesLoadedId=vehicleId;
       if(data&&data.settings)cachedQuoteSettings=data.settings;
-      cachedQuoteContacts=Array.isArray(contactsRes)?contactsRes:[];
+      // loadAllQuoteContacts updates the shared cache only for its latest request.
       populateQuoteSelectPreserve('company-vehicle-quote-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
       if(lastInitializedVehicleQuoteId!==vehicleId){
         lastInitializedVehicleQuoteId=vehicleId;
