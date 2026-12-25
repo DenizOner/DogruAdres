@@ -1100,11 +1100,14 @@ describe("RehberModuleService", () => {
     expect(microSeen).toEqual(microIds)
     expect(microCursor).toBeNull()
 
-    ;(svc as any).rehberPageExecute_ = async () => [
+    // Restore the valid query adapter after testing a malformed database row.
+    const validPageExecutor = svc.rehberPageExecute_
+    svc.rehberPageExecute_ = async () => [
       { id: "dacnt_bad_cursor_1" },
       { id: "dacnt_bad_cursor_2" },
     ]
     await expect(svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)).rejects.toThrow("REHBER_CURSOR_ROW_INVALID")
+    svc.rehberPageExecute_ = validPageExecutor
 
     const clamped = await svc.listContactsPage("daorg_1", { limit: 500 }, {} as any)
     expect(clamped.limit).toBe(100)
