@@ -628,18 +628,26 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
     expect(res._status).toBe(404)
   })
 
-  it("returns 403 on VEHICLE_ACCESS_DENIED (member trying to delete)", async () => {
+  it("returns 403 when a Member has no effective vehicle.delete permission", async () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    const effectivePermission = jest.fn().mockResolvedValue(false)
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "member" }],
+        organizations: [{
+          id: "daorg_01JBMX1234567890ABCDEFGH0",
+          membership_id: "damem_1",
+          role: "member",
+        }],
       }),
+      personalEffectivePermission: effectivePermission,
     })
     const mockVehicleService = {
-      deleteVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_ACCESS_DENIED")),
+      deleteVehicle: jest.fn(async (_org: string, _vehicle: string, adapter: any) =>
+        adapter("delete", "daorg_01JBMX1234567890ABCDEFGH0")
+      ),
     }
     const req = makeReq({
       query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1" },
@@ -647,6 +655,7 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
     })
     const res = makeRes()
     await DELETE(req, res)
+    expect(effectivePermission).toHaveBeenCalledWith("damem_1", "vehicle.delete")
     expect(res._status).toBe(403)
   })
 
