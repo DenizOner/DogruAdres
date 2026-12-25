@@ -182,6 +182,17 @@ const QUOTE_LIVE_PAGE_SQL = `
 `
 
 /**
+ * Time-derived quote status shared by the main list and Rehber history.
+ * Never persist this projection: the append-only lifecycle/audit record
+ * remains the source of truth for what happened to the quote.
+ */
+function effectiveQuoteStatus_(row: any, observedAt: Date): string {
+  const persistedStatus = String(row?.status ?? "")
+  const expiryApplies = persistedStatus === "draft" || persistedStatus === "approved" || persistedStatus === "sent"
+  return expiryApplies && isQuoteExpired(row?.valid_until, observedAt) ? "expired" : persistedStatus
+}
+
+/**
  * #779 G04 (DA-QUOTE-REPAIR): DB-level keyset history query.
  * Placeholder style is `?` because this codebase's executors
  * (transactionManager.execute / __pg_connection__.raw) are MikroORM
@@ -565,11 +576,6 @@ export default class QuoteModuleService extends QuoteBaseService {
     // Keep the persisted lifecycle status unchanged so historical state,
     // append-only audit records and the transition matrix remain intact.
     const observedAt = new Date()
-    const effectiveStatus = (row: any) => {
-      const persistedStatus = String(row?.status ?? "")
-      const expiryApplies = persistedStatus === "draft" || persistedStatus === "approved" || persistedStatus === "sent"
-      return expiryApplies && isQuoteExpired(row?.valid_until, observedAt) ? "expired" : persistedStatus
-    }
 
     return {
       quotes: livePage.map((q: any) => {
@@ -578,10 +584,10 @@ export default class QuoteModuleService extends QuoteBaseService {
         const { _cursor_created_at: _cursorCreatedAt, ...quote } = q
         return {
           ...quote,
-          effective_status: effectiveStatus(q),
+          effective_status: effectiveQuoteStatus_(q, observedAt),
           versions: (byQuote.get(q.id) ?? []).map((version: any) => ({
             ...version,
-            effective_status: effectiveStatus(version),
+            effective_status: effectiveQuoteStatus_(version, observedAt),
           })),
         }
       }),
@@ -720,12 +726,14 @@ export default class QuoteModuleService extends QuoteBaseService {
         arr.push(s)
         sendsByQuote.set(String(s.quote_id), arr)
       }
+      const observedAt = new Date()
       for (const r of page) {
         const { _is_recipient, ...q } = r
         const isTarget = q.target_contact_id != null && String(q.target_contact_id) === contactId
         const isRecipient = _is_recipient === true || _is_recipient === "t"
         quotes.push({
           ...q,
+          effective_status: effectiveQuoteStatus_(q, observedAt),
           relation: isTarget && isRecipient ? "both" : isTarget ? "target" : "recipient",
           sends: sendsByQuote.get(String(q.id)) ?? [],
         })
