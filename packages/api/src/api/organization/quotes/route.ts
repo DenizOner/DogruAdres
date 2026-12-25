@@ -307,7 +307,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     if (message === "QUOTE_CURSOR_INVALID") {
       return res.status(400).json({ message: "Geçersiz teklif listesi imleci" })
     }
-    if (message === "QUOTE_HISTORY_PG_UNAVAILABLE") {
+    if (message === "QUOTE_HISTORY_PG_UNAVAILABLE" || message === "QUOTE_CURSOR_ROW_INVALID") {
       return res.status(503).json({ message: "Teklif listesi sayfalama hizmeti kullanılamıyor" })
     }
     throw err
