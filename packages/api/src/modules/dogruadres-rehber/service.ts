@@ -1343,11 +1343,13 @@ export default class RehberModuleService extends RehberBaseService {
       (this as any).rehberPageExecute_,
     )
     const rawResult: any = await executor.execute(query, params)
-    const rawRows: any[] = Array.isArray(rawResult?.[0]?.[0])
-      ? rawResult[0]
+    const rawRows: any[] = Array.isArray(rawResult?.rows)
+      ? rawResult.rows
       : Array.isArray(rawResult?.[0])
         ? rawResult[0]
-        : rawResult || []
+        : Array.isArray(rawResult)
+          ? rawResult
+          : []
     const liveRows = rawRows.filter((row: any) => row && typeof row.id === "string")
     const hasMore = liveRows.length > limit
     const pageKeys = liveRows.slice(0, limit)

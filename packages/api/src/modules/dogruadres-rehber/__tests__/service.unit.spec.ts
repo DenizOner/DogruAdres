@@ -1,4 +1,4 @@
-import RehberModuleService, { decodeRehberCursor, encodeRehberCursor } from "../service"
+import RehberModuleService, { decodeRehberCursor, encodeRehberCursor, resolveRehberPageExecutor_ } from "../service"
 
 describe("RehberModuleService", () => {
   const makeService = () => {
@@ -999,6 +999,25 @@ describe("RehberModuleService", () => {
     expect(outboxes).toHaveLength(0)
   })
 
+  it("resolves the raw Rehber page executor through each supported Medusa connection seam", async () => {
+    const txExecute = jest.fn(async () => [{ id: "tx" }])
+    expect(await resolveRehberPageExecutor_({ transactionManager: { execute: txExecute } }, undefined, undefined).execute("select 1", [])).toEqual([{ id: "tx" }])
+    expect(txExecute).toHaveBeenCalledWith("select 1", [])
+
+    const raw = jest.fn(async () => ({ rows: [{ id: "raw" }] }))
+    expect(await resolveRehberPageExecutor_({}, { raw }, undefined).execute("select 2", [])).toEqual([{ id: "raw" }])
+    expect(raw).toHaveBeenCalledWith("select 2", [])
+
+    const entityExecute = jest.fn(async () => [{ id: "entity" }])
+    const entityConn = { execute: entityExecute }
+    expect(await resolveRehberPageExecutor_({}, undefined, { __em__: { getConnection: () => entityConn } }).execute("select 3", [])).toEqual([{ id: "entity" }])
+
+    const repositoryExecute = jest.fn(async () => [{ id: "repository" }])
+    expect(await resolveRehberPageExecutor_({}, undefined, { getConnection: () => ({ execute: repositoryExecute }) }).execute("select 4", [])).toEqual([{ id: "repository" }])
+
+    await expect(resolveRehberPageExecutor_({}, undefined, {}).execute("select 5", [])).rejects.toThrow("REHBER_CURSOR_PG_UNAVAILABLE")
+  })
+
   it("REH-049 preserves PostgreSQL microseconds when decoding an opaque cursor", () => {
     const timestamp = "2026-12-25T12:00:00.123456Z"
     const cursor = encodeRehberCursor({ t: timestamp, id: "dacnt_micro_01" })
@@ -1077,6 +1096,12 @@ describe("RehberModuleService", () => {
     }
     expect(microSeen).toEqual(microIds)
     expect(microCursor).toBeNull()
+
+    ;(svc as any).rehberPageExecute_ = async () => [
+      { id: "dacnt_bad_cursor_1" },
+      { id: "dacnt_bad_cursor_2" },
+    ]
+    await expect(svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)).rejects.toThrow("REHBER_CURSOR_ROW_INVALID")
 
     const clamped = await svc.listContactsPage("daorg_1", { limit: 500 }, {} as any)
     expect(clamped.limit).toBe(100)
