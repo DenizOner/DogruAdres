@@ -1593,6 +1593,9 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(quotesScript).toContain("Date.now()-quoteContactsCacheAt<30_000")
     expect(quotesScript).toContain("quoteContactsCacheAt=Date.now()")
     expect(quotesScript).toContain("quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId")
+    expect(quotesScript.indexOf("quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId")).toBeLessThan(
+      quotesScript.indexOf("quoteContactsCacheOrg===orgId&&Date.now()-quoteContactsCacheAt<30_000")
+    )
     expect(quotesScript).toContain("loadAllQuoteContacts(orgId,true)")
     expect(quotesScript).toContain("quoteContactsLoadSeq++")
     const clearCompanyBlock = quotesScript.slice(quotesScript.indexOf("function clearCompanyQuotes()"), quotesScript.indexOf("function formatTryKurus("))
