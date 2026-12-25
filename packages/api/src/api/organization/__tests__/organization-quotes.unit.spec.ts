@@ -667,6 +667,66 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(page2.quotes.length).toBe(20)
     expect(page2.has_more).toBe(false)
 
+    // Cursor pagination remains stable when a newer quote is inserted between
+    // page requests. The second page is anchored to the exact (created_at,id)
+    // cursor, not to a mutable OFFSET.
+    const cursorRows = Array.from({ length: 101 }, (_, index) => {
+      const time = new Date(Date.UTC(2026, 11, 25, 12, 0, 0)).getTime() - index * 1000
+      return {
+        id: `daqt_cur_${String(index).padStart(3, "0")}`,
+        status: "draft",
+        valid_until: new Date(Date.now() + 86400000),
+        created_at: new Date(time),
+        _cursor_created_at: new Date(time).toISOString().replace(".000Z", ".000001Z"),
+        deleted_at: null,
+      }
+    })
+    ;(svc as any).listQuotes = async () => [[], cursorRows.length]
+    ;(svc as any).listQuoteVersions = async () => []
+    let capturedCursorSql = ""
+    let capturedCursorParams: unknown[] = []
+    ;(svc as any).quoteListPgExecute_ = async (sql: string, params: unknown[]) => {
+      capturedCursorSql = sql
+      capturedCursorParams = params
+      const cursorTime = params[5] as string | null
+      const cursorId = params[7] as string | null
+      let eligible = cursorRows
+      if (cursorTime && cursorId) {
+        eligible = eligible.filter(row =>
+          row._cursor_created_at < cursorTime ||
+          (row._cursor_created_at === cursorTime && row.id < cursorId)
+        )
+      }
+      return eligible.slice(0, Number(params[8]))
+    }
+    const cursorPage1 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, useCursor: true })
+    expect(cursorPage1.quotes).toHaveLength(100)
+    expect(cursorPage1.has_more).toBe(true)
+    expect(cursorPage1.next_cursor).toBeTruthy()
+    expect(capturedCursorSql).toContain('(q."created_at", q."id") <')
+    expect(capturedCursorParams[5]).toBeNull()
+    expect(cursorPage1.quotes[0]).not.toHaveProperty("_cursor_created_at")
+
+    // A new top-of-list row appears after page one; it must not shift page two.
+    cursorRows.unshift({
+      id: "daqt_cur_new",
+      status: "draft",
+      valid_until: new Date(Date.now() + 86400000),
+      created_at: new Date(Date.UTC(2026, 11, 25, 12, 1, 0)),
+      _cursor_created_at: "2026-12-25T12:01:00.000001Z",
+      deleted_at: null,
+    })
+    const cursorPage2 = await svc.listLiveQuotes("daorg_01", null, {
+      limit: 100,
+      useCursor: true,
+      cursor: cursorPage1.next_cursor,
+    })
+    expect(cursorPage2.quotes.map(q => q.id)).toEqual(["daqt_cur_100"])
+    expect(cursorPage2.has_more).toBe(false)
+    expect(cursorPage2.next_cursor).toBeNull()
+    expect(capturedCursorParams[5]).toBe("2026-12-25T11:58:21.000001Z")
+    expect(capturedCursorParams[7]).toBe("daqt_cur_099")
+
     // Pre-send approval gate: draft cannot be sent directly; approveQuote -> approved -> recordSend -> sent; updateQuoteVersion resets to draft
     let updatedSendPayload: any = null
     ;(svc as any).createQuoteSends = async (d: any) => d
