@@ -188,7 +188,7 @@ describe("Organization Job Board HTTP routes", () => {
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
     expectStatus(res, 404)
 
-    svc.organizationListings.mockRejectedValueOnce(new IdentityAccessDenied("denied"))
+    svc.organizationListings.mockRejectedValueOnce(new IdentityAccessDenied())
     res = response()
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
     expectStatus(res, 403)
