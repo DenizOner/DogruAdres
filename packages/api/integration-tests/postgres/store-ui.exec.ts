@@ -27,15 +27,18 @@ import {notificationSettingsJourney,verifyCustomerUnlinkRace} from "./personal-j
 import {verifyVehicleAndQuoteE2E} from "./vehicle-quote-e2e.accept"
 import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
 import { runStoreNameTransferSuite } from "./fixtures/store-name-transfer-suite"
-import {verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
-import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
+import { runStoreNameRaceSuite } from "./fixtures/store-name-race-suite"
+import {createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
+import { runScheduledSellerWindowSuite } from "./fixtures/scheduled-seller-window-suite"
 import {verifyRepeatedApprovedStoreRenameHistory} from "./repeated-rename-history.accept"
 import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./reactivation-rename-claim.accept"
 import { runPlatformClosingAppealSuite } from "./fixtures/platform-closing-appeal-suite"
 import { runSellerDay31ApprovalSuite } from "./fixtures/seller-day31-approval-suite"
-import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staff-race.accept"
 import { runBuyerOrderHistorySuite } from "./fixtures/buyer-order-history-suite"
-import {verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
+import {
+  runAuthorizedForeignHistoricalOrderCheck,
+  runForeignHistoricalOrderCheck,
+} from "./fixtures/foreign-order-history-suite"
 import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
 import { runCoownerClosingNoticeSuite } from "./fixtures/coowner-closing-notice-suite"
 import type {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard.mjs" with { "resolution-mode": "import" }
@@ -3738,10 +3741,14 @@ export default async function({container}:any){
 
     const catalogUrl=(org:string)=>"/organization/catalog?organization_id="+
       encodeURIComponent(org)
-    const catalogAuditBefore=await q("select count(*)::int n from da_audit_event")
-    await verifyB22ScheduledSellerWindow({q,get,catalogUrl,
-      organizationId:organizations[0].id,ownerStoreId,secondOwnerStoreId,
-      auditBefore:Number(catalogAuditBefore[0].n)})
+    const { catalogAuditBefore } = await runScheduledSellerWindowSuite({
+      q,
+      get,
+      catalogUrl,
+      organizationId: organizations[0].id,
+      ownerStoreId,
+      secondOwnerStoreId,
+    })
     const scopedCatalog=await get(catalogUrl(organizations[0].id))
     assert.equal(scopedCatalog.status,200,"Protected Buyer Owner sees approved Store product titles")
     assert.match(scopedCatalog.cache,/no-store/)
@@ -4674,29 +4681,31 @@ export default async function({container}:any){
     // have now finished; only now consume B's exceptional native name right.
     // Preserve all earlier first-rename and concurrent request tests before
     // B acquires the transferred native name in this same disposable DB.
-    await verifyAssignedRecipientUse({owner:browser,reviewer,q,
-      source:{application_id:secondApplicationId,seller_id:secondOwnerStoreId,
-        organization_id:organizations[0].id},
-      target:{application_id:gammaApplication.application_id,seller_id:gammaSellerId,
-        organization_id:sellerGamma.id},
-      competitor:{seller_id:ownerStoreId,organization_id:organizations[0].id},
-      targetOrganizationName:sellerGamma.name,
-      competitorOrganizationName:organizations[0].name,
-      ...transferAssignment,sourceVacated:true,
-      suspend:async()=>{await suspendSellerWorkflow(container).run({input:{
-        seller_id:gammaSellerId,reason:"B22 isolated transferred recipient reactivation"
-      }})}})
-    await verifyTwoIndependentStaffNameRightRace({
-      owner:browser,reviewer,reviewerPersonId:B.person,origin:host,ca:crt,
-      rand,organizationName:sellerGamma.name,organizationId:sellerGamma.id,
-      targetOrganizationName:organizations[0].name,
-      renameCompetitorSellerId:gammaSellerId,
-      target:{application_id:applicationId,seller_id:ownerStoreId,
-        organization_id:organizations[0].id},
-      users,auth,foundation,browsers,q,
-      suspend:async seller_id=>{await suspendSellerWorkflow(container).run({
-        input:{seller_id,reason:"B22 isolated simultaneous Staff name-right decision"}
-      })}
+    await runStoreNameRaceSuite({
+      owner: browser,
+      reviewer,
+      reviewerPersonId: B.person,
+      origin: host,
+      ca: crt,
+      rand,
+      sourceApplicationId: secondApplicationId,
+      secondOwnerStoreId,
+      targetApplicationId: gammaApplication.application_id,
+      gammaSellerId,
+      gammaOrganizationId: sellerGamma.id,
+      gammaOrganizationName: sellerGamma.name,
+      alphaApplicationId: applicationId,
+      ownerStoreId,
+      alphaOrganizationId: organizations[0].id,
+      alphaOrganizationName: organizations[0].name,
+      transferAssignment,
+      users,
+      auth,
+      foundation,
+      browsers,
+      q,
+      suspendSeller: (seller_id, reason) =>
+        suspendSellerWorkflow(container).run({ input: { seller_id, reason } }),
     })
     await browser.send("Page.bringToFront")
     await browser.wait("document.visibilityState==='visible'")
@@ -8736,11 +8745,13 @@ export default async function({container}:any){
     // This second Person has a separate, real PRIMARY Medusa Customer,
     // native password + TOTP session, and NO Buyer Beta membership.
     // It must not read the earlier completed Beta history by guessing its ID.
-    await verifyB22ForeignHistoricalOrder({
-      other:signupChrome,buyerOrgId:organizations[1].id,
-      orderGroupId:zeroOrderGroupId as string,
-      otherCustomerId:registered[0].actor_id,
-      ownerCustomerId:nativeCustomer.id,q
+    await runForeignHistoricalOrderCheck({
+      other: signupChrome,
+      buyerOrgId: organizations[1].id,
+      orderGroupId: zeroOrderGroupId as string,
+      otherCustomerId: registered[0].actor_id,
+      ownerCustomerId: nativeCustomer.id,
+      q,
     })
     const primaryPolicyUrl="/platform/store-application-policy?organization_id="+
       encodeURIComponent(organizations[0].id)
@@ -10240,12 +10251,18 @@ export default async function({container}:any){
       for(const id of [approvedOrgId,individualOrg])
         assert.ok(applicantTwoOrganizations.body.organizations.some((o:any)=>o.id===id&&o.role==="owner"),
           "One Person must see both independently approved businesses")
-      await verifyB22AuthorizedForeignHistoricalOrder({other:signupChrome,
-        otherOrgId:approvedOrgId,ownerOrgId:organizations[1].id,
-        orderGroupId:zeroOrderGroupId as string,
-        otherCustomerId:registered[0].actor_id,
-        ownerCustomerId:nativeCustomer.id,personId:signupPerson,
-        buyerToken:primaryCustomerToken!,foundation,q})
+      await runAuthorizedForeignHistoricalOrderCheck({
+        other: signupChrome,
+        otherOrgId: approvedOrgId,
+        ownerOrgId: organizations[1].id,
+        orderGroupId: zeroOrderGroupId as string,
+        otherCustomerId: registered[0].actor_id,
+        ownerCustomerId: nativeCustomer.id,
+        personId: signupPerson,
+        buyerToken: primaryCustomerToken!,
+        foundation,
+        q,
+      })
       const foreignSecondOrganization=await foreignDraftChrome.eval(
         "(async()=>{const r=await fetch('/personal/organizations');return {status:r.status,body:await r.json()}})()")
       assert.equal(foreignSecondOrganization.status,200)
