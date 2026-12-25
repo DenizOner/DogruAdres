@@ -88,6 +88,52 @@ const copy = {
   },
 }
 
+export function VerificationNavigationLinks({
+  locale,
+  state,
+}: {
+  locale: SupportedLocale
+  state: VerificationState
+}) {
+  const t = copy[locale]
+
+  if (state === "confirmed" || state === "consumed") {
+    return (
+      <LocalizedClientLink
+        href="/login"
+        id="btn-goto-login"
+        className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e66c2] transition-all flex items-center justify-center"
+      >
+        {t.loginBtn}
+      </LocalizedClientLink>
+    )
+  }
+
+  if (state === "expired") {
+    return (
+      <LocalizedClientLink
+        href="/login"
+        className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e66c2] transition-all flex items-center justify-center"
+      >
+        {t.requestNewBtn}
+      </LocalizedClientLink>
+    )
+  }
+
+  if (state === "invalid" || state === "unavailable") {
+    return (
+      <LocalizedClientLink
+        href=""
+        className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-800 transition-all flex items-center justify-center"
+      >
+        {t.homeBtn}
+      </LocalizedClientLink>
+    )
+  }
+
+  return null
+}
+
 export default function VerifyEmailPage() {
   const searchParams = useSearchParams()
   const params = useParams()
@@ -390,13 +436,7 @@ export default function VerifyEmailPage() {
                 </p>
               </div>
 
-              <LocalizedClientLink
-                href="/login"
-                id="btn-goto-login"
-                className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e66c2] transition-all flex items-center justify-center"
-              >
-                {t.loginBtn}
-              </LocalizedClientLink>
+              <VerificationNavigationLinks locale={currentLocale} state={state} />
             </div>
           )}
 
@@ -418,12 +458,7 @@ export default function VerifyEmailPage() {
                 </p>
               </div>
 
-              <LocalizedClientLink
-                href="/login"
-                className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e66c2] transition-all flex items-center justify-center"
-              >
-                {t.requestNewBtn}
-              </LocalizedClientLink>
+              <VerificationNavigationLinks locale={currentLocale} state={state} />
             </div>
           )}
 
@@ -446,12 +481,7 @@ export default function VerifyEmailPage() {
                 </p>
               </div>
 
-              <LocalizedClientLink
-                href="/login"
-                className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e66c2] transition-all flex items-center justify-center"
-              >
-                {t.loginBtn}
-              </LocalizedClientLink>
+              <VerificationNavigationLinks locale={currentLocale} state={state} />
             </div>
           )}
 
@@ -474,12 +504,7 @@ export default function VerifyEmailPage() {
                 </p>
               </div>
 
-              <LocalizedClientLink
-                href=""
-                className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-800 transition-all flex items-center justify-center"
-              >
-                {t.homeBtn}
-              </LocalizedClientLink>
+              <VerificationNavigationLinks locale={currentLocale} state={state} />
             </div>
           )}
         </div>

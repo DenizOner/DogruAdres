@@ -13,6 +13,10 @@ mock.module("next/navigation", () => ({
   usePathname: () => `/${activeLocale}`,
 }))
 
+mock.module("@/lib/data/customer", () => ({
+  sendResetPasswordEmail: async () => ({ success: true }),
+}))
+
 import { renderToString } from "react-dom/server"
 
 const { ForgotPasswordForm } = await import("../ForgotPasswordForm")
