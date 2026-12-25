@@ -15,7 +15,7 @@ function beginRender(locale: "tr" | "en" | "ar") {
 }
 
 function createReactElement(
-  type: React.ElementType,
+  type: ReactRuntime.ElementType,
   props: Record<string, unknown> | null,
   key?: string,
 ) {
