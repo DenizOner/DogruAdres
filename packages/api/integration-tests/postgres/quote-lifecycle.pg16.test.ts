@@ -16,6 +16,7 @@ import { Migration20261211000001 } from "../../src/modules/dogruadres-quote/migr
 import { Migration20261212120000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261212120000"
 import { Migration20261215000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261215000001"
 import { Migration20261225000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261225000001"
+import { Migration20261225000002 } from "../../src/modules/dogruadres-quote/migrations/Migration20261225000002"
 import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
 import { Migration20261212130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212130000"
 import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
@@ -1121,8 +1122,21 @@ async function run() {
   assert.equal(legOrgRow.official_address, null, "no address source existed; none invented")
   console.log("PASS #779 G02/G03 seeded legacy migration backfills (evidence-bound, unknown flagged)")
 
-  // New quote-key fingerprints are additive and applied only to the disposable PG16 test schema.
+  // New quote-key fingerprints and keyset query indexes are additive and
+  // applied only to the disposable PG16 test schema.
   await applyMigration(new Migration20261225000001(null as any, null as any))
+  await applyMigration(new Migration20261225000002(null as any, null as any))
+  const quoteListIndexes = await db.unsafe(
+    `SELECT indexname FROM pg_indexes
+     WHERE schemaname = current_schema() AND tablename = 'da_quote'
+       AND indexname = ANY($1::text[])`,
+    ["IDX_da_quote_org_created_live", "IDX_da_quote_org_target_created_live"]
+  )
+  assert.deepEqual(
+    new Set(quoteListIndexes.map((row: any) => row.indexname)),
+    new Set(["IDX_da_quote_org_created_live", "IDX_da_quote_org_target_created_live"]),
+    "PG16 migration must create both live quote keyset indexes"
+  )
 
   const orgId = `daorg_qt_${randomUUID().slice(0, 8)}`
   const otherOrgId = `daorg_other_${randomUUID().slice(0, 8)}`
