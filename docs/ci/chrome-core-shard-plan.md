@@ -47,6 +47,12 @@ The remaining inline sections of `store-ui.exec.ts` still share live in-memory b
   4. `56.4s` (`#107`) — `PASS B22 Chrome/HTTPS/PG16: two independent strong Staff Persons race`
   5. `51.4s` (`#23`) — `PASS B22 Chrome: same-name active Members`
 
+## Measured 50% Split Boundary (`CHROME_CORE_SHARD`)
+
+- **Midpoint marker:** `PASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis` (`store-ui.exec.ts` line `5553`, `~11.0 min / 21.8 min`).
+- **Shard selector helper:** `packages/api/integration-tests/postgres/fixtures/chrome-core-shard.ts` (`resolveChromeCoreShard`), defaulting to `"all"` and failing closed on unknown values. Valid values: `all`, `q1-q2`, `q3-q4`.
+- **Contract tests:** `quality/ci/chrome-core-shard.test.mjs` (`3/3 PASS`).
+
 ## Contract Files to Update per Extracted Shard
 
 1. `.github/workflows/identity-organization-foundation.yml` (add shard job + wire into aggregate job)
