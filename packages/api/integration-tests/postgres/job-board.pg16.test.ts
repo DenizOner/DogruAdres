@@ -16,6 +16,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import JobBoardModuleService, { JobBoardError } from "../../src/modules/dogruadres-job-board/service"
+import { projectJobBoardAudit } from "../../src/modules/dogruadres-job-board/audit-envelope"
 import { Migration20261225180000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225180000"
 import { Migration20261225200000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225200000"
 import { Migration20261225190000 } from "../../src/modules/dogruadres-access/migrations/Migration20261225190000"
@@ -283,6 +284,40 @@ async function main() {
       )
       const names = new Set(constraints.map((row:any)=>row.conname))
       for (const name of requiredConstraints) assert.ok(names.has(name),"Missing database constraint "+name)
+      // Row-level UPDATE/DELETE triggers do not fire for empty tables. Seed a
+      // valid synthetic Person-owned event and its durable outbox row first,
+      // so append-only assertions exercise the production trigger bodies.
+      const appendOnlySource = {
+        id:"dajbe_jobpg_append_only",
+        module:"dogruadres-job-board",
+        organization_id:"platform",
+        actor_person_id:CANDIDATE,
+        actor_type:"user",
+        actor_id:"usr_jobpg_candidate",
+        role_context:"candidate",
+        action:"candidate_profile.updated",
+        resource:"job_candidate_profile",
+        target_id:"dajcp_jobpg_append_only",
+        occurred_at:new Date("2026-12-25T12:00:00.000Z"),
+        deleted_at:null,
+        changed_fields:{version:1},
+      }
+      const appendOnlyEnvelope = projectJobBoardAudit(appendOnlySource)
+      await db.unsafe(
+        `insert into da_job_board_audit_event
+          (id,module,organization_id,actor_person_id,actor_type,actor_id,role_context,action,resource,target_id,occurred_at,changed_fields)
+         values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)`,
+        [appendOnlySource.id,appendOnlySource.module,appendOnlySource.organization_id,
+         appendOnlySource.actor_person_id,appendOnlySource.actor_type,appendOnlySource.actor_id,
+         appendOnlySource.role_context,appendOnlySource.action,appendOnlySource.resource,
+         appendOnlySource.target_id,appendOnlySource.occurred_at,JSON.stringify(appendOnlySource.changed_fields)],
+      )
+      await db.unsafe(
+        `insert into da_job_board_audit_outbox
+          (id,source_audit_event_id,source_module,envelope_version,envelope,status)
+         values($1,$2,$3,1,$4::jsonb,'pending')`,
+        ["dajbo_jobpg_append_only",appendOnlySource.id,"dogruadres-job-board",JSON.stringify(appendOnlyEnvelope)],
+      )
       await assert.rejects(
         db.unsafe("update da_job_board_audit_event set changed_fields='{}'::jsonb"),
         /Job Board audit evidence is append-only/,
