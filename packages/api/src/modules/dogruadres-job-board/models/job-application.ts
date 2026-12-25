@@ -9,4 +9,7 @@ export const JobApplication = model.define("da_job_application", {
   {name:"IDX_da_job_application_org_listing_status",on:["organization_id","listing_id","status"],where:"deleted_at IS NULL"},
   {name:"IDX_da_job_application_person_time",on:["person_id","submitted_at"],where:"deleted_at IS NULL"},
   {name:"IDX_da_job_application_listing_person_unique",on:["listing_id","person_id"],unique:true,where:"deleted_at IS NULL"},
-]).checks([{name:"da_job_application_version_positive",expression:'"version" > 0'}])
+]).checks([
+  {name:"da_job_application_version_positive",expression:'"version" > 0'},
+  {name:"da_job_application_profile_version_positive",expression:'"profile_version_at_submission" > 0'},
+])
