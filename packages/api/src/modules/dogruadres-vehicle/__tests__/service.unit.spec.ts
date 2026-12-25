@@ -269,6 +269,12 @@ describe("Closed Vehicle mutation foundation", () => {
       { withDeleted: true, order: { created_at: "DESC" }, take: 100, skip: 100 },
       {}
     )
+
+    // Invalid repository results must fail closed rather than being treated
+    // as an iterable or leaking malformed archive records to the caller.
+    const invalid = fixture()
+    invalid.listVehicles.mockResolvedValueOnce({ length: 100 } as never)
+    expect(await invalid.service.listAllVehicles("org_one")).toEqual([])
   })
 
   it("getLiveVehicle returns the single scoped row or null", async () => {
