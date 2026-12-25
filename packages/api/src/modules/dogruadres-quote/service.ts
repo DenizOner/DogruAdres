@@ -1107,6 +1107,8 @@ export default class QuoteModuleService extends QuoteBaseService {
         "title",
         "items",
         "total_kurus",
+        ...(parsed.validity_business_days !== undefined ? ["validity_business_days"] : []),
+        ...(shouldRenewValidity ? ["valid_until"] : []),
         ...(targetContactProvided ? ["recipient_contact_id"] : []),
       ],
       sharedContext
