@@ -131,5 +131,4 @@ export {
   scriptMfa,
   scriptLifecycle,
   scriptInitialization,
-  scriptJobBoard,
 };
