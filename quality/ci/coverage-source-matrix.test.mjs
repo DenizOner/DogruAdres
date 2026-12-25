@@ -438,7 +438,7 @@ test("Job Board PG16 evidence is exact-test and exact-workflow bound", () => {
       "await service.acknowledgeJobBoardAudit",
       "Owner permission migration updates only live protected Owner groups",
       "Audit Index accepts Job Board source and rejects an unknown source",
-    ].join("\\n")
+    ].join("\n")
     writeFileSync(join(root, testFile), testSource)
     writeFileSync(join(root, workflowFile), [
       "jobs:",
@@ -448,7 +448,7 @@ test("Job Board PG16 evidence is exact-test and exact-workflow bound", () => {
       "      - name: DA-JOB real migration and service acceptance",
       "        run: |",
       "          bun integration-tests/postgres/job-board.pg16.test.ts",
-    ].join("\\n"))
+    ].join("\n"))
 
     const paths = [
       "packages/api/src/modules/dogruadres-job-board/service.ts",
@@ -459,7 +459,7 @@ test("Job Board PG16 evidence is exact-test and exact-workflow bound", () => {
     ]
     for (const path of paths) assert.deepEqual(validateCoverageEvidence(path, root), [], path)
 
-    writeFileSync(join(root, workflowFile), "jobs:\\n  pg16:\\n    steps:\\n      - name: documentation only\\n        run: echo no-test")
+    writeFileSync(join(root, workflowFile), "jobs:\n  pg16:\n    steps:\n      - name: documentation only\n        run: echo no-test")
     assert.ok(validateCoverageEvidence(paths[0], root).some(value => value.includes("MISSING_REQUIRED_WORKFLOW_EVIDENCE")))
   } finally {
     rmSync(root, { recursive: true, force: true })
