@@ -573,6 +573,85 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(sellerSvc.listOrderGroups).toHaveBeenCalledWith({ customer_id: "cus_01" }, { take: 50, skip: 0 })
   })
 
+  it("GET fails closed when the first order-group page is not an array", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+    })
+    const vehicleSvc = {
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
+    }
+    const sellerSvc = { listOrderGroups: jest.fn().mockResolvedValue({ length: 0 }) }
+    const req: any = {
+      query: { organization: orgId, include_available: "true" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "seller") return sellerSvc
+          return null
+        },
+      },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(true)
+    expect(res.body.available_items_truncated).toBe(false)
+    expect(sellerSvc.listOrderGroups).toHaveBeenCalledTimes(1)
+  })
+
+  it("GET fails closed when the 5,000-group boundary probe is not an array", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+      personalBuyerCartAttribution: jest.fn().mockResolvedValue(false),
+    })
+    const vehicleSvc = {
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
+    }
+    const groupsPage = Array.from({ length: 50 }, (_, i) => ({
+      id: `group_${i}`,
+      cart_id: `cart_${i}`,
+      customer_id: "cus_01",
+    }))
+    const sellerSvc = {
+      listOrderGroups: jest.fn(async (_filter: any, config: { skip: number }) =>
+        config.skip === 5000 ? { length: 0 } as any : groupsPage
+      ),
+    }
+    const req: any = {
+      query: { organization: orgId, include_available: "true" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "seller") return sellerSvc
+          return null
+        },
+      },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(true)
+    expect(res.body.available_items_truncated).toBe(false)
+    expect(sellerSvc.listOrderGroups).toHaveBeenCalledTimes(101)
+    expect(sellerSvc.listOrderGroups).toHaveBeenLastCalledWith({ customer_id: "cus_01" }, { take: 1, skip: 5000 })
+  })
+
   it("GET marks assignment discovery as truncated when more than 5,000 order groups exist", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
