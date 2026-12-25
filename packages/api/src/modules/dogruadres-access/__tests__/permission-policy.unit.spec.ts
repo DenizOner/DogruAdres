@@ -149,6 +149,11 @@ describe("PermissionGroupOperations.personalEffectivePermission", () => {
     await expect(operations.personalEffectivePermission(db, membershipId, "vehicle.create")).resolves.toBe(false)
   })
 
+  it("supports explicit personal allow for a delegable baseline action", async () => {
+    const db = makeDb({ personal: [{ mode: "allow" }] })
+    await expect(operations.personalEffectivePermission(db, membershipId, "vehicle.create")).resolves.toBe(true)
+  })
+
   it("fails closed for a deleted/inactive or unknown membership/action", async () => {
     await expect(operations.personalEffectivePermission(makeDb({ membership: [] }), membershipId, "vehicle.read")).resolves.toBe(false)
     const db = makeDb()

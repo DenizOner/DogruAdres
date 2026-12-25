@@ -862,4 +862,25 @@ describe("Vehicle Policy A adapter failure paths", () => {
     expect(res._status).toBe(403)
   })
 
+
+  it("fails closed when membership identity is not returned with the organization", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_missing_membership")
+    const permission = jest.fn().mockResolvedValue(true)
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_member",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", role: "member" }],
+      }),
+      personalEffectivePermission: permission,
+    })
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      scope: { resolve: jest.fn() },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(res._status).toBe(403)
+    expect(permission).not.toHaveBeenCalled()
+  })
+
 })

@@ -459,4 +459,73 @@ describe("Vehicle-Rehber permission alignment", () => {
   })
 })
 
+
+describe("Vehicle-Rehber cross-module authorization failure coverage", () => {
+  const decision = { person_id: "daprs_1", organization_id: "daorg_1", actor_type: "user", actor_id: "usr_1", role: "owner" }
+  const organization = (overrides: Record<string, unknown> = {}) => ({
+    person_id: "daprs_1", actor_type: "user", actor_id: "usr_1",
+    organizations: [{ id: "daorg_1", membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
+    ...overrides,
+  })
+  const post = async (personalOrganizations: any, permission = jest.fn().mockResolvedValue(true)) => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn().mockResolvedValue(decision),
+      personalOrganizations,
+      personalEffectivePermission: permission,
+    })
+    const link = jest.fn(async (...args: any[]) => args[5]("update", "daorg_1"))
+    const res = makeRes()
+    await POST({
+      body: { organization_id: "daorg_1", vehicle_id: "daveh_1", contact_id: "dacnt_1", role_label: "driver" },
+      scope: {
+        resolve: (key: string) => key === DOGRUADRES_VEHICLE_MODULE
+          ? { linkContactToVehicle: link }
+          : { listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_1", status: "active" }]) },
+      },
+    } as any, res)
+    expect(res.status).toHaveBeenCalledWith(403)
+  }
+
+  it("rejects mismatched identity at the post-lock Policy A point", async () => {
+    await post(jest.fn().mockResolvedValue(organization({ actor_id: "usr_other" })))
+  })
+  it("fails closed when organization identity lookup fails at the L-point", async () => {
+    await post(jest.fn().mockRejectedValue(new Error("identity store unavailable")))
+  })
+  it("fails closed when Vehicle update permission lookup throws", async () => {
+    await post(jest.fn().mockResolvedValue(organization()), jest.fn().mockRejectedValue(new Error("permission store unavailable")))
+  })
+
+  it("rejects GET when Rehber and Organization identity observations differ", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn().mockResolvedValue(decision),
+      personalOrganizations: jest.fn().mockResolvedValue(organization({ person_id: "daper_other" })),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
+    const res = makeRes()
+    await GET({ query: { organization: "daorg_1", vehicle_id: "daveh_1" }, scope: { resolve: jest.fn() } } as any, res)
+    expect(res.status).toHaveBeenCalledWith(403)
+  })
+  it("fails closed when GET cannot read Organization identity", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn().mockResolvedValue(decision),
+      personalOrganizations: jest.fn().mockRejectedValue(new Error("identity store unavailable")),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
+    const res = makeRes()
+    await GET({ query: { organization: "daorg_1", vehicle_id: "daveh_1" }, scope: { resolve: jest.fn() } } as any, res)
+    expect(res.status).toHaveBeenCalledWith(403)
+  })
+  it("fails closed when GET Vehicle read permission lookup throws", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn().mockResolvedValue(decision),
+      personalOrganizations: jest.fn().mockResolvedValue(organization()),
+      personalEffectivePermission: jest.fn().mockRejectedValue(new Error("permission store unavailable")),
+    })
+    const res = makeRes()
+    await GET({ query: { organization: "daorg_1", vehicle_id: "daveh_1" }, scope: { resolve: jest.fn() } } as any, res)
+    expect(res.status).toHaveBeenCalledWith(403)
+  })
+})
+
 })
