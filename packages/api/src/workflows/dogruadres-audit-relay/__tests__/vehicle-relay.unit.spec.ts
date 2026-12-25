@@ -127,13 +127,41 @@ describe("Vehicle Audit Outbox Relay (relayOneVehicleAudit)", () => {
     expect(await relayOneVehicleAudit(source, index)).toBe("ack_unconfirmed")
   })
 
-  it("projectVehicleAuditEvent projects valid vehicle.created, vehicle.updated, vehicle.deleted", () => {
-    for (const action of ["vehicle.created", "vehicle.updated", "vehicle.deleted"] as const) {
-      const projected = projectVehicleAuditEvent({ ...validEvent, action })
-      expect(projected.source_module).toBe(VEHICLE_AUDIT_SOURCE)
-      expect(projected.action).toBe(action)
-      expect(projected.resource).toBe("vehicle")
-    }
+  it.each([
+    "vehicle.created",
+    "vehicle.updated",
+    "vehicle.deleted",
+    "vehicle.contact_linked",
+    "vehicle.contact_unlinked",
+    "vehicle.order_assigned",
+    "vehicle.order_unassigned",
+  ] as const)("projectVehicleAuditEvent projects %s", (action) => {
+    const projected = projectVehicleAuditEvent({ ...validEvent, action })
+    expect(projected.source_module).toBe(VEHICLE_AUDIT_SOURCE)
+    expect(projected.action).toBe(action)
+    expect(projected.resource).toBe("vehicle")
+  })
+
+  it.each([
+    "vehicle.created",
+    "vehicle.updated",
+    "vehicle.deleted",
+    "vehicle.contact_linked",
+    "vehicle.contact_unlinked",
+    "vehicle.order_assigned",
+    "vehicle.order_unassigned",
+  ] as const)("delivers %s through the vehicle relay", async (action) => {
+    const event = { ...validEvent, action }
+    const { source, index } = makeDoubles({
+      source: {
+        readClaimedVehicleAudit: jest.fn(async () => ({ state: "valid" as const, event })),
+      },
+    })
+    expect(await relayOneVehicleAudit(source, index)).toBe("delivered")
+    expect(index.indexVehicleAuditEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ action })
+    )
+    expect(source.acknowledgeVehicleAudit).toHaveBeenCalledWith(validClaim)
   })
 
   it("projectVehicleAuditEvent rejects soft-deleted or wrong-module source", () => {
