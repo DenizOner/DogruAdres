@@ -46,6 +46,16 @@ describe("Job Board source audit relay", () => {
     expect(f.calls.ack).toBe(1)
   })
 
+  it("defers the lease when the canonical Audit Index is temporarily unavailable", async () => {
+    const f = fixture()
+    f.index.inspectJobBoardAuditEvent = async () => { throw new Error("synthetic index outage") }
+    expect(await relayOneJobBoardAudit(f.source, f.index)).toBe("deferred")
+    expect(f.calls.indexed).toBe(0)
+    expect(f.calls.deferred).toBe(1)
+    expect(f.calls.quarantined).toContain("RECONCILIATION_DEFERRED")
+    expect(f.calls.ack).toBe(0)
+  })
+
   it("quarantines a source event whose actor role cannot perform its action", async () => {
     const f = fixture({ ...validEvent, role_context: "owner", action: "listing.approved" })
     expect(await relayOneJobBoardAudit(f.source, f.index)).toBe("quarantined")
