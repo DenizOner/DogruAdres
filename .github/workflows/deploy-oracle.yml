@@ -7,7 +7,8 @@ on:
         description: "Rebuild and restart even if the server is already on the last successful SHA"
         required: false
         default: false
-        type: boolean      scheduled_run:
+        type: boolean
+      scheduled_run:
         description: "Internal scheduled trigger; leave unchecked for manual deployment"
         required: false
         default: false
