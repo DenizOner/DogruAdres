@@ -427,6 +427,9 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
         const card=jobBoardNode('article','da-card da-card-inset');
         card.append(jobBoardNode('h4','',a.candidate_name||'Aday'),jobBoardNode('p','da-muted-note','Başvuru: '+jobBoardDate(a.submitted_at)+' · Durum: '+a.status));
         card.append(jobBoardNode('p','',a.candidate_summary||'Aday özeti belirtilmemiş.'));
+        if(a.candidate_phone){
+          card.append(jobBoardNode('p','da-muted-note','Cep telefonu: '+a.candidate_phone+' · '+(a.phone_verified?'Numara sahipliği doğrulanmış.':'Numara sahipliği doğrulanmamış.')));
+        }
         card.append(jobBoardNode('p','da-muted-note',a.no_prior_experience?'Daha önce iş deneyimi yok.':'İş geçmişi kayıtlı.'));
         for(const work of a.employment_history||[]){
           card.append(jobBoardNode('p','',work.employer_name+' — '+work.position_title+' ('+String(work.start_date||'').slice(0,10)+' / '+String(work.end_date||'devam ediyor').slice(0,10)+')'));
