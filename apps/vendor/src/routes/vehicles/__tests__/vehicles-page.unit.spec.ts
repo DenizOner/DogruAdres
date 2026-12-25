@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test"
+import { describe, it, expect, mock } from "bun:test"
 import {
   validateVehicleForm,
   canDeleteVehicle,
@@ -357,3 +357,287 @@ describe("VehiclesPage - VEH-01..06 regression coverage", () => {
 })
 
 
+
+
+// Component-level regression harness for the production VehiclesPage component.
+// A tiny deterministic React hook/JSX runtime lets these race-sensitive handlers
+// be invoked without a browser, DOM globals, or third-party test-renderer.
+type VehiclePageElement = {
+  type: unknown
+  props: Record<string, any>
+}
+
+const vehiclePageHooks = (() => {
+  let stateCursor = 0
+  let refCursor = 0
+  let states: any[] = []
+  let refs: Array<{ current: any }> = []
+  let effects: Array<() => unknown> = []
+
+  return {
+    beginRender() {
+      stateCursor = 0
+      refCursor = 0
+      effects = []
+    },
+    reset() {
+      stateCursor = 0
+      refCursor = 0
+      states = []
+      refs = []
+      effects = []
+    },
+    useState(initial: any) {
+      const index = stateCursor++
+      if (!(index in states)) {
+        states[index] = typeof initial === "function" ? initial() : initial
+      }
+      const setValue = (next: any) => {
+        states[index] = typeof next === "function" ? next(states[index]) : next
+      }
+      return [states[index], setValue]
+    },
+    useRef(initial: any) {
+      const index = refCursor++
+      if (!(index in refs)) refs[index] = { current: initial }
+      return refs[index]
+    },
+    useEffect(callback: () => unknown) {
+      effects.push(callback)
+    },
+    useCallback<T extends (...args: any[]) => any>(callback: T): T {
+      return callback
+    },
+    useMemo<T>(factory: () => T): T {
+      return factory()
+    },
+    get states() {
+      return states
+    },
+    get effects() {
+      return effects
+    },
+  }
+})()
+
+const VehiclePageHeaderStub = function VehiclePageHeaderStub() { return null }
+const VehiclePageTableStub = function VehiclePageTableStub() { return null }
+const VehiclePageModalsStub = function VehiclePageModalsStub() { return null }
+
+const makeVehiclePageElement = (type: unknown, props: Record<string, any>) => ({ type, props })
+
+mock.module("react", () => ({
+  default: {},
+  useState: (initial: any) => vehiclePageHooks.useState(initial),
+  useRef: (initial: any) => vehiclePageHooks.useRef(initial),
+  useEffect: (callback: () => unknown) => vehiclePageHooks.useEffect(callback),
+  useCallback: <T extends (...args: any[]) => any>(callback: T) => vehiclePageHooks.useCallback(callback),
+  useMemo: <T>(factory: () => T) => vehiclePageHooks.useMemo(factory),
+}))
+mock.module("react/jsx-runtime", () => ({
+  jsx: makeVehiclePageElement,
+  jsxs: makeVehiclePageElement,
+  Fragment: Symbol.for("react.fragment"),
+}))
+mock.module("react-i18next", () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
+}))
+mock.module("@mercurjs/dashboard-sdk", () => ({
+  defineRouteConfig: (config: unknown) => config,
+}))
+mock.module("@medusajs/icons", () => ({
+  TruckFast: function TruckFastStub() { return null },
+}))
+mock.module("../VehiclesHeader", () => ({ VehiclesHeader: VehiclePageHeaderStub }))
+mock.module("../VehiclesTable", () => ({ VehiclesTable: VehiclePageTableStub }))
+mock.module("../VehicleModals", () => ({ VehicleModals: VehiclePageModalsStub }))
+
+const { default: VehiclesPageComponent } = await import("../page")
+
+function renderVehiclePage(): VehiclePageElement {
+  vehiclePageHooks.beginRender()
+  return VehiclesPageComponent() as unknown as VehiclePageElement
+}
+
+function findVehiclePageElement(node: any, type: unknown): VehiclePageElement | null {
+  if (!node) return null
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findVehiclePageElement(child, type)
+      if (found) return found
+    }
+    return null
+  }
+  if (typeof node !== "object") return null
+  if (node.type === type) return node as VehiclePageElement
+  return findVehiclePageElement(node.props?.children, type)
+}
+
+function vehiclePageResponse(status: number, payload: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => payload,
+  }
+}
+
+async function flushVehiclePagePromises() {
+  // Drain the small chains of already-resolved fetch/json promises deterministically.
+  for (let i = 0; i < 8; i++) await Promise.resolve()
+}
+
+describe("VehiclesPage component authorization and organization races", () => {
+  it("projects server permission, fails closed on 401/network errors, and fences stale CSRF writes", async () => {
+    const originalFetch = globalThis.fetch
+    const organizationA: OrgInfo = { id: "daorg_component_a", name: "Company A", role: "member", status: "active" }
+    const organizationB: OrgInfo = { id: "daorg_component_b", name: "Company B", role: "member", status: "active" }
+    const organizationC: OrgInfo = { id: "daorg_component_c", name: "Company C", role: "admin", status: "active" }
+    const vehicle: VehicleItem = {
+      id: "daveh_component_1",
+      organization_id: organizationA.id,
+      plate: "34 ABC 123",
+      plate_key: "34ABC123",
+      vin: null,
+      vin_key: null,
+      label: null,
+      make: "Volkswagen",
+      model: "Golf",
+      model_year: 2020,
+      created_at: "2026-12-01T00:00:00.000Z",
+      updated_at: "2026-12-01T00:00:00.000Z",
+    }
+
+    try {
+      vehiclePageHooks.reset()
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url === "/personal/organizations") {
+          return vehiclePageResponse(200, { organizations: [organizationA, organizationB, organizationC] }) as Response
+        }
+        if (url.startsWith("/organization/vehicles?")) {
+          if (url.includes(organizationA.id)) {
+            return vehiclePageResponse(200, { vehicles: [vehicle], permissions: { vehicle_delete: true } }) as Response
+          }
+          if (url.includes(organizationB.id)) {
+            return vehiclePageResponse(401, {}) as Response
+          }
+          throw new Error("simulated vehicle API connection failure")
+        }
+        return vehiclePageResponse(200, { csrf_token: "unused" }) as Response
+      }) as typeof fetch
+
+      // Organization list -> first organization -> live permission projection.
+      let tree = renderVehiclePage()
+      const initialEffects = [...vehiclePageHooks.effects]
+      initialEffects[1]?.()
+      await flushVehiclePagePromises()
+
+      tree = renderVehiclePage()
+      const loadOrganizationA = vehiclePageHooks.effects[2]
+      loadOrganizationA?.()
+      await flushVehiclePagePromises()
+      expect(vehiclePageHooks.states[5]).toBe(true)
+
+      // Switching organization synchronously clears prior data and permission.
+      let header = findVehiclePageElement(tree, VehiclePageHeaderStub)
+      expect(header).not.toBeNull()
+      header!.props.setActiveOrg(organizationB)
+      expect(vehiclePageHooks.states[4]).toEqual([])
+      expect(vehiclePageHooks.states[5]).toBe(false)
+      expect(vehiclePageHooks.states[7]).toBe("none")
+      expect(vehiclePageHooks.states[8]).toBeNull()
+
+      // A 401 from the next organization also fails closed.
+      tree = renderVehiclePage()
+      vehiclePageHooks.effects[2]?.()
+      await flushVehiclePagePromises()
+      expect(vehiclePageHooks.states[5]).toBe(false)
+
+      // A network failure on another organization clears the capability as well.
+      header = findVehiclePageElement(tree, VehiclePageHeaderStub)
+      header!.props.setActiveOrg(organizationC)
+      tree = renderVehiclePage()
+      vehiclePageHooks.effects[2]?.()
+      await flushVehiclePagePromises()
+      expect(vehiclePageHooks.states[5]).toBe(false)
+      expect(vehiclePageHooks.states[13]).toBe("vehicles.errorVehicleConnection")
+
+      // Re-initialize with a healthy active organization, but defer CSRF so an
+      // organization switch can happen between token acquisition and the write.
+      vehiclePageHooks.reset()
+      const sessionResolvers: Array<(response: Response) => void> = []
+      const mutationCalls: string[] = []
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        const method = init?.method || "GET"
+        if (url === "/personal/organizations") {
+          return vehiclePageResponse(200, { organizations: [organizationA, organizationB] }) as Response
+        }
+        if (url === "/personal/session") {
+          return await new Promise<Response>(resolve => sessionResolvers.push(resolve))
+        }
+        if (url.startsWith("/organization/vehicles?")) {
+          if (method !== "GET") mutationCalls.push(method)
+          return vehiclePageResponse(200, { vehicles: [vehicle], permissions: { vehicle_delete: true } }) as Response
+        }
+        return vehiclePageResponse(200, {}) as Response
+      }) as typeof fetch
+
+      tree = renderVehiclePage()
+      const orgEffects = [...vehiclePageHooks.effects]
+      orgEffects[1]?.()
+      await flushVehiclePagePromises()
+
+      tree = renderVehiclePage()
+      vehiclePageHooks.effects[2]?.()
+      await flushVehiclePagePromises()
+
+      // Set valid form data and start a create while CSRF is pending.
+      vehiclePageHooks.states[7] = "create"
+      vehiclePageHooks.states[9] = {
+        plate: "34 ABC 123",
+        vin: "",
+        label: "",
+        make: "",
+        model: "",
+        model_year: "",
+      }
+      tree = renderVehiclePage()
+      const modalForCreate = findVehiclePageElement(tree, VehiclePageModalsStub)
+      const headerForCreate = findVehiclePageElement(tree, VehiclePageHeaderStub)
+      expect(modalForCreate).not.toBeNull()
+      const pendingCreate = modalForCreate!.props.handleSubmitForm() as Promise<void>
+      await flushVehiclePagePromises()
+      expect(sessionResolvers).toHaveLength(1)
+
+      headerForCreate!.props.setActiveOrg(organizationB)
+      sessionResolvers.shift()!(vehiclePageResponse(200, { csrf_token: "late-create-token" }) as Response)
+      await pendingCreate
+      expect(mutationCalls).toEqual([])
+
+      // Repeat the same race for deletion, where the selected detail record is
+      // also discarded by the organization switch.
+      headerForCreate!.props.setActiveOrg(organizationA)
+      tree = renderVehiclePage()
+      vehiclePageHooks.effects[2]?.()
+      await flushVehiclePagePromises()
+      vehiclePageHooks.states[7] = "delete"
+      vehiclePageHooks.states[8] = vehicle
+      vehiclePageHooks.states[15] = ""
+
+      tree = renderVehiclePage()
+      const modalForDelete = findVehiclePageElement(tree, VehiclePageModalsStub)
+      const headerForDelete = findVehiclePageElement(tree, VehiclePageHeaderStub)
+      const pendingDelete = modalForDelete!.props.handleDeleteConfirm() as Promise<void>
+      await flushVehiclePagePromises()
+      expect(sessionResolvers).toHaveLength(1)
+
+      headerForDelete!.props.setActiveOrg(organizationB)
+      sessionResolvers.shift()!(vehiclePageResponse(200, { csrf_token: "late-delete-token" }) as Response)
+      await pendingDelete
+      expect(mutationCalls).toEqual([])
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+})
