@@ -63,7 +63,7 @@ DoğruAdres work runs with one accountable execution model: a **Task Lead** plus
       --jq '.[] | select(.bucket != "pass" and .bucket != "skipping") | {name, state, bucket}'
     ```
 
-  - Merging directly into `main` is strictly forbidden. Force-push to any branch is forbidden without exception (see §8).
+  - Merging directly into `main` is strictly forbidden. Force-push is forbidden by default; see §8 for the narrow Product Owner exception on non-`main` branches.
   - **Autonomous merge (no redundant approval):** When all conditions above are met and all CI checks pass, set `PR`, `VERIFIED_HEAD` and `ASSESSMENT` to the checked PR number, full HEAD SHA and fresh feedback assessment file, then perform the squash merge:
     ```
     node quality/automation/review-gate.mjs check "$PR" "$ASSESSMENT" && gh pr merge "$PR" --squash --delete-branch=false --match-head-commit "$VERIFIED_HEAD"
@@ -196,7 +196,7 @@ For **every** DoğruAdres frontend and backend development change, before writin
 
 ### Current independent-review and merge authorization (#208)
 
-**Binding canonical decision: [#208](https://github.com/DenizOner/DogruAdres/issues/208).** Within an already authorized delivery scope, all PR merge operations and independent review gates are strictly governed by the authoritative **[Merge Gate & Pre-flight Readiness Check](#verification-ladder--delivery-gates)** at the top of this document. Merging directly into `main` is strictly forbidden. Force-push to any branch is forbidden without exception (see §8). Successful code merge is **not** automatic product/module/browser acceptance or authorization to deploy.
+**Binding canonical decision: [#208](https://github.com/DenizOner/DogruAdres/issues/208).** Within an already authorized delivery scope, all PR merge operations and independent review gates are strictly governed by the authoritative **[Merge Gate & Pre-flight Readiness Check](#verification-ladder--delivery-gates)** at the top of this document. Merging directly into `main` is strictly forbidden. Force-push is forbidden by default; see §8 for the narrow Product Owner exception on non-`main` branches. Successful code merge is **not** automatic product/module/browser acceptance or authorization to deploy.
 
 Existing **separate Product Owner decisions** are still required before new product/security/architecture policies, major dependencies, forbidden-cost services, destructive data/migration operations, production deployment, repository security settings, and other explicit approval-bound actions. This general merge policy does not authorize those actions or override an explicit PR-specific hold.
 
@@ -316,7 +316,7 @@ Treat approval, implementation, CI, security acceptance and deployment authoriza
 - **Mandatory independent task-completion gate:** Preserve the complete original user-authorized parent scope and subsequent amendments; slices/PRs cannot reduce it. Before claiming a user-assigned task or module complete, follow [task-completion-audit](.agents/skills/task-completion-audit/SKILL.md): obtain an independent read-only GAP audit of the entire integrated outcome, resolve and independently revalidate all required gaps, and pass the task-level completion check with applicable acceptance and learning evidence. Full GAP audit is required at parent-task closure, not each intermediate slice/PR; a combined independent PR/task review is allowed if both protocols are satisfied. Missing required proof blocks completion claims, not authorized progress or truthful BLOCKED reports; all existing PR gates remain unchanged.
 - Use the smallest sufficient automated/HTTP/DB/browser checks for the **changed behavior and risk**; reuse previous evidence only within its exact version, SHA, target and security boundary. Significant user-facing flows require independent real-browser E2E acceptance, not screenshot- or mock-only claims.
 - Publish scoped commits to the authorized review branch for independent review. Report commit/PR HEAD and base, changed files, actual test outcomes, security gaps and blockers. Pause at a genuine review or permission boundary; do not require repeated micro-approvals for actions already authorized.
-- Never push directly to `main`, deploy, or alter repository settings without the applicable authorization. Force-push to any branch is forbidden without exception; explicit approval cannot authorize it and `--force-with-lease` is also force-push. PR merge may proceed **without new Product Owner permission** only under the exact HEAD/base independent-review, applicable CI/security and no-blocker gates in [#208](https://github.com/DenizOner/DogruAdres/issues/208).
+- Never push directly to `main`, deploy, or alter repository settings without the applicable authorization. Force-push is forbidden by default (including `--force-with-lease`); see §8 for the narrow Product Owner exception on non-`main` branches. PR merge may proceed **without new Product Owner permission** only under the exact HEAD/base independent-review, applicable CI/security and no-blocker gates in [#208](https://github.com/DenizOner/DogruAdres/issues/208).
 - Baseline test failures unrelated to the change should be recorded, not hidden or falsely counted as passing; do not weaken tests to make a build green.
 
 ## Branch lifecycle
@@ -324,7 +324,7 @@ Treat approval, implementation, CI, security acceptance and deployment authoriza
 - A branch represents a coherent reviewable initiative, not each task/commit/checkpoint. Reuse the existing task branch when possible; check existing branches and worktrees before creating another.
 - Parallel read-only review normally needs no branch. A new worktree/branch requires an actual independent review or isolation need, a distinct owner, known base and expected retirement criteria; it never implies extra database, fixture, deployment or merge permission.
 - **After each confirmed PR merge, review that PR's original feature branch for safe deletion eligibility;** after a temporary/superseded unmerged PR completes its evidentiary purpose, separately assess authorized PR closure while retaining its historic source branch unless a distinct explicit lossless deletion authorization exists. Before any ref deletion, independently reconcile PR status, exact merged/superseded content (including squash equivalence), branch-only commits, other open/draft PR dependencies, active writer claims and all local dirty/untracked/ignored worktrees, runtime/DB owners and #229 recovery evidence. An unverified condition is **KEEP/BLOCKED**, not implicit deletion permission. No mass/force cleanup.
-- Never push directly to `main`, deploy, or change repository settings without separate explicit approval. Force-push to any branch is forbidden without exception; explicit approval cannot authorize it and `--force-with-lease` is also force-push. PR merge follows the documented independent-review gate in #208 rather than a separate per-PR Product Owner approval.
+- Never push directly to `main`, deploy, or change repository settings without separate explicit approval. Force-push is forbidden by default (including `--force-with-lease`); see §8 for the narrow Product Owner exception on non-`main` branches. PR merge follows the documented independent-review gate in #208 rather than a separate per-PR Product Owner approval.
 
 ### Current PR/branch closeout — unmerged source preservation and safe merged-branch custody
 
@@ -458,7 +458,7 @@ This project is developed on a modest Windows laptop.
 - do not commit secrets or local env files
 - do not overwrite user-owned uncommitted changes
 - no destructive reset/clean/revert without explicit approval when data may be lost
-- **Force-push to any branch is forbidden, without exception. Explicit approval cannot authorize it. `--force-with-lease` is also force-push. Use normal non-force pushes and safe reconciliation.**
+- **Force-push (including `--force-with-lease`) is forbidden by default. Never force-push to `main`. On a non-`main` branch, force-push is allowed only upon an explicit Product Owner request and exceptional authorization when no codebase safety or history-loss risk exists.** Prefer normal non-force pushes and safe reconciliation.
 - keep Mercur upgrade work isolated from unrelated feature work
 - keep commits logically scoped
 

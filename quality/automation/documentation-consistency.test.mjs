@@ -8,6 +8,21 @@ import { gap3Fields, fields2 } from './review-gate.mjs'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = p => readFileSync(join(root, p), 'utf8')
 
+test('ASVS findings use one canonical follow-up record without duplicate issues', () => {
+  const asvs = read('.agents/skills/owasp-asvs-5-auditor/SKILL.md')
+  const review = read('.agents/skills/independent-pr-review/SKILL.md')
+
+  assert.ok(asvs.includes('tek bir kanonik takip kaydı'))
+  assert.ok(asvs.includes('Bulgu bu PR içinde giderilecekse'))
+  assert.ok(asvs.includes('mükerrer Issue oluşturma'))
+  assert.ok(asvs.includes('hedef tarihi'))
+  assert.ok(asvs.includes('INCONCLUSIVE'))
+  assert.ok(asvs.includes('Category B — non-blocking recommendations'))
+  assert.ok(review.includes('Category B — non-blocking recommendations'))
+  assert.ok(!asvs.includes('Her FAIL veya INCONCLUSIVE bulgu, bloke edici olup olmadığına bakılmaksızın, bir GitHub Issue\'a bağlanmalı'))
+})
+
+
 test('AGENTS.md has one current execution model and no pending-transition claim', () => {
   const agents = read('AGENTS.md')
   assert.ok(!agents.includes('Interim transition rule'), 'interim paragraph must be gone')
@@ -182,16 +197,16 @@ test('exactly one current Task Lead accountability model; no obsolete role model
   }
 })
 
-test('absolute force-push prohibition is the only force-push rule in operational docs', () => {
+test('force-push rule requires explicit Product Owner exception and forbids force-push to main', () => {
   const agents = read('AGENTS.md')
-  assert.ok(agents.includes('Force-push to any branch is forbidden, without exception. Explicit approval cannot authorize it.'))
-  assert.ok(agents.includes('`--force-with-lease` is also force-push'))
+  assert.ok(agents.includes('Force-push (including `--force-with-lease`) is forbidden by default.'))
+  assert.ok(agents.includes('Never force-push to `main`.'))
+  assert.ok(agents.includes('explicit Product Owner request and exceptional authorization'))
   for (const rel of operationalDocs()) {
     const text = read(rel)
     assert.ok(!/force-push without explicit approval/i.test(text), rel)
     assert.ok(!/no force-push without/i.test(text), rel)
-    assert.ok(!/force-push (?:is )?(?:allowed|permitted) (?:with|if|upon)/i.test(text), rel)
-    assert.ok(!/force[- ]push[^\n.]{0,60}\bwith (?:explicit )?approval\b/i.test(text), rel)
+    assert.ok(!/Force-push to any branch is forbidden, without exception/i.test(text), rel)
   }
 })
 
