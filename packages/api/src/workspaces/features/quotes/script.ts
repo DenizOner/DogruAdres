@@ -195,9 +195,9 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
         api('/organization/vehicles?organization='+encodeURIComponent(orgId)).catch(()=>null)
       ]);
       if(epoch!==quoteEpoch()||req!==quoteTargetsReq||expectedOrgReq!==quoteOrgReq()||orgId!==currentOrg)return;
-      if(Array.isArray(contacts)){
-        cachedQuoteContacts=contacts;
-      }
+      // A failed/stale Rehber refresh must not leave archived or
+      // inaccessible contacts selectable from an earlier cache snapshot.
+      cachedQuoteContacts=Array.isArray(contacts)?contacts:[];
       if(vehiclesRes&&Array.isArray(vehiclesRes.vehicles)){
         cachedQuoteVehicles=vehiclesRes.vehicles;
       }
