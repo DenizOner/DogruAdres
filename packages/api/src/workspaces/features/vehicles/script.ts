@@ -253,7 +253,12 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         };
       }
       list.replaceChildren();
-      st.textContent=preservedStatus||(items.length?'Toplam '+items.length+' sipariş kalemi ataması.':'Bu araca atanmış sipariş kalemi yok.');
+      const availabilityStatus=res.available_items_unavailable
+        ? 'Sipariş kalemleri okunamadı. Atama geçmişi gösteriliyor; listeyi yenileyin.'
+        : res.available_items_truncated
+          ? 'İlk 5.000 sipariş grubu tarandı. Daha eski siparişlerde ek kalemler bulunabilir.'
+          : '';
+      st.textContent=preservedStatus||availabilityStatus||(items.length?'Toplam '+items.length+' sipariş kalemi ataması.':'Bu araca atanmış sipariş kalemi yok.');
       for(const item of items){
         const li=document.createElement('li');
         const disp=item.order_display_id_snapshot!=null?'#'+item.order_display_id_snapshot:item.order_id;
