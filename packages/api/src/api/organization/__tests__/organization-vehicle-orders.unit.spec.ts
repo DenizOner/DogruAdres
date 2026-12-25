@@ -1054,22 +1054,24 @@ describe("Vehicle purchase history read permission", () => {
 
 describe("Vehicle order history purchaser identity binding", () => {
   it("denies purchase history when the Buyer Person differs from the Organization session Person", async () => {
+    const mismatchOrganizationId = "daorg_01JBMX1234567890ABCDEFGH0"
+    const mismatchVehicleId = "daveh_01JBMX1234567890ABCDEFGH1"
     const buyerLookup = jest.fn().mockResolvedValue({
       person_id: "daprs_other_person",
-      organization_id: orgId,
+      organization_id: mismatchOrganizationId,
     })
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+        organizations: [{ id: mismatchOrganizationId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: buyerLookup,
       personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
     const req: any = {
-      query: { organization: orgId, vehicle_id: vehicleId },
+      query: { organization: mismatchOrganizationId, vehicle_id: mismatchVehicleId },
       scope: { resolve: jest.fn() },
     }
     const res = makeRes()
