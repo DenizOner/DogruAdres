@@ -66,7 +66,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -79,7 +79,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         actor_id: "mem_01",
         role: "member",
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: new Date() }]),
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([
@@ -121,10 +122,11 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockRejectedValue(new Error("FORBIDDEN")),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const req: any = {
       query: { organization: orgId, vehicle_id: vehicleId },
       scope: { resolve: jest.fn() },
@@ -140,7 +142,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -155,7 +157,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([
@@ -232,7 +235,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -247,7 +250,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const sellerSvc = {
       listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
     }
@@ -315,6 +319,29 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
       expect.any(Function)
     )
+
+    // The availability list already hides cancelled orders; direct POSTs
+    // must enforce the same rule and must not reach the assignment service.
+    querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+      if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+      return {
+        data: [{
+          id: orderGroupId,
+          cart_id: "cart_01",
+          customer_id: "cus_01",
+          orders: [{
+            id: orderId,
+            display_id: 42,
+            status: "cancelled",
+            items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
+          }],
+        }],
+      }
+    })
+    const cancelledRes = makeRes()
+    await POST(req, cancelledRes)
+    expect(cancelledRes.statusCode).toBe(409)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
   })
 
   it("POST returns 409 when split quantities exceed line item quantity", async () => {
@@ -323,7 +350,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "owner",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "owner" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -338,7 +365,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const sellerSvc = {
       listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
     }
@@ -400,7 +428,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "owner",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "owner" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -415,7 +443,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const sellerSvc = {
       listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
     }
@@ -450,7 +479,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -463,7 +492,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         actor_id: "mem_01",
         role: "member",
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       unassignOrderItemFromVehicle: jest.fn().mockImplementation(async (_org, _veh, _item, adapter) => {
         await adapter("update", orgId)
@@ -486,10 +516,11 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganizationDecision: jest.fn().mockRejectedValue(new Error("FORBIDDEN")),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       unassignOrderItemFromVehicle: jest.fn().mockImplementation(async (_org, _veh, _item, adapter) => {
         await adapter("update", orgId)
@@ -511,12 +542,13 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([
@@ -543,11 +575,12 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
@@ -579,11 +612,12 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
     }
@@ -613,12 +647,13 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(false),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
     }
@@ -658,11 +693,12 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
     }
@@ -691,7 +727,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
@@ -706,7 +742,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockImplementation(async (_tok, _org, cartId) => cartId === "cart_page2"),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
@@ -767,12 +804,13 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, role: "member" }],
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
       personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const vehicleSvc = {
       listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([

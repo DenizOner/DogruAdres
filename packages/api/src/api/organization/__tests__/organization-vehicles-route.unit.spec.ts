@@ -118,7 +118,8 @@ describe("GET /organization/vehicles — route handler access control", () => {
     // SQL contract: packages/api/src/modules/dogruadres-access/sessions/identity-session.ts:232-249
     const mockAccess = {
       personalOrganizations: jest.fn().mockResolvedValue({ organizations: [] }),
-    }
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),}
     ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
     ;(access as jest.Mock).mockReturnValue(mockAccess)
 
@@ -135,7 +136,8 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_expired")
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue(null),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
 
     const req = makeReq({ query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" } })
     const res = makeRes()
@@ -152,7 +154,8 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(access as jest.Mock).mockReturnValue({
       // Simulates SQL returning no rows for an inactive membership (as it would in production)
       personalOrganizations: jest.fn().mockResolvedValue({ organizations: [] }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
 
     const req = makeReq({ query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" } })
     const res = makeRes()
@@ -166,7 +169,7 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_owner",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner", protected_owner: true }],
       }),
       getActiveMembership: jest.fn(),
       personalEffectivePermission: jest.fn().mockResolvedValue(true),
@@ -266,7 +269,7 @@ describe("GET /organization/vehicles — route handler access control", () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_owner",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "daomem_owner", role: "owner", protected_owner: true }],
       }),
       getActiveMembership: jest.fn(),
       personalEffectivePermission: jest.fn().mockResolvedValue(true),
@@ -330,7 +333,8 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
     ;(sessionToken as jest.Mock).mockReturnValue("tok_bad")
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue(null),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const req = makeReq({ query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" }, body: { plate: "34 ABC 123" } })
     const res = makeRes()
     await POST(req, res)
@@ -341,7 +345,8 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
     ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({ person_id: "daprs_1", actor_type: "member", actor_id: "actr_1", organizations: [] }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const req = makeReq({ query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" }, body: { plate: "34 ABC 123" } })
     const res = makeRes()
     await POST(req, res)
@@ -355,9 +360,10 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const created = {
       id: "daveh_01JBMX1234567890ABCDEFGH1",
       organization_id: "daorg_01JBMX1234567890ABCDEFGH0",
@@ -398,9 +404,10 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const { VehicleInputError } = jest.requireActual("../../../modules/dogruadres-vehicle/validation") as any
     const mockVehicleService = {
       createVehicle: jest.fn().mockRejectedValue(new VehicleInputError()),
@@ -422,9 +429,10 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const uniqueErr = Object.assign(new Error("unique constraint violation"), { code: "23505" })
     const mockVehicleService = {
       createVehicle: jest.fn().mockRejectedValue(uniqueErr),
@@ -462,9 +470,10 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const req = makeReq({
       query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
       body: { label: "Updated" },
@@ -493,9 +502,10 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const mockVehicleService = {
       updateVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_NOT_FOUND")),
     }
@@ -518,7 +528,8 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
         actor_id: "actr_1",
         organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "admin" }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const updated = {
       id: "daveh_01JBMX1234567890ABCDEFGH1",
       organization_id: "daorg_01JBMX1234567890ABCDEFGH0",
@@ -560,9 +571,10 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const uniqueErr = Object.assign(new Error("unique constraint violation"), { code: "23505" })
     const mockVehicleService = {
       updateVehicle: jest.fn().mockRejectedValue(uniqueErr),
@@ -600,9 +612,10 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const req = makeReq({
       query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
       scope: { resolve: jest.fn() },
@@ -629,9 +642,10 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const mockVehicleService = {
       deleteVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_NOT_FOUND")),
     }
@@ -716,9 +730,10 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
         person_id: "daprs_person1",
         actor_type: "member",
         actor_id: "actr_1",
-        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner", protected_owner: true }],
       }),
-    })
+    
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
     const mockVehicleService = {
       deleteVehicle: jest.fn().mockResolvedValue(undefined),
     }

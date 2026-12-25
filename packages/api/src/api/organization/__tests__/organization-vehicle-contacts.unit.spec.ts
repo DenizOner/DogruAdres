@@ -67,6 +67,13 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     ])
     ;(access as jest.Mock).mockReturnValue({
       personalAuthorizedRehberDecision: jest.fn().mockResolvedValue({ person_id: "daprs_1", organization_id: "daorg_1", actor_type: "user", actor_id: "usr_1", role: "owner" }),
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{ id: "daorg_1", membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
+      }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
     const scope = {
       resolve: (key: string) =>
@@ -167,6 +174,13 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
   it("rejects cross-org or missing contacts (404) and archived contacts (409) after Policy A L-point", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalAuthorizedRehberDecision: jest.fn().mockResolvedValue({ person_id: "daprs_1", organization_id: "daorg_1", actor_type: "user", actor_id: "usr_1", role: "owner" }),
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{ id: "daorg_1", membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
+      }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
 
     const crossOrgRes = makeRes()
@@ -218,6 +232,13 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
   it("compensates with unlink and returns 409 if contact is archived/deleted concurrently", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalAuthorizedRehberDecision: jest.fn().mockResolvedValue({ person_id: "daprs_1", organization_id: "daorg_1", actor_type: "user", actor_id: "usr_1", role: "owner" }),
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{ id: "daorg_1", membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
+      }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
     const linkContactToVehicle = jest.fn().mockResolvedValue({ id: "davcl_race" })
     const unlinkContactFromVehicle = jest.fn().mockResolvedValue({ id: "davcl_race", unlinked_at: "2026-12-04T01:00:00Z" })
@@ -260,6 +281,13 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
   it("F24: reports failed/unverified compensation distinctly and never claims 409/201 when rollback or post-check fails", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalAuthorizedRehberDecision: jest.fn().mockResolvedValue({ person_id: "daprs_1", organization_id: "daorg_1", actor_type: "user", actor_id: "usr_1", role: "owner" }),
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{ id: "daorg_1", membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
+      }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
 
     // Case 1: Compensation throws (e.g. concurrent role change VEHICLE_ACCESS_DENIED or DB error)
@@ -348,6 +376,13 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     })
     ;(access as jest.Mock).mockReturnValue({
       personalAuthorizedRehberDecision: jest.fn().mockResolvedValue({ person_id: "daprs_1", organization_id: "daorg_1", actor_type: "user", actor_id: "usr_1", role: "owner" }),
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{ id: "daorg_1", membership_id: "damem_vehicle_test", role: "owner", protected_owner: true }],
+      }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
     })
     const delRes = makeRes()
     await DELETE(
