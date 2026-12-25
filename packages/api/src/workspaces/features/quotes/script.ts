@@ -166,8 +166,10 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     // in-flight request when company and vehicle panels load together.
     // A short TTL lets changes made in another user session appear without
     // repeated Rehber requests every time the quote panel is reopened.
-    if(!forceRefresh&&quoteContactsCacheOrg===orgId&&Date.now()-quoteContactsCacheAt<30_000)return cachedQuoteContacts;
+    // Prefer an in-flight forced refresh over a still-young cache snapshot;
+    // a Rehber mutation may have invalidated that snapshot moments ago.
     if(!forceRefresh&&quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId)return quoteContactsLoadPromise;
+    if(!forceRefresh&&quoteContactsCacheOrg===orgId&&Date.now()-quoteContactsCacheAt<30_000)return cachedQuoteContacts;
     const seq=++quoteContactsLoadSeq;
     const loadPromise=(async()=>{
       const contactsById=new Map(),seenCursors=new Set();
