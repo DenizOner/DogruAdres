@@ -33,7 +33,8 @@ import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenam
 import { runPlatformClosingAppealSuite } from "./fixtures/platform-closing-appeal-suite"
 import {verifyB22RealOrderedSellerDay31WithGrant} from "./platform-closing-appeal.accept"
 import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staff-race.accept"
-import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
+import { runBuyerOrderHistorySuite } from "./fixtures/buyer-order-history-suite"
+import {verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
 import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
 import { runCoownerClosingNoticeSuite } from "./fixtures/coowner-closing-notice-suite"
 import type {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard.mjs" with { "resolution-mode": "import" }
@@ -96,7 +97,6 @@ import {
 } from "./store-rename-lifecycle.accept"
 
 import {
-  verifyB22NativeSellerOrderAttribution,
   verifyB22TwoStoreIndependentStaffApproval,
   verifyB22ConcurrentOwnerOrganizationStores,
   runB22NativeRedisCartCrashRecovery,
@@ -5066,17 +5066,31 @@ export default async function({container}:any){
     // Reuse this one already completed, attributed zero-amount OrderGroup.
     // New historical-reader acceptance performs only HTTPS GET and real
     // Chrome keyboard navigation; no second checkout, capture or SQL write.
-    await verifyB22OwnedHistoricalOrder({
-      buyer:reviewer,buyerOrg:{id:organizations[1].id,name:organizations[1].name},
-      orderGroupId:zeroOrderGroupId as string,cartId:zeroOrderCart.id,
-      nativeCustomerId:nativeCustomer.id,q
-    })
-
-    await verifyB22NativeSellerOrderAttribution({
-      container,cartService,nativeCustomer,region,market,b22Profile,member,rand,
-      ownerStoreId,secondaryVariant,hookProbeOffer,variant,gammaSellerId,
-      q,query,claimCart,buyerOrganizationId:organizations[1].id,
-      foundation,native,secondOwnerStoreId
+    await runBuyerOrderHistorySuite({
+      buyer: reviewer,
+      buyerOrg: { id: organizations[1].id, name: organizations[1].name },
+      orderGroupId: zeroOrderGroupId as string,
+      cartId: zeroOrderCart.id,
+      nativeCustomerId: nativeCustomer.id,
+      q,
+      container,
+      cartService,
+      nativeCustomer,
+      region,
+      market,
+      b22Profile,
+      member,
+      rand,
+      ownerStoreId,
+      secondaryVariant,
+      hookProbeOffer,
+      variant,
+      gammaSellerId,
+      query,
+      claimCart,
+      foundation,
+      native,
+      secondOwnerStoreId,
     })
 
     // Native Medusa system provider is an in-memory simulator. All writes
