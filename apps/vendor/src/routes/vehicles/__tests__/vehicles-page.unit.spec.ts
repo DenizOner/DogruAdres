@@ -606,7 +606,7 @@ describe("VehiclesPage component authorization and organization races", () => {
       const modalForCreate = findVehiclePageElement(tree, VehiclePageModalsStub)
       const headerForCreate = findVehiclePageElement(tree, VehiclePageHeaderStub)
       expect(modalForCreate).not.toBeNull()
-      const pendingCreate = modalForCreate!.props.handleSubmitForm() as Promise<void>
+      const pendingCreate = modalForCreate!.props.handleSubmitForm({ preventDefault() {} }) as Promise<void>
       await flushVehiclePagePromises()
       expect(sessionResolvers).toHaveLength(1)
 
