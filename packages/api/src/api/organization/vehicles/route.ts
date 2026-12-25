@@ -116,12 +116,14 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // The UI consumes this result only for affordance visibility; DELETE
   // independently repeats the authoritative post-lock decision.
   let canDeleteVehicle = false
-  if (typeof orgDecision.person_id === "string") {
+  // personalOrganizations() already returned the active membership ID from
+  // the same live session/membership SQL decision. Reuse it instead of
+  // issuing a second membership lookup; the effective-permission service
+  // still re-checks active status and grant state before projecting true.
+  const membershipId = (activeOrg as any).membership_id
+  if (typeof membershipId === "string") {
     try {
-      const membership = await svc.getActiveMembership(orgDecision.person_id, activeOrg.id)
-      if (membership?.id) {
-        canDeleteVehicle = await svc.personalEffectivePermission(membership.id, "vehicle.delete")
-      }
+      canDeleteVehicle = await svc.personalEffectivePermission(membershipId, "vehicle.delete")
     } catch {
       canDeleteVehicle = false
     }
