@@ -7,7 +7,7 @@ on:
         description: Authorized isolated acceptance scope
         required: true
         type: choice
-        options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, b22-audit, closure-20x]
+        options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, b22-ui, b22-audit, closure-20x]
       chrome_core_shard:
         description: Chrome Core execution shard (all, q1-q2, q3-q4)
         required: false
@@ -1460,7 +1460,7 @@ jobs:
           '
           echo "DOGRUADRES_B22_SAFE_REVIEW_TEST=true" >> "$GITHUB_ENV"
       - name: B22 real Chrome after signed R1 activation on separate disposable database
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' || inputs.scope == 'b22-ui'
         working-directory: packages/api
         timeout-minutes: 35
         env:
@@ -1852,7 +1852,6 @@ jobs:
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
-          CHROME_CORE_SHARD: ${{ inputs.chrome_core_shard || 'all' }}
           B22_ADMIN_SMTP: 'true'
         run: |
           set -o pipefail
