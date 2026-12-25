@@ -144,35 +144,41 @@ describe("Organization Job Board HTTP routes", () => {
     expect(svc.organizationApplications).not.toHaveBeenCalled()
   })
 
-  it("uses the listing permission first and returns only the Organization's listings", async () => {
+  it("returns only the granular listing and application capabilities granted to the Company member", async () => {
     const svc = serviceDouble(), port = configureAccess()
-    const res = response()
+    let res = response()
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
     expectStatus(res, 200)
-    expect(port.personalAuthorizedJobDecision).toHaveBeenCalledWith("session-token", ORG, "job.listings.manage")
+    expect(port.personalAuthorizedJobDecision).toHaveBeenNthCalledWith(1, "session-token", ORG, "job.listings.manage")
+    expect(port.personalAuthorizedJobDecision).toHaveBeenNthCalledWith(2, "session-token", ORG, "job.applications.read")
+    expect(port.personalAuthorizedJobDecision).toHaveBeenNthCalledWith(3, "session-token", ORG, "job.applications.manage")
+    expect(res.json).toHaveBeenCalledWith({
+      listings: [], can_manage_listings: true, can_read_applications: true, can_manage_applications: true,
+    })
     expect(svc.organizationListings).toHaveBeenCalledWith(expect.objectContaining({ organizationId: ORG }), ORG)
     expect(svc.organizationApplications).not.toHaveBeenCalled()
-  })
 
-  it("falls back from read to manage for application readers and supports the manage-only grant", async () => {
-    const svc = serviceDouble()
-    const port = configureAccess()
-    port.personalAuthorizedJobDecision
+    // Read-only application reviewers can see the Organization's listing index
+    // and applicant details but cannot change the application state.
+    port.personalAuthorizedJobDecision.mockReset()
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce({ ...DECISION, role: "member" })
-    let res = response()
-    await getOrganizationJobs(request(svc, { query: { organization_id: ORG, view: "applications", listing_id: LISTING } }), res)
-    expectStatus(res, 200)
-    expect(port.personalAuthorizedJobDecision).toHaveBeenNthCalledWith(1, "session-token", ORG, "job.applications.read")
-    expect(port.personalAuthorizedJobDecision).toHaveBeenNthCalledWith(2, "session-token", ORG, "job.applications.manage")
-    expect(svc.organizationApplications).toHaveBeenCalledWith(expect.objectContaining({ role: "member" }), ORG, LISTING)
-
-    port.personalAuthorizedJobDecision.mockReset()
-      .mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(DECISION)
+      .mockResolvedValueOnce(null)
     res = response()
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
     expectStatus(res, 200)
-    expect(port.personalAuthorizedJobDecision).toHaveBeenNthCalledWith(3, "session-token", ORG, "job.applications.manage")
+    expect(res.json).toHaveBeenCalledWith({
+      listings: [], can_manage_listings: false, can_read_applications: true, can_manage_applications: false,
+    })
+
+    // A manage-only grant is also sufficient to read the application queue.
+    port.personalAuthorizedJobDecision.mockReset()
+      .mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(DECISION)
+    res = response()
+    await getOrganizationJobs(request(svc, { query: { organization_id: ORG, view: "applications", listing_id: LISTING } }), res)
+    expectStatus(res, 200)
+    expect(res.json).toHaveBeenCalledWith({ applications: [], can_manage_applications: true })
+    expect(svc.organizationApplications).toHaveBeenCalledWith(expect.objectContaining({ role: "owner" }), ORG, LISTING)
   })
 
   it("denies missing grants and maps typed, identity and unexpected service errors", async () => {
