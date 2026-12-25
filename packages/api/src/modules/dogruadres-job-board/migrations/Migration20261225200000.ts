@@ -26,6 +26,7 @@ export class Migration20261225200000 extends Migration {
       "updated_at" timestamptz not null default now(),
       "deleted_at" timestamptz,
       constraint "da_job_board_audit_event_pkey" primary key("id"),
+      constraint "da_job_board_audit_event_actor_person_fk" foreign key("actor_person_id") references "da_person"("id") on update cascade,
       constraint "da_job_board_audit_event_actor_role_action" check(
         ("role_context"='platform_staff' and "action" in ('listing.approved','listing.rejected','listing.suspended','listing.removed'))
         or ("role_context"='candidate' and "action" in ('application.submitted','candidate_profile.updated'))
