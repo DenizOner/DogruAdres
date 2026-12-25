@@ -771,6 +771,16 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(flatOffsetPage.quotes.map((quote: any) => quote.id)).toEqual(["daqt_offset_flat"])
     expect(flatOffsetPage.has_more).toBe(false)
 
+    // The legacy offset adapter can also return null/undefined; the empty
+    // page fallback is explicit and must not throw on .filter().
+    ;(svc as any).listQuotes = async (_filters: any, config: any) => {
+      if (config.take === 0) return [[], 1]
+      return undefined
+    }
+    const nullOffsetPage = await svc.listLiveQuotes("daorg_01", null, { limit: 1, offset: 0 })
+    expect(nullOffsetPage.quotes).toEqual([])
+    expect(nullOffsetPage.has_more).toBe(true)
+
     // Cursor mode fails closed rather than falling back to millisecond Date
     // serialization when PostgreSQL omits the precise ordering projection.
     ;(svc as any).quoteListPgExecute_ = async () => [

@@ -1142,6 +1142,12 @@ describe("RehberModuleService", () => {
       return [row]
     })
     svc.listOrgContacts = modelLookup
+    // Include one ordinary relationship before an ended employee relation.
+    // This exercises both outcomes of the employee/ends_at predicate.
+    svc.listOrgContactRelationships = jest.fn(async () => [
+      { contact_id: "dacnt_filtered_page", relationship_type: "customer", ends_at: null },
+      { contact_id: "dacnt_filtered_page", relationship_type: "employee", ends_at: new Date("2026-12-01T00:00:00.000Z") },
+    ])
 
     const page = await svc.listContactsPage(
       "daorg_1",
@@ -1149,6 +1155,8 @@ describe("RehberModuleService", () => {
       {} as any
     )
     expect(page.contacts.map((item: any) => item.id)).toEqual(["dacnt_filtered_page"])
+    expect(page.contacts[0].active_relationship_types).toEqual(["customer"])
+    expect(page.contacts[0].employee_relationship_ended).toBe(true)
     expect(modelLookup).toHaveBeenCalledWith(
       expect.objectContaining({
         organization_id: "daorg_1",
