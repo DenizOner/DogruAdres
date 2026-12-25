@@ -175,7 +175,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       while(true){
         // Stop wasting requests as soon as the user changes Organization.
         if(orgId!==currentOrg)return [];
-        let path='/organization/contacts?organization='+encodeURIComponent(orgId)+'&limit=100';
+        let path='/organization/contacts?organization='+encodeURIComponent(orgId)+'&status=active&limit=100';
         if(cursor)path+='&cursor='+encodeURIComponent(cursor);
         const response=await api(path);
         if(!response||!Array.isArray(response.contacts)||!response.page||typeof response.page.has_more!=='boolean'){
