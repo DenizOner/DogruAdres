@@ -51,6 +51,7 @@ The remaining inline sections of `store-ui.exec.ts` still share live in-memory b
 
 - **Midpoint marker:** `PASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis` (`store-ui.exec.ts` line `5553`, `~11.0 min / 21.8 min`).
 - **Shard selector helper:** `packages/api/integration-tests/postgres/fixtures/chrome-core-shard.ts` (`resolveChromeCoreShard`), defaulting to `"all"` and failing closed on unknown values. Valid values: `all`, `q1-q2`, `q3-q4`.
+- **Runtime wiring:** `store-ui.exec.ts` validates `process.env.CHROME_CORE_SHARD` at startup via `resolveChromeCoreShard(...)` and returns cleanly (running full `finally` cleanup) right after the midpoint marker when `CHROME_CORE_SHARD=q1-q2`.
 - **Contract tests:** `quality/ci/chrome-core-shard.test.mjs` (`3/3 PASS`).
 
 ## Contract Files to Update per Extracted Shard
