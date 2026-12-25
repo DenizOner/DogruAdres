@@ -194,6 +194,12 @@ async function main() {
       assert.equal(partial.actions.filter((action: string)=>action==="job.applications.read").length,1)
       assert.equal(standard.version,1)
       assert.equal(deleted.version,1)
+      // Re-applying the Owner backfill must be an exact no-op. It neither
+      // duplicates a partial action nor increments the version a second time.
+      await migrate(db, Migration20261225190000)
+      const repeated = await db.unsafe("select actions,version from da_organization_permission_group where id='daopg_jobpg_partial'")
+      assert.equal(repeated[0].version,2)
+      assert.equal(repeated[0].actions.filter((action: string)=>action==="job.applications.read").length,1)
     })
 
     await check("Audit Index accepts Job Board source and rejects an unknown source", async () => {
