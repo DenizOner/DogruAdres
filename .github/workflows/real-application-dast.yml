@@ -74,18 +74,19 @@ jobs:
           BASE_URL: ${{ steps.runtime.outputs.base-url }}
         run: |
           set -euo pipefail
-          # Real server, passive baseline only. -I: WARN-only findings do not
-          # fail the job; FAIL-level alerts (exit 1) always fail it. Debug is
-          # enabled so a missing Automation Framework summary is diagnosable.
-          # The JSON report remains mandatory; diagnostics never turn a failed
-          # scan into a pass.
+          # The root path is intentionally denied by the closed public ingress.
+          # Start at the actual anonymous HTML entrypoint instead. -I: WARN-only
+          # findings do not fail; FAIL-level alerts (exit 1) still fail.
+          # Debug is enabled so Automation Framework failures remain diagnosable.
+          # The JSON report remains mandatory; diagnostics never turn a failure into a pass.
           mkdir -p "$RUNNER_TEMP/zap-anon"
           chmod 777 "$RUNNER_TEMP/zap-anon"
+          curl --fail --silent --show-error "${BASE_URL}/personal" -o /dev/null
           set +e
           docker run --rm --network host \
             -v "$RUNNER_TEMP/zap-anon:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
-            zap-baseline.py -t "${BASE_URL}/" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I -d
+            zap-baseline.py -t "${BASE_URL}/personal" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I -d
           scan_status=$?
           set -e
           if [ "$scan_status" -ne 0 ]; then
