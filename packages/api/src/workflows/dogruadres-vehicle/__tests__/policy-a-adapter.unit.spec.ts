@@ -6,6 +6,7 @@ describe("buildWorkflowPolicyAAdapter (ADR-0007 L-point)", () => {
     person?: any
     org?: any
     membership?: any
+    effectivePermission?: boolean
   }) {
     const accessSvc = {
       resolvePersonForActor: jest.fn(async () =>
@@ -26,6 +27,7 @@ describe("buildWorkflowPolicyAAdapter (ADR-0007 L-point)", () => {
               protected_owner: true,
             }
       ),
+      personalEffectivePermission: jest.fn(async () => overrides.effectivePermission === true),
     }
     return {
       accessSvc,
@@ -74,6 +76,30 @@ describe("buildWorkflowPolicyAAdapter (ADR-0007 L-point)", () => {
     })
     await expect(adapter("create", "daorg_1")).resolves.toMatchObject({ role: "member" })
     await expect(adapter("delete", "daorg_1")).rejects.toThrow("VEHICLE_ACCESS_DENIED")
+  })
+
+  it("allows an active Member with a current vehicle.delete group permission at L-point", async () => {
+    const { container, accessSvc } = makeContainer({
+      effectivePermission: true,
+      membership: {
+        id: "damem_1",
+        organization_id: "daorg_1",
+        person_id: "daper_1",
+        role: "member",
+        status: "active",
+        protected_owner: false,
+      },
+    })
+    const adapter = buildWorkflowPolicyAAdapter(container, {
+      organization_id: "daorg_1",
+      actor_type: "user",
+      actor_id: "usr_1",
+    })
+    await expect(adapter("delete", "daorg_1")).resolves.toMatchObject({
+      organizationId: "daorg_1",
+      role: "member",
+    })
+    expect(accessSvc.personalEffectivePermission).toHaveBeenCalledWith("damem_1", "vehicle.delete")
   })
 
   it("fails closed when membership is revoked before L-point", async () => {

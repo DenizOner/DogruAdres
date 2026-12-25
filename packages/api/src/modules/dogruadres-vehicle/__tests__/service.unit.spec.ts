@@ -60,9 +60,14 @@ describe("Closed Vehicle mutation foundation", () => {
     await expect(f.service.mutateVehicle_("update", "org_one", { plate: "34 ABC" }, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_NO_CHANGE")
     expect(f.createVehicleAuditEvents).not.toHaveBeenCalled()
   })
-  it("rejects deleted resources, Organization injection, and member deletion", async () => {
+  it("trusts the verified Policy A decision for a group-authorized Member delete and still rejects invalid resources", async () => {
     const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => ({ ...f.actor, role: "member" }))
-    await expect(f.service.mutateVehicle_("delete", "org_one", {}, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_ACCESS_DENIED")
+    await expect(f.service.mutateVehicle_("delete", "org_one", {}, f.existing.id, undefined, f.context)).resolves.toEqual(f.existing)
+    expect(f.softDeleteVehicles).toHaveBeenCalledTimes(1)
+    expect(f.createVehicleAuditEvents).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "vehicle.deleted", actor_person_id: "person_one" }),
+      expect.anything()
+    )
     f.listVehicles.mockResolvedValueOnce([{ ...f.existing, deleted_at: new Date() }] as never)
     await expect(f.service.mutateVehicle_("update", "org_one", { label: "x" }, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
     await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34", organization_id: "org_other" }, undefined, undefined, f.context)).rejects.toThrow()
@@ -243,6 +248,33 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(await f2.service.listLiveVehicles("org_one", f2.context)).toEqual([])
     const f3 = fixture(); f3.listVehicles.mockResolvedValueOnce(undefined as never)
     expect(await f3.service.listLiveVehicles("org_one", f3.context)).toEqual([])
+  })
+
+  it("listAllVehicles paginates live and archived rows in descending creation order", async () => {
+    const f = fixture()
+    const batch = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `v${i}` }))
+    f.listVehicles.mockResolvedValueOnce(batch(100) as never).mockResolvedValueOnce(batch(2) as never)
+    // Exercise the optional Medusa context default as the API route does.
+    const all = await f.service.listAllVehicles("org_one")
+    expect(all).toHaveLength(102)
+    expect(f.listVehicles).toHaveBeenNthCalledWith(
+      1,
+      { organization_id: "org_one" },
+      { withDeleted: true, order: { created_at: "DESC" }, take: 100, skip: 0 },
+      {}
+    )
+    expect(f.listVehicles).toHaveBeenNthCalledWith(
+      2,
+      { organization_id: "org_one" },
+      { withDeleted: true, order: { created_at: "DESC" }, take: 100, skip: 100 },
+      {}
+    )
+
+    // Invalid repository results must fail closed rather than being treated
+    // as an iterable or leaking malformed archive records to the caller.
+    const invalid = fixture()
+    invalid.listVehicles.mockResolvedValueOnce({ length: 100 } as never)
+    expect(await invalid.service.listAllVehicles("org_one")).toEqual([])
   })
 
   it("getLiveVehicle returns the single scoped row or null", async () => {
@@ -782,13 +814,17 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(f2.updateVehicleOrderAssignments).not.toHaveBeenCalled()
   })
 
-  it("unassign authorizes via adapter, reads withDeleted take-2 and exact assignments filter; quarantine SQL names quarantined status", async () => {
+  it("unassign authorizes via adapter, requires a live vehicle and applies the exact assignments filter; quarantine SQL names quarantined status", async () => {
     const f = fixture()
     Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davassign_one", vehicle_id: "daveh_one", order_item_id: "oi_1" }]) })
     const adapter = jest.fn(async () => f.actor)
     await f.service.unassignOrderItemFromVehicle("org_one", "daveh_one", "oi_1", adapter, f.context)
     expect(adapter).toHaveBeenCalledWith("update", "org_one", f.context)
-    expect(f.listVehicles).toHaveBeenCalledWith({ id: "daveh_one", organization_id: "org_one" }, { withDeleted: true, take: 2 }, expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    expect(f.listVehicles).toHaveBeenCalledWith(
+      { id: "daveh_one", organization_id: "org_one", deleted_at: null },
+      { take: 2 },
+      expect.objectContaining({ transactionManager: f.context.transactionManager })
+    )
     expect((f.service as any).listVehicleOrderAssignments_).toHaveBeenCalledWith(
       { organization_id: "org_one", vehicle_id: "daveh_one", order_item_id: "oi_1", unassigned_at: null, deleted_at: null },
       expect.objectContaining({ transactionManager: f.context.transactionManager }),

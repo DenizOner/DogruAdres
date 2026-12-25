@@ -22,7 +22,7 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
       void loadCompanyLauncher(id,request);
       el('company-vehicles-panel').hidden=false;
       const managerRole=result.organizations[0]?.role;
-      if(['owner','admin','member'].includes(managerRole))void loadCompanyVehicles(id,request,managerRole);
+      if(['owner','admin','member'].includes(managerRole))void loadCompanyVehicles(id,request);
       if(['owner','admin','member'].includes(managerRole)&&typeof loadCompanyQuotes==='function')void loadCompanyQuotes(id,request,managerRole);
       el('notification-bell').hidden=false;void notifications();
       selectedStoreOwner=managerRole==='owner';
