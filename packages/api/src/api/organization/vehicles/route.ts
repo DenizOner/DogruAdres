@@ -5,7 +5,7 @@ import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
 import type { VehicleAuthorizationAdapter } from "../../../modules/dogruadres-vehicle/service"
 import { VehicleInputError } from "../../../modules/dogruadres-vehicle/validation"
-import { organizationActionAllowed, type OrganizationAction } from "../../../modules/dogruadres-access/authorization/role-action-policy"
+import type { OrganizationAction } from "../../../modules/dogruadres-access/authorization/role-action-policy"
 
 export const AUTHENTICATE = false
 
@@ -48,36 +48,22 @@ function buildPolicyAAdapter(
     const actorType = orgDecision.actor_type ?? ""
     const actorId = orgDecision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
-    // KM-04 (DA-KM-04/#780): the central catalog is the decision. The role
-    // label alone never grants vehicle.delete (legacy admin included); a
-    // non-Owner needs an effective group/personal permission for it, which
-    // is evaluated by the membership service boundary — here the adapter
-    // fails closed for every non-baseline action it cannot prove.
     const action = (`vehicle.${operation}`) as OrganizationAction
-    const protectedOwner = activeOrg.role === "owner" && (activeOrg as any).protected_owner === true
-    if (activeOrg.role === "owner") {
-      if (!protectedOwner) throw new Error("VEHICLE_ACCESS_DENIED")
-      if (!organizationActionAllowed("owner", action, true, false)) throw new Error("VEHICLE_ACCESS_DENIED")
-    } else if (activeOrg.role === "member" || activeOrg.role === "admin") {
-      // Baseline actions (read/create/update) are member entitlements.
-      // vehicle.delete is non-delegable by role: only a protected Owner
-      // (handled above) or an explicit KM-03 group/personal grant may do
-      // it. F3 (#780): consult the fresh live effective decision for the
-      // caller's membership; fail closed on any doubt.
-      if (!organizationActionAllowed(activeOrg.role, action, false, false)) {
-        const membershipId = (activeOrg as any).membership_id ?? (activeOrg as any).id
-        let granted = false
-        try {
-          granted = typeof membershipId === "string" &&
-            await accessSvc.personalEffectivePermission(membershipId, action)
-        } catch {
-          granted = false
-        }
-        if (!granted) throw new Error("VEHICLE_ACCESS_DENIED")
-      }
-    } else {
+    if (!["owner", "admin", "member"].includes(activeOrg.role)) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
+    if (activeOrg.role === "owner" && (activeOrg as any).protected_owner !== true) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    const membershipId = (activeOrg as any).membership_id
+    let granted = false
+    try {
+      granted = typeof membershipId === "string" &&
+        await accessSvc.personalEffectivePermission(membershipId, action)
+    } catch {
+      granted = false
+    }
+    if (!granted) throw new Error("VEHICLE_ACCESS_DENIED")
     return {
       organizationId: activeOrg.id,
       personId: orgDecision.person_id,
@@ -111,22 +97,27 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // field check would read 'undefined' and would incorrectly block all valid users.
   // SQL contract reference: packages/api/src/modules/dogruadres-access/sessions/identity-session.ts:232-249
 
-  // Project the caller's current delete capability from the same live
-  // permission-group evaluation used by the Policy A mutation adapter.
-  // The UI consumes this result only for affordance visibility; DELETE
-  // independently repeats the authoritative post-lock decision.
-  let canDeleteVehicle = false
-  // personalOrganizations() already returned the active membership ID from
-  // the same live session/membership SQL decision. Reuse it instead of
-  // issuing a second membership lookup; the effective-permission service
-  // still re-checks active status and grant state before projecting true.
+  // Project current read/write affordances through the same central
+  // effective-permission evaluator used by the post-lock mutation adapter.
+  // Read permission is a data gate; other actions drive UI affordances.
   const membershipId = (activeOrg as any).membership_id
-  if (typeof membershipId === "string") {
-    try {
-      canDeleteVehicle = await svc.personalEffectivePermission(membershipId, "vehicle.delete")
-    } catch {
-      canDeleteVehicle = false
-    }
+  if (typeof membershipId !== "string") {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  let canReadVehicle = false
+  let canCreateVehicle = false
+  let canUpdateVehicle = false
+  let canDeleteVehicle = false
+  try {
+    canReadVehicle = await svc.personalEffectivePermission(membershipId, "vehicle.read")
+    if (!canReadVehicle) return res.status(403).json({ message: "Access denied" })
+    [canCreateVehicle, canUpdateVehicle, canDeleteVehicle] = await Promise.all([
+      svc.personalEffectivePermission(membershipId, "vehicle.create"),
+      svc.personalEffectivePermission(membershipId, "vehicle.update"),
+      svc.personalEffectivePermission(membershipId, "vehicle.delete"),
+    ])
+  } catch {
+    return res.status(403).json({ message: "Access denied" })
   }
 
   const includeDeleted = req.query?.include_deleted === "true" || req.query?.include_deleted === "1"
@@ -135,7 +126,12 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     ? await vehicleService.listAllVehicles(activeOrg.id)
     : await vehicleService.listLiveVehicles(activeOrg.id)
   return res.json({
-    permissions: { vehicle_delete: canDeleteVehicle },
+    permissions: {
+      vehicle_read: canReadVehicle,
+      vehicle_create: canCreateVehicle,
+      vehicle_update: canUpdateVehicle,
+      vehicle_delete: canDeleteVehicle,
+    },
     vehicles: vehicles.map((v: any) => ({
       id: v.id,
       organization_id: v.organization_id,

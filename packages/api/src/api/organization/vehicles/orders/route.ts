@@ -40,23 +40,38 @@ function buildPolicyAAdapter(
 ): VehicleAuthorizationAdapter {
   return async (_operation, orgId) => {
     let buyer: Awaited<ReturnType<typeof accessSvc.personalBuyerOrganizationDecision>>
+    let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
     try {
       buyer = await accessSvc.personalBuyerOrganizationDecision(token, orgId)
+      orgDecision = await accessSvc.personalOrganizations(token, orgId)
     } catch {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    if (!buyer || buyer.organization_id !== orgId || !buyer.person_id) {
+    const activeOrg = orgDecision?.organizations?.[0]
+    if (!buyer || buyer.organization_id !== orgId || !buyer.person_id ||
+        !activeOrg || activeOrg.id !== orgId ||
+        buyer.person_id !== orgDecision.person_id ||
+        buyer.actor_type !== orgDecision.actor_type ||
+        buyer.actor_id !== orgDecision.actor_id ||
+        buyer.role !== activeOrg.role) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
     const actorType = buyer.actor_type ?? ""
     const actorId = buyer.actor_id ?? ""
     const role = buyer.role ?? ""
-    if (!["user", "member", "customer"].includes(actorType) || !actorId) {
+    if (!["user", "member", "customer"].includes(actorType) || !actorId ||
+        !["owner", "admin", "member"].includes(role)) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    if (!["owner", "admin", "member"].includes(role)) {
-      throw new Error("VEHICLE_ACCESS_DENIED")
+    const membershipId = (activeOrg as any).membership_id
+    if (typeof membershipId !== "string") throw new Error("VEHICLE_ACCESS_DENIED")
+    let vehicleUpdateAllowed = false
+    try {
+      vehicleUpdateAllowed = await accessSvc.personalEffectivePermission(membershipId, "vehicle.update")
+    } catch {
+      vehicleUpdateAllowed = false
     }
+    if (!vehicleUpdateAllowed) throw new Error("VEHICLE_ACCESS_DENIED")
     return {
       organizationId: buyer.organization_id,
       personId: buyer.person_id,
@@ -76,7 +91,7 @@ async function verifyCompletedOrderLineItem(
   orderId: string,
   orderItemId: string
 ): Promise<
-  | { ok: false; status: 403 | 404; message: string }
+  | { ok: false; status: 403 | 404 | 409; message: string }
   | {
       ok: true
       itemTitle: string
@@ -180,7 +195,14 @@ async function verifyCompletedOrderLineItem(
   }
   const order = og.orders.find((o: any) => o?.id === orderId)
   const item = order && Array.isArray(order.items) ? order.items.find((i: any) => i?.id === orderItemId) : null
-  if (!order || !item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
+  if (!order) {
+    return { ok: false, status: 404, message: "Order line item not found" }
+  }
+  const orderStatus = typeof order.status === "string" ? order.status.toLowerCase() : ""
+  if (orderStatus === "canceled" || orderStatus === "cancelled") {
+    return { ok: false, status: 409, message: "Cancelled orders cannot be assigned to a vehicle" }
+  }
+  if (!item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
     return { ok: false, status: 404, message: "Order line item not found" }
   }
 
@@ -230,7 +252,16 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   } catch {
     return res.status(403).json({ message: "Access denied" })
   }
-  if (!buyer || buyer.organization_id !== activeOrg.id) {
+  if (!buyer || buyer.organization_id !== activeOrg.id || buyer.person_id !== orgDecision.person_id) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const membershipId = (activeOrg as any).membership_id
+  if (typeof membershipId !== "string") return res.status(403).json({ message: "Access denied" })
+  try {
+    if (!(await svc.personalEffectivePermission(membershipId, "vehicle.read"))) {
+      return res.status(403).json({ message: "Access denied" })
+    }
+  } catch {
     return res.status(403).json({ message: "Access denied" })
   }
 

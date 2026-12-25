@@ -31,12 +31,31 @@ function buildPolicyAAdapter(
 ): VehicleAuthorizationAdapter {
   return async (_operation, orgId) => {
     let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedRehberDecision>>
+    let vehicleDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
     try {
       decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update")
+      vehicleDecision = await accessSvc.personalOrganizations(token, orgParam)
     } catch {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    if (!decision || decision.organization_id !== orgId) throw new Error("VEHICLE_ACCESS_DENIED")
+    const activeOrg = vehicleDecision?.organizations?.[0]
+    if (!decision || decision.organization_id !== orgId ||
+        !activeOrg || activeOrg.id !== orgId ||
+        decision.person_id !== vehicleDecision.person_id ||
+        decision.actor_type !== vehicleDecision.actor_type ||
+        decision.actor_id !== vehicleDecision.actor_id ||
+        decision.role !== activeOrg.role) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    const membershipId = (activeOrg as any).membership_id
+    if (typeof membershipId !== "string") throw new Error("VEHICLE_ACCESS_DENIED")
+    let vehicleUpdateAllowed = false
+    try {
+      vehicleUpdateAllowed = await accessSvc.personalEffectivePermission(membershipId, "vehicle.update")
+    } catch {
+      vehicleUpdateAllowed = false
+    }
+    if (!vehicleUpdateAllowed) throw new Error("VEHICLE_ACCESS_DENIED")
     const actorType = decision.actor_type ?? ""
     const actorId = decision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
@@ -67,6 +86,29 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const svc = access(req)
   const rehberDecision = await svc.personalAuthorizedRehberDecision(token, orgParam, "contacts.read")
   if (!rehberDecision) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  let vehicleDecision: Awaited<ReturnType<typeof svc.personalOrganizations>>
+  try {
+    vehicleDecision = await svc.personalOrganizations(token, orgParam)
+  } catch {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const vehicleOrg = vehicleDecision?.organizations?.[0]
+  const membershipId = (vehicleOrg as any)?.membership_id
+  if (!vehicleOrg || vehicleOrg.id !== orgParam ||
+      vehicleDecision.person_id !== rehberDecision.person_id ||
+      vehicleDecision.actor_type !== rehberDecision.actor_type ||
+      vehicleDecision.actor_id !== rehberDecision.actor_id ||
+      vehicleOrg.role !== rehberDecision.role ||
+      typeof membershipId !== "string") {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  try {
+    if (!(await svc.personalEffectivePermission(membershipId, "vehicle.read"))) {
+      return res.status(403).json({ message: "Access denied" })
+    }
+  } catch {
     return res.status(403).json({ message: "Access denied" })
   }
   const activeOrg = { id: rehberDecision.organization_id }
