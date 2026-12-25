@@ -128,7 +128,6 @@ export async function runPlatformClosingAppealSuite(
     reviewSellerId: secondOwnerStoreId,
     ownerPersonId,
     staffPersonId,
-    staffActorId,
     organizationId: alphaOrganizationId,
     organizationName: alphaOrganizationName,
   })
