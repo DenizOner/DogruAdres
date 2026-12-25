@@ -30,6 +30,21 @@ mock.module("../../client", () => ({
   },
 }))
 
+// customer.ts uses these unrelated cookie/session/cache APIs for other actions.
+// They are mocked so this contract test measures the reset compatibility wrapper
+// without importing Next's server-only cookie implementation.
+mock.module("../cookies", () => ({
+  getAuthHeaders: async () => ({}),
+  getCacheOptions: async () => ({}),
+  getCacheTag: async () => "",
+  getCartId: async () => undefined,
+  removeAuthToken: async () => undefined,
+  removeCartId: async () => undefined,
+  setAuthToken: async () => undefined,
+}))
+mock.module("next/cache", () => ({ revalidateTag: () => undefined }))
+mock.module("next/navigation", () => ({ redirect: () => undefined }))
+
 const { sendResetPasswordEmail } = await import("../customer-password-reset")
 const customerModule = await import("../customer")
 
