@@ -172,10 +172,10 @@ async function main() {
     await db.unsafe("drop schema if exists public cascade")
     await db.unsafe("create schema public")
     await seedFoundation(db)
+    // Apply the exact migrations in their production timestamp order.
     await migrate(db, Migration20261225180000)
-    await migrate(db, Migration20261225200000)
-    // Cross-module migrations are part of the same Job Board feature boundary.
     await migrate(db, Migration20261225190000)
+    await migrate(db, Migration20261225200000)
     await migrate(db, Migration20261225210000)
 
     await check("Owner permission migration updates only live protected Owner groups", async () => {
