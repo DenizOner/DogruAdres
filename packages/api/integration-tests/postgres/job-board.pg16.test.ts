@@ -315,6 +315,7 @@ async function main() {
       assert.equal(apps[0].id,applicationId)
       assert.equal(apps[0].candidate_name,"PG16 Candidate")
       assert.equal(apps[0].candidate_phone,"+905555123456")
+      assert.equal(apps[0].phone_verified,false)
       const work = typeof apps[0].employment_history==="string"
         ? JSON.parse(apps[0].employment_history) : apps[0].employment_history
       assert.equal(work.length,1)
