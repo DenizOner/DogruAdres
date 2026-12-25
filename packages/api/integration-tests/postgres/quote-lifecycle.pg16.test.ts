@@ -1356,6 +1356,14 @@ async function run() {
     assert.equal(liveQuotePage2.has_more, false)
     assert.equal(liveQuotePage2.next_cursor, null)
 
+    // Make the original sent quote expire without changing its persisted
+    // lifecycle status. Both main-list and Rehber history must derive the
+    // same display state from the stored validity timestamp.
+    await tx.unsafe(
+      `UPDATE da_quote SET status = 'sent', valid_until = now() - interval '1 day'
+       WHERE id = $1 AND organization_id = $2`,
+      [quoteId, orgId]
+    )
     const contactHistoryPage1 = await svc.listContactQuoteHistory(
       orgId, "dact_veli_99", { limit: 1 }, ctx as any
     )
@@ -1374,6 +1382,8 @@ async function run() {
     const recipientHistoryRow = contactHistoryRows.find(q => q.id === quoteId)
     const targetHistoryRow = contactHistoryRows.find(q => q.id === targetHistoryQuote.id)
     assert.equal(recipientHistoryRow.relation, "recipient")
+    assert.equal(recipientHistoryRow.status, "sent", "the persisted lifecycle status remains unchanged")
+    assert.equal(recipientHistoryRow.effective_status, "expired", "Rehber history derives the same expired display state")
     assert.equal(recipientHistoryRow.sends.length, 1)
     assert.equal(recipientHistoryRow.sends[0].recipient_contact_id, "dact_veli_99")
     assert.equal(targetHistoryRow.relation, "target")
