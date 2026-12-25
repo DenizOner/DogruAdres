@@ -56,7 +56,7 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
   }
 
   @InjectTransactionManager()
-  async inspectJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) { return this.inspectEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
+  async inspectJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
     return this.inspectEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext)
   }
 
@@ -108,7 +108,7 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
   }
 
   @InjectTransactionManager()
-  async indexJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) { return this.indexEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
+  async indexJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
     return this.indexEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext)
   }
 
