@@ -1,4 +1,8 @@
 import { describe, it, expect } from "bun:test"
+import { VehicleModals } from "../VehicleModals"
+import { VehiclesTable } from "../VehiclesTable"
+import { VehiclesHeader } from "../VehiclesHeader"
+import React from "react"
 import {
   type VehicleItem,
   type OrgInfo,
@@ -231,4 +235,57 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     expect(canDeleteVehicle(false)).toBe(false)
     expect(canDeleteVehicle(true)).toBe(true)
   })
+
+describe("Vendor vehicle capability projections", () => {
+  it("disables create until vehicle.create is projected by the server", () => {
+    const props: any = {
+      t, organizations: [org], activeOrg: org, setActiveOrg: noop, roleText: "Member",
+      statusMessage: "", errorMessage: "", searchQuery: "", setSearchQuery: noop,
+      loadingVehicles: false, canCreate: false, openCreateModal: noop,
+    }
+    let button = collectElements(VehiclesHeader(props)).find(element => element.props?.id === "add-vehicle-btn")
+    expect(button?.props.disabled).toBe(true)
+    props.canCreate = true
+    button = collectElements(VehiclesHeader(props)).find(element => element.props?.id === "add-vehicle-btn")
+    expect(button?.props.disabled).toBe(false)
+  })
+
+  it("renders edit/delete actions only according to projected capabilities", () => {
+    const props: any = {
+      t, loadingOrgs: false, loadingVehicles: false, vehicles: [vehicle], filteredVehicles: [vehicle],
+      searchQuery: "", canUpdate: false, canDelete: false,
+      openDetailModal: noop, openEditModal: noop, openDeleteModal: noop,
+    }
+    let elements = collectElements(VehiclesTable(props))
+    expect(elements.some(element => element.props?.["aria-label"] === "vehicles.editAriaLabel")).toBe(false)
+    const deleteButton = elements.find(element => element.props?.["aria-label"] === "vehicles.deleteDisabledTitle")
+    expect(deleteButton?.props.disabled).toBe(true)
+    props.canUpdate = true
+    props.canDelete = true
+    elements = collectElements(VehiclesTable(props))
+    expect(elements.some(element => element.props?.["aria-label"] === "vehicles.editAriaLabel")).toBe(true)
+    expect(elements.some(element => element.props?.["aria-label"] === "vehicles.deleteAriaLabel")).toBe(true)
+  })
+
+  it("hides detail-card mutation controls when update/delete capability is absent", () => {
+    const props: any = {
+      t, modalMode: "detail", selectedVehicle: vehicle, canUpdate: false, canDelete: false,
+      formValues: { plate: "", vin: "", label: "", make: "", model: "", model_year: "" },
+      setFormValues: noop, formErrors: {}, setFormErrors: noop, submitting: false,
+      errorMessage: "", modalRef: { current: null }, firstInputRef: { current: null }, vinInputRef: { current: null },
+      makeInputRef: { current: null }, modelInputRef: { current: null }, yearInputRef: { current: null },
+      labelInputRef: { current: null }, cancelDeleteRef: { current: null }, closeModal: noop,
+      openEditModal: noop, openDeleteModal: noop, handleSubmitForm: noop, handleDeleteConfirm: noop,
+    }
+    let elements = collectElements(VehicleModals(props))
+    expect(elements.some(element => childText(element.props?.children).includes("vehicles.editBtn"))).toBe(false)
+    expect(elements.some(element => childText(element.props?.children).includes("vehicles.deleteBtn"))).toBe(false)
+    props.canUpdate = true
+    props.canDelete = true
+    elements = collectElements(VehicleModals(props))
+    expect(elements.some(element => childText(element.props?.children).includes("vehicles.editBtn"))).toBe(true)
+    expect(elements.some(element => childText(element.props?.children).includes("vehicles.deleteBtn"))).toBe(true)
+  })
+})
+
 })
