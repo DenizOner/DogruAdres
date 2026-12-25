@@ -309,11 +309,23 @@ export default class JobBoardModuleService extends MedusaService({
     if(existing.length===0){
       if(input.expected_version!==0)throw conflict()
       profileId=id("dajcp")
-      const rows=await db.execute(
-        "insert into da_job_candidate_profile(id,person_id,summary,no_prior_experience,profile_completed_at,version,retention_class) values(?,?,?, ?,clock_timestamp(),1,?) returning version",
-        [profileId,personId,summary,input.no_prior_experience,JOB_PROFILE_RETENTION_CLASS],
-      ) as Array<{version:number}>
-      version=Number(rows[0]?.version??0)
+      let rows:Array<{version:number}>
+      try {
+        rows=await db.execute(
+          "insert into da_job_candidate_profile(id,person_id,summary,no_prior_experience,profile_completed_at,version,retention_class) values(?,?,?, ?,clock_timestamp(),1,?) returning version",
+          [profileId,personId,summary,input.no_prior_experience,JOB_PROFILE_RETENTION_CLASS],
+        ) as Array<{version:number}>
+      } catch(error) {
+        // Two first-time profile writes can race before either row exists to
+        // lock. The live-Person unique index is the backstop; report its
+        // expected loser as an optimistic conflict, not an infrastructure 503.
+        const code=(error as {code?:unknown})?.code
+        const message=String((error as {message?:unknown})?.message??error)
+        if(code==="23505"||/23505|duplicate key|unique constraint/i.test(message))throw conflict()
+        throw error
+      }
+      if(rows.length!==1||!Number.isSafeInteger(Number(rows[0].version)))throw conflict()
+      version=Number(rows[0].version)
     }else{
       if(existing.length!==1||Number(existing[0].version)!==input.expected_version)throw conflict()
       profileId=existing[0].id
