@@ -164,6 +164,7 @@ describe("Job Board effective permission projection", () => {
       id:membershipId,person_id:"daprs_job_owner",role:"owner",status:"active",protected_owner:true,
     })
     const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Protected Owner effective permission detail was denied")
     const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
     for (const action of ["job.listings.manage","job.applications.read","job.applications.manage"]) {
       expect(permissions.get(action)).toMatchObject({allowed:true,source:"owner",personal_mode:null,via_groups:[]})
@@ -176,6 +177,7 @@ describe("Job Board effective permission projection", () => {
       id:membershipId,person_id:"daprs_job_inactive",role:"member",status:"revoked",protected_owner:false,
     })
     const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Inactive membership detail unexpectedly denied")
     const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
     for (const action of ["job.listings.manage","job.applications.read","job.applications.manage"]) {
       expect(permissions.get(action)).toMatchObject({allowed:false,source:"inactive-membership",personal_mode:null,via_groups:[]})
@@ -196,6 +198,7 @@ describe("Job Board effective permission projection", () => {
       throw new Error("Unexpected effective-permission SQL: "+sql)
     })
     const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Active member effective permission detail was denied")
     const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
     expect(permissions.get("job.listings.manage")).toMatchObject({
       allowed:true,source:"group",personal_mode:null,
