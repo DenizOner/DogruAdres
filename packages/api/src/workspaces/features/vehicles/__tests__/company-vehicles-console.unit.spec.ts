@@ -54,7 +54,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
         {
           id: "daveh_1",
           organization_id: "daorg_1",
-          plate: "34 abc 123",
+          plate: "34-ABC-123",
           plate_key: "34ABC123",
           vin: "WVWZZZ1JZXW000001",
           vin_key: "WVWZZZ1JZXW000001",
@@ -108,13 +108,22 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     // Run scriptVehicles in the prepared context
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptVehicles}\nthis.__test = { loadCompanyVehicles, clearCompanyVehicles, openVehicleDetail, vehicleItems: () => vehicleItems };`,
+      `${scriptVehicles}\nthis.__test = { loadCompanyVehicles, clearCompanyVehicles, openVehicleDetail, renderCompanyVehicles, vehicleItems: () => vehicleItems };`,
       vmCtx
     )
 
     await vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "member")
     expect(apiCalls[0].path).toBe("/organization/vehicles?organization=daorg_1")
     expect(getEl("company-vehicles-list").children).toHaveLength(1)
+
+    // A separator-only query must not match the punctuation in the display plate.
+    getEl("company-vehicles-search").value = "-"
+    vmCtx.__test.renderCompanyVehicles()
+    expect(getEl("company-vehicles-list").children[0].textContent).toBe("Aramaya uygun araç bulunamadı.")
+    getEl("company-vehicles-search").value = "34-ABC"
+    vmCtx.__test.renderCompanyVehicles()
+    expect(getEl("company-vehicles-list").children).toHaveLength(1)
+    getEl("company-vehicles-search").value = ""
 
     // An Owner role label alone is not the delete decision.
     vmCtx.__test.openVehicleDetail(vehiclesByOrg.daorg_1[0])
