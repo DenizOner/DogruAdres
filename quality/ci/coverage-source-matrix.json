@@ -161,7 +161,7 @@
     },
     {
       "id": "job-board-service-pg16",
-      "match": "^packages/api/src/modules/dogruadres-job-board/service\\\\.ts$",
+      "match": "^packages/api/src/modules/dogruadres-job-board/service\\.ts$",
       "mode": "alternative",
       "proof": "The production JobBoardModuleService SQL boundary is exercised against the task-owned disposable PostgreSQL 16 database, including listing/moderation lifecycle, Person-owned candidate profile, identity/phone gates, Organization-scoped applications and durable audit-outbox lease transitions. This is stronger evidence than a mocked SQL-unit line counter.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
@@ -197,7 +197,7 @@
     },
     {
       "id": "job-board-pg16-migrations",
-      "match": "^packages/api/src/modules/(?:dogruadres-job-board/migrations/Migration20261225180000|dogruadres-job-board/migrations/Migration20261225200000|dogruadres-access/migrations/Migration20261225190000|dogruadres-audit-index/migrations/Migration20261225210000)\\\\.ts$",
+      "match": "^packages/api/src/modules/(?:dogruadres-job-board/migrations/Migration20261225180000|dogruadres-job-board/migrations/Migration20261225200000|dogruadres-access/migrations/Migration20261225190000|dogruadres-audit-index/migrations/Migration20261225210000)\\.ts$",
       "mode": "alternative",
       "proof": "Each Job Board-owned and cross-module migration is imported and applied as production migration code on isolated PostgreSQL 16; the test asserts schema creation, protected Owner permission backfill and central Audit Index source registration.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
