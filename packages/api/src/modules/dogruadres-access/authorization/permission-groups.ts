@@ -501,6 +501,9 @@ export class PermissionGroupOperations {
     )
     if (membership.length !== 1 || membership[0].status !== "active") return false
     const m = membership[0]
+    // Match the central role catalog before personal/group grants are applied.
+    // Unknown membership roles must not gain delegable access from a group.
+    if (!["owner", "admin", "member"].includes(m.role)) return false
     if (m.role === "owner" && m.protected_owner === true) {
       return organizationActionAllowed("owner", action, true, false)
     }

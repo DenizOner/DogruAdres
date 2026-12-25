@@ -168,6 +168,25 @@ describe("PermissionGroupOperations.personalEffectivePermission", () => {
     ).resolves.toBe(false)
   })
 
+  it("fails closed for an unknown membership role even with a personal or group grant", async () => {
+    const db = makeDb({
+      membership: [{
+        id: membershipId,
+        organization_id: "daorg_1",
+        role: "guest",
+        protected_owner: false,
+        status: "active",
+      }],
+      personal: [{ mode: "allow" }],
+      groups: [{ actions: ["vehicle.update"] }],
+    })
+
+    await expect(
+      operations.personalEffectivePermission(db, membershipId, "vehicle.update"),
+    ).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(1)
+  })
+
   it("fails closed when personal permission rows are duplicated or malformed", async () => {
     for (const personal of [
       [{ mode: "deny" }, { mode: "allow" }],
