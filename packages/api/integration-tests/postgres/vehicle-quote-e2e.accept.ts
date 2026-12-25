@@ -86,8 +86,23 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(vehRows.length, 1, "Real PG16 must persist created vehicle")
   const vehicleId = String(vehRows[0].id)
 
-  // 3. Create active Rehber contact via real UI -> real PG16
+  // 3. Create active Rehber contact via real UI -> real PG16.
+  // Seed 105 older active cards first so the newly-created target is beyond
+  // the first 100-row API page. The quote selectors must follow every cursor.
   await browser.wait("!document.getElementById('company-contacts-panel').hidden")
+  const contactPageSeed = 'qpage' + Date.now().toString(36)
+  await q(
+    `INSERT INTO da_org_contact
+       (id, organization_id, card_kind, first_name, last_name, needs_reconciliation,
+        contact_type, display_name, status, created_by_person_id, updated_by_person_id, created_at)
+     SELECT 'dacnt_' || $2 || '_' || g::text, $1, 'person', 'Sayfa', 'Kontrol', false,
+            'customer', 'Teklif Sayfa Kontrolü ' || g::text, 'active',
+            'daprs_quote_page_seed', 'daprs_quote_page_seed',
+            now() - ((106 - g)::int * interval '1 minute')
+       FROM generate_series(1, 105) g
+     ON CONFLICT (id) DO NOTHING`,
+    [organizationId, contactPageSeed]
+  )
   await browser.eval(`(() => {
     const f = document.getElementById('company-contact-form');
     f.elements.card_kind.value = 'person';
@@ -98,10 +113,19 @@ export async function verifyVehicleAndQuoteE2E(
     f.elements.business_email.value = 'ahmet-e2e@example.invalid';
   })()`)
   await browser.click("#company-contact-form button[type='submit']")
+  // The new contact sorts after the 105 older fixtures, so follow the real Rehber cursor.
+  await browser.wait("document.querySelector('#company-contacts-list .da-contacts-more')")
+  await browser.click("#company-contacts-list .da-contacts-more")
   await browser.wait("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
   const contactRows = await q("SELECT id FROM da_org_contact WHERE organization_id=$1 AND display_name='Ahmet Filo E2E' AND deleted_at IS NULL", [organizationId])
   assert.equal(contactRows.length, 1, "Real PG16 must persist Rehber contact")
   const contactId = String(contactRows[0].id)
+  // Make the target newer than all 105 synthetic cards. Rehber orders
+  // contacts by (created_at ASC, id ASC), so this target must be on page 2.
+  await q("UPDATE da_org_contact SET created_at = now() + interval '2 hours' WHERE id=$1 AND organization_id=$2", [contactId, organizationId])
+  // This select is populated from the quote target cache, not from the
+  // contact-row click helper; seeing the target proves page two was fetched.
+  await browser.wait(`Array.from(document.querySelectorAll('#company-vehicle-quote-contact-select option')).some(o => o.value === ${JSON.stringify(contactId)})`)
 
   // 4. Link & unlink Rehber contact to Vehicle + edit Vehicle via real Detail Card UI -> PG16
   await browser.eval(`(() => {
@@ -256,6 +280,22 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.click("#company-quote-send-form button[type='submit']")
   await browser.wait("document.getElementById('company-quotes-list').textContent.includes('[Gönderildi]')")
 
+  // Expiry is derived for reads. Persisted lifecycle status remains sent;
+  // the quote list exposes effective_status=expired without writing a transition.
+  await q("UPDATE da_quote SET valid_until = now() - interval '1 day' WHERE id=$1", [quoteId])
+  await q("UPDATE da_quote_version SET valid_until = now() - interval '1 day' WHERE quote_id=$1 AND version_number=1", [quoteId])
+  const expiryProjection = await browser.eval(`(async () => {
+    const response = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}));
+    const body = await response.json().catch(() => ({}));
+    const quote = (body.quotes || []).find(row => row.id === ${JSON.stringify(quoteId)});
+    return { status: response.status, persistedStatus: quote?.status, effectiveStatus: quote?.effective_status };
+  })()`)
+  assert.equal(expiryProjection.status, 200)
+  assert.equal(expiryProjection.persistedStatus, "sent")
+  assert.equal(expiryProjection.effectiveStatus, "expired")
+
+  // Explicitly renew using the SAME 10-business-day value as the stored quote.
+  // This is a real PG16 + browser path, not a service-only mock.
   // Edit quote items, quantity, and price -> creates v2 draft, clears approval, and recalculates persisted totals
   await browser.eval(`(() => {
     const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem Teklifi'));
@@ -265,6 +305,10 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.eval(`(() => {
     const f = document.getElementById('company-quote-edit-form');
     f.elements.title.value = 'E2E Coklu Kalem v2';
+    // The stored validity is still 10 business days. Explicit renewal must
+    // recalculate from today even though the numeric value is unchanged.
+    f.elements.validity_business_days.value = '10';
+    f.elements.renew_validity.checked = true;
     const rows = f.querySelectorAll('.da-quote-item-row');
     rows[0].querySelector('[name="quantity"]').value = '3';
     rows[0].querySelector('[name="unit_price_tl"]').value = '600.00';
@@ -276,6 +320,9 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(Number(v2Row.active_version), 2)
   assert.equal(v2Row.approved_version, null)
   assert.equal(Number(v2Row.total_kurus), 246060, "Recalculated v2 total_kurus (3*600 + 250.50 + 20% KDV) must persist")
+  const [renewedQuote] = await q("SELECT validity_business_days, valid_until FROM da_quote WHERE id=$1", [quoteId])
+  assert.equal(Number(renewedQuote.validity_business_days), 10, "Renewal must preserve the same selected business-day count")
+  assert.ok(new Date(renewedQuote.valid_until).getTime() > Date.now(), "Explicit renewal must move valid_until forward from today")
 
   // Re-approve v2 and send using inline NEW Rehber contact creation (F02)
   await approveViaSecondOwner(quoteId, 2)

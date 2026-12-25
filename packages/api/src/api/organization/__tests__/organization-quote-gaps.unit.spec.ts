@@ -17,7 +17,7 @@ import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import { GET as contactDetailGet } from "../contacts/[id]/detail/route"
 import { GET as profileGet, PATCH as profilePatch } from "../profile/route"
 import { GET as exportGet } from "../quotes/export/route"
-import { PATCH as quotePatch, POST as quotePost } from "../quotes/route"
+import { GET as quoteGet, PATCH as quotePatch, POST as quotePost } from "../quotes/route"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 const ORG = "daorg_01"
@@ -584,6 +584,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
   const CONTACT = "dacnt_history_target"
   const makePage = () => [{
     id: "daqt_history_adapter", organization_id: ORG, quote_number: "TKL-HISTORY-ADAPTER",
+    status: "sent", valid_until: new Date("2000-01-01T00:00:00.000Z"),
     target_contact_id: null, target_name: null, created_at: "2026-12-17T10:00:00.000Z",
     deleted_at: null, _is_recipient: "t",
   }]
@@ -608,6 +609,8 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     expect(calls[1].params).toEqual([ORG, CONTACT, "daqt_history_adapter"])
     expect(result.quotes).toHaveLength(1)
     expect(result.quotes[0].relation).toBe("recipient")
+    expect(result.quotes[0].status).toBe("sent")
+    expect(result.quotes[0].effective_status).toBe("expired")
     expect(result.quotes[0].sends).toEqual(makeSend())
     expect(result.has_more).toBe(false)
     expect(result.next_cursor).toBeNull()
@@ -751,6 +754,98 @@ describe("#779 G03/G04 route surfaces", () => {
     return res
   }
 
+  test("quote list route defaults to keyset cursor, preserves explicit offset clients, and rejects invalid cursors", async () => {
+    const cursor = Buffer.from(JSON.stringify({
+      t: "2026-12-25T12:00:00.000001Z",
+      id: "daqt_cursor_01",
+    }), "utf8").toString("base64url")
+    const calls: any[] = []
+    const makeRequest = (query: Record<string, unknown>, listError?: Error) => ({
+      query: { organization: ORG, ...query },
+      headers: { cookie: "da_session=tok_valid" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: ORG, role: "owner" }],
+              }),
+            }
+          }
+          if (name === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              listLiveQuotes: async (_org: string, _vehicle: string | null, options: any) => {
+                calls.push(options)
+                if (listError) throw listError
+                return {
+                  quotes: [], total: 0, limit: options.limit, offset: options.offset ?? 0,
+                  has_more: false, next_cursor: null,
+                }
+              },
+              getOrgSettings: async () => ({ default_validity_business_days: 7 }),
+              listQuoteSendHistory: async () => ({ sends: [], has_more: false, next_cursor: null }),
+            }
+          }
+          if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+          return {}
+        },
+      },
+    })
+    const defaultRes = makeRes()
+    await quoteGet(makeRequest({ limit: "50" }) as any, defaultRes)
+    expect(defaultRes.statusCode).toBe(200)
+    expect(calls[0]).toEqual({
+      limit: 50, cursor: null, useCursor: true, targetContactId: null,
+    })
+    expect(defaultRes.body.next_cursor).toBeNull()
+
+    const cursorRes = makeRes()
+    await quoteGet(makeRequest({ limit: "25", cursor }) as any, cursorRes)
+    expect(cursorRes.statusCode).toBe(200)
+    expect(calls[1]).toEqual({
+      limit: 25, cursor, useCursor: true, targetContactId: null,
+    })
+
+    const legacyRes = makeRes()
+    await quoteGet(makeRequest({ limit: "25", offset: "50" }) as any, legacyRes)
+    expect(legacyRes.statusCode).toBe(200)
+    expect(calls[2]).toEqual({ limit: 25, offset: 50, targetContactId: null })
+
+    const beforeInvalid = calls.length
+    const invalidRes = makeRes()
+    await quoteGet(makeRequest({ cursor: "not-a-valid-base64url-cursor" }) as any, invalidRes)
+    expect(invalidRes.statusCode).toBe(400)
+    expect(calls).toHaveLength(beforeInvalid)
+
+    // The request-boundary guard must reject non-string/oversized cursors
+    // before the cursor decoder or service is invoked.
+    const oversizedRes = makeRes()
+    await quoteGet(makeRequest({ cursor: "x".repeat(513) }) as any, oversizedRes)
+    expect(oversizedRes.statusCode).toBe(400)
+    expect(calls).toHaveLength(beforeInvalid)
+
+    // A cursor can pass the route's structural check but fail in the service
+    // adapter. Preserve 400 for a malformed cursor and 503 for unavailable PG.
+    const serviceInvalidRes = makeRes()
+    await quoteGet(
+      makeRequest({ cursor }, new Error("QUOTE_CURSOR_INVALID")) as any,
+      serviceInvalidRes
+    )
+    expect(serviceInvalidRes.statusCode).toBe(400)
+
+    const pgUnavailableRes = makeRes()
+    await quoteGet(
+      makeRequest({ cursor }, new Error("QUOTE_HISTORY_PG_UNAVAILABLE")) as any,
+      pgUnavailableRes
+    )
+    expect(pgUnavailableRes.statusCode).toBe(503)
+
+    // Unexpected service failures are not masked as pagination errors.
+    await expect(
+      quoteGet(makeRequest({ cursor }, new Error("unexpected quote query failure")) as any, makeRes())
+    ).rejects.toThrow("unexpected quote query failure")
+  })
+
   test("contact detail: quote history failure surfaces 502 instead of empty history; success maps relations without person ids", async () => {
     const detailReq = (quoteSvc: any) => ({
       params: { id: "dacnt_01" },
@@ -785,7 +880,7 @@ describe("#779 G03/G04 route surfaces", () => {
     await contactDetailGet(detailReq({
       listContactQuoteHistory: async () => ({
         quotes: [{
-          id: "daqt_both1", quote_number: "TKL-BOTH", title: "İkili", status: "sent", total_kurus: 200, currency: "TRY",
+          id: "daqt_both1", quote_number: "TKL-BOTH", title: "İkili", status: "sent", effective_status: "expired", total_kurus: 200, currency: "TRY",
           target_contact_id: "dacnt_01", target_name: "Ahmet", relation: "both",
           sends: [{ version_number: 1, recipient_name: "Ahmet", recipient_channel: "manual", sent_at: "2026-12-01T10:00:00Z", sent_by_person_id: "p_sender" }],
           created_at: "2026-12-01T09:00:00Z", sent_at: "2026-12-01T10:00:00Z",
@@ -795,6 +890,7 @@ describe("#779 G03/G04 route surfaces", () => {
     }) as any, okRes)
     expect(okRes.statusCode).toBe(200)
     expect(okRes.body.quote_history[0].relation).toBe("both")
+    expect(okRes.body.quote_history[0].status).toBe("expired")
     expect(okRes.body.quote_history[0].sends[0].recipient_name).toBe("Ahmet")
     expect(okRes.body.quote_history[0].sends[0].sent_by_display_name).toBe("Gönderen Adı")
     expect(JSON.stringify(okRes.body)).not.toContain("p_sender")

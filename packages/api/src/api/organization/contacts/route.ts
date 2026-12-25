@@ -225,6 +225,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     if (error?.message === "REHBER_CURSOR_INVALID") {
       return res.status(400).json({ message: "Invalid cursor" })
     }
+    if (error?.message === "REHBER_CURSOR_PG_UNAVAILABLE" || error?.message === "REHBER_CURSOR_ROW_INVALID") {
+      return res.status(503).json({ message: "Contact pagination is temporarily unavailable" })
+    }
     throw error
   }
   const contacts = page.contacts as any[]

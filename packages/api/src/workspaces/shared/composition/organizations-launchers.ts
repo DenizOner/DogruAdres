@@ -528,6 +528,9 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
         <label class="da-label">Geçerlilik (İş Günü)
           <input name="validity_business_days" type="number" min="1" max="365" required class="da-input" style="width:6.5rem">
         </label>
+        <label class="da-label" style="display:flex;align-items:center;gap:.35rem">
+          <input name="renew_validity" type="checkbox"> Geçerliliği bugün itibarıyla yenile
+        </label>
         <label class="da-label">Filigran Metni
           <input name="watermark_text" type="text" maxlength="24" required class="da-input" style="width:7rem">
         </label>

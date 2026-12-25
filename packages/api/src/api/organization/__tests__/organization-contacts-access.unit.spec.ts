@@ -148,6 +148,32 @@ describe("/organization/contacts routes", () => {
     expect(res._body.contacts[0].display_name).toBe("Yedek Parça A.Ş.")
   })
 
+  it("returns 503 when the Rehber keyset query is unavailable instead of an empty page", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
+        person_id: "daprs_1",
+        organization_id: "daorg_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        role: "owner",
+      })),
+    })
+    const res = makeRes()
+    await GET(
+      {
+        query: { organization_id: "daorg_1", limit: "50" },
+        scope: {
+          resolve: (key: string) => key === DOGRUADRES_REHBER_MODULE
+            ? { listContactsPage: async () => { throw new Error("REHBER_CURSOR_PG_UNAVAILABLE") } }
+            : null,
+        },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(503)
+    expect(res._body.message).toContain("pagination")
+  })
+
   it("REH-042: non-protected-owner contacts.read never receives canonical Person fields", async () => {
     const personalPersonDisplayFields = jest.fn(async () => [
       { id: "daprs_emp", display_name: "Gizli İsim", mobile_phone: "+905551234567" },

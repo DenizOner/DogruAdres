@@ -156,6 +156,43 @@ export type QuoteCompanySnapshot = {
 }
 
 /**
+ * Main quote-list keyset query. The cursor timestamp is emitted directly
+ * by PostgreSQL at microsecond precision; normalizing it through JS Date
+ * would collapse rows created within the same millisecond.
+ *
+ * Optional vehicle/target filters are paired parameters so every query
+ * keeps one stable placeholder contract. The tuple predicate is DESC:
+ * rows strictly older than the cursor are returned, with id as a
+ * deterministic tie-breaker for identical created_at timestamps.
+ */
+const QUOTE_LIVE_PAGE_SQL = `
+  SELECT q.*,
+    to_char(q."created_at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursor_created_at"
+  FROM "da_quote" q
+  WHERE q."organization_id" = ?
+    AND q."deleted_at" IS NULL
+    AND (?::text IS NULL OR q."vehicle_id" = ?::text)
+    AND (?::text IS NULL OR q."target_contact_id" = ?::text)
+    AND (
+      ?::timestamptz IS NULL
+      OR (q."created_at", q."id") < (?::timestamptz, ?::text)
+    )
+  ORDER BY q."created_at" DESC, q."id" DESC
+  LIMIT ?;
+`
+
+/**
+ * Time-derived quote status shared by the main list and Rehber history.
+ * Never persist this projection: the append-only lifecycle/audit record
+ * remains the source of truth for what happened to the quote.
+ */
+function effectiveQuoteStatus_(row: any, observedAt: Date): string {
+  const persistedStatus = String(row?.status ?? "")
+  const expiryApplies = persistedStatus === "draft" || persistedStatus === "approved" || persistedStatus === "sent"
+  return expiryApplies && isQuoteExpired(row?.valid_until, observedAt) ? "expired" : persistedStatus
+}
+
+/**
  * #779 G04 (DA-QUOTE-REPAIR): DB-level keyset history query.
  * Placeholder style is `?` because this codebase's executors
  * (transactionManager.execute / __pg_connection__.raw) are MikroORM
@@ -423,10 +460,19 @@ export default class QuoteModuleService extends QuoteBaseService {
   async listLiveQuotes(
     organizationId: string,
     vehicleId?: string | null,
-    options?: { limit?: number; offset?: number; recipientContactId?: string | null; targetContactId?: string | null }
+    options?: {
+      limit?: number
+      offset?: number
+      cursor?: string | null
+      useCursor?: boolean
+      recipientContactId?: string | null
+      targetContactId?: string | null
+    }
   ) {
     const limit = Math.max(1, Math.min(100, Math.trunc(options?.limit ?? 100)))
     const offset = Math.max(0, Math.trunc(options?.offset ?? 0))
+    const useCursor = options?.useCursor === true
+    const cursor = useCursor ? decodeQuoteCursor(options?.cursor) : null
     const filters: Record<string, unknown> = { organization_id: organizationId, deleted_at: null }
     if (vehicleId) filters.vehicle_id = vehicleId
     // #779 G02: the contact filter selects quotes by commercial TARGET.
@@ -435,20 +481,13 @@ export default class QuoteModuleService extends QuoteBaseService {
     const targetFilter = options?.targetContactId ?? options?.recipientContactId
     if (targetFilter) filters.target_contact_id = targetFilter
 
-    // DB-level pagination: try a Medusa count query first (listQuotes with
-    // pagination meta returns [rows, count] in real registrations).
+    // DB-level total count remains compatible with the existing list API.
+    // Cursor pages no longer use OFFSET for row retrieval.
     const countObj: any = await (this as any).listQuotes(filters, {
       order: { created_at: "DESC", id: "DESC" },
       take: 0,
       skip: 0,
     })
-    const pageResult: any = await this.listQuotes(filters, {
-      order: { created_at: "DESC", id: "DESC" },
-      take: limit,
-      skip: offset,
-    })
-    const pageRows: any[] = (Array.isArray(pageResult?.[0]) ? pageResult[0] : pageResult) || []
-    const livePage = pageRows.filter((r: any) => !r.deleted_at)
     let total: number
     if (Array.isArray(countObj) && Array.isArray(countObj[0]) && typeof countObj[1] === "number") {
       total = Number(countObj[1])
@@ -476,14 +515,87 @@ export default class QuoteModuleService extends QuoteBaseService {
       }
       total = scanned
     }
+
+    let pageRows: any[] = []
+    let hasMore = false
+    let nextCursor: string | null = null
+    if (useCursor) {
+      const executor = resolveQuoteHistoryExecutor_(
+        {},
+        (this as any).__pg_connection__,
+        (this as any).baseRepository_,
+        (this as any).quoteListPgExecute_,
+      )
+      const cursorTime = cursor?.t ?? null
+      const cursorId = cursor?.id ?? null
+      const fetched: any[] = await executor.execute(QUOTE_LIVE_PAGE_SQL, [
+        organizationId,
+        vehicleId ?? null,
+        vehicleId ?? null,
+        targetFilter ?? null,
+        targetFilter ?? null,
+        cursorTime,
+        cursorTime,
+        cursorId,
+        limit + 1,
+      ])
+      const liveFetched = (fetched || []).filter((row: any) => row && !row.deleted_at)
+      hasMore = liveFetched.length > limit
+      pageRows = liveFetched.slice(0, limit)
+      const last = pageRows[pageRows.length - 1]
+      const lastCursorTime = last && typeof last._cursor_created_at === "string" &&
+        Number.isFinite(Date.parse(last._cursor_created_at))
+        ? last._cursor_created_at
+        : null
+      // Never downgrade cursor precision to JavaScript Date milliseconds:
+      // the SQL projection is the ordering authority for this page.
+      if (hasMore && (!last || !lastCursorTime || !last.id)) {
+        throw new Error("QUOTE_CURSOR_ROW_INVALID")
+      }
+      nextCursor = hasMore && last
+        ? encodeQuoteCursor({ t: lastCursorTime!, id: String(last.id) })
+        : null
+    } else {
+      // Backward-compatible offset path for older clients. New workspace
+      // clients use the keyset path above so concurrent inserts cannot shift
+      // an already-issued continuation page.
+      const pageResult: any = await this.listQuotes(filters, {
+        order: { created_at: "DESC", id: "DESC" },
+        take: limit,
+        skip: offset,
+      })
+      pageRows = (Array.isArray(pageResult?.[0]) ? pageResult[0] : pageResult) || []
+      hasMore = offset + pageRows.filter((r: any) => !r.deleted_at).length < total
+    }
+
+    const livePage = pageRows.filter((r: any) => !r.deleted_at)
     const quoteIds = livePage.map((q: any) => q.id)
     const byQuote = await this.loadVersionsForPage_(organizationId, quoteIds)
+
+    // Expiry is a time-derived presentation state, not a background write.
+    // Keep the persisted lifecycle status unchanged so historical state,
+    // append-only audit records and the transition matrix remain intact.
+    const observedAt = new Date()
+
     return {
-      quotes: livePage.map((q: any) => ({ ...q, versions: byQuote.get(q.id) ?? [] })),
+      quotes: livePage.map((q: any) => {
+        // The private microsecond cursor value is used only to issue the next
+        // page and must not leak into the workspace DTO.
+        const { _cursor_created_at: _cursorCreatedAt, ...quote } = q
+        return {
+          ...quote,
+          effective_status: effectiveQuoteStatus_(q, observedAt),
+          versions: (byQuote.get(q.id) ?? []).map((version: any) => ({
+            ...version,
+            effective_status: effectiveQuoteStatus_(version, observedAt),
+          })),
+        }
+      }),
       total,
       limit,
-      offset,
-      has_more: offset + livePage.length < total,
+      offset: useCursor ? 0 : offset,
+      has_more: hasMore,
+      next_cursor: useCursor ? nextCursor : null,
     }
   }
 
@@ -614,12 +726,14 @@ export default class QuoteModuleService extends QuoteBaseService {
         arr.push(s)
         sendsByQuote.set(String(s.quote_id), arr)
       }
+      const observedAt = new Date()
       for (const r of page) {
         const { _is_recipient, ...q } = r
         const isTarget = q.target_contact_id != null && String(q.target_contact_id) === contactId
         const isRecipient = _is_recipient === true || _is_recipient === "t"
         quotes.push({
           ...q,
+          effective_status: effectiveQuoteStatus_(q, observedAt),
           relation: isTarget && isRecipient ? "both" : isTarget ? "target" : "recipient",
           sends: sendsByQuote.get(String(q.id)) ?? [],
         })
@@ -922,7 +1036,11 @@ export default class QuoteModuleService extends QuoteBaseService {
     }
     const nextVersionNumber = Number(existing.active_version || 1) + 1
     const validityDays = parsed.validity_business_days ?? existing.validity_business_days
-    const validUntil = parsed.validity_business_days
+    // A changed validity value keeps the established "recalculate from now"
+    // behavior. The explicit flag also lets users renew using the same day
+    // count; an unchanged value without that flag preserves the exact expiry.
+    const shouldRenewValidity = parsed.validity_business_days !== undefined || parsed.renew_validity === true
+    const validUntil = shouldRenewValidity
       ? addBusinessDaysIstanbul(new Date(), validityDays)
       : existing.valid_until
     const draftWatermark = parsed.draft_watermark_enabled ?? existing.draft_watermark_enabled
@@ -1085,6 +1203,8 @@ export default class QuoteModuleService extends QuoteBaseService {
         "title",
         "items",
         "total_kurus",
+        ...(parsed.validity_business_days !== undefined ? ["validity_business_days"] : []),
+        ...(shouldRenewValidity ? ["valid_until"] : []),
         ...(targetContactProvided ? ["recipient_contact_id"] : []),
       ],
       sharedContext
@@ -1304,6 +1424,12 @@ export default class QuoteModuleService extends QuoteBaseService {
     const allowed = QUOTE_TRANSITIONS[String(existing.status)] ?? []
     if (!allowed.includes(parsed.status)) {
       throw new Error("QUOTE_INVALID_TRANSITION")
+    }
+    // Accepted/rejected are commercial responses to a still-valid offer.
+    // The read projection alone is not a security boundary: enforce expiry
+    // here as well so direct API calls cannot accept/reject an expired quote.
+    if ((parsed.status === "accepted" || parsed.status === "rejected") && isQuoteExpired(existing.valid_until)) {
+      throw new Error("QUOTE_EXPIRED")
     }
     // Post-send cancel requires Owner/Admin (#779 decision).
     if (parsed.status === "cancelled" && existing.status === "sent" && actor.role === "member") {
