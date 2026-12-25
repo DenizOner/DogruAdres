@@ -1,5 +1,5 @@
 // Kişisel konsol istemci betiği: quotes.ts
-export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTargetsReq=0,quoteSubmitSeq=0,quoteContactsLoadSeq=0,quoteContactsLoadPromise=null,quoteContactsLoadOrg='',quoteContactsCacheOrg='',quoteOrgRole='',quotesLoadedOrg='',vehicleQuotesLoadedId='',lastInitializedVehicleQuoteId='',quoteSubmitting=false,editingQuoteObj=null,sendingQuoteObj=null,cachedQuoteContacts=[],cachedQuoteVehicles=[],cachedQuoteSettings={};
+export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTargetsReq=0,quoteSubmitSeq=0,quoteContactsLoadSeq=0,quoteContactsLoadPromise=null,quoteContactsLoadOrg='',quoteContactsCacheOrg='',quoteContactsCacheAt=0,quoteOrgRole='',quotesLoadedOrg='',vehicleQuotesLoadedId='',lastInitializedVehicleQuoteId='',quoteSubmitting=false,editingQuoteObj=null,sendingQuoteObj=null,cachedQuoteContacts=[],cachedQuoteVehicles=[],cachedQuoteSettings={};
   const quoteEpoch=()=>typeof viewEpoch!=='undefined'?viewEpoch:0;
   const quoteOrgReq=()=>typeof organizationRequest!=='undefined'?organizationRequest:0;
   const QUOTE_STATUS_LABELS={draft:'Taslak',approved:'Onaylı',sent:'Gönderildi',accepted:'Kabul Edildi',rejected:'Reddedildi',expired:'Süresi Doldu',cancelled:'İptal Edildi'};
@@ -118,7 +118,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
   }
   function clearCompanyQuotes(){
     ++quoteReq;++vehicleQuotesReq;++quoteTargetsReq;++quoteSubmitSeq;
-    quoteOrgRole='';quotesLoadedOrg='';vehicleQuotesLoadedId='';quoteSubmitting=false;editingQuoteObj=null;sendingQuoteObj=null;cachedQuoteContacts=[];quoteContactsCacheOrg='';cachedQuoteVehicles=[];cachedQuoteSettings={};quoteContactsLoadSeq++;quoteContactsLoadPromise=null;quoteContactsLoadOrg='';
+    quoteOrgRole='';quotesLoadedOrg='';vehicleQuotesLoadedId='';quoteSubmitting=false;editingQuoteObj=null;sendingQuoteObj=null;cachedQuoteContacts=[];quoteContactsCacheOrg='';quoteContactsCacheAt=0;cachedQuoteVehicles=[];cachedQuoteSettings={};quoteContactsLoadSeq++;quoteContactsLoadPromise=null;quoteContactsLoadOrg='';
     const panel=el('company-quotes-panel');if(panel)panel.hidden=true;
     const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
     for(const id of ['company-quotes-list','company-quote-edit-items-container']){const n=el(id);if(n&&typeof n.replaceChildren==='function')n.replaceChildren();}
@@ -164,7 +164,9 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
   async function loadAllQuoteContacts(orgId,forceRefresh){
     // Reuse a successful organization-scoped snapshot, or share the same
     // in-flight request when company and vehicle panels load together.
-    if(!forceRefresh&&quoteContactsCacheOrg===orgId)return cachedQuoteContacts;
+    // A short TTL lets changes made in another user session appear without
+    // repeated Rehber requests every time the quote panel is reopened.
+    if(!forceRefresh&&quoteContactsCacheOrg===orgId&&Date.now()-quoteContactsCacheAt<30_000)return cachedQuoteContacts;
     if(!forceRefresh&&quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId)return quoteContactsLoadPromise;
     const seq=++quoteContactsLoadSeq;
     const loadPromise=(async()=>{
@@ -190,6 +192,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
           if(seq===quoteContactsLoadSeq&&orgId===currentOrg){
             cachedQuoteContacts=result;
             quoteContactsCacheOrg=orgId;
+            quoteContactsCacheAt=Date.now();
           }
           return result;
         }
@@ -226,6 +229,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       // inaccessible contacts selectable from an earlier cache snapshot.
       cachedQuoteContacts=Array.isArray(contacts)?contacts:[];
       quoteContactsCacheOrg=Array.isArray(contacts)?orgId:'';
+      quoteContactsCacheAt=Array.isArray(contacts)?Date.now():0;
       if(vehiclesRes&&Array.isArray(vehiclesRes.vehicles)){
         cachedQuoteVehicles=vehiclesRes.vehicles;
       }
@@ -558,6 +562,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(!Array.isArray(contactsRes)){
         cachedQuoteContacts=[];
         quoteContactsCacheOrg='';
+        quoteContactsCacheAt=0;
       }
       cachedQuoteVehicles=vehiclesRes.vehicles||[];
       syncQuoteTargetSelects();
@@ -664,6 +669,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(!Array.isArray(contactsRes)){
         cachedQuoteContacts=[];
         quoteContactsCacheOrg='';
+        quoteContactsCacheAt=0;
       }
       populateQuoteSelectPreserve('company-vehicle-quote-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
       if(lastInitializedVehicleQuoteId!==vehicleId){
