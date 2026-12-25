@@ -26,6 +26,7 @@ import {B06Chrome} from "./mfa-enrollment-ui-browser"
 import {notificationSettingsJourney,verifyCustomerUnlinkRace} from "./personal-journeys.accept"
 import {verifyVehicleAndQuoteE2E} from "./vehicle-quote-e2e.accept"
 import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
+import { resolveChromeCoreShard } from "./fixtures/chrome-core-shard"
 import { runStoreNameTransferSuite } from "./fixtures/store-name-transfer-suite"
 import { runStoreNameRaceSuite } from "./fixtures/store-name-race-suite"
 import {createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
@@ -266,6 +267,7 @@ export default async function({container}:any){
   try{
     assert.equal((await q("select current_database() db"))[0].db,u.pathname.slice(1))
     assert.equal((await q("select mfa_activated from da_session_policy where id='current'"))[0].mfa_activated,!preparing)
+    const chromeCoreShard=resolveChromeCoreShard(process.env.CHROME_CORE_SHARD)
     const rand=randomBytes(8).toString("hex"),auth=container.resolve("auth")
     const users=container.resolve("user"),foundation=container.resolve("dogruadresAccess")
     const native=container.resolve("seller")
@@ -5551,6 +5553,10 @@ export default async function({container}:any){
       String(secondRedis.stdout??"").includes("B22_REDIS_NATIVE_LOCK_RECOVERED_AFTER_TTL"),
       "B22 native Redis must deny active key, then recover after expiry")
     process.stdout.write("\nPASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis\n")
+    if(chromeCoreShard==="q1-q2"){
+      process.stdout.write("\nPASS Chrome Core shard q1-q2 complete at measured 50% boundary\n")
+      return
+    }
 
 
     // Redis Cart crash recovery extracted into helper to fix TS2563
