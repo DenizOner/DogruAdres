@@ -111,15 +111,29 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // field check would read 'undefined' and would incorrectly block all valid users.
   // SQL contract reference: packages/api/src/modules/dogruadres-access/sessions/identity-session.ts:232-249
 
+  // Project the caller's current delete capability from the same live
+  // permission-group evaluation used by the Policy A mutation adapter.
+  // The UI consumes this result only for affordance visibility; DELETE
+  // independently repeats the authoritative post-lock decision.
+  let canDeleteVehicle = false
+  if (typeof orgDecision.person_id === "string") {
+    try {
+      const membership = await svc.getActiveMembership(orgDecision.person_id, activeOrg.id)
+      if (membership?.id) {
+        canDeleteVehicle = await svc.personalEffectivePermission(membership.id, "vehicle.delete")
+      }
+    } catch {
+      canDeleteVehicle = false
+    }
+  }
+
   const includeDeleted = req.query?.include_deleted === "true" || req.query?.include_deleted === "1"
   const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
   const vehicles = includeDeleted
-    ? await vehicleService.listVehicles(
-        { organization_id: activeOrg.id },
-        { withDeleted: true, order: { created_at: "DESC" } }
-      )
+    ? await vehicleService.listAllVehicles(activeOrg.id)
     : await vehicleService.listLiveVehicles(activeOrg.id)
   return res.json({
+    permissions: { vehicle_delete: canDeleteVehicle },
     vehicles: vehicles.map((v: any) => ({
       id: v.id,
       organization_id: v.organization_id,
