@@ -9,7 +9,6 @@ on:
 
 permissions:
   actions: write
-  contents: read
 
 concurrency:
   group: scheduled-deploy-to-oracle
