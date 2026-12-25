@@ -1000,22 +1000,24 @@ describe("VehicleModuleService order assignment & split-qty logic", () => {
 
 describe("Vehicle purchase history read permission", () => {
   it("denies GET when the buyer can read purchases but Vehicle read permission is denied", async () => {
+    const readOrgId = "daorg_01JBMX1234567890ABCDEFGH0"
+    const readVehicleId = "daveh_01JBMX1234567890ABCDEFGH1"
     const effective = jest.fn().mockResolvedValue(false)
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
         actor_type: "member",
         actor_id: "mem_01",
-        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+        organizations: [{ id: readOrgId, membership_id: "damem_vehicle_test", role: "member" }],
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({
         person_id: "daprs_01",
-        organization_id: orgId,
+        organization_id: readOrgId,
       }),
       personalEffectivePermission: effective,
     })
     const req: any = {
-      query: { organization: orgId, vehicle_id: vehicleId },
+      query: { organization: readOrgId, vehicle_id: readVehicleId },
       scope: { resolve: jest.fn() },
     }
     const res = makeRes()
