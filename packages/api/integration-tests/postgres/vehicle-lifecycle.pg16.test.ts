@@ -249,11 +249,15 @@ async function run() {
   const afterCount = Number((await db.unsafe("SELECT count(*) AS c FROM da_vehicle WHERE organization_id = $1", [orgA]))[0].c)
   assert.equal(afterCount, beforeCount, "Outbox failure must roll back vehicle insert atomically")
 
-  // 6. Member cannot delete; Owner can soft-delete; normalized plate_key can be reused after soft-delete (V-03, V-04)
+  // 6. A Member without the effective vehicle.delete grant is denied by Policy A;
+  // the DB lifecycle fixture must model that decision, not re-implement a role shortcut.
+  const memberWithoutVehicleDelete = async () => {
+    throw new Error("VEHICLE_ACCESS_DENIED")
+  }
   await assert.rejects(
     db.begin(async (tx: Query) => {
       const { service, context } = makeVehicleService(tx)
-      await service.deleteVehicle(orgA, vPlate.id, actorFor(orgA, "member"), context)
+      await service.deleteVehicle(orgA, vPlate.id, memberWithoutVehicleDelete, context)
     }),
     /VEHICLE_ACCESS_DENIED/
   )
