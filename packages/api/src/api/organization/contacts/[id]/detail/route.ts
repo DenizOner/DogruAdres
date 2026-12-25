@@ -112,7 +112,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       id: q.id,
       quote_number: q.quote_number,
       title: q.title,
-      status: q.status,
+      // The route's status field is the current display projection;
+      // persisted lifecycle history is left unchanged in the quote module.
+      status: q.effective_status ?? q.status,
       total_kurus: q.total_kurus,
       currency: q.currency,
       target_contact_id: q.target_contact_id ?? null,
