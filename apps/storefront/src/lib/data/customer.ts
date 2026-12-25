@@ -319,4 +319,3 @@ export const updateCustomerPassword = async (password: string, token: string): P
   return { success: true, error: null };
 };
 
-export { sendResetPasswordEmail } from './customer-password-reset';

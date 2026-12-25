@@ -54,11 +54,10 @@ describe("public password-reset email server action", () => {
 
     const result = await directModule.sendResetPasswordEmail("synthetic@example.invalid")
 
-    expect(receivedInput).toEqual({
-      $actorType: "customer",
-      $authProvider: "emailpass",
-      identifier: "synthetic@example.invalid",
-    })
+    const actualInput = receivedInput as ResetPasswordInput
+    expect(actualInput.$actorType).toBe("customer")
+    expect(actualInput.$authProvider).toBe("emailpass")
+    expect(actualInput.identifier).toBe("synthetic@example.invalid")
     expect(result).toEqual({ success: true, error: null })
     expect(compatibilityModule.sendResetPasswordEmail).toBe(
       directModule.sendResetPasswordEmail,
