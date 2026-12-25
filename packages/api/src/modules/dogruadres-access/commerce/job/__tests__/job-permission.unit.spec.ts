@@ -1,10 +1,12 @@
 import { authorizedJobOrganizationDecision, effectiveJobAllowed, isJobPermission } from "../job-permission"
 import { IdentityAccessDenied, isCurrentProtectedOwner } from "../../../sessions/identity-session"
 import { verifiedActiveHrMembership } from "../../hr/hr-permission"
+import DogruAdresAccessModuleService from "../../../service"
 
 jest.mock("../../../sessions/identity-session", () => ({
   IdentityAccessDenied: class IdentityAccessDenied extends Error {},
   isCurrentProtectedOwner: jest.fn(),
+  securitySql: jest.fn((manager: unknown) => manager),
 }))
 jest.mock("../../hr/hr-permission", () => ({
   verifiedActiveHrMembership: jest.fn(),
@@ -110,5 +112,24 @@ describe("Job Board single Organization authorization decision", () => {
     const db = { execute: jest.fn().mockResolvedValue([]) }
     await expect(authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.applications.manage"))
       .resolves.toBeNull()
+  })
+})
+
+
+describe("Job Board Access module service adapter", () => {
+  it("passes the module transaction into the canonical Job Board decision", async () => {
+    ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(current)
+    const db = { execute: jest.fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ actions: ["job.applications.read"] }]) }
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    const result = await service.personalAuthorizedJobDecision(
+      "token","daorg_company","job.applications.read",{ transactionManager: db },
+    )
+    expect(result).toMatchObject({
+      person_id:current.person_id,organization_id:"daorg_company",
+      membership_id:current.membership_id,role:"member",
+    })
+    expect(db.execute).toHaveBeenCalledTimes(2)
   })
 })
