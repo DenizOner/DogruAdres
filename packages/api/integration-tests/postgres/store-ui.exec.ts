@@ -3741,7 +3741,7 @@ export default async function({container}:any){
 
     const catalogUrl=(org:string)=>"/organization/catalog?organization_id="+
       encodeURIComponent(org)
-    await runScheduledSellerWindowSuite({
+    const { catalogAuditBefore } = await runScheduledSellerWindowSuite({
       q,
       get,
       catalogUrl,

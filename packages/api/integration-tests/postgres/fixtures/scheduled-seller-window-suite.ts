@@ -10,13 +10,17 @@ export interface ScheduledSellerWindowSuiteInput {
   secondOwnerStoreId: string
 }
 
+export interface ScheduledSellerWindowSuiteResult {
+  catalogAuditBefore: Array<{ n: number }>
+}
+
 /**
  * Reusable entry point for the scheduled seller window check from the
  * `chrome-store-onboarding` shard.
  */
 export async function runScheduledSellerWindowSuite(
   input: ScheduledSellerWindowSuiteInput,
-): Promise<void> {
+): Promise<ScheduledSellerWindowSuiteResult> {
   const { q, get, catalogUrl, organizationId, ownerStoreId, secondOwnerStoreId } =
     input
   const catalogAuditBefore = await q(
@@ -31,4 +35,5 @@ export async function runScheduledSellerWindowSuite(
     secondOwnerStoreId,
     auditBefore: Number(catalogAuditBefore[0].n),
   })
+  return { catalogAuditBefore }
 }
