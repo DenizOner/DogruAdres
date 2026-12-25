@@ -54,9 +54,11 @@ export const htmlJobBoardOrganization: string = `  <section id="company-job-boar
       <div class="da-action-row">
         <button type="submit" id="company-job-listing-save" class="da-btn da-btn-primary">Taslak ilan oluştur</button>
         <button type="button" id="company-job-listing-cancel" class="da-btn" hidden>Vazgeç</button>
-        <button type="button" id="company-job-listing-refresh" class="da-btn da-btn-sm">İlanları yenile</button>
       </div>
     </form>
+    <div class="da-action-row">
+      <button type="button" id="company-job-listing-refresh" class="da-btn da-btn-sm">İlanları yenile</button>
+    </div>
     <div id="company-job-listings" class="da-list-container"></div>
     <section id="company-job-applications" class="da-card da-card-inset" hidden aria-labelledby="company-job-applications-title">
       <h3 id="company-job-applications-title" class="da-card-header-title">İlana gelen başvurular</h3>
