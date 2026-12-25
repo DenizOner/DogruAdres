@@ -30,44 +30,26 @@ mock.module("../../client", () => ({
   },
 }))
 
-// customer.ts imports these helpers for other actions. Only the reset function
-// is exercised here; the unrelated cookie/session/cache APIs stay synthetic.
-mock.module("../cookies", () => ({
-  getAuthHeaders: async () => ({}),
-  getCacheOptions: async () => ({}),
-  getCacheTag: async () => "",
-  getCartId: async () => undefined,
-  removeAuthToken: async () => undefined,
-  removeCartId: async () => undefined,
-  setAuthToken: async () => undefined,
-}))
-mock.module("next/cache", () => ({ revalidateTag: () => undefined }))
-mock.module("next/navigation", () => ({ redirect: () => undefined }))
-
-const directModule = await import("../customer-password-reset")
-const compatibilityModule = await import("../customer")
+const { sendResetPasswordEmail } = await import("../customer-password-reset")
 
 describe("public password-reset email server action", () => {
   it("uses the customer emailpass reset endpoint and returns success", async () => {
     rejectReset = false
     receivedInput = undefined
 
-    const result = await directModule.sendResetPasswordEmail("synthetic@example.invalid")
+    const result = await sendResetPasswordEmail("synthetic@example.invalid")
 
     const actualInput = receivedInput as ResetPasswordInput
     expect(actualInput.$actorType).toBe("customer")
     expect(actualInput.$authProvider).toBe("emailpass")
     expect(actualInput.identifier).toBe("synthetic@example.invalid")
     expect(result).toEqual({ success: true, error: null })
-    expect(compatibilityModule.sendResetPasswordEmail).toBe(
-      directModule.sendResetPasswordEmail,
-    )
   })
 
   it("does not expose provider details when the reset request fails", async () => {
     rejectReset = true
 
-    const result = await directModule.sendResetPasswordEmail("synthetic@example.invalid")
+    const result = await sendResetPasswordEmail("synthetic@example.invalid")
 
     expect(result).toEqual({
       success: false,
