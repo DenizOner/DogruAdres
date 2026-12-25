@@ -96,7 +96,7 @@ jobs:
           cat /proc/net/dev
           echo
           echo "=== Top processes by CPU ==="
-          ps -eo pid,comm,%cpu,%mem,rss --sort=-%cpu | head -n 11
+          ps -eo pid,comm,%cpu,%mem,rss --sort=-%cpu | sed -n '1,11p'
           echo
           echo "=== PM2 process status ==="
           if command -v pm2 >/dev/null 2>&1; then
