@@ -243,6 +243,15 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
   })
 
   describe("SEO metadata and JSON-LD brand contract (#638)", () => {
+    it("normalizes repeated trailing slashes when building the approved logo URL", async () => {
+      const { getApprovedSiteLogoUrl } = await import(
+        "@/lib/helpers/brand-metadata"
+      )
+      expect(
+        getApprovedSiteLogoUrl("https://store.example.invalid///"),
+      ).toBe("https://store.example.invalid/Logo.svg")
+    })
+
     it("uses the approved DoğruAdres brand and real 188x40 SVG dimensions", async () => {
       const originalBase = process.env.NEXT_PUBLIC_BASE_URL
       const originalName = process.env.NEXT_PUBLIC_SITE_NAME
