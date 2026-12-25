@@ -239,20 +239,6 @@ export async function verifyVehicleAndQuoteE2E(
   // Verify raw daper_* IDs are NOT leaked in UI
   assert.equal(await browser.eval("document.getElementById('company-quotes-list').textContent.includes('daper_')"), false, "UI must never render raw daper_* IDs")
 
-  // Expiry is derived for reads. Persisted lifecycle status remains draft;
-  // the quote list exposes effective_status=expired without writing a transition.
-  await q("UPDATE da_quote SET valid_until = now() - interval '1 day' WHERE id=$1", [quoteId])
-  await q("UPDATE da_quote_version SET valid_until = now() - interval '1 day' WHERE quote_id=$1 AND version_number=1", [quoteId])
-  const expiryProjection = await browser.eval(`(async () => {
-    const response = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}));
-    const body = await response.json().catch(() => ({}));
-    const quote = (body.quotes || []).find(row => row.id === ${JSON.stringify(quoteId)});
-    return { status: response.status, persistedStatus: quote?.status, effectiveStatus: quote?.effective_status };
-  })()`)
-  assert.equal(expiryProjection.status, 200)
-  assert.equal(expiryProjection.persistedStatus, "draft")
-  assert.equal(expiryProjection.effectiveStatus, "expired")
-
   // #779 four-eyes negative: creator A cannot approve own quote (real HTTP 403)
   const selfApprove = await browser.eval(`(async () => {
     const s = await (await fetch('/personal/session')).json();
@@ -288,8 +274,24 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.click("#company-quote-send-form button[type='submit']")
   await browser.wait("document.getElementById('company-quotes-list').textContent.includes('[Gönderildi]')")
 
+  // Expiry is derived for reads. Persisted lifecycle status remains sent;
+  // the quote list exposes effective_status=expired without writing a transition.
+  await q("UPDATE da_quote SET valid_until = now() - interval '1 day' WHERE id=$1", [quoteId])
+  await q("UPDATE da_quote_version SET valid_until = now() - interval '1 day' WHERE quote_id=$1 AND version_number=1", [quoteId])
+  const expiryProjection = await browser.eval(`(async () => {
+    const response = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}));
+    const body = await response.json().catch(() => ({}));
+    const quote = (body.quotes || []).find(row => row.id === ${JSON.stringify(quoteId)});
+    return { status: response.status, persistedStatus: quote?.status, effectiveStatus: quote?.effective_status };
+  })()`)
+  assert.equal(expiryProjection.status, 200)
+  assert.equal(expiryProjection.persistedStatus, "sent")
+  assert.equal(expiryProjection.effectiveStatus, "expired")
+
+  // Explicitly renew using the SAME 10-business-day value as the stored quote.
+  // This is a real PG16 + browser path, not a service-only mock.
   // Edit quote items, quantity, and price -> creates v2 draft, clears approval, and recalculates persisted totals
-  await browser.eval(`(() => {
+  await browser.eval(`() => {
     const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem Teklifi'));
     Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Düzenle / Yeni Sürüm').click();
   })()`)
