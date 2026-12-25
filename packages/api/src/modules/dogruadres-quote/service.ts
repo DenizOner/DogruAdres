@@ -1329,6 +1329,12 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!allowed.includes(parsed.status)) {
       throw new Error("QUOTE_INVALID_TRANSITION")
     }
+    // Accepted/rejected are commercial responses to a still-valid offer.
+    // The read projection alone is not a security boundary: enforce expiry
+    // here as well so direct API calls cannot accept/reject an expired quote.
+    if ((parsed.status === "accepted" || parsed.status === "rejected") && isQuoteExpired(existing.valid_until)) {
+      throw new Error("QUOTE_EXPIRED")
+    }
     // Post-send cancel requires Owner/Admin (#779 decision).
     if (parsed.status === "cancelled" && existing.status === "sent" && actor.role === "member") {
       throw new Error("QUOTE_ACCESS_DENIED")
