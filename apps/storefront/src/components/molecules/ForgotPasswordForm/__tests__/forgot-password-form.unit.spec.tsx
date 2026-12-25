@@ -19,9 +19,10 @@ mock.module("next/navigation", () => ({
   notFound: () => undefined,
 }))
 
-// The Storefront test runner does not install Next's server-only marker package;
-// the component is rendered without invoking any server-side data functions.
-mock.module("server-only", () => ({}))
+// Isolate the server-only request action. The contract test only renders links.
+mock.module("@/lib/data/customer", () => ({
+  sendResetPasswordEmail: async () => ({ success: true }),
+}))
 
 import { renderToString } from "react-dom/server"
 

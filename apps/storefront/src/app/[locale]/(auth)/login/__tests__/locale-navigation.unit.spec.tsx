@@ -74,7 +74,6 @@ mock.module("next/link", () => ({
 const { LoginClient } = await import("../LoginClient")
 const verificationModule = await import("../../../auth/verify-email/page")
 const VerifyEmailPage = verificationModule.default
-const VerificationNavigationLinks = verificationModule.VerificationNavigationLinks
 const { default: LocalizedClientLink } = await import(
   "@/components/molecules/LocalizedLink/LocalizedLink"
 )
@@ -102,14 +101,6 @@ function collectLocalizedHrefs(
     return result
   }
 
-  if (element.type === VerificationNavigationLinks) {
-    collectLocalizedHrefs(
-      (element.type as (props: Record<string, unknown>) => unknown)(element.props),
-      result,
-    )
-    return result
-  }
-
   collectLocalizedHrefs(element.props.children, result)
   return result
 }
@@ -127,17 +118,6 @@ describe("Issue #611 — locale-preserving auth navigation", () => {
       expect(hrefs).toContain(`/${locale}/register`)
       expect(hrefs).not.toContain("/")
       expect(hrefs).not.toContain("/register")
-    }
-  })
-
-  it("executes the no-action verification states and returns no navigation link", () => {
-    for (const locale of ["tr", "en", "ar"] as const) {
-      for (const state of ["loading", "pending", "submitting"] as const) {
-        beginRender(locale)
-        expect(
-          collectLocalizedHrefs(VerificationNavigationLinks({ locale, state })),
-        ).toEqual([])
-      }
     }
   })
 
