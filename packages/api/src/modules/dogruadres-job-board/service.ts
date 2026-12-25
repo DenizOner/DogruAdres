@@ -528,7 +528,7 @@ export default class JobBoardModuleService extends MedusaService({
     )
     if (!profiles[0].no_prior_experience && experience.length === 0) throw profileRequired()
     const listings = await db.execute(
-      "select l.id,l.organization_id from da_job_listing l
+      `select l.id,l.organization_id from da_job_listing l
        join da_organization o on o.id=l.organization_id and o.status='active' and o.deleted_at is null
        where l.id=? and l.status='published' and l.deleted_at is null
          and exists (
@@ -536,7 +536,7 @@ export default class JobBoardModuleService extends MedusaService({
            where e.organization_id=o.id and e.module='dogruadres-access'
              and e.action='organization.provisioned'
              and e.role_context='platform_staff' and e.deleted_at is null
-         )",
+         )`,
       [listingId],
     ) as Array<{id:string;organization_id:string}>
     if (listings.length !== 1) throw notFound()
