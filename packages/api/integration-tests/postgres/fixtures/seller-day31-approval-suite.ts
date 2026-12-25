@@ -24,6 +24,7 @@ export interface SellerDay31ApprovalSuiteInput {
   rand: any
   native: any
   selected: any
+  onDay31Verified?: () => void
 }
 
 /**
@@ -56,6 +57,7 @@ export async function runSellerDay31ApprovalSuite(
     rand,
     native,
     selected,
+    onDay31Verified,
   } = input
 
   await verifyB22RealOrderedSellerDay31WithGrant({
@@ -71,9 +73,7 @@ export async function runSellerDay31ApprovalSuite(
     authorizedStaffPersonId: reviewerPersonId,
   })
 
-  process.stdout.write(
-    "PASS B22 Chrome/HTTP/PG16: 10 MiB tax cert upload, 10 MiB+1 rejection, private download, corrupt-file submit denial, duplicate-tax confidential flag, staff correction, applicant withdrawal, staff approval/protected Owner\n",
-  )
+  onDay31Verified?.()
 
   await verifyB22TwoStoreIndependentStaffApproval({
     host,

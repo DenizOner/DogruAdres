@@ -10904,6 +10904,9 @@ export default async function({container}:any){
       rand,
       native,
       selected,
+      onDay31Verified: () => {
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: 10 MiB tax cert upload, 10 MiB+1 rejection, private download, corrupt-file submit denial, duplicate-tax confidential flag, staff correction, applicant withdrawal, staff approval/protected Owner\n")
+      },
     })
 
     // The earlier primary Customer browser is deliberately untouched by the
