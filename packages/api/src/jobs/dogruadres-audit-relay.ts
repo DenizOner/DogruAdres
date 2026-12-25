@@ -66,9 +66,10 @@ export async function runCatalogMergeAuditRelayBatch(
 
 export async function runJobBoardAuditRelayBatch(
   container: MedusaContainer,
-  max = MAX_RELAY_BATCH_PER_RUN
+  max?: number
 ): Promise<{ delivered: number; idle: boolean; lastOutcome: string }> {
-  return drainRelayBatch(() => relayJobBoardAuditWorkflow(container).run(), max)
+  const batchLimit = max ?? MAX_RELAY_BATCH_PER_RUN
+  return drainRelayBatch(() => relayJobBoardAuditWorkflow(container).run(), batchLimit)
 }
 
 export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
