@@ -64,7 +64,7 @@ describe("Job Board production migrations", () => {
     expect(sql).toContain("job.applications.read")
     expect(sql).toContain("job.applications.manage")
     expect(sql).toContain("where not (coalesce(g.actions, '[]'::jsonb) ? required.action)")
-    expect(sql).not.toMatch(/update da_organization_permission_group[\\s\\S]*?is_system_owner_group = false/)
+    expect(sql).not.toContain("is_system_owner_group = false")
   })
 
   it("registers the Job Board audit source without broadening unrelated modules", async () => {
