@@ -20,6 +20,55 @@ describe('hreflang Turkey defaults (#180)', () => {
     expect(getPublicSiteOrigin('javascript:alert(1)')).toBeNull();
     expect(getPublicSiteOrigin(undefined)).toBeNull();
   });
+  it('serves only the approved localized welcome pages and excludes private routes', async () => {
+    const originalBase = process.env.NEXT_PUBLIC_BASE_URL;
+
+    try {
+      process.env.NEXT_PUBLIC_BASE_URL = 'https://store.example.invalid/';
+
+      const [robotsModule, sitemapModule] = await Promise.all([
+        import('../../../app/robots'),
+        import('../../../app/sitemap'),
+      ]);
+
+      const robots = robotsModule.default();
+      expect(robots.sitemap).toBe('https://store.example.invalid/sitemap.xml');
+      expect(robots.rules).toEqual([
+        {
+          userAgent: '*',
+          allow: '/',
+          disallow: [
+            '/api/',
+            '/personal',
+            '/organization',
+            '/platform',
+            '/products',
+            '/categories',
+            '/collections',
+            '/cart',
+            '/checkout',
+            '/order',
+          ],
+        },
+      ]);
+
+      expect(sitemapModule.default()).toEqual([
+        { url: 'https://store.example.invalid/tr' },
+        { url: 'https://store.example.invalid/en' },
+        { url: 'https://store.example.invalid/ar' },
+      ]);
+
+      // Invalid host configuration must fail closed rather than advertise
+      // a broken or attacker-controlled crawler destination.
+      process.env.NEXT_PUBLIC_BASE_URL = 'https://store.example.invalid/unexpected-path';
+      expect(robotsModule.default().sitemap).toBeUndefined();
+      expect(sitemapModule.default()).toEqual([]);
+    } finally {
+      if (originalBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL;
+      else process.env.NEXT_PUBLIC_BASE_URL = originalBase;
+    }
+  });
+
   it('maps tr to tr-TR', () => {
     expect(toHreflang('tr')).toBe('tr-TR');
   });

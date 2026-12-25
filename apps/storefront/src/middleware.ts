@@ -2,11 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { PROTECTED_ROUTES } from './lib/constants';
 import { isTokenExpired } from './lib/helpers/token';
-import { SUPPORTED_STOREFRONT_LOCALES } from './lib/helpers/hreflang';
 
 const BACKEND_URL = process.env.MEDUSA_BACKEND_URL;
 const PUBLISHABLE_API_KEY = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY;
-const SUPPORTED_LOCALES = new Set<string>(SUPPORTED_STOREFRONT_LOCALES);
+const SUPPORTED_LOCALES = new Set(['tr', 'en', 'ar']);
 const RAW_DEFAULT_REGION = (process.env.NEXT_PUBLIC_DEFAULT_REGION || 'tr').toLowerCase();
 const DEFAULT_REGION = SUPPORTED_LOCALES.has(RAW_DEFAULT_REGION) ? RAW_DEFAULT_REGION : 'tr';
 
