@@ -717,6 +717,19 @@ test('source-only preflight skips CI reads when no trusted GAP receipt needs CI 
   }
   assert.deepEqual(evaluateStage(loaded, 'pre-review', assessment).failures, [],
     'the source-only pre-review gate must still evaluate its complete feedback inventory')
+  assert.deepEqual(evaluateStage(loaded, 'pre-ci', assessment).failures, [],
+    'pre-ci must verify source review and PR readiness without fetching CI results that it does not yet accept')
+  const readyState = { ...loaded, draft: true }
+  const readyInventory = feedbackInventory(readyState)
+  const readyAssessment = {
+    pr: readyInventory.pr, head: readyInventory.head, base: readyInventory.base,
+    feedbackVersion: readyInventory.feedbackVersion, mode: 'normal',
+    dispositions: readyInventory.items.map(item => ({
+      key: item.key, status: 'informational', evidence: 'No actionable review finding exists in this item.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(readyState, 'pre-ready', readyAssessment).failures, [],
+    'pre-ready must accept the exact current source review without fetching CI evidence')
   const paths = f.calls.map(args => String(args.at(-1)))
   for (const path of ['/check-runs?', '/actions/runs?', '/statuses?', '/rulesets', '/actions/artifacts?name=']) {
     assert.equal(paths.some(value => value.includes(path)), false, path + ' must not be fetched for a source-only stage')
