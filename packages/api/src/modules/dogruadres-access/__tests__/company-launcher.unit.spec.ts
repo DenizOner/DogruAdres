@@ -12,6 +12,7 @@ jest.mock("../commerce/job/job-permission", () => ({
 
 describe("B20 live-only Person x Organization launcher preference contract", () => {
   const owner = companyLauncherAvailable("owner")
+  const ownerWithJobBoard = companyLauncherAvailable("owner", true)
   const base = ["organization", "vehicles", "store-applications", "org-stores", "product-drafts", "buyer"]
   const expectedOwner = [
     "organization",
@@ -22,13 +23,14 @@ describe("B20 live-only Person x Organization launcher preference contract", () 
     "product-drafts",
     "buyer",
     "audit-timeline",
-    "job-board",
   ]
+  const expectedOwnerWithJobBoard = [...expectedOwner, "job-board"]
   it("exposes organization overview and non-owner modules to ordinary and legacy-admin members", () => {
     expect(companyLauncherAvailable("member")).toEqual(base)
     expect(companyLauncherAvailable("admin")).toEqual(base)
     expect(companyLauncherAvailable("foreign")).toEqual(base)
     expect(owner).toEqual(expectedOwner)
+    expect(ownerWithJobBoard).toEqual(expectedOwnerWithJobBoard)
     expect(companyLauncherAvailable("member", true)).toEqual([...base, "job-board"])
     expect(companyLauncherAvailable("member")).not.toContain("job-board")
     expect(owner).not.toContain("vendor")
@@ -54,10 +56,10 @@ describe("B20 live-only Person x Organization launcher preference contract", () 
       "org-stores","product-drafts","buyer","audit-timeline","job-board"
     ],
       collapsed_ids:["store-applications"],version:2}
-    expect(companyLauncherProject(saved, owner)).toEqual({
-      ...saved, available_ids: owner,
+    expect(companyLauncherProject(saved, ownerWithJobBoard)).toEqual({
+      ...saved, available_ids: ownerWithJobBoard,
     })
-    expect(companyLauncherValidate(saved.app_ids,saved.collapsed_ids,1,owner))
+    expect(companyLauncherValidate(saved.app_ids,saved.collapsed_ids,1,ownerWithJobBoard))
       .toEqual({app_ids:saved.app_ids,collapsed_ids:saved.collapsed_ids,expected_version:1})
   })
   it("never accepts synthetic apps, removed permissions, duplicate or missing IDs", () => {
@@ -89,7 +91,7 @@ describe("B20 live-only Person x Organization launcher preference contract", () 
       version: 3,
     }, owner)
     expect(result).toEqual({
-      app_ids: ["buyer", "job-board", ...owner.filter(id => id !== "buyer" && id !== "job-board")],
+      app_ids: ["buyer", ...owner.filter(id => id !== "buyer")],
       collapsed_ids: ["buyer"],
       available_ids: owner,
       version: 3,
@@ -273,7 +275,7 @@ describe("Job Board Company launcher live permission projection", () => {
     expect(authorizedJobOrganizationDecision).not.toHaveBeenCalled()
   })
 
-  it("requires the canonical protected-Owner proof and keeps the Owner Job Board capability", async () => {
+  it("requires both protected-Owner proof and canonical Organization provisioning before showing Job Board", async () => {
     const deniedOwner = fixture([], {
       role: "owner",
       ownerRows: [],
@@ -285,19 +287,31 @@ describe("Job Board Company launcher live permission projection", () => {
     )).resolves.toBeNull()
     expect(authorizedJobOrganizationDecision).not.toHaveBeenCalled()
 
-    const protectedOwner = fixture([], {
+    const unprovisionedOwner = fixture([], {
       role: "owner",
       ownerRows: [{ id: "damem_launcher" }],
     })
-    const result = await protectedOwner.operations.personalCompanyLauncher(
+    const unprovisioned = await unprovisionedOwner.operations.personalCompanyLauncher(
       "synthetic-token",
       "daorg_launcher",
-      protectedOwner.context,
+      unprovisionedOwner.context,
     )
-    // Keep the expectation local to this describe block; `owner` is scoped to the B20 suite above.
-    expect(result?.available_ids).toEqual(companyLauncherAvailable("owner"))
-    expect(result?.available_ids).toContain("job-board")
+    expect(unprovisioned?.available_ids).toEqual(companyLauncherAvailable("owner"))
+    expect(unprovisioned?.available_ids).not.toContain("job-board")
     expect(authorizedJobOrganizationDecision).toHaveBeenCalledTimes(3)
+
+    const provisionedOwner = fixture(["job.listings.manage"], {
+      role: "owner",
+      ownerRows: [{ id: "damem_launcher" }],
+    })
+    const provisioned = await provisionedOwner.operations.personalCompanyLauncher(
+      "synthetic-token",
+      "daorg_launcher",
+      provisionedOwner.context,
+    )
+    expect(provisioned?.available_ids).toEqual(companyLauncherAvailable("owner", true))
+    expect(provisioned?.available_ids).toContain("job-board")
+    expect(authorizedJobOrganizationDecision).toHaveBeenCalledTimes(6)
   })
 
   it("fails closed when multiple Company launcher preference rows exist", async () => {
