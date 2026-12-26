@@ -1,31 +1,31 @@
 import assert from "node:assert/strict"
-import { randomBytes, createHash, randomInt, randomUUID } from "node:crypto"
-import { request as tlsRequest } from "node:https"
-import { join } from "node:path"
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { spawn, spawnSync } from "node:child_process"
+import { randomBytes } from "node:crypto"
+
+
+
+
+
 import { Client } from "@medusajs/framework/pg"
-import { completeCartWithSplitOrdersWorkflow, approveSellerWorkflow, suspendSellerWorkflow, unsuspendSellerWorkflow, createProductsWorkflow, createOffersWorkflow, createSellerCustomerGroupsWorkflow, createSellerPriceListsWorkflow, linkSellerRegionsWorkflow } from "@mercurjs/core/workflows"
-import { createShippingProfilesWorkflow, addToCartWorkflow, createApiKeysWorkflow, linkSalesChannelsToApiKeyWorkflow, createRegionsWorkflow, updateRegionsWorkflow, createPaymentCollectionForCartWorkflow, createPaymentSessionsWorkflow, capturePaymentWorkflow } from "@medusajs/medusa/core-flows"
+import { createProductsWorkflow } from "@mercurjs/core/workflows"
+
 import { B06Chrome } from "../mfa-enrollment-ui-browser"
 import { notificationSettingsJourney } from "../personal-journeys.accept"
-import { verifyB22MultiOrgStaleStoreResponse } from "../multiorg-stale-store-response.accept"
-import { runStoreNameTransferSuite } from "./store-name-transfer-suite"
-import { runStoreNameRaceSuite } from "./store-name-race-suite"
-import { createB22CompletedSourceOrderFixture } from "../store-name-transfer.accept"
-import { runScheduledSellerWindowSuite } from "./scheduled-seller-window-suite"
-import { verifyRepeatedApprovedStoreRenameHistory } from "../repeated-rename-history.accept"
-import { prepareRenameBeforeStoreReactivation, verifyReactivationClaimFreezesRenames } from "../reactivation-rename-claim.accept"
-import { runPlatformClosingAppealSuite } from "./platform-closing-appeal-suite"
-import { runBuyerOrderHistorySuite } from "./buyer-order-history-suite"
+
+
+
+
+
+
+
+
+
 
 export async function runQ1PersonMobileAndStoreDraftSuite(input: Record<string, any>): Promise<Record<string, any>> {
   const {
-    browser, q, until, foundation, container, organizations, alphaMember, A, B,
-    rand, native, primary, memberships, stores, crt, host, betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
-    memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
-    secondGammaOwnerId, sales, region, certificate, sameRequest, groupInput, groupChange, companyRight, choice, candidate,
+    browser, q, until, foundation, container, organizations,  A, B,
+    rand, native,   stores, crt, host,     
+    memberEmail, memberPassword, secondaryMfa,  
+             
       assertWcag22AxeInChrome, browsers, member, otp, reg, secondaryEnrolledCounter, u, verifyInvisibleStoreNameRejection, verifyStoreApplicationInitialReadRetry, verifyStoreDraftPhonePersonLockRace,
   } = input
     // M0 private contact slice uses the already strongly authenticated Person.
@@ -188,7 +188,7 @@ export async function runQ1PersonMobileAndStoreDraftSuite(input: Record<string, 
     assert.deepEqual(retiredLauncher,{present:false,get:403,post:403})
     assert.deepEqual(await q("select id,person_id,app_ids,collapsed_ids,version from da_launcher_preference order by id"),legacyPrefsBefore)
     process.stdout.write("PASS B22 Chrome: no personal launcher; old GET/POST 403, historic preference rows untouched\n")
-    let cookie=await browser.token()
+    const cookie=await browser.token()
     assert.match(cookie??"",/^[A-Za-z0-9_-]{43}$/)
     // Execute the INSTALLED native Mercur product workflow on the existing
     // disposable CI DB, before creating any new personal commerce writer.

@@ -1,24 +1,24 @@
 import assert from "node:assert/strict"
-import { randomBytes, createHash, randomInt, randomUUID } from "node:crypto"
+import { randomBytes, createHash } from "node:crypto"
 import { request as tlsRequest } from "node:https"
-import { join } from "node:path"
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+
+import { readFileSync } from "node:fs"
+
 import { Client } from "@medusajs/framework/pg"
-import { approveSellerWorkflow, suspendSellerWorkflow, unsuspendSellerWorkflow, createProductsWorkflow, createOffersWorkflow, createSellerCustomerGroupsWorkflow, createSellerPriceListsWorkflow, linkSellerRegionsWorkflow } from "@mercurjs/core/workflows"
-import { createShippingProfilesWorkflow, addToCartWorkflow, createApiKeysWorkflow, linkSalesChannelsToApiKeyWorkflow, createRegionsWorkflow, updateRegionsWorkflow, createPaymentCollectionForCartWorkflow, createPaymentSessionsWorkflow, capturePaymentWorkflow } from "@medusajs/medusa/core-flows"
+import { suspendSellerWorkflow, unsuspendSellerWorkflow } from "@mercurjs/core/workflows"
+
 import { B06Chrome } from "../mfa-enrollment-ui-browser"
-import { verifyB22MultiOrgStaleStoreResponse } from "../multiorg-stale-store-response.accept"
-import { verifyCustomerUnlinkRace } from "../personal-journeys.accept"
-import { runSellerDay31ApprovalSuite } from "./seller-day31-approval-suite"
+
+
+
 
 export async function runStoreMemberConnectionAndOwnerRemovalSuite(input: Record<string, any>): Promise<any> {
   const {
     browser, q, until, foundation, organizations, alphaMember, ownerStoreId, A, B,
-    rand, native, primary, memberships, stores, products, crt, host, binding, betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
-    memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
-    secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
-    sameRequest, groupInput, groupChange, companyRight, choice, candidate, reviewer,
+    rand, native,   stores,  crt, host,  betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
+        
+    secondGammaOwnerId,    applicationName, applicationId,
+       companyRight,   reviewer,
       bNativeMember, container, currentOwnerCookieForLock, gammaOwnerMembership, get, grantId, member, otp, runCoownerClosingNoticeSuite, selected, sellerGamma, u, unapprovedStore, verifyOwnerSubmittedMemberDraft, verifyVehicleAndQuoteE2E,
     } = input
   let cookie = input.cookie

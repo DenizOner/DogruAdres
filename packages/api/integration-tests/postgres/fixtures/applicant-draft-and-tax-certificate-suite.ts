@@ -1,27 +1,27 @@
 import { spawn } from "node:child_process"
 import { createServer as plainServer } from "node:http"
 import assert from "node:assert/strict"
-import { randomBytes, createHash, randomInt, randomUUID } from "node:crypto"
+import { randomBytes, createHash, randomInt } from "node:crypto"
 import { request as tlsRequest } from "node:https"
 import { join } from "node:path"
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { Client } from "@medusajs/framework/pg"
-import { approveSellerWorkflow, suspendSellerWorkflow, unsuspendSellerWorkflow, createProductsWorkflow, createOffersWorkflow, createSellerCustomerGroupsWorkflow, createSellerPriceListsWorkflow, linkSellerRegionsWorkflow } from "@mercurjs/core/workflows"
-import { createShippingProfilesWorkflow, addToCartWorkflow, createApiKeysWorkflow, linkSalesChannelsToApiKeyWorkflow, createRegionsWorkflow, updateRegionsWorkflow, createPaymentCollectionForCartWorkflow, createPaymentSessionsWorkflow, capturePaymentWorkflow } from "@medusajs/medusa/core-flows"
+import { readFileSync, writeFileSync } from "node:fs"
+
+
+
+
 import { B06Chrome } from "../mfa-enrollment-ui-browser"
-import { verifyB22MultiOrgStaleStoreResponse } from "../multiorg-stale-store-response.accept"
-import { verifyCustomerUnlinkRace } from "../personal-journeys.accept"
+
+
 import { runSellerDay31ApprovalSuite } from "./seller-day31-approval-suite"
 
 export async function runApplicantDraftAndTaxCertificateSuite(input: Record<string, any>): Promise<any> {
   const {
-    browser, q, until, foundation, organizations, alphaMember, ownerStoreId, A, B,
-    rand, native, primary, memberships, stores, products, crt, host, binding, cookie,
-    betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
+     q, until, foundation, organizations,  ownerStoreId, A, B,
+    rand, native,     crt, host,  
+        
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
-    secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
-    sameRequest, groupInput, groupChange, companyRight, choice, candidate, reviewer,
+         
+          
       b22PublishableKey, browsers, finalizeVerifiedRegistrationFixture, inspectTaxCertificateSnapshot, member, nativeCustomer, otp, pg, runAuthorizedForeignHistoricalOrderCheck, taxCertificateInventory, taxDir,
       container, selected,
   } = input
