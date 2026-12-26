@@ -81,7 +81,7 @@ export function LockScreenClient() {
     return () => {
       active = false
     }
-  }, [returnToWorkspace])
+  }, [loginPath, returnToWorkspace])
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
