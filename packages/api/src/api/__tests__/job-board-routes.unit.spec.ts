@@ -127,7 +127,7 @@ beforeEach(() => {
 })
 
 describe("Organization Job Board HTTP routes", () => {
-  it("fails closed for disabled, malformed and incomplete listing/application queries", async () => {
+  it("fails closed for disabled and malformed listing queries while preserving the Organization inbox", async () => {
     const svc = serviceDouble()
     ;(enabled as jest.Mock).mockReturnValue(false)
     let res = response()
@@ -180,6 +180,19 @@ describe("Organization Job Board HTTP routes", () => {
     expectStatus(res, 403)
     expect(svc.organizationApplications).not.toHaveBeenCalled()
 
+    // A read-only member can open either the Organization inbox or one listing.
+    port.personalAuthorizedJobDecision.mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...DECISION, role: "member" })
+      .mockResolvedValueOnce(null)
+    res = response()
+    await getOrganizationJobs(request(svc, { query: { organization_id: ORG, view: "applications", listing_id: LISTING } }), res)
+    expectStatus(res, 200)
+    expect(res.json).toHaveBeenCalledWith({
+      applications: [], can_manage_applications: false, application_scope: "listing",
+    })
+    expect(svc.organizationApplications).toHaveBeenCalledWith(expect.objectContaining({ role: "member" }), ORG, LISTING)
+
     // An application-manager grant alone cannot disclose the listing index.
     port.personalAuthorizedJobDecision.mockReset()
       .mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(DECISION)
@@ -213,7 +226,7 @@ describe("Organization Job Board HTTP routes", () => {
       listings: [], can_manage_listings: true, can_read_applications: false, can_manage_applications: false,
     })
 
-    // An application view requires either the read or manage capability.
+    // An application view requires the dedicated read capability.
     port.personalAuthorizedJobDecision.mockReset().mockResolvedValue(null)
     res = response()
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG, view: "applications", listing_id: LISTING } }), res)
