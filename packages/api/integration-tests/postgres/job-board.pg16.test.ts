@@ -110,6 +110,10 @@ async function seedFoundation(tx: Query) {
   await tx.unsafe(`create table da_person(
     id text primary key,display_name text,mobile_phone text,disabled_at timestamptz,deleted_at timestamptz
   )`)
+  await tx.unsafe(`create table da_platform_staff_grant(
+    id text primary key,person_id text not null,task text not null,resource text not null,
+    expires_at timestamptz,revoked_at timestamptz,created_at timestamptz not null default now()
+  )`)
   await tx.unsafe(`create table da_organization_membership(
     id text primary key,organization_id text not null,person_id text not null,
     role text not null,status text not null default 'active',protected_owner boolean not null default false,
@@ -150,6 +154,11 @@ async function seedFoundation(tx: Query) {
   await tx.unsafe(
     "insert into da_person(id,display_name,mobile_phone) values ($1,'PG16 Owner',null),($2,'PG16 Member',null),($3,'PG16 Moderator',null),($4,'PG16 Candidate',null),($5,'PG16 Race Candidate',null)",
     [OWNER,MEMBER_WITHOUT_GRANT,MODERATOR,CANDIDATE,"daprs_jobpg_race"],
+  )
+  await tx.unsafe(
+    `insert into da_platform_staff_grant(id,person_id,task,resource)
+     values ('dastaff_jobpg_moderator',$1,'job.moderate','platform')`,
+    [MODERATOR],
   )
   await tx.unsafe(
     `insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner)
@@ -419,6 +428,11 @@ async function main() {
     await check("listing moves draft -> moderation -> published", async () => {
       const submitted = await service.submitListing(owner,ORG,listingId,1,ctx)
       assert.deepEqual({status:submitted.status,version:submitted.version},{status:"pending_review",version:2})
+      // Revocation between route authorization and service execution must be
+      // observed by the transaction-level grant check.
+      await db.unsafe("update da_platform_staff_grant set revoked_at=clock_timestamp() where id='dastaff_jobpg_moderator'")
+      await rejectsJob(service.moderateListing(moderator,listingId,"approve",2,null,ctx),"ACCESS_DENIED")
+      await db.unsafe("update da_platform_staff_grant set revoked_at=null where id='dastaff_jobpg_moderator'")
       const approved = await service.moderateListing(moderator,listingId,"approve",2,null,ctx)
       assert.deepEqual({status:approved.status,version:approved.version},{status:"published",version:3})
       const listing = await db.unsafe("select status,published_at from da_job_listing where id=$1",[listingId])
