@@ -1,25 +1,13 @@
 "use client"
 
-import React, { createElement, useEffect, useState } from "react"
-import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
+import React, { useEffect, useState } from "react"
+import Link from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 type AuthStage = "credentials" | "challenge" | "enrollment"
 
 // Keep the locale-aware registration link creation independently testable.
 // This is also used by LoginClient so the production link contract is exercised
 // without needing to force the entire authentication state machine in a unit test.
-export function createLoginRegisterLinkElement() {
-  return createElement(
-    LocalizedClientLink,
-    {
-      href: "/register",
-      className:
-        "font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1",
-    },
-    "Hesap Oluştur",
-  )
-}
-
 export function LoginClient() {
   const [stage, setStage] = useState<AuthStage>("credentials")
   const [email, setEmail] = useState("")
@@ -410,10 +398,6 @@ export function LoginClient() {
     )
   }
 
-  // Keep this as an explicit statement so line coverage records the
-  // production registration-link creation independently of JSX transform.
-  const loginRegisterLinkElement = createLoginRegisterLinkElement()
-
   return (
     <main
       id="main-content"
@@ -423,7 +407,7 @@ export function LoginClient() {
       {/* Sol Panel: DoğruAdres Kurumsal AI4B Marka Alanı */}
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
-          <LocalizedClientLink
+          <Link
             href=""
             className="inline-flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e66c2]"
             aria-label="DoğruAdres Ana Sayfa"
@@ -439,7 +423,7 @@ export function LoginClient() {
                 AI4B Portalı
               </span>
             </div>
-          </LocalizedClientLink>
+          </Link>
 
           <div className="mt-12 lg:mt-16">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-medium text-blue-50 mb-4">
@@ -792,7 +776,13 @@ export function LoginClient() {
 
           <div className="mt-8 pt-6 border-t border-slate-200 text-center text-sm text-slate-600">
             Hesabınız yok mu?{" "}
-            {loginRegisterLinkElement}
+            <Link
+              href="/register"
+              className="font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1"
+              data-testid="login-to-register-link"
+            >
+              Hesap Oluştur
+            </Link>
           </div>
         </div>
       </section>
