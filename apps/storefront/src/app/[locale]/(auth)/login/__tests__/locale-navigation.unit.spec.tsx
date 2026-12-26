@@ -72,7 +72,7 @@ mock.module("next/link", () => ({
   default: (props: Record<string, unknown>) => createElement("a", props),
 }))
 
-const { LoginClient } = await import("../LoginClient")
+const { LoginClient, createLoginRegisterLinkElement } = await import("../LoginClient")
 const verificationModule = await import("../../../auth/verify-email/page")
 const VerifyEmailPage = verificationModule.default
 const { default: LocalizedClientLink } = await import(
@@ -112,6 +112,10 @@ describe("Issue #611 — locale-preserving auth navigation", () => {
       // LoginClient uses 18 useState calls; index 16 is its session-state gate.
       // "anonymous" reaches the real credential form while useEffect stays inert.
       beginRender(locale, { 16: "anonymous" })
+
+      // Exercise the exact production registration-link factory directly.
+      const registrationLink = collectLocalizedHrefs(createLoginRegisterLinkElement())
+      expect(registrationLink).toContain(`/${locale}/register`)
 
       const hrefs = collectLocalizedHrefs(LoginClient())
 

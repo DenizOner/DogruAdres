@@ -174,7 +174,7 @@ class WelcomeWcagChromiumTest(unittest.TestCase):
             "/en",
         )
         self.assertEqual(
-            self.page.locator('[data-testid="login-to-register-link"]').get_attribute("href"),
+            self.page.locator('a[href="/en/register"]').get_attribute("href"),
             "/en/register",
         )
         self.assertEqual(self.page.locator('a[href="/register"]').count(), 0)
