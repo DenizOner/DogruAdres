@@ -311,12 +311,19 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   // runtime binding; a type-only declaration emits no JavaScript statement.
   let page: Awaited<ReturnType<QuoteModuleService["listLiveQuotes"]>> = undefined as unknown as Awaited<ReturnType<QuoteModuleService["listLiveQuotes"]>>
   try {
+    // The module service has no guaranteed request-scoped PostgreSQL handle.
+    // Pass the same Medusa connection used by this route's other SQL reads so
+    // keyset pagination works in the real HTTP/Chrome runtime, not only tests.
+    const pageConnection = useCursor
+      ? req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> }
+      : undefined
     page = await quoteSvc.listLiveQuotes(
       activeOrg.id,
       vehicleId,
       useCursor
         ? { limit: limitRaw, cursor: (cursorRaw as string | undefined) ?? null, useCursor: true, targetContactId: contactId }
-        : { limit: limitRaw, offset: offsetRaw, targetContactId: contactId }
+        : { limit: limitRaw, offset: offsetRaw, targetContactId: contactId },
+      pageConnection
     )
   } catch (err: any) {
     const message = String(err?.message ?? "")

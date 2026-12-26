@@ -56,6 +56,10 @@ export type QuoteAuthorizationAdapter = (
   context?: Context
 ) => Promise<VerifiedQuoteMutation>
 export type QuoteMutationContext = Context
+/** Request-scoped PostgreSQL connection used by route-driven keyset reads. */
+export type QuotePageConnection = {
+  raw?: (sql: string, params: unknown[]) => Promise<any>
+}
 
 /** Resolve the SQL executor used by contact quote history.
  * Kept as a pure adapter so each Medusa/MikroORM fallback can be tested
@@ -467,7 +471,10 @@ export default class QuoteModuleService extends QuoteBaseService {
       useCursor?: boolean
       recipientContactId?: string | null
       targetContactId?: string | null
-    }
+    },
+    // Route-scoped Medusa connection is authoritative for this HTTP request.
+    // Module service instances do not guarantee a __pg_connection__ property.
+    pageConnection?: QuotePageConnection
   ) {
     const limit = Math.max(1, Math.min(100, Math.trunc(options?.limit ?? 100)))
     const offset = Math.max(0, Math.trunc(options?.offset ?? 0))
@@ -522,7 +529,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (useCursor) {
       const executor = resolveQuoteHistoryExecutor_(
         {},
-        (this as any).__pg_connection__,
+        pageConnection ?? (this as any).__pg_connection__,
         (this as any).baseRepository_,
         (this as any).quoteListPgExecute_,
       )

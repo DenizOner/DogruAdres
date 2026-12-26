@@ -760,6 +760,8 @@ describe("#779 G03/G04 route surfaces", () => {
       id: "daqt_cursor_01",
     }), "utf8").toString("base64url")
     const calls: any[] = []
+    const pageConnections: any[] = []
+    const pgPageConnection = { raw: async () => ({ rows: [] }) }
     const makeRequest = (query: Record<string, unknown>, listError?: any) => ({
       query: { organization: ORG, ...query },
       headers: { cookie: "da_session=tok_valid" },
@@ -774,8 +776,9 @@ describe("#779 G03/G04 route surfaces", () => {
           }
           if (name === DOGRUADRES_QUOTE_MODULE) {
             return {
-              listLiveQuotes: async (_org: string, _vehicle: string | null, options: any) => {
+              listLiveQuotes: async (_org: string, _vehicle: string | null, options: any, pageConnection: any) => {
                 calls.push(options)
+                pageConnections.push(pageConnection)
                 if (listError) throw listError
                 return {
                   quotes: [], total: 0, limit: options.limit, offset: options.offset ?? 0,
@@ -786,7 +789,7 @@ describe("#779 G03/G04 route surfaces", () => {
               listQuoteSendHistory: async () => ({ sends: [], has_more: false, next_cursor: null }),
             }
           }
-          if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+          if (name === "__pg_connection__") return pgPageConnection
           return {}
         },
       },
@@ -797,6 +800,8 @@ describe("#779 G03/G04 route surfaces", () => {
     expect(calls[0]).toEqual({
       limit: 50, cursor: null, useCursor: true, targetContactId: null,
     })
+    expect(pageConnections[0]).toBe(pgPageConnection)
+    expect(typeof pageConnections[0]?.raw).toBe("function")
     expect(defaultRes.body.next_cursor).toBeNull()
 
     const cursorRes = makeRes()
@@ -810,6 +815,7 @@ describe("#779 G03/G04 route surfaces", () => {
     await quoteGet(makeRequest({ limit: "25", offset: "50" }) as any, legacyRes)
     expect(legacyRes.statusCode).toBe(200)
     expect(calls[2]).toEqual({ limit: 25, offset: 50, targetContactId: null })
+    expect(pageConnections[2]).toBeUndefined()
 
     const beforeInvalid = calls.length
     const invalidRes = makeRes()
