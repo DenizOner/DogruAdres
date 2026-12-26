@@ -50,7 +50,7 @@ describe("B20 live-only Person x Organization launcher preference contract", () 
   it("retains independent order, collapse and version for a valid Owner pair", () => {
     const saved = {app_ids:[
       "memberships","store-applications","organization","vehicles",
-      "org-stores","product-drafts","buyer","audit-timeline"
+      "org-stores","product-drafts","buyer","audit-timeline","job-board"
     ],
       collapsed_ids:["store-applications"],version:2}
     expect(companyLauncherProject(saved, owner)).toEqual({
