@@ -22,6 +22,15 @@ test('api-client fences MFA + invitation writes as uncertain on malformed bodies
   assert.match(apiClient, /e\.uncertain=true/, 'malformed write bodies must raise uncertain');
 });
 
+test('api-client classifies every Job Board mutation endpoint as a write', () => {
+  assert.match(apiClient, /const jobBoardWrite=options\.method==='POST'/);
+  assert.match(apiClient, /path==='\/personal\/job-profile'/);
+  assert.match(apiClient, /path==='\/organization\/jobs'/);
+  assert.match(apiClient, /path==='\/platform\/jobs'/);
+  assert.match(apiClient, /personal\\\/jobs\\\/dajob_/);
+  assert.match(apiClient, /jobBoardWrite\|\|mfaWrite/);
+});
+
 // #761/GAP-FND-614-1 (Denetçi F1): the fence must match the BARE relative
 // paths real callers pass ('mfa','mfa/enroll','challenge','session'), not
 // only '/personal/...' prefixed forms. Executed behaviorally.
