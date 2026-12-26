@@ -145,6 +145,19 @@ describe("Organization Job Board HTTP routes", () => {
     expect(svc.organizationApplicationInbox).toHaveBeenCalledWith(expect.objectContaining({ organizationId: ORG }), ORG)
   })
 
+  it("rejects a listing_id filter outside the applications view before permission lookup", async () => {
+    const svc = serviceDouble()
+    const port = configureAccess()
+    const res = response()
+    await getOrganizationJobs(request(svc, {
+      query: { organization_id: ORG, listing_id: LISTING },
+    }), res)
+    expectStatus(res, 400)
+    expect(port.personalAuthorizedJobDecision).not.toHaveBeenCalled()
+    expect(svc.organizationListings).not.toHaveBeenCalled()
+    expect(svc.organizationApplicationInbox).not.toHaveBeenCalled()
+  })
+
   it("returns only the granular listing and application capabilities granted to the Company member", async () => {
     const svc = serviceDouble(), port = configureAccess()
     let res = response()
@@ -528,6 +541,16 @@ describe("Personal candidate Job Board routes", () => {
     res = response()
     await getPersonalJob(request(svc), res)
     expectStatus(res, 503)
+  })
+
+  it("honors the disabled Job Board feature flag before returning the application-retention boundary", async () => {
+    const svc = serviceDouble()
+    ;(enabled as jest.Mock).mockReturnValue(false)
+    const res = response()
+    await postPersonalJob(request(svc, { body: { action: "apply", listing_id: LISTING } }), res)
+    expectStatus(res, 503)
+    expect(res.json).toHaveBeenCalledWith({ message: "Unavailable" })
+    expect(svc.apply).not.toHaveBeenCalled()
   })
 
   it("fails closed for direct application writes until real-person proof and retention policy are integrated", async () => {
