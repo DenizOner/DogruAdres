@@ -19,11 +19,13 @@ jest.mock("../../dogruadres-access/commerce/job/job-permission", () => {
   return { ...actual, authorizedJobOrganizationDecision: jest.fn() }
 })
 
+import type { Context } from "@medusajs/framework/types"
 import JobBoardModuleService, {
   JobBoardError,
   isValidJobDateOnly,
   validateJobListingInput,
   type JobModeratorActor,
+  type JobListingInput,
 } from "../service"
 import DogruAdresAccessModuleService from "../../dogruadres-access/service"
 import { securitySql } from "../../dogruadres-access/sessions/identity-session"
@@ -86,10 +88,10 @@ function makeDb(responses: unknown[][] = []) {
   return { execute }
 }
 function context(db: ReturnType<typeof makeDb>) {
-  return { transactionManager: db } as any
+  return { transactionManager: db } as unknown as Context
 }
 function service() {
-  return new JobBoardModuleService() as any
+  return new JobBoardModuleService()
 }
 function auditRows(eventId = "dajbe_unit") {
   return [
@@ -114,8 +116,8 @@ describe("Job Board input and date validation", () => {
     expect(validateJobListingInput({ ...LISTING_INPUT, title: "  Uzman  " }).title).toBe("Uzman")
     expect(() => validateJobListingInput({ ...LISTING_INPUT, summary: " " })).toThrow("INVALID_INPUT")
     expect(() => validateJobListingInput({ ...LISTING_INPUT, title: "x".repeat(161) })).toThrow("INVALID_INPUT")
-    expect(() => validateJobListingInput({ ...LISTING_INPUT, employment_type: "casual" as any })).toThrow("INVALID_INPUT")
-    expect(() => validateJobListingInput({ ...LISTING_INPUT, workplace_type: "anywhere" as any })).toThrow("INVALID_INPUT")
+    expect(() => validateJobListingInput({ ...LISTING_INPUT, employment_type: "casual" as unknown as JobListingInput["employment_type"] })).toThrow("INVALID_INPUT")
+    expect(() => validateJobListingInput({ ...LISTING_INPUT, workplace_type: "anywhere" as unknown as JobListingInput["workplace_type"] })).toThrow("INVALID_INPUT")
   })
 
   it("accepts real calendar dates only", () => {
@@ -454,7 +456,7 @@ describe("Job Board durable audit outbox API", () => {
 
 describe("Access service Job Board authorization adapter", () => {
   it("creates the transaction-scoped SQL adapter and delegates the fresh permission decision", async () => {
-    const service = Object.create(DogruAdresAccessModuleService.prototype) as any
+    const service = Object.create(DogruAdresAccessModuleService.prototype) as DogruAdresAccessModuleService
     const manager = { execute: jest.fn().mockResolvedValue([]) }
     const sql = { execute: jest.fn().mockResolvedValue([]) }
     const expected = { organization_id: ORG, person_id: PERSON, role: "owner", membership_id: "damem_unit" }
