@@ -3,6 +3,7 @@
  * CI-only database. No migrations or schema changes touch protected M0 data.
  * Runs once; existing MikroORM ledger tests cover late-add and replay.
  */
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict"
 import { verifyB22OwnedSellerConstraints } from "./ownership.pg16.test"
 import { createHash, randomBytes } from "node:crypto"
@@ -570,7 +571,7 @@ async function run(){
                 if(Number.isSafeInteger(frame?.lineNumber)&&frame.lineNumber>0){
                   b22SourceLine=String(frame.lineNumber);break
                 }
-              }catch{}
+              }catch{ /* best-effort diagnostic */ }
             }
             const childCode=(child.error as NodeJS.ErrnoException|undefined)?.code??"none"
             const nativeStatus="exit="+String(child.status??"null")+
@@ -1152,15 +1153,19 @@ async function run(){
 
 
     }finally{
-      try { await target.close() } catch {}
+      try { await target.close() } catch { /* ignore close error */ }
     }
   }finally{
     try{
       if(created){
         const exists=await admin.unsafe("select count(*)::int as n from pg_database where datname=$1",[dbName])
-        if(Number(exists[0].n)!==1)throw Error("Disposable database identity mismatch; refusal to clean")
-        await admin.unsafe('drop database "'+dbName+'" with (force)')
-        process.stdout.write("CLEANUP: task-owned random Medusa CLI CI database dropped\n")
+        if(Number(exists[0].n)!==1){
+          process.stderr.write("CLEANUP ERROR: Disposable database identity mismatch; refusal to clean\n")
+          process.exitCode=1
+        } else {
+          await admin.unsafe('drop database "'+dbName+'" with (force)')
+          process.stdout.write("CLEANUP: task-owned random Medusa CLI CI database dropped\n")
+        }
       }
     }catch(error){
       process.stderr.write("CLEANUP ERROR: "+String(error)+"\n")
