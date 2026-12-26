@@ -595,9 +595,9 @@ async function run(){
           return
         }
         const chromeShard=(process.env.CHROME_CORE_SHARD?.trim()||"all").toLowerCase()
-        if(chromeShard==="q1-q2"){
-          assert.ok(result.includes("PASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis"),
-            "Missing Chrome Core q1-q2 midpoint marker")
+        if(chromeShard==="q1"||chromeShard==="q2"||chromeShard==="q3"||chromeShard==="q4"){
+          assert.ok(result.includes(`PASS Chrome Core shard ${chromeShard} complete`),
+            `Missing Chrome Core ${chromeShard} completion marker`)
           return
         }
         for(const marker of [

@@ -9,8 +9,8 @@
  *    run<Name>Suite(input) function.
  * 3. Explicit state boundaries: pass required fixtures in via input and return
  *    only state genuinely consumed by downstream suites. Avoid implicit closure
- *    coupling across q1-q2 and q3-q4 shards.
- * 4. Shard awareness: keep suites compatible with CHROME_CORE_SHARD (all | q1-q2 | q3-q4).
+ *    coupling across q1, q2, q3, and q4 shards.
+ * 4. Shard awareness: keep suites compatible with CHROME_CORE_SHARD (all | q1 | q2 | q3 | q4).
  * 5. Size guard: keep individual fixture suites focused and readable (~200-1000 lines).
  */
 ﻿/**
@@ -1112,8 +1112,12 @@ export default async function({container}:any){
     assert.equal(unchangedCart[0].source_audit_event_id,attributed.source_audit_event_id)
 
     await runQ2CrossOrgCommercialAndRecoverySuite(q1q2Ctx)
-    if(chromeCoreShard==="q1-q2"){
-      process.stdout.write("\nPASS Chrome Core shard q1-q2 complete at measured 50% boundary\n")
+    if(chromeCoreShard==="q1"){
+      process.stdout.write("\nPASS Chrome Core shard q1 complete\n")
+      return
+    }
+    if(chromeCoreShard==="q2"){
+      process.stdout.write("\nPASS Chrome Core shard q2 complete\n")
       return
     }
 
