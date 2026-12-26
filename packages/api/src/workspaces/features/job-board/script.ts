@@ -1,11 +1,8 @@
 // Job Board workspace client. The server re-checks every action and scope.
 export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
-  let personalJobBoardProfileVersion=0;
-  let personalJobBoardProfileLoaded=false;
   let personalJobBoardRequest=0;
   let personalJobSearchRequest=0;
   let personalJobDetailRequest=0;
-  let personalJobProfileRequest=0;
   let companyJobBoardRequest=0;
   let companyJobApplicationRequest=0;
   let platformJobBoardRequest=0;
@@ -51,7 +48,6 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
     const seq=++personalJobBoardRequest;
     await searchPersonalJobListings();
     if(seq!==personalJobBoardRequest||!currentPersonId||document.hidden)return;
-    await loadPersonalJobProfile();
   }
   async function searchPersonalJobListings(){
     const host=el('personal-job-listings');if(!host)return;
@@ -132,85 +128,6 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
           :jobBoardMessage(error,'Başvuru gönderilemedi.'));
     }
   }
-  function createJobEmploymentRow(data={}){
-    const row=jobBoardNode('div','da-form da-form-inline personal-job-employment-row');
-    const fields=[
-      ['İşveren','employer_name','text',data.employer_name||'',160],
-      ['Pozisyon','position_title','text',data.position_title||'',160],
-      ['Başlangıç','start_date','date',String(data.start_date||'').slice(0,10),null],
-      ['Bitiş','end_date','date',String(data.end_date||'').slice(0,10),null],
-    ];
-    for(const [label,name,type,value,max] of fields){
-      const l=jobBoardNode('label','da-label',label);
-      const input=jobBoardNode('input','da-input');input.name=name;input.type=type;input.value=value;
-      if(max)input.maxLength=max;
-      if(name!=='end_date')input.required=true;
-      l.append(input);row.append(l);
-    }
-    const desc=jobBoardNode('label','da-label','Açıklama');
-    const area=jobBoardNode('textarea','da-input');area.name='description';area.maxLength=1000;area.value=data.description||'';
-    desc.append(area);row.append(desc);
-    const remove=jobBoardNode('button','da-btn da-btn-sm','Bu deneyimi kaldır');remove.type='button';remove.onclick=()=>row.remove();row.append(remove);
-    return row;
-  }
-  async function loadPersonalJobProfile(){
-    const form=el('personal-job-profile-form');if(!form)return;
-    const seq=++personalJobProfileRequest,person=currentPersonId;
-    personalJobBoardProfileLoaded=false;
-    jobBoardStatus('personal-job-profile-status','Aday profiliniz yükleniyor…');
-    try{
-      const data=await api('/personal/job-profile');
-      if(seq!==personalJobProfileRequest||person!==currentPersonId||document.hidden||el('workspace').hidden)return;
-      const profile=data.profile;
-      personalJobBoardProfileVersion=Number(profile?.version||0);
-      personalJobBoardProfileLoaded=true;
-      form.elements.summary.value=profile?.summary||'';
-      form.elements.no_prior_experience.checked=profile?.no_prior_experience===true;
-      const rows=el('personal-job-employment-rows');rows.hidden=form.elements.no_prior_experience.checked;rows.replaceChildren();
-      for(const item of data.employment_history||[])rows.append(createJobEmploymentRow(item));
-      jobBoardStatus('personal-job-profile-status',profile?'Profiliniz yüklendi.':'Henüz aday profiliniz yok. İlk kayıtta deneyim ekleyebilir veya deneyiminiz olmadığını belirtebilirsiniz.');
-    }catch(error){
-      if(seq!==personalJobProfileRequest||person!==currentPersonId)return;
-      personalJobBoardProfileLoaded=false;
-      jobBoardStatus('personal-job-profile-status',jobBoardMessage(error,'Aday profili yüklenemedi.'));
-    }
-  }
-  async function savePersonalJobProfile(event){
-    event.preventDefault();
-    const form=el('personal-job-profile-form');
-    if(!personalJobBoardProfileLoaded){jobBoardStatus('personal-job-profile-status','Önce profilinizi sunucudan yenileyin.');return;}
-    const rows=[...el('personal-job-employment-rows').querySelectorAll('.personal-job-employment-row')];
-    // Preserve draft rows while the checkbox is toggled; only the submitted
-    // value becomes empty when the candidate explicitly saves "no experience".
-    const employment_history=form.elements.no_prior_experience.checked?[]:rows.map(row=>{
-      return {
-        employer_name:row.querySelector('[name="employer_name"]').value,
-        position_title:row.querySelector('[name="position_title"]').value,
-        start_date:row.querySelector('[name="start_date"]').value,
-        end_date:row.querySelector('[name="end_date"]').value||null,
-        description:row.querySelector('[name="description"]').value||null
-      };
-    });
-    const body={
-      summary:form.elements.summary.value.trim()||null,
-      no_prior_experience:form.elements.no_prior_experience.checked,
-      employment_history,
-      expected_version:personalJobBoardProfileVersion
-    };
-    const profileRequest=personalJobProfileRequest,person=currentPersonId;
-    jobBoardStatus('personal-job-profile-status','Profil kaydediliyor…');
-    try{
-      const result=await api('/personal/job-profile',{method:'POST',body:JSON.stringify(body)});
-      if(profileRequest!==personalJobProfileRequest||person!==currentPersonId)return;
-      if(!result||result.profile_completed!==true||!Number.isSafeInteger(result.version))throw new Error('Invalid profile response');
-      personalJobBoardProfileVersion=result.version;
-      jobBoardStatus('personal-job-profile-status','Aday profiliniz kaydedildi. Başvuru öncesinde cep telefonu ekleyin ve gerçek kişi kimliğinizi doğrulayın.');
-    }catch(error){
-      if(profileRequest!==personalJobProfileRequest||person!==currentPersonId)return;
-      jobBoardStatus('personal-job-profile-status',jobBoardMessage(error,'Aday profili kaydedilemedi.'));
-    }
-  }
-
   function checkedJobActions(form){
     return [...form.querySelectorAll('input[name="job_action"]:checked')].map(input=>input.value);
   }
@@ -562,16 +479,6 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
 
   jobBoardListen('personal-job-search-form','submit',event=>{event.preventDefault();void searchPersonalJobListings();});
   if(el('personal-job-search-refresh'))el('personal-job-search-refresh').onclick=()=>void searchPersonalJobListings();
-  if(el('personal-job-employment-add'))el('personal-job-employment-add').onclick=()=>el('personal-job-employment-rows').append(createJobEmploymentRow());
-  jobBoardListen('personal-job-profile-form','submit',savePersonalJobProfile);
-  const jobBoardProfileForm=el('personal-job-profile-form');
-  const jobBoardNoPriorExperience=jobBoardProfileForm?.elements?.no_prior_experience;
-  if(jobBoardNoPriorExperience&&typeof jobBoardNoPriorExperience.addEventListener==='function')jobBoardNoPriorExperience.addEventListener('change',event=>{
-    const rows=el('personal-job-employment-rows');
-    // Hide draft experience instead of deleting it; the save handler decides
-    // whether to submit it based on the selected no-experience flag.
-    rows.hidden=event.target.checked;
-  });
   if(el('personal-job-apply'))el('personal-job-apply').onclick=()=>personalJobBoardListingId&&void applyPersonalJob(personalJobBoardListingId);
   jobBoardListen('company-job-listing-form','submit',saveCompanyJobListing);
   jobBoardListen('company-job-permission-create','submit',createJobPermissionGroup);
