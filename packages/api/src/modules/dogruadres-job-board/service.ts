@@ -465,13 +465,27 @@ export default class JobBoardModuleService extends MedusaService({
     if (existing.length === 0) {
       if (input.expected_version !== 0) throw conflict()
       profileId = id("dajcp")
-      const inserted = await db.execute(
-        `insert into da_job_candidate_profile
-         (id,person_id,summary,no_prior_experience,profile_completed_at,version,retention_class)
-         values (?,?,?,?,clock_timestamp(),1,?) returning version`,
-        [profileId,personId,summary,input.no_prior_experience,JOB_PROFILE_RETENTION_CLASS],
-      ) as Array<{version:number}>
-      version = Number(inserted[0]?.version ?? 0)
+      let inserted: Array<{version:number}>
+      try {
+        inserted = await db.execute(
+          `insert into da_job_candidate_profile
+           (id,person_id,summary,no_prior_experience,profile_completed_at,version,retention_class)
+           values (?,?,?,?,clock_timestamp(),1,?) returning version`,
+          [profileId,personId,summary,input.no_prior_experience,JOB_PROFILE_RETENTION_CLASS],
+        ) as Array<{version:number}>
+      } catch (error) {
+        // A concurrent first writer may win the Person's unique live-profile
+        // index after this transaction observed no row. Surface an optimistic
+        // conflict so the caller can reload; do not leak a raw PostgreSQL error.
+        const code = (error as {code?:unknown})?.code
+        const message = String((error as {message?:unknown})?.message ?? error)
+        if (code === "23505" || /23505|duplicate key|unique constraint/i.test(message)) throw conflict()
+        throw error
+      }
+      if (inserted.length !== 1 || !Number.isSafeInteger(Number(inserted[0]?.version)) || Number(inserted[0].version) < 1) {
+        throw conflict()
+      }
+      version = Number(inserted[0].version)
     } else {
       if (existing.length !== 1 || Number(existing[0].version) !== input.expected_version) throw conflict()
       profileId = existing[0].id
