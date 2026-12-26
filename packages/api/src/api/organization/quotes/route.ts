@@ -387,7 +387,8 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
       ...sanitizeQuoteForClient(q, names),
       sends: sendsByQuote[String(q.id)] ?? [],
       // The four-eyes UI hint is derived without returning the creator's Person ID.
-      can_approve: canApprove && q.created_by_person_id !== orgDecision.person_id,
+      can_approve: canApprove && typeof orgDecision?.person_id === "string" &&
+        q.created_by_person_id !== orgDecision.person_id,
     })),
     quote_sends: sendsByQuote,
     quote_sends_page: sendsPages,
