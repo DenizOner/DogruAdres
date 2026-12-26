@@ -1,5 +1,5 @@
 import Service from "../service"
-import { projectFoundationAuditEvent } from "../envelope"
+import { projectFoundationAuditEvent, projectJobBoardAuditEvent } from "../envelope"
 import type { Context } from "@medusajs/framework/types"
 
 // Method doubles prove control flow/context only; SQL uniqueness, transaction
@@ -73,8 +73,8 @@ describe("Audit Index internal service persistence foundation", () => {
   })
 
 
-  it("requires the Index-owned transaction for both Job Board adapter entry points", async () => {
-    const service = Object.create(Service.prototype) as Service
+  it("requires an Index-owned transaction before inspecting or persisting a Job Board envelope", async () => {
+    const service = Object.create(Service.prototype) as any
     const jobBoardEvent = {
       id: "dajbe_missing_transaction",
       module: "dogruadres-job-board",
@@ -88,10 +88,16 @@ describe("Audit Index internal service persistence foundation", () => {
       target_id: "dajob_example",
       occurred_at: new Date("2026-12-25T12:00:00.000Z"),
       deleted_at: null,
+      changed_fields: {},
     }
-    await expect(service.inspectJobBoardAuditEvent(jobBoardEvent))
+    const envelope = projectJobBoardAuditEvent(jobBoardEvent)
+
+    // Call the undecorated persistence boundaries directly. The public service
+    // decorators intentionally require a live Medusa container and inject the
+    // Index-owned transaction before entering these methods.
+    await expect(service.inspectEnvelope_(envelope, {}))
       .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
-    await expect(service.indexJobBoardAuditEvent(jobBoardEvent))
+    await expect(service.indexEnvelope_(envelope, {}))
       .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
   })
 
