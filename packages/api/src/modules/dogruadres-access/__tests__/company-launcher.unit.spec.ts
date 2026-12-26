@@ -1,9 +1,10 @@
 import {
-  CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject,
+  CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject,
   companyLauncherValidate,
 } from "../launchers/company-launcher"
 import { LauncherOperations } from "../launchers/launcher-operations"
 import { authorizedJobOrganizationDecision, type JobPermission } from "../commerce/job/job-permission"
+import { IdentityAccessDenied } from "../sessions/identity-session"
 
 jest.mock("../commerce/job/job-permission", () => ({
   authorizedJobOrganizationDecision: jest.fn(),
@@ -81,6 +82,32 @@ describe("B20 live-only Person x Organization launcher preference contract", () 
     expect(() => companyLauncherProject({app_ids:[],collapsed_ids:[],version:0},owner))
       .toThrow(CompanyLauncherInvalid)
   })
+  it("projects JSONB string arrays, preserving permitted order while filtering duplicates and non-string IDs", () => {
+    const result = companyLauncherProject({
+      app_ids: JSON.stringify(["buyer", "buyer", 42, "vendor", "job-board"]),
+      collapsed_ids: JSON.stringify(["buyer", "buyer", 42, "vendor"]),
+      version: 3,
+    }, owner)
+    expect(result).toEqual({
+      app_ids: ["buyer", "job-board", ...owner.filter(id => id !== "buyer" && id !== "job-board")],
+      collapsed_ids: ["buyer"],
+      available_ids: owner,
+      version: 3,
+    })
+  })
+
+  it("treats non-array non-string stored values as empty legacy preferences", () => {
+    expect(companyLauncherProject({
+      app_ids: { invalid: true },
+      collapsed_ids: null,
+      version: 3,
+    }, owner)).toEqual({
+      app_ids: owner,
+      collapsed_ids: [],
+      available_ids: owner,
+      version: 3,
+    })
+  })
 })
 
 
@@ -91,30 +118,57 @@ describe("Job Board Company launcher live permission projection", () => {
     "job.applications.manage",
   ]
 
-  function fixture(granted: JobPermission[]) {
+  function fixture(
+    granted: JobPermission[],
+    options: {
+      role?: string
+      readableResult?: unknown
+      membershipRows?: Array<{ id: string; role: string }>
+      ownerRows?: Array<{ id: string }>
+      preferenceRows?: Array<{ app_ids: unknown; collapsed_ids: unknown; version: number }>
+      insertRows?: Array<{ app_ids: unknown; collapsed_ids: unknown; version: number }>
+      updateRows?: Array<{ app_ids: unknown; collapsed_ids: unknown; version: number }>
+    } = {},
+  ) {
+    const role = options.role ?? "member"
     const manager = {
       execute: jest.fn(async (sql: string, parameters?: unknown[]) => {
         if (sql.includes("select m.id,m.role from da_organization_membership")) {
-          return [{ id: "damem_launcher", role: "member" }]
+          return options.membershipRows ?? [{ id: "damem_launcher", role }]
         }
-        if (sql.includes("select app_ids,collapsed_ids,version")) return []
+        if (sql.includes("select m.id from da_organization_membership")) {
+          return options.ownerRows ?? [{ id: "damem_launcher" }]
+        }
+        if (sql.includes("select app_ids,collapsed_ids,version")) {
+          return options.preferenceRows ?? []
+        }
         if (sql.includes("insert into da_company_launcher_preference")) {
-          return [{
+          return options.insertRows ?? [{
             app_ids: JSON.parse(String(parameters?.[3])),
             collapsed_ids: JSON.parse(String(parameters?.[4])),
             version: 1,
           }]
         }
+        if (sql.includes("update da_company_launcher_preference")) {
+          return options.updateRows ?? [{
+            app_ids: JSON.parse(String(parameters?.[0])),
+            collapsed_ids: JSON.parse(String(parameters?.[1])),
+            version: 2,
+          }]
+        }
         return []
       }),
     }
-    const readable = jest.fn().mockResolvedValue({
+    const defaultDecision = {
       person_id: "daprs_launcher",
       organizations: [{
         membership_id: "damem_launcher",
-        role: "member",
+        role,
       }],
-    })
+    }
+    const readable = jest.fn().mockResolvedValue(
+      options.readableResult === undefined ? defaultDecision : options.readableResult,
+    )
     ;(authorizedJobOrganizationDecision as jest.Mock).mockImplementation(
       async (_db: unknown, _token: string, _organization: string, action: JobPermission) =>
         granted.includes(action)
@@ -123,7 +177,7 @@ describe("Job Board Company launcher live permission projection", () => {
               organization_id: "daorg_launcher",
               actor_type: "user",
               actor_id: "usr_launcher",
-              role: "member",
+              role,
               membership_id: "damem_launcher",
             }
           : null,
@@ -170,6 +224,95 @@ describe("Job Board Company launcher live permission projection", () => {
     expect(authorizedJobOrganizationDecision).toHaveBeenCalledTimes(3)
   })
 
+  it("rejects malformed Organization identifiers before reading membership or preferences", async () => {
+    const f = fixture(["job.listings.manage"])
+    await expect(f.operations.personalCompanyLauncher(
+      "synthetic-token",
+      "not-an-organization",
+      f.context,
+    )).rejects.toBeInstanceOf(IdentityAccessDenied)
+    expect(f.readable).not.toHaveBeenCalled()
+    expect(f.manager.execute).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["missing membership decision", null],
+    ["empty Organization decision", { person_id: "daprs_launcher", organizations: [] }],
+    ["ambiguous Organization decision", {
+      person_id: "daprs_launcher",
+      organizations: [
+        { membership_id: "damem_a", role: "member" },
+        { membership_id: "damem_b", role: "member" },
+      ],
+    }],
+  ])("fails closed for %s", async (_label, readableResult) => {
+    const f = fixture(["job.listings.manage"], { readableResult })
+    await expect(f.operations.personalCompanyLauncher(
+      "synthetic-token",
+      "daorg_launcher",
+      f.context,
+    )).resolves.toBeNull()
+    expect(f.manager.execute).not.toHaveBeenCalled()
+    expect(authorizedJobOrganizationDecision).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["revoked or absent membership", []],
+    ["role changed after the Organization decision", [{ id: "damem_launcher", role: "admin" }]],
+    ["ambiguous active membership", [
+      { id: "damem_launcher", role: "member" },
+      { id: "damem_duplicate", role: "member" },
+    ]],
+  ])("does not expose a launcher for %s", async (_label, membershipRows) => {
+    const f = fixture(["job.listings.manage"], { membershipRows })
+    await expect(f.operations.personalCompanyLauncher(
+      "synthetic-token",
+      "daorg_launcher",
+      f.context,
+    )).resolves.toBeNull()
+    expect(authorizedJobOrganizationDecision).not.toHaveBeenCalled()
+  })
+
+  it("requires the canonical protected-Owner proof and keeps the Owner Job Board capability", async () => {
+    const deniedOwner = fixture([], {
+      role: "owner",
+      ownerRows: [],
+    })
+    await expect(deniedOwner.operations.personalCompanyLauncher(
+      "synthetic-token",
+      "daorg_launcher",
+      deniedOwner.context,
+    )).resolves.toBeNull()
+    expect(authorizedJobOrganizationDecision).not.toHaveBeenCalled()
+
+    const protectedOwner = fixture([], {
+      role: "owner",
+      ownerRows: [{ id: "damem_launcher" }],
+    })
+    const result = await protectedOwner.operations.personalCompanyLauncher(
+      "synthetic-token",
+      "daorg_launcher",
+      protectedOwner.context,
+    )
+    expect(result?.available_ids).toEqual(owner)
+    expect(result?.available_ids).toContain("job-board")
+    expect(authorizedJobOrganizationDecision).toHaveBeenCalledTimes(3)
+  })
+
+  it("fails closed when multiple Company launcher preference rows exist", async () => {
+    const f = fixture(["job.listings.manage"], {
+      preferenceRows: [
+        { app_ids: [], collapsed_ids: [], version: 1 },
+        { app_ids: [], collapsed_ids: [], version: 2 },
+      ],
+    })
+    await expect(f.operations.personalCompanyLauncher(
+      "synthetic-token",
+      "daorg_launcher",
+      f.context,
+    )).rejects.toBeInstanceOf(IdentityAccessDenied)
+  })
+
   it("uses the same live permission for launcher writes and refuses a forged Job Board item", async () => {
     const f = fixture(["job.applications.manage"])
     const allowed = companyLauncherAvailable("member", true)
@@ -199,5 +342,58 @@ describe("Job Board Company launcher live permission projection", () => {
       denied.context,
     )).rejects.toThrow(CompanyLauncherInvalid)
     expect(denied.manager.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it("updates an existing Company launcher preference with an optimistic version match", async () => {
+    const f = fixture(["job.applications.read"])
+    const allowed = companyLauncherAvailable("member", true)
+    const saved = await f.operations.personalSaveCompanyLauncher(
+      "synthetic-token",
+      {
+        organization: "daorg_launcher",
+        app_ids: allowed,
+        collapsed_ids: ["job-board"],
+        expected_version: 1,
+      },
+      f.context,
+    )
+    if (!saved) throw new Error("Expected an authorized Company launcher projection")
+    expect(saved.version).toBe(2)
+    expect(saved.app_ids).toEqual(allowed)
+    expect(saved.collapsed_ids).toEqual(["job-board"])
+    expect(f.manager.execute).toHaveBeenCalledWith(
+      expect.stringContaining("update da_company_launcher_preference"),
+      expect.any(Array),
+    )
+  })
+
+  it("returns a version conflict when a Company launcher update affects no row", async () => {
+    const f = fixture(["job.listings.manage"], { updateRows: [] })
+    const allowed = companyLauncherAvailable("member", true)
+    await expect(f.operations.personalSaveCompanyLauncher(
+      "synthetic-token",
+      {
+        organization: "daorg_launcher",
+        app_ids: allowed,
+        collapsed_ids: [],
+        expected_version: 1,
+      },
+      f.context,
+    )).rejects.toBeInstanceOf(CompanyLauncherConflict)
+  })
+
+  it("returns a creation conflict when another Company launcher insert wins the race", async () => {
+    const f = fixture(["job.listings.manage"], { insertRows: [] })
+    const allowed = companyLauncherAvailable("member", true)
+    await expect(f.operations.personalSaveCompanyLauncher(
+      "synthetic-token",
+      {
+        organization: "daorg_launcher",
+        app_ids: allowed,
+        collapsed_ids: [],
+        expected_version: 0,
+      },
+      f.context,
+    )).rejects.toBeInstanceOf(CompanyLauncherConflict)
   })
 })
