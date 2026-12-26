@@ -113,7 +113,32 @@ jobs:
           package-manager-cache: false
       - name: Governance unit and contract tests
         if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.automation == 'true' }}
-        run: node --test quality/automation/*.test.mjs quality/governance/*.test.mjs
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            # Foundation owns these exact contracts on every PR, including drafts.
+            # Do not execute the same suites twice when this broader workflow runs
+            # after the PR becomes ready. Manual runs retain the complete inventory.
+            test_files=()
+            for path in quality/automation/*.test.mjs quality/governance/*.test.mjs; do
+              case "$path" in
+                quality/automation/review-gate.test.mjs|\\
+                quality/automation/documentation-consistency.test.mjs|\\
+                quality/automation/session-contract.test.mjs|\\
+                quality/automation/task-completion-gate.test.mjs|\\
+                quality/automation/repo-pulse.test.mjs) continue ;;
+              esac
+              test_files+=("$path")
+            done
+            if (("${#test_files[@]}")); then
+              node --test "${test_files[@]}"
+            else
+              echo "All automation contract suites are owned by Foundation for this PR."
+            fi
+          else
+            node --test quality/automation/*.test.mjs quality/governance/*.test.mjs
+          fi
       - name: Setup Bun for locked storefront component dependencies
         if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
