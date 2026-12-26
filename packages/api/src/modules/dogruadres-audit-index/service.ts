@@ -55,7 +55,7 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
     return this.inspectEnvelope_(projectHrAuditEvent(sourceEvent), sharedContext)
   }
 
-  @InjectTransactionManager() async inspectJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) { return this.inspectEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
+  @InjectTransactionManager() async inspectJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context) { return this.inspectEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
 
   private async inspectEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext: Context) {
     const transaction = sharedContext.transactionManager as LockManager | undefined
@@ -104,7 +104,7 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
     return this.indexEnvelope_(projectHrAuditEvent(sourceEvent), sharedContext)
   }
 
-  @InjectTransactionManager() async indexJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) { return this.indexEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
+  @InjectTransactionManager() async indexJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context) { return this.indexEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
 
   private async indexEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext: Context) {
     const transaction = sharedContext.transactionManager as LockManager | undefined
