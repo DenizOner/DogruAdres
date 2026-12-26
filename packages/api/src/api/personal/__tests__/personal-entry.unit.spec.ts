@@ -41,7 +41,8 @@ describe("B20 personal workspace first-entry navigation", () => {
     // The authenticated workspace now owns the real candidate surface; it is
     // not a disabled placeholder and does not add a separate navigation route.
     expect(html).toContain('id="personal-job-board-panel"')
-    expect(html).toContain('id="personal-job-profile-form"')
+    expect(html).not.toContain('id="personal-job-profile-form"')
+    expect(html).toContain("merkezi kişisel veri saklama/silme politikası (#589)")
     expect(html).toContain('id="personal-job-search-form"')
     expect(html).not.toContain('İş İlanları Panosu — henüz kullanıma açık değil.')
     expect(html).toContain('href="#bindings"')
