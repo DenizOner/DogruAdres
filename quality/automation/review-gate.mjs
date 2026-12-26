@@ -1375,7 +1375,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (nodes.some(x => !nonempty(x.id))) throw Error('Missing node ID: ' + name)
     return unique(nodes, x => x.id, name + ' node')
   }
-  function read(pr) {
+  function read(pr, { includeCi = true } = {}) {
     const p = run(['pr', 'view', String(pr), '--repo', REPO, '--json',
       'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt'])
     if (!sha(p.headRefOid) || !sha(p.baseRefOid)) throw Error('Invalid PR revisions')
@@ -1413,73 +1413,79 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const threads = connection(pr, 'reviewThreads', 'id isResolved')
     const reviews = connection(pr, 'latestOpinionatedReviews', 'id state submittedAt')
     const prFiles = pages(root + '/pulls/' + pr + '/files?per_page=100')
-    const byId = (a,b) => a.id - b.id
-    const checks = pages(root + '/commits/' + p.headRefOid + '/check-runs?per_page=100&filter=all', 'check_runs')
-      .map(x => ({id:x.id, app:x.app?.id, appSlug:x.app?.slug ?? null, name:x.name, status:x.status, conclusion:x.conclusion,
-        started:x.started_at, completed:x.completed_at, headSha:x.head_sha ?? null,
-        externalId:x.external_id ?? null, checkSuiteId:x.check_suite?.id ?? null,
-        detailsUrl:x.details_url ?? null})).sort(byId)
-    const runs = pages(root + '/actions/runs?head_sha=' + p.headRefOid + '&event=pull_request&per_page=100', 'workflow_runs')
-      .map(x => ({id:x.id, workflow:x.workflow_id, workflowPath:x.path ?? null, workflowName:x.name ?? null,
-        event:x.event ?? null, headSha:x.head_sha ?? null, attempt:x.run_attempt, status:x.status,
-        conclusion:x.conclusion, updated:x.updated_at})).sort(byId)
-    const statuses = pages(root + '/commits/' + p.headRefOid + '/statuses?per_page=100')
-      .map(x => ({id:x.id,context:x.context,state:x.state,updated:x.updated_at,
-        creatorType:x.creator?.type ?? null, creatorLogin:x.creator?.login ?? null})).sort(byId)
-    if ([...checks,...runs,...statuses].some(x => !Number.isSafeInteger(x.id))) throw Error('Invalid CI metadata')
-    // Live required contexts from the active branch rulesets (never hardcoded).
-    function fetchRequiredContexts() {
-      try {
-        const sets = api(root + '/rulesets')
-        if (!Array.isArray(sets)) return null
-        const details = []
-        for (const set of sets) {
-          if (set.target !== 'branch') continue
-          details.push(api(root + '/rulesets/' + set.id))
-        }
-        return normalizeRequiredStatusChecks(details)
-      } catch { return null }
+    let ci = null
+    if (includeCi) {
+      const byId = (a,b) => a.id - b.id
+      const checks = pages(root + '/commits/' + p.headRefOid + '/check-runs?per_page=100&filter=all', 'check_runs')
+        .map(x => ({id:x.id, app:x.app?.id, appSlug:x.app?.slug ?? null, name:x.name, status:x.status, conclusion:x.conclusion,
+          started:x.started_at, completed:x.completed_at, headSha:x.head_sha ?? null,
+          externalId:x.external_id ?? null, checkSuiteId:x.check_suite?.id ?? null,
+          detailsUrl:x.details_url ?? null})).sort(byId)
+      const runs = pages(root + '/actions/runs?head_sha=' + p.headRefOid + '&event=pull_request&per_page=100', 'workflow_runs')
+        .map(x => ({id:x.id, workflow:x.workflow_id, workflowPath:x.path ?? null, workflowName:x.name ?? null,
+          event:x.event ?? null, headSha:x.head_sha ?? null, attempt:x.run_attempt, status:x.status,
+          conclusion:x.conclusion, updated:x.updated_at})).sort(byId)
+      const statuses = pages(root + '/commits/' + p.headRefOid + '/statuses?per_page=100')
+        .map(x => ({id:x.id,context:x.context,state:x.state,updated:x.updated_at,
+          creatorType:x.creator?.type ?? null, creatorLogin:x.creator?.login ?? null})).sort(byId)
+      if ([...checks,...runs,...statuses].some(x => !Number.isSafeInteger(x.id))) throw Error('Invalid CI metadata')
+      // Live required contexts from the active branch rulesets (never hardcoded).
+      function fetchRequiredContexts() {
+        try {
+          const sets = api(root + '/rulesets')
+          if (!Array.isArray(sets)) return null
+          const details = []
+          for (const set of sets) {
+            if (set.target !== 'branch') continue
+            details.push(api(root + '/rulesets/' + set.id))
+          }
+          return normalizeRequiredStatusChecks(details)
+        } catch { return null }
+      }
+      // Trusted planner artifact for this exact PR (ci-impact-plan-<merge sha>;
+      // the workflow names it by github.sha, i.e. the PR merge-tree commit).
+      function fetchMergeSha() {
+        try {
+          const detail = api(root + '/pulls/' + pr)
+          return sha(detail?.merge_commit_sha) ? detail.merge_commit_sha : null
+        } catch { return null }
+      }
+      function fetchPlan(mergeSha) {
+        if (!mergeSha) return null
+        try {
+          const name = 'ci-impact-plan-' + mergeSha
+          const list = api(root + '/actions/artifacts?name=' + name + '&per_page=100')
+          const artifacts = (Array.isArray(list?.artifacts) ? list.artifacts : [])
+            .filter(a => a.name === name && a.expired !== true && Number.isSafeInteger(a.id))
+            .sort((a, b) => b.id - a.id)
+          if (!artifacts.length) return null
+          const text = unzipEntryText(runBuffer(['api', root + '/actions/artifacts/' + artifacts[0].id + '/zip']), 'ci-impact-plan.json')
+          return text ? JSON.parse(text) : null
+        } catch { return null }
+      }
+      // Independent REUSED re-verification: every plan REUSED entry is checked
+      // against the real Actions run + attempt job list before GAP can settle.
+      const mergeSha = fetchMergeSha()
+      const planDoc = fetchPlan(mergeSha)
+      const requiredStatusChecks = fetchRequiredContexts()
+      const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
+        requiredContexts: requiredStatusChecks?.contexts ?? null,
+        requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
+        checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
+          sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
+  
     }
-    // Trusted planner artifact for this exact PR (ci-impact-plan-<merge sha>;
-    // the workflow names it by github.sha, i.e. the PR merge-tree commit).
-    function fetchMergeSha() {
-      try {
-        const detail = api(root + '/pulls/' + pr)
-        return sha(detail?.merge_commit_sha) ? detail.merge_commit_sha : null
-      } catch { return null }
-    }
-    function fetchPlan(mergeSha) {
-      if (!mergeSha) return null
-      try {
-        const name = 'ci-impact-plan-' + mergeSha
-        const list = api(root + '/actions/artifacts?name=' + name + '&per_page=100')
-        const artifacts = (Array.isArray(list?.artifacts) ? list.artifacts : [])
-          .filter(a => a.name === name && a.expired !== true && Number.isSafeInteger(a.id))
-          .sort((a, b) => b.id - a.id)
-        if (!artifacts.length) return null
-        const text = unzipEntryText(runBuffer(['api', root + '/actions/artifacts/' + artifacts[0].id + '/zip']), 'ci-impact-plan.json')
-        return text ? JSON.parse(text) : null
-      } catch { return null }
-    }
-    // Independent REUSED re-verification: every plan REUSED entry is checked
-    // against the real Actions run + attempt job list before GAP can settle.
-    const mergeSha = fetchMergeSha()
-    const planDoc = fetchPlan(mergeSha)
-    const requiredStatusChecks = fetchRequiredContexts()
-    const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
-      requiredContexts: requiredStatusChecks?.contexts ?? null,
-      requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
-      checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
-        sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
       inline, submitted, reactions, ci, body: p.body, author: p.author?.login, createdAt: p.createdAt, prFiles, mainDeltaFiles }
   }
   function load(pr) {
-    const first = read(pr), second = read(pr)
-    // CI progress and its mutable Codecov summary are not reviewer feedback.
-    // Required check-run identities remain bound by ciEvidenceFingerprint.
+    // CI is intentionally excluded from stableReadFingerprint(): it can settle
+    // while feedback is captured. Read the source inventory first, then fetch
+    // full CI evidence only for the second (returned) snapshot. This preserves
+    // drift detection without repeating discarded CI/artifact/proof lookups.
+    const first = read(pr, { includeCi: false }), second = read(pr)
     if (stableReadFingerprint(first) !== stableReadFingerprint(second))
       throw Error('PR evidence changed during check; retry from a fresh read')
     return second
