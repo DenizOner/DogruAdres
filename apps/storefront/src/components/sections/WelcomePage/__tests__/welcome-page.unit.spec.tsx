@@ -23,6 +23,81 @@ mock.module("@/lib/data/regions", () => ({
   listRegions: async () => [],
 }))
 
+// Brand/SEO metadata page imports are exercised through their real production
+// generateMetadata functions. The data and visual component boundaries are
+// deterministic so tests prove the returned metadata, not an API or UI mock.
+mock.module("@/lib/data/categories", () => ({
+  getCategoryByHandle: async (handle: string) => ({
+    id: "category-id",
+    handle,
+    name: "Approved Parts",
+  }),
+  collectCategorySubtreeIds: () => ["category-id"],
+}))
+
+mock.module("@/lib/data/products", () => ({
+  listProducts: async () => ({ response: { products: [] } }),
+}))
+
+mock.module("@/lib/data/collections", () => ({
+  getCollectionByHandle: async (handle: string) => ({
+    id: "collection-id",
+    handle,
+    title: "Approved Collection",
+  }),
+}))
+
+mock.module("@/lib/data/seller", () => ({
+  getSellerByHandle: async (handle: string) => ({
+    id: "seller-id",
+    handle,
+    name: "Approved Seller",
+  }),
+}))
+
+mock.module("@/lib/data/customer", () => ({
+  retrieveCustomer: async () => null,
+}))
+
+mock.module("@/components/organisms/ProductListingSkeleton/ProductListingSkeleton", () => ({
+  ProductListingSkeleton: () => null,
+}))
+
+mock.module("@/components/atoms", () => ({
+  Breadcrumbs: () => null,
+}))
+
+mock.module("@/components/sections", () => ({
+  WelcomeHero: () => null,
+  TargetAudienceSection: () => null,
+  IntegratedSolutionsSection: () => null,
+  HowItWorksSection: () => null,
+  TrustAndFaqSection: () => null,
+  SearchProductsListing: () => null,
+  ProductListing: () => null,
+  SellerPageHeader: () => null,
+}))
+
+mock.module("@/components/organisms", () => ({
+  SellerTabs: () => null,
+}))
+
+mock.module("@/app/not-found", () => ({
+  default: () => null,
+}))
+
+mock.module("@/lib/helpers/isBot", () => ({
+  default: () => false,
+}))
+
+mock.module("@/components/atoms/HtmlLangSetter/HtmlLangSetter", () => ({
+  HtmlLangSetter: () => null,
+}))
+
+mock.module("@/lib/data/cart", () => ({
+  retrieveCart: async () => null,
+}))
+
 mock.module("next/link", () => ({
   default: ({ href, children, ...props }: Record<string, unknown>) =>
     React.createElement("a", { href: String(href), ...props }, children as React.ReactNode),
@@ -33,6 +108,9 @@ mock.module("next/navigation", () => ({
   usePathname: () => "/tr",
   useParams: () => ({ locale: "tr" }),
   redirect: () => {},
+  notFound: () => {
+    throw new Error("NEXT_NOT_FOUND")
+  },
 }))
 
 import { renderToString } from "react-dom/server"
@@ -352,4 +430,111 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
       expect(getDocumentDirection("AR")).toBe("rtl")
     })
   })
+
+  describe("Approved brand metadata across Storefront route families (#638)", () => {
+    it("keeps category listing and category detail metadata on the approved brand", async () => {
+      const originalBase = process.env.NEXT_PUBLIC_BASE_URL
+      process.env.NEXT_PUBLIC_BASE_URL = "https://store.example.invalid/"
+      try {
+        const [listing, detail] = await Promise.all([
+          import("../../../../app/[locale]/(main)/categories/page"),
+          import("../../../../app/[locale]/(main)/categories/[category]/page"),
+        ])
+        const listingMetadata = await listing.generateMetadata({
+          params: Promise.resolve({ locale: "tr" }),
+        })
+        const detailMetadata = await detail.generateMetadata({
+          params: Promise.resolve({ locale: "ar", category: "approved-parts" }),
+        })
+
+        expect(listingMetadata.description).toBe("Browse all products on DoğruAdres")
+        expect(listingMetadata.openGraph.siteName).toBe("DoğruAdres")
+        expect(listingMetadata.alternates.canonical).toBe(
+          "https://store.example.invalid/tr/categories",
+        )
+        expect(detailMetadata.description).toBe("Approved Parts Category - DoğruAdres")
+        expect(detailMetadata.openGraph.siteName).toBe("DoğruAdres")
+        expect(detailMetadata.alternates.canonical).toBe(
+          "https://store.example.invalid/ar/categories/approved-parts",
+        )
+      } finally {
+        if (originalBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL
+        else process.env.NEXT_PUBLIC_BASE_URL = originalBase
+      }
+    })
+
+    it("keeps collection and seller metadata on the approved brand", async () => {
+      const originalBase = process.env.NEXT_PUBLIC_BASE_URL
+      process.env.NEXT_PUBLIC_BASE_URL = "https://store.example.invalid/"
+      try {
+        const [collections, sellers] = await Promise.all([
+          import("../../../../app/[locale]/(main)/collections/[handle]/page"),
+          import("../../../../app/[locale]/(main)/sellers/[handle]/page"),
+        ])
+        const collectionMetadata = await collections.generateMetadata({
+          params: Promise.resolve({ locale: "en", handle: "approved-collection" }),
+        })
+        const sellerMetadata = await sellers.generateMetadata({
+          params: Promise.resolve({ locale: "tr", handle: "approved-seller" }),
+        })
+
+        expect(collectionMetadata.description).toBe("Approved Collection - DoğruAdres")
+        expect(collectionMetadata.openGraph.siteName).toBe("DoğruAdres")
+        expect(collectionMetadata.alternates.canonical).toBe(
+          "https://store.example.invalid/en/collections/approved-collection",
+        )
+        expect(sellerMetadata.description).toBe("Approved Seller - DoğruAdres")
+        expect(sellerMetadata.openGraph.siteName).toBe("DoğruAdres")
+        expect(sellerMetadata.alternates.canonical).toBe(
+          "https://store.example.invalid/tr/sellers/approved-seller",
+        )
+      } finally {
+        if (originalBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL
+        else process.env.NEXT_PUBLIC_BASE_URL = originalBase
+      }
+    })
+
+    it("uses the approved brand in shared layout and product/category SEO helpers", async () => {
+      const originalBase = process.env.NEXT_PUBLIC_BASE_URL
+      process.env.NEXT_PUBLIC_BASE_URL = "https://store.example.invalid/"
+      try {
+        const [layout, seo] = await Promise.all([
+          import("../../../../app/layout"),
+          import("@/lib/helpers/seo"),
+        ])
+        expect(layout.metadata.title).toEqual({
+          template: "%s | DoğruAdres",
+          default: "DoğruAdres",
+        })
+        expect(layout.metadata.description).toContain("Doğru müşteriye")
+
+        const product = {
+          id: "product-id",
+          title: "Approved Product",
+          handle: "approved-product",
+          thumbnail: null,
+        } as Parameters<typeof seo.generateProductMetadata>[0]
+        const category = {
+          id: "category-id",
+          name: "Approved Parts",
+          handle: "approved-parts",
+        } as Parameters<typeof seo.generateCategoryMetadata>[0]
+
+        const productMetadata = await seo.generateProductMetadata(product, "tr")
+        const categoryMetadata = await seo.generateCategoryMetadata(category)
+
+        expect(productMetadata.description).toBe("Approved Product - DoğruAdres")
+        expect(productMetadata.openGraph.siteName).toBe("DoğruAdres")
+        expect(productMetadata.alternates.canonical).toBe(
+          "https://store.example.invalid/tr/products/approved-product",
+        )
+        expect(categoryMetadata.description).toBe("Approved Parts Category - DoğruAdres")
+        expect(categoryMetadata.openGraph.siteName).toBe("DoğruAdres")
+      } finally {
+        if (originalBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL
+        else process.env.NEXT_PUBLIC_BASE_URL = originalBase
+      }
+    })
+  })
+
 })
