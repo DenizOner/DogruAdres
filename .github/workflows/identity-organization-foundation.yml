@@ -444,7 +444,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node quality/ci/coverage-baseline-required.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
-        run: node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/production-deploy-safety.test.mjs quality/ci/chrome-scenario-inventory.test.mjs quality/ci/chrome-core-shard.test.mjs
+        run: node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/lcov-comment-normalizer.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/production-deploy-safety.test.mjs quality/ci/chrome-scenario-inventory.test.mjs quality/ci/chrome-core-shard.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
@@ -828,6 +828,18 @@ jobs:
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "DogruAdres coverage candidate reports: $count"
+      # Remove DA counters that originate only from source comments or blank lines.
+      # Executable DA and all branch records are preserved; missing executable
+      # coverage remains visible to Codecov and the AST completeness gate.
+      - name: Normalize comment-only LCOV rows for Codecov
+        id: coverage_normalize
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' && steps.docs_classify.outputs.application_tests == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node quality/ci/lcov-comment-normalizer.mjs \
+            --reports "${{ steps.coverage_reports.outputs.files }}" \
+            --output-dir "$RUNNER_TEMP/dogruadres-lcov-normalized"
       # Short-lived diagnostic copy of the exact normalized LCOV payload.
       # This is non-gating and contains coverage paths/counts, not source code.
       - name: Preserve normalized LCOV diagnostics (5 days)
@@ -861,7 +873,7 @@ jobs:
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: ${{ steps.coverage_reports.outputs.files }}
+          files: ${{ steps.coverage_normalize.outputs.files }}
           flags: dogruadres
           name: dogruadres-full
           fail_ci_if_error: true
