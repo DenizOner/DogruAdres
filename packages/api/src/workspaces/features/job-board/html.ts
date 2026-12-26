@@ -1,7 +1,7 @@
 /** Job Board workspace surfaces. APIs remain the authority for every operation. */
 export const htmlJobBoardPersonal: string = `  <section id="personal-job-board-panel" class="da-card" hidden aria-labelledby="personal-job-board-title">
     <div class="da-card-header"><h2 id="personal-job-board-title" class="da-card-header-title">İş İlanları Panosu</h2></div>
-    <p class="da-muted-note">Yayımlanmış ilanların sınırlı önizlemesini görüntüleyebilir, aday profilinizi düzenleyebilirsiniz. Tam ilan ayrıntısı ve başvuru için ayrıca gerçek kişi kimlik doğrulaması gerekir.</p>
+    <p class="da-muted-note">Yayımlanmış ilanların sınırlı önizlemesini görüntüleyebilirsiniz. Tam ilan ayrıntısı gerçek kişi kimlik doğrulaması gerektirir; aday profili ve başvuru kaydı ise merkezi kişisel veri saklama/silme politikası etkinleşene kadar kapalıdır.</p>
     <p id="personal-job-board-status" role="status" aria-live="polite" class="da-status-text"></p>
     <form id="personal-job-search-form" class="da-form da-form-inline">
       <label class="da-label">İlanlarda ara<input class="da-input" name="q" type="search" maxlength="120" placeholder="Pozisyon, özet veya konum"></label>
@@ -16,18 +16,8 @@ export const htmlJobBoardPersonal: string = `  <section id="personal-job-board-p
       <button type="button" id="personal-job-apply" class="da-btn da-btn-primary" disabled>Bu ilana başvur</button>
     </section>
     <section id="personal-job-profile" class="da-card da-card-inset" aria-labelledby="personal-job-profile-title">
-      <h3 id="personal-job-profile-title" class="da-card-header-title">Aday profilim</h3>
-      <p class="da-muted-note">Profiliniz kişisel hesabınıza aittir. Şirketler, yalnızca ilgili ilana yaptığınız başvuru üzerinden başvuru anındaki profil sürümünü görebilir.</p>
-      <form id="personal-job-profile-form" class="da-form">
-        <label class="da-label">Kısa profil özeti<textarea class="da-input" name="summary" maxlength="2000" rows="3"></textarea></label>
-        <label class="da-checkbox-label"><input type="checkbox" name="no_prior_experience" value="true"> Daha önce iş deneyimim olmadı</label>
-        <div id="personal-job-employment-rows"></div>
-        <div class="da-action-row">
-          <button type="button" id="personal-job-employment-add" class="da-btn da-btn-sm">İş deneyimi ekle</button>
-          <button type="submit" class="da-btn da-btn-primary">Aday profilimi kaydet</button>
-        </div>
-      </form>
-      <p id="personal-job-profile-status" role="status" aria-live="polite" class="da-status-text"></p>
+      <h3 id="personal-job-profile-title" class="da-card-header-title">Aday profili</h3>
+      <p id="personal-job-profile-status" role="status" aria-live="polite" class="da-muted-note">Aday profili ve iş geçmişi, merkezi kişisel veri saklama/silme politikası (#589) onaylanıp etkinleştirilene kadar okunamaz veya kaydedilemez. Bu politika olmadan kişisel veri saklamıyoruz.</p>
     </section>
   </section>`;
 
