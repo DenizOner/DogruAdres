@@ -87,6 +87,7 @@ function serviceDouble() {
     saveCandidateProfile: jest.fn().mockResolvedValue({ id: "dajcp_profile", version: 1, profile_completed: true }),
     organizationListings: jest.fn().mockResolvedValue([]),
     organizationApplications: jest.fn().mockResolvedValue([]),
+    organizationApplicationInbox: jest.fn().mockResolvedValue([]),
     createListing: jest.fn().mockResolvedValue({ id: LISTING, status: "draft", version: 1 }),
     updateListing: jest.fn().mockResolvedValue({ id: LISTING, status: "draft", version: 2 }),
     submitListing: jest.fn().mockResolvedValue({ id: LISTING, status: "pending_review", version: 2 }),
@@ -140,8 +141,8 @@ describe("Organization Job Board HTTP routes", () => {
 
     res = response()
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG, view: "applications" } }), res)
-    expectStatus(res, 400)
-    expect(svc.organizationApplications).not.toHaveBeenCalled()
+    expectStatus(res, 200)
+    expect(svc.organizationApplicationInbox).toHaveBeenCalledWith(expect.objectContaining({ organizationId: ORG }), ORG)
   })
 
   it("returns only the granular listing and application capabilities granted to the Company member", async () => {
@@ -186,6 +187,19 @@ describe("Organization Job Board HTTP routes", () => {
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
     expectStatus(res, 403)
     expect(svc.organizationListings).not.toHaveBeenCalled()
+
+    // An applications-only member sees the Organization-wide inbox without listing-edit access.
+    port.personalAuthorizedJobDecision.mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...DECISION, role: "member" })
+      .mockResolvedValueOnce(null)
+    res = response()
+    await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
+    expectStatus(res, 200)
+    expect(res.json).toHaveBeenCalledWith({
+      listings: [], applications: [], access_level: "applications", can_manage_applications: false,
+    })
+    expect(svc.organizationApplicationInbox).toHaveBeenCalledWith(expect.objectContaining({ role: "member" }), ORG)
 
     // A listing-only member must not be told that they can read applications.
     port.personalAuthorizedJobDecision.mockReset()
