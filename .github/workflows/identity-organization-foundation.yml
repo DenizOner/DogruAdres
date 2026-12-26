@@ -480,38 +480,22 @@ jobs:
               exit 1
             fi
 
-            if ! jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" --argjson pr "$PR_NUMBER" '
-              .snapshot as $snapshot | .inventory as $inventory |
-              $snapshot.pr == $pr and $inventory.pr == $pr and
-              $snapshot.head == $head and $inventory.head == $head and
-              $snapshot.base == $base and $inventory.base == $base and
-              $snapshot.main == $inventory.main and
-              $snapshot.baseRef == $inventory.baseRef and
-              $snapshot.behind == $inventory.behind and
-              $snapshot.state == $inventory.state and
-              $snapshot.mergeable == $inventory.mergeable and
-              $snapshot.draft == $inventory.draft and
-              $snapshot.feedbackVersion == $inventory.feedbackVersion and
-              ($snapshot.evidenceVersion | test("^[a-f0-9]{64}$")) and
-              ($snapshot.feedbackVersion | test("^[a-f0-9]{64}$")) and
-              ($inventory.feedbackVersion | test("^[a-f0-9]{64}$")) and
-              ($snapshot.failures | type == "array") and
-              ($snapshot.ci.statuses | type == "array") and
-              ($snapshot.reviewFingerprint | test("^[a-f0-9]{64}$")) and
-              ($snapshot.reviewDiagnostics.expectedFingerprint == $snapshot.reviewFingerprint) and
-              ($snapshot.reviewDiffFileCount | type == "number" and . > 0) and
-              ($snapshot.ci.checks | type == "array") and
-              ($snapshot.ci.runs | length > 0) and
-              ($inventory.items | type == "array") and
-              ($draft != "true" or (($snapshot.failures | index("PR-READY-04") != null) and
-                ($snapshot.failures | index("PR-GAP-01") != null)))
-            ' "$pair_path" >/dev/null; then
+            if ! node --input-type=module - "$pair_path" "$snapshot_path" "$feedback_path" >/dev/null <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          import { validateSnapshotPair } from './quality/automation/review-gate-input.mjs'
+          const pair = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+          validateSnapshotPair(pair.snapshot, pair.inventory, Number(process.env.PR_NUMBER), {
+            head: process.env.EXPECTED_HEAD,
+            base: process.env.EXPECTED_BASE,
+            draft: process.env.IS_DRAFT === 'true'
+          })
+          writeFileSync(process.argv[3], JSON.stringify(pair.snapshot) + '\n')
+          writeFileSync(process.argv[4], JSON.stringify(pair.inventory) + '\n')
+          NODE
+            then
               echo "Paired snapshot identity or metadata is invalid; refusing to publish evidence." >&2
               exit 1
             fi
-
-            jq -c '.snapshot' "$pair_path" > "$snapshot_path"
-            jq -c '.inventory' "$pair_path" > "$feedback_path"
             rm -f "$pair_path"
             break
           done
