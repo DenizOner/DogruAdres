@@ -4,7 +4,7 @@ import {
 } from "../launchers/company-launcher"
 import { LauncherOperations } from "../launchers/launcher-operations"
 import { authorizedJobOrganizationDecision, type JobPermission } from "../commerce/job/job-permission"
-import { IdentityAccessDenied } from "../sessions/identity-session"
+import { IdentityAccessDenied, type SecuritySql } from "../sessions/identity-session"
 
 jest.mock("../commerce/job/job-permission", () => ({
   authorizedJobOrganizationDecision: jest.fn(),
@@ -184,8 +184,12 @@ describe("Job Board Company launcher live permission projection", () => {
             }
           : null,
     )
-    const operations = new LauncherOperations(manager as any, readable as any, {} as any)
-    const context = { transactionManager: manager } as any
+    const operations = new LauncherOperations(
+      manager as unknown as SecuritySql,
+      readable as unknown as ConstructorParameters<typeof LauncherOperations>[1],
+      {} as Context,
+    )
+    const context = { transactionManager: manager } as unknown as Context
     return { manager, readable, operations, context }
   }
 
