@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useRef } from "react"
 import { useSearchParams, useParams } from "next/navigation"
-import Link from "next/link"
+import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 type VerificationState = "loading" | "pending" | "submitting" | "confirmed" | "expired" | "consumed" | "invalid" | "unavailable"
 type SupportedLocale = "tr" | "en" | "ar"
@@ -270,7 +270,7 @@ export default function VerifyEmailPage() {
     >
       {/* Top Bar: Brand & Language Switcher */}
       <header className="max-w-md w-full mx-auto flex items-center justify-between pb-6">
-        <Link href="/" className="flex items-center gap-2 group">
+        <LocalizedClientLink href="" className="flex items-center gap-2 group">
           {/* Canonical DoğruAdres Mark: Pin + Checkmark in #0e66c2 */}
           <div className="w-10 h-10 rounded-xl bg-[#0e66c2] flex items-center justify-center text-white shadow-sm shadow-blue-500/20 group-hover:bg-[#0b57a4] transition-colors">
             <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -283,7 +283,7 @@ export default function VerifyEmailPage() {
               {t.brandTitle}
             </span>
           </div>
-        </Link>
+        </LocalizedClientLink>
 
         {/* Language selector */}
         <div className="flex items-center gap-1 bg-slate-200/60 dark:bg-slate-800 p-1 rounded-lg text-xs font-medium">
@@ -390,13 +390,13 @@ export default function VerifyEmailPage() {
                 </p>
               </div>
 
-              <Link
+              <LocalizedClientLink
                 href="/login"
                 id="btn-goto-login"
                 className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e66c2] transition-all flex items-center justify-center"
               >
                 {t.loginBtn}
-              </Link>
+              </LocalizedClientLink>
             </div>
           )}
 
@@ -418,12 +418,12 @@ export default function VerifyEmailPage() {
                 </p>
               </div>
 
-              <Link
+              <LocalizedClientLink
                 href="/login"
                 className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e66c2] transition-all flex items-center justify-center"
               >
                 {t.requestNewBtn}
-              </Link>
+              </LocalizedClientLink>
             </div>
           )}
 
@@ -446,12 +446,12 @@ export default function VerifyEmailPage() {
                 </p>
               </div>
 
-              <Link
+              <LocalizedClientLink
                 href="/login"
                 className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#0e66c2] transition-all flex items-center justify-center"
               >
                 {t.loginBtn}
-              </Link>
+              </LocalizedClientLink>
             </div>
           )}
 
@@ -474,12 +474,12 @@ export default function VerifyEmailPage() {
                 </p>
               </div>
 
-              <Link
-                href="/"
+              <LocalizedClientLink
+                href=""
                 className="w-full min-h-[48px] px-6 py-3 rounded-xl bg-slate-800 hover:bg-slate-900 text-white font-semibold text-base shadow-sm focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-800 transition-all flex items-center justify-center"
               >
                 {t.homeBtn}
-              </Link>
+              </LocalizedClientLink>
             </div>
           )}
         </div>

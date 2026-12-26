@@ -1,4 +1,3 @@
-import Link from "next/link"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 import { CORPORATE_NAV_LINKS } from "@/components/sections/WelcomePage"
 
@@ -54,20 +53,20 @@ export function Footer() {
             </h3>
             <ul className="space-y-2 text-xs sm:text-sm">
               <li>
-                <Link
+                <LocalizedClientLink
                   href="/login"
                   className="hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-xs"
                 >
                   Kullanıcı Girişi
-                </Link>
+                </LocalizedClientLink>
               </li>
               <li>
-                <Link
+                <LocalizedClientLink
                   href="/register"
                   className="hover:text-primary transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-xs"
                 >
                   Yeni Hesap Oluştur
-                </Link>
+                </LocalizedClientLink>
               </li>
               <li>
                 <LocalizedClientLink

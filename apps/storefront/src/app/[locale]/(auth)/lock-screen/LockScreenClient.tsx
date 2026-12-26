@@ -1,10 +1,9 @@
 "use client"
 
 import React, { useCallback, useEffect, useMemo, useState } from "react"
-import Link from "next/link"
 import { useParams } from "next/navigation"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
-import { getDictionary } from "@/lib/i18n/dictionary"
+import { getDictionary, normalizeLocale } from "@/lib/i18n/dictionary"
 import { safeWorkspaceReturnTo } from "@/lib/auth/safe-workspace-return"
 
 type LockStage = "loading" | "password" | "challenge"
@@ -27,6 +26,7 @@ function initialsFrom(name: string, email: string): string {
 export function LockScreenClient() {
   const params = useParams<{ locale?: string }>()
   const dict = getDictionary(params?.locale)
+  const loginPath = `/${normalizeLocale(params?.locale)}/login`
   const [stage, setStage] = useState<LockStage>("loading")
   const [user, setUser] = useState<LockUserBadge | null>(null)
   const [password, setPassword] = useState("")
@@ -61,7 +61,7 @@ export function LockScreenClient() {
       try {
         const res = await fetch("/personal/lock", { credentials: "same-origin" })
         if (!res.ok) {
-          window.location.replace("/login")
+          window.location.replace(loginPath)
           return
         }
         const data = (await res.json()) as LockUserBadge & { locked?: boolean }
@@ -81,7 +81,7 @@ export function LockScreenClient() {
     return () => {
       active = false
     }
-  }, [returnToWorkspace])
+  }, [loginPath, returnToWorkspace])
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -121,7 +121,7 @@ export function LockScreenClient() {
       }
 
       if (response.status === 401 && payload?.reauth_required === true) {
-        window.location.replace("/login")
+        window.location.replace(loginPath)
         return
       }
       if (response.status === 429) {
@@ -187,7 +187,7 @@ export function LockScreenClient() {
     } catch {
       // Redirect to login even on network uncertainty.
     }
-    window.location.replace("/login")
+    window.location.replace(loginPath)
   }
 
   return (
@@ -199,8 +199,8 @@ export function LockScreenClient() {
       {/* Sol Panel: DoğruAdres Kurumsal AI4B Marka Alanı */}
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
-          <Link
-            href="/"
+          <LocalizedClientLink
+            href=""
             className="inline-flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e66c2]"
             aria-label="DoğruAdres Ana Sayfa"
           >
@@ -215,7 +215,7 @@ export function LockScreenClient() {
                 AI4B Portalı
               </span>
             </div>
-          </Link>
+          </LocalizedClientLink>
 
           <div className="mt-12 lg:mt-16">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-medium text-blue-50 mb-4">
