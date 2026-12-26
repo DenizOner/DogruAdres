@@ -722,3 +722,122 @@ describe("Job Board lifecycle and failure-path contracts", () => {
     expect(await instance.quarantineJobBoardAudit(staleClaim, "SOURCE_INVALID", context(makeDb([])))).toBe(false)
   })
 })
+  
+describe("Job Board transaction defaults and write failure branches", () => {
+  it("requires an explicit module transaction for every public operation", async () => {
+    const instance = service()
+    const claim = { id: "outbox", leaseToken: "lease", attempt: 1 }
+    const operations = [
+      () => instance.organizationListings(OWNER, ORG),
+      () => instance.createListing(OWNER, ORG, LISTING_INPUT),
+      () => instance.updateListing(OWNER, ORG, LISTING, 1, LISTING_INPUT),
+      () => instance.submitListing(OWNER, ORG, LISTING, 1),
+      () => instance.closeListing(OWNER, ORG, LISTING, 1),
+      () => instance.moderationQueue(MODERATOR),
+      () => instance.moderateListing(MODERATOR, LISTING, "approve", 1, null),
+      () => instance.candidatePreviews(PERSON, undefined),
+      () => instance.fullListing(PERSON, LISTING),
+      () => instance.candidateProfile(PERSON),
+      () => instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT),
+      () => instance.apply(PERSON, CANDIDATE, LISTING),
+      () => instance.organizationApplications(OWNER, ORG, LISTING),
+      () => instance.updateApplicationStatus(OWNER, ORG, APP, 1, "reviewing"),
+      () => instance.claimJobBoardAuditOutbox(),
+      () => instance.readClaimedJobBoardAudit(claim),
+      () => instance.acknowledgeJobBoardAudit(claim),
+      () => instance.deferJobBoardAudit(claim, "INDEX_UNAVAILABLE"),
+      () => instance.quarantineJobBoardAudit(claim, "SOURCE_INVALID"),
+    ]
+
+    for (const operation of operations) {
+      await deniedCode(operation(), "TRANSACTION_REQUIRED")
+    }
+  })
+
+  it("persists nullable employment fields and classifies initial-profile conflicts safely", async () => {
+    const instance = service()
+    const nullableInput = {
+      ...PROFILE_INPUT,
+      employment_history: [{
+        ...PROFILE_INPUT.employment_history[0],
+        end_date: null,
+        description: null,
+      }],
+    }
+    const nullableDb = makeDb([
+      [{ id: PERSON }], [], [{ version: 1 }], [{ id: "dajcpv_nullable" }], [],
+      ...auditRows("dajbe_nullable_profile"),
+    ])
+    await instance.saveCandidateProfile(PERSON, CANDIDATE, nullableInput, context(nullableDb))
+    const employmentInsert = nullableDb.execute.mock.calls.find(call =>
+      String(call[0]).includes("insert into da_job_candidate_employment"),
+    )
+    expect(employmentInsert?.[1]?.[7]).toBeNull()
+    expect(employmentInsert?.[1]?.[8]).toBeNull()
+
+    const duplicateByMessage = Object.assign(
+      new Error("duplicate key violates unique constraint da_job_candidate_profile_person_unique"),
+      { code: "23503" },
+    )
+    const duplicateDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }])
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(duplicateByMessage),
+    } as unknown as ReturnType<typeof makeDb>
+    await deniedCode(
+      instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, context(duplicateDb)),
+      "CONFLICT",
+    )
+
+    const invalidVersionDb = makeDb([
+      [{ id: PERSON }], [], [{ version: "not-a-number" }],
+    ])
+    await deniedCode(
+      instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, context(invalidVersionDb)),
+      "CONFLICT",
+    )
+
+    const infrastructureFailure = new Error("synthetic profile database outage")
+    const failedInsertDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }])
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(infrastructureFailure),
+    } as unknown as ReturnType<typeof makeDb>
+    await expect(
+      instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, context(failedInsertDb)),
+    ).rejects.toBe(infrastructureFailure)
+  })
+
+  it("classifies duplicate application writes as an optimistic conflict without hiding other errors", async () => {
+    const instance = service()
+    const duplicate = new Error("duplicate key violates unique constraint da_job_application_person_listing_unique")
+    const duplicateDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }])
+        .mockResolvedValueOnce([{ id: "proof" }])
+        .mockResolvedValueOnce([{ mobile_phone: "+905551112233" }])
+        .mockResolvedValueOnce([{ id: "profile", version: 1, no_prior_experience: true }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: LISTING, organization_id: ORG }])
+        .mockRejectedValueOnce(duplicate),
+    } as unknown as ReturnType<typeof makeDb>
+    await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(duplicateDb)), "CONFLICT")
+
+    const infrastructureFailure = new Error("synthetic application database outage")
+    const failedInsertDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }])
+        .mockResolvedValueOnce([{ id: "proof" }])
+        .mockResolvedValueOnce([{ mobile_phone: "+905551112233" }])
+        .mockResolvedValueOnce([{ id: "profile", version: 1, no_prior_experience: true }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: LISTING, organization_id: ORG }])
+        .mockRejectedValueOnce(infrastructureFailure),
+    } as unknown as ReturnType<typeof makeDb>
+    await expect(
+      instance.apply(PERSON, CANDIDATE, LISTING, context(failedInsertDb)),
+    ).rejects.toBe(infrastructureFailure)
+  })
+})

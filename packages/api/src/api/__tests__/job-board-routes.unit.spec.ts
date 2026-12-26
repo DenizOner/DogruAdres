@@ -401,6 +401,19 @@ describe("Personal candidate Job Board routes", () => {
     await getPersonalJob(request(svc), res)
     expectStatus(res, 404)
 
+    for (const [code, expected] of [
+      ["INVALID_INPUT", 400],
+      ["CONFLICT", 409],
+      ["PROFILE_INCOMPLETE", 409],
+      ["PHONE_REQUIRED", 409],
+      ["ACCESS_DENIED", 403],
+    ] as const) {
+      svc.fullListing.mockRejectedValueOnce(new JobBoardError(code))
+      res = response()
+      await getPersonalJob(request(svc), res)
+      expectStatus(res, expected)
+    }
+
     svc.fullListing.mockRejectedValueOnce(new Error("unknown"))
     res = response()
     await getPersonalJob(request(svc), res)
@@ -409,9 +422,19 @@ describe("Personal candidate Job Board routes", () => {
 
   it("validates application writes, enforces identity gates and maps duplicate/profile/phone failures", async () => {
     const svc = serviceDouble()
-    ;(csrf as jest.Mock).mockResolvedValue(false)
+    ;(enabled as jest.Mock).mockReturnValue(false)
     let res = response()
+    await postPersonalJob(request(svc, { body: {} }), res)
+    expectStatus(res, 503)
+
+    ;(enabled as jest.Mock).mockReturnValue(true)
+    ;(csrf as jest.Mock).mockResolvedValue(false)
     await postPersonalJob(request(svc), res)
+    expectStatus(res, 403)
+
+    ;(csrf as jest.Mock).mockRejectedValueOnce(new Error("CSRF token inspection failed"))
+    res = response()
+    await postPersonalJob(request(svc, { body: {} }), res)
     expectStatus(res, 403)
 
     ;(csrf as jest.Mock).mockResolvedValue(true)
@@ -439,11 +462,11 @@ describe("Personal candidate Job Board routes", () => {
     expectStatus(res, 201)
     expect(svc.apply).toHaveBeenCalledWith(SESSION.person_id, expect.objectContaining({ personId: SESSION.person_id }), LISTING)
 
-    for (const code of ["REAL_PERSON_IDENTITY_REQUIRED", "PHONE_REQUIRED", "PROFILE_INCOMPLETE", "CONFLICT", "ACCESS_DENIED", "UNKNOWN"]) {
+    for (const code of ["INVALID_INPUT", "NOT_FOUND", "REAL_PERSON_IDENTITY_REQUIRED", "PHONE_REQUIRED", "PROFILE_INCOMPLETE", "CONFLICT", "ACCESS_DENIED", "UNKNOWN"]) {
       svc.apply.mockRejectedValueOnce(code === "UNKNOWN" ? new Error("unknown") : new JobBoardError(code))
       res = response()
       await postPersonalJob(request(svc, { body: {} }), res)
-      expect([403, 409, 503]).toContain(res.status.mock.calls[0][0])
+      expect([400, 404, 403, 409, 503]).toContain(res.status.mock.calls[0][0])
     }
   })
 })

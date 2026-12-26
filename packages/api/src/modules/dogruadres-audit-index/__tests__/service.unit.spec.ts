@@ -72,6 +72,29 @@ describe("Audit Index internal service persistence foundation", () => {
     expect(present.create).not.toHaveBeenCalled()
   })
 
+
+  it("requires the Index-owned transaction for both Job Board adapter entry points", async () => {
+    const service = Object.create(Service.prototype) as Service
+    const jobBoardEvent = {
+      id: "dajbe_missing_transaction",
+      module: "dogruadres-job-board",
+      organization_id: "daorg_example",
+      actor_person_id: "daprs_example",
+      actor_type: "user",
+      actor_id: "user_example",
+      role_context: "owner",
+      action: "listing.created",
+      resource: "job_listing",
+      target_id: "dajob_example",
+      occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+      deleted_at: null,
+    }
+    await expect(service.inspectJobBoardAuditEvent(jobBoardEvent))
+      .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
+    await expect(service.indexJobBoardAuditEvent(jobBoardEvent))
+      .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
+  })
+
   it("inspects and indexes Job Board audit events through their dedicated source adapters", async () => {
     const jobBoardEvent = {
       id: "dajbe_example",

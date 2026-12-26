@@ -4,6 +4,7 @@ import {
   organizationConsoleScripts,
   platformConsoleScripts,
   consoleScripts,
+  scriptJobBoard as composedJobBoardScript,
 } from "../../../shared/composition/scripts"
 import { scriptJobBoard } from "../script"
 import {
@@ -50,6 +51,7 @@ describe("Job Board workspace composition", () => {
     expect(organizationConsoleScripts).toContain(scriptJobBoard)
     expect(platformConsoleScripts).toContain(scriptJobBoard)
     expect(consoleScripts).toContain(scriptJobBoard)
+    expect(composedJobBoardScript).toBe(scriptJobBoard)
   })
 
   it("composes and re-exports the three Job Board surfaces in their respective workspace documents", () => {
