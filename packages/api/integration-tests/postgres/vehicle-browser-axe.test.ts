@@ -123,8 +123,15 @@ async function run() {
         res.end(JSON.stringify({
           organization_id: orgId,
           role: "owner",
+          // Match the production permission projection. The session person is
+          // daprs_1 while this fixture creates drafts as daper_1, so four-eyes
+          // permits the separate Owner to approve the draft.
+          permissions: { can_approve: orgId === "daorg_alpha" },
           settings: { default_validity_business_days: 7, default_draft_watermark: true, watermark_text: "TASLAK" },
-          quotes: items,
+          quotes: items.map((quote) => ({
+            ...quote,
+            can_approve: orgId === "daorg_alpha" && quote.created_by_person_id !== "daprs_1",
+          })),
           total: items.length,
           limit: 100,
           offset: 0,
