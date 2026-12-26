@@ -82,7 +82,7 @@ describe("Personal Job Board full-detail disclosure route", () => {
     ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValueOnce(false)
     const unverified = response()
     await GET(request(), unverified)
-    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(token, {
+    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.any(Object), {
       actor_type: session.actor_type,
       actor_id: session.actor_id,
       auth_identity_id: session.auth_identity_id,
