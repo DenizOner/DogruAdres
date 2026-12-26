@@ -548,8 +548,21 @@ async function main() {
         ? JSON.parse(apps[0].employment_history) : apps[0].employment_history
       assert.equal(work.length,1)
       assert.equal(work[0].employer_name,"PG16 Otomotiv")
+
+      // Preserve the Organization-wide inbox for application readers without
+      // weakening tenant scope or requiring listing-edit permission.
+      const inbox = await service.organizationApplicationInbox(owner,ORG,ctx)
+      assert.equal(inbox.length,1)
+      assert.equal(inbox[0].id,applicationId)
+      assert.equal(inbox[0].listing_id,listingId)
+      assert.equal(inbox[0].listing_title,LISTING_INPUT.title)
+      assert.equal(inbox[0].candidate_name,"PG16 Candidate")
       await rejectsJob(
         service.organizationApplications({...owner,organizationId:FOREIGN_ORG},FOREIGN_ORG,listingId,ctx),
+        "ACCESS_DENIED",
+      )
+      await rejectsJob(
+        service.organizationApplicationInbox({...owner,organizationId:FOREIGN_ORG},FOREIGN_ORG,ctx),
         "ACCESS_DENIED",
       )
     })
