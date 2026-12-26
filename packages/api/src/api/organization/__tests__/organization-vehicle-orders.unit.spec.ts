@@ -1353,6 +1353,138 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       expect.objectContaining({ order_item_id: orderItemId, remaining_quantity: 0 })
     )
   })
+
+  it("GET fails closed or skips incomplete cart/link data and covers invalid order items", async () => {
+    const accessService = {
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        organization_id: orgId,
+      }),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+      personalActorBinding: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_id: "cus_01",
+        revoked_at: null,
+      }),
+      personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
+    }
+    ;(access as jest.Mock).mockReturnValue(accessService)
+
+    const vehicleSvc = {
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
+    }
+    const sellerSvc = {
+      listOrderGroups: jest.fn().mockResolvedValue([
+        { id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" },
+      ]),
+    }
+    const cartSvc = { listCarts: jest.fn() }
+    const querySvc = { graph: jest.fn() }
+    const req: any = {
+      query: { organization: orgId, include_available: "true" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "seller") return sellerSvc
+          if (name === "cart") return cartSvc
+          if (name === "query") return querySvc
+          return null
+        },
+      },
+    }
+    const callGet = async () => {
+      const res = makeRes()
+      await GET(req, res)
+      expect(res.statusCode).toBe(200)
+      return res
+    }
+    const validCart = {
+      id: "cart_01",
+      customer_id: "cus_01",
+      completed_at: "2026-12-04T09:00:00Z",
+    }
+    const setOrderGraph = (orders: any[], linked: any = [{ cart_id: "cart_01", order_id: orderId }]) => {
+      querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+        if (entity === "order_cart") return { data: linked }
+        return {
+          data: [{
+            id: orderGroupId,
+            cart_id: "cart_01",
+            customer_id: "cus_01",
+            orders,
+          }],
+        }
+      })
+    }
+
+    // Malformed service output is an unavailable selector, not an empty list.
+    cartSvc.listCarts.mockResolvedValue({ rows: [] } as any)
+    let res = await callGet()
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(true)
+
+    // A valid query with no matching Cart, or an unfinished Cart, is a real empty result.
+    cartSvc.listCarts.mockResolvedValue([])
+    res = await callGet()
+    expect(res.body.available_items_unavailable).toBe(false)
+
+    cartSvc.listCarts.mockResolvedValue([{ ...validCart, completed_at: null }])
+    res = await callGet()
+    expect(res.body.available_items_unavailable).toBe(false)
+
+    // Multiple rows and mismatched customer ownership are ambiguous sources.
+    cartSvc.listCarts.mockResolvedValue([validCart, validCart])
+    res = await callGet()
+    expect(res.body.available_items_unavailable).toBe(true)
+
+    cartSvc.listCarts.mockResolvedValue([{ ...validCart, customer_id: "cus_foreign" }])
+    res = await callGet()
+    expect(res.body.available_items_unavailable).toBe(true)
+
+    cartSvc.listCarts.mockResolvedValue([validCart])
+    setOrderGraph([], null)
+    res = await callGet()
+    expect(res.body.available_items_unavailable).toBe(true)
+
+    // A valid link payload with no linked order, or an empty OrderGroup, is complete but empty.
+    setOrderGraph([{ id: orderId, status: "completed", items: [] }], [])
+    res = await callGet()
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(false)
+
+    setOrderGraph([], [{ cart_id: "cart_01", order_id: orderId }])
+    res = await callGet()
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(false)
+
+    // Invalid items are skipped; an unsafe display ID and empty title use safe fallbacks.
+    setOrderGraph([{
+      id: orderId,
+      status: "completed",
+      display_id: "not-a-number",
+      items: [
+        { id: "ordli_invalid_quantity", title: "Invalid", quantity: 0 },
+        { title: "Missing ID", quantity: 1 },
+        { id: "ordli_title_fallback", title: "", quantity: 1 },
+      ],
+    }])
+    res = await callGet()
+    expect(res.body.available_items).toEqual([
+      expect.objectContaining({
+        order_item_id: "ordli_title_fallback",
+        order_display_id: null,
+        item_title: "ordli_title_fallback",
+      }),
+    ])
+    expect(res.body.available_items_unavailable).toBe(false)
+  })
+
 })
 
 describe("VehicleModuleService order assignment & split-qty logic", () => {
