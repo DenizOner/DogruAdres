@@ -23,7 +23,7 @@ describe("KM permission-groups route contract (mock-only)", () => {
     ;(csrf as jest.Mock).mockResolvedValue(true)
     service = {
       personalListPermissionGroups: jest.fn().mockResolvedValue([{ id: "daggrp_1", name: "Satış", is_system_owner_group: false }]),
-      personalCreatePermissionGroup: jest.fn().mockResolvedValue({ id: "daggrp_2", name: "Satış", is_system_owner_group: false, actions: ["vehicle.create"], version: 1 }),
+      personalCreatePermissionGroup: jest.fn().mockResolvedValue({ id: "daggrp_2", name: "Satış", is_system_owner_group: false, actions: ["vehicle.create", "quote.export", "job.listings.manage", "job.applications.read"], version: 1 }),
       personalUpdatePermissionGroup: jest.fn(),
       personalDeletePermissionGroup: jest.fn(),
       personalChangePermissionGroupMembership: jest.fn(),
@@ -78,10 +78,10 @@ describe("KM permission-groups route contract (mock-only)", () => {
   })
 
   it("POST create_group delegates with cataloged actions only", async () => {
-    req.body = { action: "create_group", organization_id: org, name: "Satış", actions: ["vehicle.create", "quote.export"] }
+    req.body = { action: "create_group", organization_id: org, name: "Satış", actions: ["vehicle.create", "quote.export", "job.listings.manage", "job.applications.read"] }
     await POST(req, res)
     expect(service.personalCreatePermissionGroup).toHaveBeenCalledWith("synthetic-token", {
-      organization_id: org, name: "Satış", actions: ["vehicle.create", "quote.export"],
+      organization_id: org, name: "Satış", actions: ["vehicle.create", "quote.export", "job.listings.manage", "job.applications.read"],
     })
     expect(res.status).toHaveBeenCalledWith(201)
   })
