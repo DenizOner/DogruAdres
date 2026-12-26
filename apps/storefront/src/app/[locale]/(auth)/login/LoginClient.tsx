@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useEffect, useState } from "react"
+import React, { createElement, useEffect, useState } from "react"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 type AuthStage = "credentials" | "challenge" | "enrollment"
@@ -773,13 +773,16 @@ export function LoginClient() {
 
           <div className="mt-8 pt-6 border-t border-slate-200 text-center text-sm text-slate-600">
             Hesabınız yok mu?{" "}
-            <LocalizedClientLink
-              href="/register"
-              className="font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1"
-              data-testid="login-to-register-link"
-            >
-              Hesap Oluştur
-            </LocalizedClientLink>
+            {createElement(
+              LocalizedClientLink,
+              {
+                href: "/register",
+                className:
+                  "font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1",
+                "data-testid": "login-to-register-link",
+              },
+              "Hesap Oluştur",
+            )}
           </div>
         </div>
       </section>

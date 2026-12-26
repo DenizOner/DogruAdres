@@ -34,6 +34,7 @@ function createElement(
 mock.module("react", () => ({
   // Components use the named hook exports; JSX is supplied by the runtime mock.
   default: {},
+  createElement,
   useState: (initial: unknown) => {
     const index = hookIndex++
     const value = hookOverrides.has(index)

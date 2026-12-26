@@ -30,6 +30,7 @@ function createReactElement(
 // Only hooks and Next navigation/network boundaries are isolated.
 mock.module("react", () => ({
   default: ReactRuntime,
+  createElement: createReactElement,
   useState: (initial: unknown) => {
     const index = hookIndex++
     const value = hookOverrides.has(index)
