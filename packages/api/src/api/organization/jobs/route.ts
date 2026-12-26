@@ -82,7 +82,7 @@ export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
  const p=body.safeParse(req.body);if(!p.success)return res.status(400).json({message:"Invalid input"})
  try{
   const v=p.data
-  let actor:JobActor|null
+  let actor:JobActor|null=null
   if(v.action==="update_application"){
    const reader=await actorFor(req,v.organization_id,"job.applications.read")
    const manager=await actorFor(req,v.organization_id,"job.applications.manage")
