@@ -198,6 +198,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicle-detail-card").hidden).toBe(true)
     expect(getEl("company-vehicle-form").hidden).toBe(true)
     expect(getEl("company-vehicles-status").textContent).toBe("Bu kuruluşun araçlarını görme yetkiniz yok.")
+    expect(getEl("company-vehicles-list").children).toHaveLength(0)
   })
 
   it("handles HTTP 204 empty-body DELETE via api() and guards form submission races (#631 F-01/F-02)", async () => {
