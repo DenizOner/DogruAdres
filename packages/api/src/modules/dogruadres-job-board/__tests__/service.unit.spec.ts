@@ -238,9 +238,12 @@ describe("Job Board candidate profile and applications", () => {
       .toMatchObject({ id: expect.stringMatching(/^dajcp_/), version: 1, profile_completed: true })
     expect(db.execute.mock.calls.some(call => String(call[0]).includes("insert into da_job_candidate_profile_version"))).toBe(true)
     expect(db.execute.mock.calls.some(call => String(call[0]).includes("insert into da_job_candidate_employment"))).toBe(true)
+    const profileInsert = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_candidate_profile("))
+    const profileId = profileInsert?.[1]?.[0]
+    expect(profileId).toEqual(expect.stringMatching(/^dajcp_/))
     const snapshotCall = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_candidate_profile_version"))
     expect(snapshotCall?.[1]).toEqual([
-      expect.stringMatching(/^dajcpv_/), "dajcp_unit", PERSON, 1,
+      expect.stringMatching(/^dajcpv_/), profileId, PERSON, 1,
       PROFILE_INPUT.summary, false, "job-candidate-profile",
     ])
     const auditCall = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_board_audit_event"))
