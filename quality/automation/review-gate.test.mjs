@@ -2812,3 +2812,44 @@ test('GAP report validator accepts a fully bound current GAP PASS', () => {
   assert.equal(result.parsed.verdict, 'GAP PASS')
   assert.equal(result.gateReady, true)
 })
+
+test('PR-READY-06 immutable overlap-aware policy allows non-overlapping main delta and fails closed on overlap or sensitive files', () => {
+  const s = {
+    head,
+    base,
+    baseRef: 'main',
+    main: 'e'.repeat(40),
+    behind: 1,
+    state: 'OPEN',
+    mergeable: 'MERGEABLE',
+    prFiles: [{ filename: 'apps/storefront/src/app/layout.tsx' }],
+    mainDeltaFiles: ['packages/api/integration-tests/postgres/store-ui.exec.ts']
+  }
+  assert.equal(evaluate({ ...good(), ...s }).failures.includes('PR-READY-06'), false)
+  // Overlapping file blocks
+  assert.equal(evaluate({ ...good(), ...s, mainDeltaFiles: ['apps/storefront/src/app/layout.tsx'] }).failures.includes('PR-READY-06'), true)
+  // Shared sensitive file blocks
+  assert.equal(evaluate({ ...good(), ...s, mainDeltaFiles: ['package.json'] }).failures.includes('PR-READY-06'), true)
+  assert.equal(evaluate({ ...good(), ...s, mainDeltaFiles: ['.github/workflows/identity-organization-foundation.yml'] }).failures.includes('PR-READY-06'), true)
+  assert.equal(evaluate({ ...good(), ...s, mainDeltaFiles: ['quality/automation/review-gate.mjs'] }).failures.includes('PR-READY-06'), true)
+  // Missing delta file list fails closed
+  assert.equal(evaluate({ ...good(), ...s, mainDeltaFiles: null }).failures.includes('PR-READY-06'), true)
+  // Non-mergeable, non-main baseRef, closed state fail closed
+  assert.equal(evaluate({ ...good(), ...s, mergeable: 'CONFLICTING' }).failures.includes('PR-READY-06'), true)
+  assert.equal(evaluate({ ...good(), ...s, baseRef: 'release' }).failures.includes('PR-READY-06'), true)
+  assert.equal(evaluate({ ...good(), ...s, state: 'CLOSED' }).failures.includes('PR-READY-06'), true)
+  // Malformed entries fail closed
+  assert.equal(evaluate({ ...good(), ...s, mainDeltaFiles: [''] }).failures.includes('PR-READY-06'), true)
+  assert.equal(evaluate({ ...good(), ...s, prFiles: [{}] }).failures.includes('PR-READY-06'), true)
+  // All remaining sensitive patterns fail closed
+  for (const sensitive of ['bun.lock', 'bun.lockb', 'tsconfig.json', 'quality/ci/ci-impact-plan.mjs', 'AGENTS.md']) {
+    assert.equal(evaluate({ ...good(), ...s, mainDeltaFiles: [sensitive] }).failures.includes('PR-READY-06'), true, sensitive)
+  }
+  // Rename overlap (previous_filename) fails closed
+  assert.equal(evaluate({
+    ...good(),
+    ...s,
+    prFiles: [{ filename: 'apps/storefront/src/app/new-layout.tsx', previous_filename: 'apps/storefront/src/app/layout.tsx' }],
+    mainDeltaFiles: ['apps/storefront/src/app/layout.tsx']
+  }).failures.includes('PR-READY-06'), true)
+})
