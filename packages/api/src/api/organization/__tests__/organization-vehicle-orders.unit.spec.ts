@@ -1128,6 +1128,47 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(sellerSvc.listOrderGroups).toHaveBeenLastCalledWith({ customer_id: "cus_01" }, { take: 1, skip: 5000 })
   })
 
+  it("GET fails closed when an OrderGroup does not preserve the Buyer customer identity", async () => {
+    const buyerCartAttribution = jest.fn().mockResolvedValue(true)
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+      personalBuyerCartAttribution: buyerCartAttribution,
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
+    const vehicleSvc = {
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
+    }
+    const sellerSvc = {
+      listOrderGroups: jest.fn().mockResolvedValue([
+        { id: "group_01", cart_id: "cart_01", customer_id: "cus_other" },
+      ]),
+    }
+    const req: any = {
+      query: { organization: orgId, include_available: "true" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "seller") return sellerSvc
+          return null
+        },
+      },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(true)
+    expect(res.body.available_items_truncated).toBe(false)
+    expect(buyerCartAttribution).not.toHaveBeenCalled()
+  })
+
   it("GET marks assignment discovery as truncated when more than 5,000 order groups exist", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
@@ -1138,8 +1179,10 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
-    
-      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
+      // No group in this 5,000-row fixture is attributed to the active Buyer session.
+      personalBuyerCartAttribution: jest.fn().mockResolvedValue(false),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
     const vehicleSvc = {
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
     }
