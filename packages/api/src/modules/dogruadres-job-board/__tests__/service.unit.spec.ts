@@ -220,24 +220,58 @@ describe("Job Board candidate profile and applications", () => {
       .toEqual({ profile: null, employment_history: [] })
     const profile = { id: "dajcp_unit", summary: "Deneyim", version: 1 }
     const employment = [{ id: "dajce_unit", employer_name: "Örnek Otomotiv" }]
-    expect(await instance.candidateProfile(PERSON, context(makeDb([[{ id: PERSON }], [profile], employment]))))
+    const readDb = makeDb([[{ id: PERSON }], [profile], employment])
+    expect(await instance.candidateProfile(PERSON, context(readDb)))
       .toEqual({ profile, employment_history: employment })
+    expect(readDb.execute.mock.calls[2][0]).toContain("profile_version=?")
+    expect(readDb.execute.mock.calls[2][1]).toEqual([PERSON, profile.id, profile.version])
     await deniedCode(instance.candidateProfile(PERSON, context(makeDb([[{ id: PERSON }], [profile, profile]]))), "ACCESS_DENIED")
   })
 
   it("creates a candidate profile, stores structured history and audits only the version", async () => {
     const instance = service()
     const db = makeDb([
-      [{ id: PERSON }], [], [{ version: 1 }], [],
+      [{ id: PERSON }], [], [{ version: 1 }], [{ id: "dajcpv_profile_v1" }], [],
       ...auditRows("dajbe_profile"),
     ])
     expect(await instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, context(db)))
       .toMatchObject({ id: expect.stringMatching(/^dajcp_/), version: 1, profile_completed: true })
+    expect(db.execute.mock.calls.some(call => String(call[0]).includes("insert into da_job_candidate_profile_version"))).toBe(true)
     expect(db.execute.mock.calls.some(call => String(call[0]).includes("insert into da_job_candidate_employment"))).toBe(true)
+    const snapshotCall = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_candidate_profile_version"))
+    expect(snapshotCall?.[1]).toEqual([
+      expect.stringMatching(/^dajcpv_/), "dajcp_unit", PERSON, 1,
+      PROFILE_INPUT.summary, false, "job-candidate-profile",
+    ])
     const auditCall = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_board_audit_event"))
     const auditPayload = auditCall?.[1]?.[10]
     expect(auditPayload).toContain("version")
     expect(String(auditPayload)).not.toContain("Örnek Otomotiv")
+  })
+
+  it("preserves previous employment rows and writes a new immutable version when a Person edits their profile", async () => {
+    const instance = service()
+    const input = { ...PROFILE_INPUT, summary: "Güncel profil özeti.", expected_version: 1 }
+    const db = makeDb([
+      [{ id: PERSON }],
+      [{ id: "dajcp_unit", version: 1 }],
+      [{ version: 2 }],
+      [{ id: "dajcpv_profile_v2" }],
+      [],
+      ...auditRows("dajbe_profile_v2"),
+    ])
+    expect(await instance.saveCandidateProfile(PERSON, CANDIDATE, input, context(db)))
+      .toMatchObject({ id: "dajcp_unit", version: 2, profile_completed: true })
+
+    const snapshotCall = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_candidate_profile_version"))
+    expect(snapshotCall?.[1]).toEqual([
+      expect.stringMatching(/^dajcpv_/), "dajcp_unit", PERSON, 2,
+      input.summary, false, "job-candidate-profile",
+    ])
+    const employmentInsert = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_candidate_employment"))
+    expect(employmentInsert?.[0]).toContain("profile_version")
+    expect(employmentInsert?.[1]).toContain(2)
+    expect(db.execute.mock.calls.some(call => String(call[0]).includes("update da_job_candidate_employment set deleted_at"))).toBe(false)
   })
 
   it("rejects incomplete, contradictory, invalid-date and stale profile input", async () => {
@@ -252,11 +286,15 @@ describe("Job Board candidate profile and applications", () => {
     const instance = service()
     const db = makeDb([
       [{ id: PERSON }], [{ id: "proof" }], [{ mobile_phone: "+905555123456" }],
-      [{ id: "profile", version: 1, no_prior_experience: false }], [{ id: "employment" }],
+      [{ id: "dajcp_profile", version: 1, no_prior_experience: false }], [{ id: "employment" }],
       [{ id: LISTING, organization_id: ORG }], [], ...auditRows("dajbe_application"),
     ])
     expect(await instance.apply(PERSON, CANDIDATE, LISTING, context(db)))
       .toMatchObject({ id: expect.stringMatching(/^dajapp_/), status: "submitted" })
+    const applicationInsert = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_application"))
+    expect(applicationInsert?.[0]).toContain("candidate_profile_id")
+    expect(applicationInsert?.[1]).toContain("dajcp_profile")
+    expect(applicationInsert?.[1]).toContain(1)
     await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], []]))), "REAL_PERSON_IDENTITY_REQUIRED")
     await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], [{ id: "proof" }], [{ mobile_phone: null }]]))), "PHONE_REQUIRED")
     await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], [{ id: "proof" }], [{ mobile_phone: "+905555123456" }], []]))), "PROFILE_INCOMPLETE")
@@ -265,7 +303,12 @@ describe("Job Board candidate profile and applications", () => {
   it("limits applicants to the posting Organization and applies optimistic application transitions", async () => {
     const instance = service()
     const apps = [{ id: APP, candidate_name: "Aday" }]
-    expect(await instance.organizationApplications(OWNER, ORG, LISTING, context(makeDb([[{ id: ORG, role: "owner" }], apps])))).toEqual(apps)
+    const applicationsDb = makeDb([[{ id: ORG, role: "owner" }], apps])
+    expect(await instance.organizationApplications(OWNER, ORG, LISTING, context(applicationsDb))).toEqual(apps)
+    const applicationSql = applicationsDb.execute.mock.calls[1][0] as string
+    expect(applicationSql).toContain("pv.version=a.profile_version_at_submission")
+    expect(applicationSql).toContain("e.profile_version=pv.version")
+    expect(applicationSql).toContain("a.candidate_profile_id")
     const db = makeDb([
       [{ id: ORG, role: "owner" }], [{ status: "submitted", version: 1 }], [{ version: 2 }],
       ...auditRows("dajbe_status"),
