@@ -18,6 +18,12 @@ const source = {
 }
 
 describe("Job Board audit-index contract", () => {
+  it("accepts the canonical ISO timestamp form as well as Date values", () => {
+    const occurredAt = "2026-12-25T12:00:00.000Z"
+    const projected = projectJobBoardAuditEvent({ ...source, occurred_at: occurredAt })
+    expect(projected.occurred_at).toBe(occurredAt)
+  })
+
   it("projects only the canonical identity and approved timeline fields", () => {
     const projected = projectJobBoardAuditEvent(source)
     expect(projected).toMatchObject({

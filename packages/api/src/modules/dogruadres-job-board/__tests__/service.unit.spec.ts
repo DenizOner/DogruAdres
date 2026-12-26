@@ -790,6 +790,21 @@ describe("Job Board transaction defaults and write failure branches", () => {
       "CONFLICT",
     )
 
+    const duplicateByCode = Object.assign(
+      new Error("synthetic profile insert race"),
+      { code: "23505" },
+    )
+    const codeDuplicateDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }])
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(duplicateByCode),
+    } as unknown as ReturnType<typeof makeDb>
+    await deniedCode(
+      instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, context(codeDuplicateDb)),
+      "CONFLICT",
+    )
+
     const invalidVersionDb = makeDb([
       [{ id: PERSON }], [], [{ version: "not-a-number" }],
     ])
@@ -839,5 +854,23 @@ describe("Job Board transaction defaults and write failure branches", () => {
     await expect(
       instance.apply(PERSON, CANDIDATE, LISTING, context(failedInsertDb)),
     ).rejects.toBe(infrastructureFailure)
+
+    const noMessageFailure = {
+      message: undefined,
+      toString: () => "synthetic application database outage without a message property",
+    }
+    const noMessageDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }])
+        .mockResolvedValueOnce([{ id: "proof" }])
+        .mockResolvedValueOnce([{ mobile_phone: "+905551112233" }])
+        .mockResolvedValueOnce([{ id: "profile", version: 1, no_prior_experience: true }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ id: LISTING, organization_id: ORG }])
+        .mockRejectedValueOnce(noMessageFailure),
+    } as unknown as ReturnType<typeof makeDb>
+    await expect(
+      instance.apply(PERSON, CANDIDATE, LISTING, context(noMessageDb)),
+    ).rejects.toBe(noMessageFailure)
   })
 })

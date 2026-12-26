@@ -217,6 +217,11 @@ describe("Organization Job Board HTTP routes", () => {
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
     expectStatus(res, 403)
 
+    svc.organizationListings.mockRejectedValueOnce(new JobBoardError("UNRECOGNIZED_CODE"))
+    res = response()
+    await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
+    expectStatus(res, 503)
+
     svc.organizationListings.mockRejectedValueOnce(new Error("database unavailable"))
     res = response()
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
@@ -414,6 +419,11 @@ describe("Personal candidate Job Board routes", () => {
       expectStatus(res, expected)
     }
 
+    svc.fullListing.mockRejectedValueOnce(new JobBoardError("UNRECOGNIZED_CODE"))
+    res = response()
+    await getPersonalJob(request(svc), res)
+    expectStatus(res, 503)
+
     svc.fullListing.mockRejectedValueOnce(new Error("unknown"))
     res = response()
     await getPersonalJob(request(svc), res)
@@ -468,6 +478,11 @@ describe("Personal candidate Job Board routes", () => {
       await postPersonalJob(request(svc, { body: {} }), res)
       expect([400, 404, 403, 409, 503]).toContain(res.status.mock.calls[0][0])
     }
+
+    svc.apply.mockRejectedValueOnce(new JobBoardError("UNRECOGNIZED_CODE"))
+    res = response()
+    await postPersonalJob(request(svc, { body: {} }), res)
+    expectStatus(res, 503)
   })
 })
 
@@ -514,6 +529,11 @@ describe("Personal candidate profile routes", () => {
       await getPersonalProfile(request(svc), res)
       expectStatus(res, expected)
     }
+
+    svc.candidateProfile.mockRejectedValueOnce(new JobBoardError("UNRECOGNIZED_CODE"))
+    const res = response()
+    await getPersonalProfile(request(svc), res)
+    expectStatus(res, 503)
   })
 
   it("validates profile writes and maps the session and service outcomes", async () => {
@@ -660,6 +680,11 @@ describe("Platform Job Board moderation routes", () => {
     res = response()
     await postPlatformJobs(request(svc, { body: { action: "approve", listing_id: LISTING, expected_version: 1 } }), res)
     expectStatus(res, 403)
+
+    svc.moderateListing.mockRejectedValueOnce(new JobBoardError("UNRECOGNIZED_CODE"))
+    res = response()
+    await postPlatformJobs(request(svc, { body: { action: "approve", listing_id: LISTING, expected_version: 1 } }), res)
+    expectStatus(res, 503)
 
     svc.moderateListing.mockRejectedValueOnce(new Error("unknown"))
     res = response()
