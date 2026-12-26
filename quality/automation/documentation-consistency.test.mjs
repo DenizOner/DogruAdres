@@ -58,6 +58,19 @@ test('OSV per-advisory evaluation record for the current lockfile remains presen
     'quality/security/osv-evaluation.md must exist for the current lockfile')
 })
 
+test('PR review, GAP, and learning instructions share one paired evidence capture command', () => {
+  const review = read('.agents/skills/independent-pr-review/SKILL.md')
+  const gap = read('.agents/skills/task-completion-audit/SKILL.md')
+  const handoff = read('.agents/skills/github-task-handoff/SKILL.md')
+  assert.ok(review.includes('review-gate.mjs snapshot-pair <PR>'))
+  assert.ok(review.includes('`.inventory`'))
+  assert.ok(gap.includes('.snapshot.learningCheckpointVersion'))
+  assert.ok(gap.includes('review-gate.mjs snapshot-pair'))
+  assert.ok(handoff.includes('.snapshot.evidenceVersion'))
+  assert.ok(handoff.includes('.inventory'))
+  assert.ok(handoff.includes('do not repeat the same live evidence capture'))
+})
+
 test('GAP skill documents the bound format', () => {
   const skill = read('.agents/skills/task-completion-audit/SKILL.md')
   assert.ok(skill.includes('TASK-GAP-AUDIT'))
