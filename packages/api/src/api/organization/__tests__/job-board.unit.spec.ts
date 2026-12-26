@@ -21,6 +21,10 @@ const service = {
   organizationApplications: jest.fn(),
   organizationApplicationInbox: jest.fn(),
   createListing: jest.fn(),
+  updateListing: jest.fn(),
+  submitListing: jest.fn(),
+  closeListing: jest.fn(),
+  updateApplicationStatus: jest.fn(),
 }
 const request = (query: unknown = {}, body: unknown = {}) => ({
   query, body, headers: {}, scope: { resolve: jest.fn(() => service) },
