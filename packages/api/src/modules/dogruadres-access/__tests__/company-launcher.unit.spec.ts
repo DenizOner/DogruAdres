@@ -294,7 +294,8 @@ describe("Job Board Company launcher live permission projection", () => {
       "daorg_launcher",
       protectedOwner.context,
     )
-    expect(result?.available_ids).toEqual(owner)
+    // Keep the expectation local to this describe block; `owner` is scoped to the B20 suite above.
+    expect(result?.available_ids).toEqual(companyLauncherAvailable("owner"))
     expect(result?.available_ids).toContain("job-board")
     expect(authorizedJobOrganizationDecision).toHaveBeenCalledTimes(3)
   })
