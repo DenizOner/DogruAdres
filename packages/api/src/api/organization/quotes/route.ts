@@ -265,6 +265,20 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     return res.status(403).json({ message: "Yetkisiz erişim" })
   }
 
+  // The UI may only offer approval to an active protected Owner or a
+  // non-Owner whose current audited group/personal quote.approve grant
+  // is effective. Mutation routes still re-check the permission at write time.
+  let canApprove = activeOrg.role === "owner"
+  if (!canApprove) {
+    const membershipId = (activeOrg as any).membership_id
+    try {
+      canApprove = typeof membershipId === "string" &&
+        await accessSvc.personalEffectivePermission(membershipId, "quote.approve")
+    } catch {
+      canApprove = false
+    }
+  }
+
   const quoteSvc = req.scope.resolve(DOGRUADRES_QUOTE_MODULE) as QuoteModuleService
   const limitRaw = req.query?.limit !== undefined ? Number(req.query.limit) : 100
   const offsetRaw = req.query?.offset !== undefined ? Number(req.query.offset) : 0
@@ -366,6 +380,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   return res.status(200).json({
     organization_id: activeOrg.id,
     role: activeOrg.role,
+    permissions: { can_approve: canApprove },
     settings,
     company_profile: companyProfile,
     quotes: page.quotes.map((q: any) => ({ ...sanitizeQuoteForClient(q, names), sends: sendsByQuote[String(q.id)] ?? [] })),
