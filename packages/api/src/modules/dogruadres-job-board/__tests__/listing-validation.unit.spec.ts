@@ -57,6 +57,62 @@ describe("Job Board listing validation", () => {
     expect(JSON.stringify(projected)).not.toContain("must-not-be-projected")
   })
 
+  it("fails closed for malformed, foreign, deleted and invalid-time audit source rows", () => {
+    expect(() => projectJobBoardAudit(null)).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+    expect(() => projectJobBoardAudit([])).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+    expect(() => projectJobBoardAudit({
+      id: "dajbe_event", module: "dogruadres-access", organization_id: "daorg_example",
+      actor_person_id: "daprs_actor", actor_type: "user", actor_id: "usr_actor",
+      role_context: "owner", action: "listing.created", resource: "job_listing",
+      target_id: "dajob_example", occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+    })).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+    const valid = {
+      id: "dajbe_event", module: "dogruadres-job-board", organization_id: "daorg_example",
+      actor_person_id: "daprs_actor", actor_type: "user", actor_id: "usr_actor",
+      role_context: "owner", action: "listing.created", resource: "job_listing",
+      target_id: "dajob_example", occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+    }
+    expect(() => projectJobBoardAudit({ ...valid, deleted_at: new Date() })).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+    expect(() => projectJobBoardAudit({ ...valid, occurred_at: new Date(Number.NaN) })).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+    expect(projectJobBoardAudit({ ...valid, occurred_at: "2026-12-25T12:00:00.000Z" }).occurred_at)
+      .toBe("2026-12-25T12:00:00.000Z")
+  })
+
+  it("accepts only the approved Owner, Member, candidate and Staff role/action/scope combinations", () => {
+    const base = {
+      id: "dajbe_event", module: "dogruadres-job-board", organization_id: "daorg_example",
+      actor_person_id: "daprs_actor", actor_type: "user", actor_id: "usr_actor",
+      role_context: "owner", action: "listing.created", resource: "job_listing",
+      target_id: "dajob_example", occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+    }
+    const staff = projectJobBoardAudit({
+      ...base, role_context: "platform_staff", action: "listing.approved",
+    })
+    expect(staff.actor.role_context).toBe("platform_staff")
+    const candidateProfile = projectJobBoardAudit({
+      ...base, organization_id: "platform", role_context: "candidate",
+      action: "candidate_profile.updated", resource: "job_candidate_profile",
+    })
+    expect(candidateProfile.organization_id).toBe("platform")
+    const candidateApplication = projectJobBoardAudit({
+      ...base, role_context: "candidate", action: "application.submitted",
+      resource: "job_application",
+    })
+    expect(candidateApplication.actor.role_context).toBe("candidate")
+    const memberListing = projectJobBoardAudit({ ...base, role_context: "member" })
+    expect(memberListing.actor.role_context).toBe("member")
+    expect(() => projectJobBoardAudit({
+      ...base, role_context: "platform_staff", action: "listing.created",
+    })).toThrow("INVALID_JOB_BOARD_AUDIT_ENVELOPE")
+    expect(() => projectJobBoardAudit({
+      ...base, role_context: "candidate", action: "candidate_profile.updated",
+      resource: "job_candidate_profile",
+    })).toThrow("INVALID_JOB_BOARD_AUDIT_ENVELOPE")
+    expect(() => projectJobBoardAudit({
+      ...base, role_context: "member", action: "listing.approved",
+    })).toThrow("INVALID_JOB_BOARD_AUDIT_ENVELOPE")
+  })
+
   it("rejects a moderator action attributed to a non-staff actor", () => {
     expect(() => projectJobBoardAudit({
       id: "dajbe_event", module: "dogruadres-job-board", organization_id: "daorg_example",
