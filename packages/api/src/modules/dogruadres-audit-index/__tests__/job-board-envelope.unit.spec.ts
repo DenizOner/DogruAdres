@@ -54,6 +54,49 @@ describe("Job Board audit-index contract", () => {
     expect(projected.organization_id).toBe("platform")
   })
 
+  it("accepts platform moderation and candidate application source events with their exact role scopes", () => {
+    const staff = projectJobBoardAuditEvent({
+      ...source,
+      role_context: "platform_staff",
+      action: "listing.approved",
+    })
+    expect(staff.actor.role_context).toBe("platform_staff")
+    const candidateApplication = projectJobBoardAuditEvent({
+      ...source,
+      role_context: "candidate",
+      action: "application.submitted",
+      resource: "job_application",
+    })
+    expect(candidateApplication.actor.role_context).toBe("candidate")
+    expect(candidateApplication.resource).toBe("job_application")
+    const memberListing = projectJobBoardAuditEvent({
+      ...source,
+      role_context: "member",
+      action: "listing.closed",
+    })
+    expect(memberListing.actor.role_context).toBe("member")
+  })
+
+  it("rejects resource mismatches, malformed scopes, unsupported actions and invalid source shapes", () => {
+    expect(() => projectJobBoardAuditEvent(null)).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+    expect(() => projectJobBoardAuditEvent([])).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+    expect(() => projectJobBoardAuditEvent({ ...source, action: "listing.created", resource: "job_application" }))
+      .toThrow("INVALID_AUDIT_INDEX_ENVELOPE")
+    expect(() => projectJobBoardAuditEvent({ ...source, role_context: "platform_staff", action: "listing.created" }))
+      .toThrow("INVALID_AUDIT_INDEX_ENVELOPE")
+    expect(() => projectJobBoardAuditEvent({ ...source, role_context: "platform_staff", organization_id: "platform", action: "listing.approved" }))
+      .toThrow("INVALID_AUDIT_INDEX_ENVELOPE")
+    expect(() => projectJobBoardAuditEvent({
+      ...source, role_context: "candidate", action: "candidate_profile.updated", organization_id: "daorg_company",
+      resource: "job_candidate_profile",
+    })).toThrow("INVALID_AUDIT_INDEX_ENVELOPE")
+    expect(() => projectJobBoardAuditEvent({
+      ...source, role_context: "member", action: "listing.approved",
+    })).toThrow("INVALID_AUDIT_INDEX_ENVELOPE")
+    expect(() => projectJobBoardAuditEvent({ ...source, occurred_at: new Date(Number.NaN) }))
+      .toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+  })
+
   it("rejects deleted or foreign-module source rows", () => {
     expect(() => projectJobBoardAuditEvent({ ...source, deleted_at: new Date() })).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
     expect(() => projectJobBoardAuditEvent({ ...source, module: "dogruadres-access" })).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
