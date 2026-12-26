@@ -3,6 +3,7 @@ import { Metadata } from "next"
 import { headers } from "next/headers"
 
 import { listRegions } from "@/lib/data/regions"
+import { APPROVED_SITE_NAME } from "@/lib/helpers/brand-metadata"
 import {
   buildHreflangAlternates,
   getStorefrontLocales,
@@ -33,7 +34,7 @@ export const generateProductMetadata = async (
 
   return {
     title: product?.title,
-    description: `${product?.title} - ${process.env.NEXT_PUBLIC_SITE_NAME}`,
+    description: `${product?.title} - ${APPROVED_SITE_NAME}`,
     robots: "index, follow",
     metadataBase: new URL(baseUrl),
     alternates: {
@@ -43,25 +44,23 @@ export const generateProductMetadata = async (
 
     openGraph: {
       title: product?.title,
-      description: `${product?.title} - ${process.env.NEXT_PUBLIC_SITE_NAME}`,
+      description: `${product?.title} - ${APPROVED_SITE_NAME}`,
       url: canonical,
-      siteName: process.env.NEXT_PUBLIC_SITE_NAME,
+      siteName: APPROVED_SITE_NAME,
       images: [
         {
           url:
             product?.thumbnail ||
             `${protocol}://${host}/images/placeholder.svg`,
-          width: 1200,
-          height: 630,
           alt: product?.title,
         },
       ],
       type: "website",
     },
     twitter: {
-      card: "summary_large_image",
+      card: product?.thumbnail ? "summary_large_image" : "summary",
       title: product?.title,
-      description: `${product?.title} - ${process.env.NEXT_PUBLIC_SITE_NAME}`,
+      description: `${product?.title} - ${APPROVED_SITE_NAME}`,
       images: [
         product?.thumbnail || `${protocol}://${host}/images/placeholder.svg`,
       ],
@@ -82,32 +81,27 @@ export const generateCategoryMetadata = async (
       `${protocol}://${host}/categories/${category.handle}`
     ),
     title: `${category.name} Category`,
-    description: `${category.name} Category - ${process.env.NEXT_PUBLIC_SITE_NAME}`,
+    description: `${category.name} Category - ${APPROVED_SITE_NAME}`,
 
     openGraph: {
       title: category.name,
-      description: `${category.name} Category - ${process.env.NEXT_PUBLIC_SITE_NAME}`,
+      description: `${category.name} Category - ${APPROVED_SITE_NAME}`,
       url: `${protocol}://${host}/categories/${category.handle}`,
-      siteName: process.env.NEXT_PUBLIC_SITE_NAME,
+      siteName: APPROVED_SITE_NAME,
       images: [
         {
-          url:
-            `${protocol}://${host}/images/categories/${category.handle}.png` ||
-            `${protocol}://${host}/images/placeholder.svg`,
-          width: 1200,
-          height: 630,
+          url: `${protocol}://${host}/images/categories/${category.handle}.png`,
           alt: category.name,
         },
       ],
       type: "website",
     },
     twitter: {
-      card: "summary_large_image",
+      card: "summary",
       title: category.name,
-      description: `${category.name} Category - ${process.env.NEXT_PUBLIC_SITE_NAME}`,
+      description: `${category.name} Category - ${APPROVED_SITE_NAME}`,
       images: [
-        `${protocol}://${host}/images/categories/${category.handle}.png` ||
-          `${protocol}://${host}/images/placeholder.svg`,
+        `${protocol}://${host}/images/categories/${category.handle}.png`,
       ],
     },
   }
