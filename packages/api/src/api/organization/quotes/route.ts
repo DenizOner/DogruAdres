@@ -383,7 +383,12 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     permissions: { can_approve: canApprove },
     settings,
     company_profile: companyProfile,
-    quotes: page.quotes.map((q: any) => ({ ...sanitizeQuoteForClient(q, names), sends: sendsByQuote[String(q.id)] ?? [] })),
+    quotes: page.quotes.map((q: any) => ({
+      ...sanitizeQuoteForClient(q, names),
+      sends: sendsByQuote[String(q.id)] ?? [],
+      // The four-eyes UI hint is derived without returning the creator's Person ID.
+      can_approve: canApprove && q.created_by_person_id !== orgDecision.person_id,
+    })),
     quote_sends: sendsByQuote,
     quote_sends_page: sendsPages,
     total: page.total,
