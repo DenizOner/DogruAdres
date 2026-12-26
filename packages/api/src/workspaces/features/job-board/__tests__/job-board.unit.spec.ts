@@ -119,6 +119,12 @@ describe("Job Board workspace composition", () => {
     expect(scriptJobBoard).not.toContain("'/personal/job-profile'")
   })
 
+  it("renders user-supplied listing and candidate content through text nodes only", () => {
+    expect(scriptJobBoard).not.toContain(".innerHTML")
+    expect(scriptJobBoard).toContain("node.textContent=String(text)")
+    expect(scriptJobBoard).toContain("jobBoardNode('h3'")
+  })
+
   it("exposes a platform moderation action through the authorized launcher", () => {
     expect(scriptJobBoard).toContain("moderatePlatformJobListing")
     expect(scriptJobBoard).toContain("expected_version:item.version")
