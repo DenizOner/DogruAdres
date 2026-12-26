@@ -1017,8 +1017,11 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       }),
       personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
       personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
-    
-      personalEffectivePermission: jest.fn().mockResolvedValue(true),})
+      // The group pages are structurally valid but none are attributed to this Buyer session.
+      // This exercises the attribution guard without requiring 5,000 cart/order graph fixtures.
+      personalBuyerCartAttribution: jest.fn().mockResolvedValue(false),
+      personalEffectivePermission: jest.fn().mockResolvedValue(true),
+    })
     const vehicleSvc = {
       listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
