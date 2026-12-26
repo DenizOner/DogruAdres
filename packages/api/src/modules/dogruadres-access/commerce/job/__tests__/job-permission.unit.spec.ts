@@ -1,4 +1,4 @@
-import { authorizedJobOrganizationDecision, effectiveJobAllowed, hasCanonicalJobBoardProvisioning, isJobPermission } from "../job-permission"
+import { authorizedJobOrganizationDecision, effectiveJobAllowed, hasCanonicalJobBoardProvisioning, isJobPermission, type JobPermission } from "../job-permission"
 import { IdentityAccessDenied, isCurrentProtectedOwner, type SecuritySql } from "../../../sessions/identity-session"
 import { verifiedActiveHrMembership } from "../../hr/hr-permission"
 import DogruAdresAccessModuleService from "../../../service"
@@ -16,7 +16,7 @@ function fakeDb(rows: Array<unknown[]>) {
   let index = 0
   return {
     execute: async () => rows[index++] ?? [],
-  } as any
+  } as unknown as SecuritySql
 }
 
 describe("Job Board Organization permission evaluation", () => {
@@ -62,14 +62,14 @@ describe("Job Board single Organization authorization decision", () => {
   })
 
   it("rejects actions outside the Job Board catalog before checking membership", async () => {
-    await expect(authorizedJobOrganizationDecision({ execute: jest.fn() } as any, "token", "daorg_company", "hr.employees.read" as any))
+    await expect(authorizedJobOrganizationDecision({ execute: jest.fn() } as unknown as SecuritySql, "token", "daorg_company", "hr.employees.read" as unknown as JobPermission))
       .rejects.toBeInstanceOf(IdentityAccessDenied)
     expect(verifiedActiveHrMembership).not.toHaveBeenCalled()
   })
 
   it("returns null when the active Organization membership proof is absent", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(null)
-    await expect(authorizedJobOrganizationDecision({ execute: jest.fn() } as any, "token", "daorg_company", "job.listings.manage"))
+    await expect(authorizedJobOrganizationDecision({ execute: jest.fn() } as unknown as SecuritySql, "token", "daorg_company", "job.listings.manage"))
       .resolves.toBeNull()
   })
 
@@ -77,7 +77,7 @@ describe("Job Board single Organization authorization decision", () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue({ ...current, role: "owner", protected_owner: true })
     ;(isCurrentProtectedOwner as jest.Mock).mockResolvedValue(true)
     const db = { execute: jest.fn().mockResolvedValue([{ id: "daorg_company" }]) }
-    const result = await authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.listings.manage")
+    const result = await authorizedJobOrganizationDecision(db as unknown as SecuritySql, "token", "daorg_company", "job.listings.manage")
     expect(result).toEqual({
       person_id: current.person_id, organization_id: current.organization_id,
       actor_type: current.actor_type, actor_id: current.actor_id,
@@ -91,7 +91,7 @@ describe("Job Board single Organization authorization decision", () => {
   it("does not grant even a protected Owner when canonical platform provisioning is absent", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue({ ...current, role: "owner", protected_owner: true })
     const db = { execute: jest.fn().mockResolvedValue([]) }
-    await expect(authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.listings.manage"))
+    await expect(authorizedJobOrganizationDecision(db as unknown as SecuritySql, "token", "daorg_company", "job.listings.manage"))
       .resolves.toBeNull()
     expect(isCurrentProtectedOwner).not.toHaveBeenCalled()
     expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("staff_grant_id"), ["daorg_company"])
@@ -100,7 +100,7 @@ describe("Job Board single Organization authorization decision", () => {
   it("does not grant an unprotected Owner through group or personal grants", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue({ ...current, role: "owner", protected_owner: false })
     const db = { execute: jest.fn().mockResolvedValue([{ id: "daorg_company" }]) }
-    await expect(authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.listings.manage"))
+    await expect(authorizedJobOrganizationDecision(db as unknown as SecuritySql, "token", "daorg_company", "job.listings.manage"))
       .resolves.toBeNull()
     expect(isCurrentProtectedOwner).not.toHaveBeenCalled()
     expect(db.execute).toHaveBeenCalledTimes(1)
@@ -112,7 +112,7 @@ describe("Job Board single Organization authorization decision", () => {
       .mockResolvedValueOnce([{ id: "daorg_company" }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ actions: ["job.applications.read", "job.applications.read", "hr.employees.read"] }]) }
-    const result = await authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.applications.read")
+    const result = await authorizedJobOrganizationDecision(db as unknown as SecuritySql, "token", "daorg_company", "job.applications.read")
     expect(result).toMatchObject({ membership_id: current.membership_id, role: "member" })
     expect(result).not.toHaveProperty("protected_owner")
     expect(db.execute).toHaveBeenCalledTimes(3)
@@ -125,7 +125,7 @@ describe("Job Board single Organization authorization decision", () => {
       .mockResolvedValueOnce([{ id: "daorg_company" }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]) }
-    await expect(authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.applications.manage"))
+    await expect(authorizedJobOrganizationDecision(db as unknown as SecuritySql, "token", "daorg_company", "job.applications.manage"))
       .resolves.toBeNull()
     expect(db.execute).toHaveBeenCalledTimes(3)
   })
@@ -145,7 +145,7 @@ describe("Job Board Access module service adapter", () => {
       .mockResolvedValueOnce([{ id: "daorg_company" }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ actions: ["job.applications.read"] }]) }
-    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    const service = Object.create(DogruAdresAccessModuleService.prototype) as DogruAdresAccessModuleService
     const result = await service.personalAuthorizedJobDecision(
       "token","daorg_company","job.applications.read",{ transactionManager: db },
     )
