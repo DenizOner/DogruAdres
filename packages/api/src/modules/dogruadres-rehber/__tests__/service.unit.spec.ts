@@ -1161,10 +1161,11 @@ describe("RehberModuleService", () => {
       { contact_id: "dacnt_filtered_page", relationship_type: "employee", ends_at: new Date("2026-12-01T00:00:00.000Z") },
     ])
 
+    // Omitting Medusa context intentionally exercises the real default
+    // parameter path (and keeps the generated-service adapter optional).
     const page = await svc.listContactsPage(
       "daorg_1",
-      { limit: 10, contact_type: "customer", status: "active" },
-      {} as any
+      { limit: 10, contact_type: "customer", status: "active" }
     )
     expect(page.contacts.map((item: any) => item.id)).toEqual(["dacnt_filtered_page"])
     expect(page.contacts[0].active_relationship_types).toEqual(["customer"])

@@ -177,9 +177,18 @@ describe("/organization/contacts routes", () => {
         {
           query: { organization_id: "daorg_1", limit: "50" },
           scope: {
-            resolve: (key: string) => key === DOGRUADRES_REHBER_MODULE
-              ? { listContactsPage: async () => { throw new Error(errorCode) } }
-              : null,
+            resolve: (key: string) => {
+              if (key === DOGRUADRES_REHBER_MODULE) {
+                return { listContactsPage: async () => { throw new Error(errorCode) } }
+              }
+              // Exercise both the unavailable service-container seam (the
+              // request-scope resolver throws) and the valid-but-absent
+              // connection case without bypassing the fail-closed 503.
+              if (errorCode === "REHBER_CURSOR_PG_UNAVAILABLE" && key === "__pg_connection__") {
+                throw new Error("PG connection is not registered in this route test")
+              }
+              return null
+            },
           },
         } as any,
         res
