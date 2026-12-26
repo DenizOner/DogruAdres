@@ -449,6 +449,30 @@ export default class JobBoardModuleService extends MedusaService({
   }
 
   @InjectTransactionManager()
+  async organizationApplicationInbox(actor:JobActor,organizationId:string,@MedusaContext() ctx:Context={}) {
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    return db.execute(
+      `select a.id,a.listing_id,l.title as listing_title,a.status,a.submitted_at,a.version,
+       p.display_name as candidate_name,p.mobile_phone as candidate_phone,false as phone_verified,
+       pv.summary as candidate_summary,pv.no_prior_experience,pv.version as profile_version,
+       coalesce((select json_agg(json_build_object('employer_name',e.employer_name,'position_title',e.position_title,
+          'start_date',e.start_date,'end_date',e.end_date,'description',e.description) order by e.sort_order,e.start_date desc)
+        from da_job_candidate_employment e
+        where e.person_id=a.person_id and e.profile_id=pv.profile_id
+          and e.profile_version=pv.version and e.deleted_at is null),'[]'::json) as employment_history
+       from da_job_application a
+       join da_job_listing l on l.id=a.listing_id and l.organization_id=a.organization_id and l.deleted_at is null
+       join da_person p on p.id=a.person_id and p.disabled_at is null and p.deleted_at is null
+       join da_job_candidate_profile_version pv on pv.profile_id=a.candidate_profile_id
+        and pv.person_id=a.person_id and pv.version=a.profile_version_at_submission and pv.deleted_at is null
+       join da_job_candidate_profile cp on cp.id=pv.profile_id and cp.person_id=a.person_id and cp.deleted_at is null
+       where a.organization_id=? and a.deleted_at is null
+       order by a.submitted_at desc,a.id desc limit 200`,
+      [organizationId],
+    )
+  }
+
+  @InjectTransactionManager()
   async updateApplicationStatus(actor:JobActor,organizationId:string,applicationId:string,expectedVersion:number,
     status:"reviewing"|"accepted"|"rejected",@MedusaContext() ctx:Context={}) {
     const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
