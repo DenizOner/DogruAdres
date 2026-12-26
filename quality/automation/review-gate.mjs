@@ -893,6 +893,34 @@ export function isLowRiskDocumentationChange(s) {
   return actual.every((name, index) => name === planned[index])
 }
 
+const SHARED_SENSITIVE_MAIN_DELTA_RE = /^(package\.json|bun\.lock|bun\.lockb|tsconfig.*\.json|\.github\/workflows\/|quality\/automation\/|quality\/ci\/|AGENTS\.md$)/
+
+/**
+ * IMMUTABLE POLICY (Product Owner decision — 2026-12-26):
+ * PR-READY-06 MUST allow a PR that is behind `main` to pass without forcing
+ * a rebase/update-branch + full CI re-run WHEN:
+ *   1. PR state is OPEN, baseRef is 'main', mergeable is 'MERGEABLE',
+ *   2. Exact file list of `main` delta (base...main) is known and complete,
+ *   3. Zero overlap between PR files and `main` delta files, AND
+ *   4. No shared root/config/lockfile/workflow/governance file was modified on `main`.
+ * Do NOT revert this back to strict `s.base === s.main && s.behind === 0`.
+ */
+export function prReady06Ok(s) {
+  if (!sha(s.head) || !sha(s.base) || s.baseRef !== 'main' || s.state !== 'OPEN') return false
+  if (s.base === s.main && s.behind === 0) return true
+  if (s.mergeable !== 'MERGEABLE') return false
+  if (!Array.isArray(s.prFiles) || !Array.isArray(s.mainDeltaFiles)) return false
+  const prPaths = new Set(s.prFiles.map(f => typeof f === 'string' ? f : f?.filename).filter(Boolean))
+  if (prPaths.size === 0 && s.prFiles.length > 0) return false
+  for (const raw of s.mainDeltaFiles) {
+    const file = typeof raw === 'string' ? raw : raw?.filename
+    if (!file || typeof file !== 'string') return false
+    if (SHARED_SENSITIVE_MAIN_DELTA_RE.test(file)) return false
+    if (prPaths.has(file)) return false
+  }
+  return true
+}
+
 export function evaluate(s, { requireLearning = true } = {}) {
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
@@ -902,7 +930,7 @@ export function evaluate(s, { requireLearning = true } = {}) {
   fail(!!reports, 'PR-READY-03')
   fail(s.draft === false, 'PR-READY-04')
   fail(s.mergeable === 'MERGEABLE', 'PR-READY-05')
-  fail(sha(s.head) && sha(s.base) && s.base === s.main && s.baseRef === 'main' && s.behind === 0 && s.state === 'OPEN', 'PR-READY-06')
+  fail(prReady06Ok(s), 'PR-READY-06')
   // PR-READY-07 (Codex) intentionally removed: Codex is optional feedback.
   // Its comments, when present, are ordinary trusted/untrusted feedback in the
   // inventory below; absence or a usage-limit failure never blocks merge.
@@ -1334,6 +1362,13 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const root = 'repos/' + REPO
     const main = api(root + '/branches/main').commit.sha
     const comparison = api(root + '/compare/' + p.baseRefOid + '...' + p.headRefOid)
+    let mainDeltaFiles = []
+    if (p.baseRefOid !== main || comparison.behind_by > 0) {
+      const mainComparison = api(root + '/compare/' + p.baseRefOid + '...' + main)
+      mainDeltaFiles = Array.isArray(mainComparison.files) && mainComparison.files.length < 300
+        ? mainComparison.files.map(f => f.filename)
+        : null
+    }
     // Use REST issue comments for the stable user.type + author_association
     // trust contract; gh pr view above is intentionally limited to PR metadata.
     const comments = pages(root + '/issues/' + pr + '/comments?per_page=100')
@@ -1409,7 +1444,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
-      inline, submitted, reactions, ci, body: p.body, author: p.author?.login, createdAt: p.createdAt, prFiles }
+      inline, submitted, reactions, ci, body: p.body, author: p.author?.login, createdAt: p.createdAt, prFiles, mainDeltaFiles }
   }
   function load(pr) {
     const first = read(pr), second = read(pr)
