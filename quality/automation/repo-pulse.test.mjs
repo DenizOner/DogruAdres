@@ -78,10 +78,13 @@ test("Foundation captures snapshot and feedback inventory with one paired live r
     "Foundation must not call the standalone snapshot command");
   assert.equal(block.includes(".gapFeedbackVersion == $version"), false,
     "GAP freshness intentionally excludes GAP records and is not the feedback inventory digest");
-  assert.ok(block.includes("$snapshot.feedbackVersion == $inventory.feedbackVersion"),
-    "the paired payload must be validated before writing compatibility artifacts");
-  assert.ok(block.includes("jq -c '.snapshot'"));
-  assert.ok(block.includes("jq -c '.inventory'"));
+  assert.ok(block.includes("validateSnapshotPair(pair.snapshot, pair.inventory, Number(process.env.PR_NUMBER)"),
+    "Foundation must use the shared canonical pair validator");
+  assert.ok(block.includes("head: process.env.EXPECTED_HEAD"));
+  assert.ok(block.includes("base: process.env.EXPECTED_BASE"));
+  assert.ok(block.includes("draft: process.env.IS_DRAFT === 'true'"));
+  assert.equal(block.includes("jq -c"), false,
+    "Foundation must not maintain a second snapshot-pair serializer/validator");
   assert.equal((block.match(/snapshot-pair/g) ?? []).length, 1);
   assert.ok(block.includes('test -s "$snapshot_path"'));
   assert.ok(block.includes('test -s "$feedback_path"'));
