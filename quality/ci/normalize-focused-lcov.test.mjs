@@ -107,9 +107,17 @@ describe("focused LCOV source ownership normalization", () => {
       }),
       /unterminated record/,
     )
+    const malformedPrimary = [
+      "TN:",
+      "SF:" + PRIMARY,
+      "DA:10,1",
+      "DA:not-a-valid-entry",
+      "end_of_record",
+    ].join("\n")
+    const validIncidental = record(INCIDENTAL, ["DA:20,1"])
     assert.throws(
       () => normalizeFocusedLcovText(
-        ["SF:" + PRIMARY, "DA:10,1", "DA:not-a-valid-entry", "end_of_record"].join("\n"),
+        [malformedPrimary, validIncidental].join("\n") + "\n",
         { primarySource: PRIMARY, incidentalSource: INCIDENTAL },
       ),
       /Malformed LCOV DA record/,
