@@ -467,8 +467,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(pendingRes.statusCode).toBe(200)
     expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
 
-    // The availability list already hides cancelled orders; direct POSTs
-    // must enforce the same rule and must not reach the assignment service.
+    // The availability list excludes ineligible statuses; direct POSTs
+    // must enforce the same allow-list and must not reach the assignment service.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
       if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
       return {
@@ -510,7 +510,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const canceledRes = makeRes()
     await POST(req, canceledRes)
     expect(canceledRes.statusCode).toBe(409)
-    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
 
     // Missing or blank upstream order status is not enough evidence to
     // attach a purchase-history snapshot to a vehicle.
@@ -534,7 +534,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       const invalidStatusRes = makeRes()
       await POST(req, invalidStatusRes)
       expect(invalidStatusRes.statusCode).toBe(409)
-      expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+      expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
     }
 
     // A linked order group that no longer contains the requested order is
@@ -551,7 +551,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const missingOrderRes = makeRes()
     await POST(req, missingOrderRes)
     expect(missingOrderRes.statusCode).toBe(404)
-    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
 
     // A linked cart with an unavailable OrderGroup response must not
     // be mistaken for a valid purchase source.
@@ -562,7 +562,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const missingOrderGroupRes = makeRes()
     await POST(req, missingOrderGroupRes)
     expect(missingOrderGroupRes.statusCode).toBe(403)
-    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
 
     // A present order with no matching line item must also fail closed.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
@@ -577,7 +577,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const missingItemRes = makeRes()
     await POST(req, missingItemRes)
     expect(missingItemRes.statusCode).toBe(404)
-    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
 
     // A malformed quantity must not be treated as an assignable line item.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
@@ -596,7 +596,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const invalidQuantityRes = makeRes()
     await POST(req, invalidQuantityRes)
     expect(invalidQuantityRes.statusCode).toBe(404)
-    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
 
     // The post-lock Policy A check must fail closed when the live Vehicle
     // permission service is unavailable.
