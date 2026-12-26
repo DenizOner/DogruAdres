@@ -1,9 +1,14 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8")
-const runner = read("./store-ui.exec.ts")
+const fixturesDir = new URL("./fixtures/", import.meta.url)
+const fixtureSources = readdirSync(fixturesDir)
+  .filter(name => name.endsWith(".ts"))
+  .sort()
+  .map(name => read("./fixtures/" + name))
+const runner = [read("./store-ui.exec.ts"), ...fixtureSources].join("\n")
 const journeys = read("./personal-journeys.accept.ts")
 const consumer = read("./foundation-medusa-cli.pg16.test.ts")
 
