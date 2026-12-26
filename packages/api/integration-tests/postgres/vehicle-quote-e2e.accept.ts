@@ -171,13 +171,47 @@ export async function verifyVehicleAndQuoteE2E(
   // The Rehber UI loads 50 cards per page; follow its real cursor until the
   // newly-created contact appears (the 105 fixtures place it on page three).
   for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
-    const found = await browser.eval("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
-    if (found) break
-    await browser.wait("!!document.querySelector('#company-contacts-list .da-contacts-more')")
-    // The preceding wait has confirmed this transient cursor button is present.
-    // Skip the helper's normal idle delay so a background list refresh cannot
-    // remove the button between readiness confirmation and the real pointer click.
-    await browser.click("#company-contacts-list .da-contacts-more", 0)
+    // Wait for the next cursor and dispatch its UI click handler in the same
+    // browser execution turn. The long-lived Chrome workspace may refresh the
+    // list between separate CDP round-trips, detaching this transient button.
+    const pageAction = await browser.eval(`(async () => {
+      const deadline = Date.now() + 25000;
+      const list = document.getElementById('company-contacts-list');
+      const status = document.getElementById('company-contacts-status');
+      while (Date.now() < deadline) {
+        const found = list?.textContent.includes('Ahmet Filo E2E') ?? false;
+        if (found) return { found: true, clicked: false, before: list?.querySelectorAll('.da-card').length ?? 0 };
+        const button = list?.querySelector('.da-contacts-more');
+        const loading = ['Rehber yükleniyor…', 'Devamı yükleniyor…'].includes(status?.textContent ?? '');
+        const rect = button?.getBoundingClientRect();
+        if (button?.isConnected && !loading && rect && rect.width > 0 && rect.height > 0 &&
+            getComputedStyle(button).visibility !== 'hidden') {
+          const before = list.querySelectorAll('.da-card').length;
+          button.click();
+          return { found: false, clicked: true, before };
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      return {
+        found: list?.textContent.includes('Ahmet Filo E2E') ?? false,
+        clicked: false,
+        before: list?.querySelectorAll('.da-card').length ?? 0,
+        status: status?.textContent ?? null,
+        hasMore: !!list?.querySelector('.da-contacts-more')
+      };
+    })()`)
+    if (pageAction.found) break
+    assert.equal(pageAction.clicked, true, "Rehber cursor must become visible and clickable; UI state=" + JSON.stringify(pageAction))
+    await browser.wait(
+      "document.getElementById('company-contacts-status').textContent !== 'Rehber yükleniyor…' && document.getElementById('company-contacts-status').textContent !== 'Devamı yükleniyor…'",
+      "B06 Rehber cursor page append"
+    )
+    const afterPage = await browser.eval(`(() => ({
+      cardCount: document.getElementById('company-contacts-list')?.querySelectorAll('.da-card').length ?? 0,
+      found: document.getElementById('company-contacts-list')?.textContent.includes('Ahmet Filo E2E') ?? false
+    }))()`)
+    assert.ok(afterPage.cardCount > pageAction.before, "Rehber cursor click must append the next page; before=" + pageAction.before + " after=" + afterPage.cardCount)
+    if (afterPage.found) break
   }
   await browser.wait("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
   const contactRows = await q("SELECT id FROM da_org_contact WHERE organization_id=$1 AND display_name='Ahmet Filo E2E' AND deleted_at IS NULL", [organizationId])
