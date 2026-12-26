@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { getCommentOnlyLines, normalizeLcovContent } from "./lcov-comment-normalizer.mjs"
@@ -86,4 +86,25 @@ test("normalizer fails closed when the source file is missing or unsupported", (
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+
+test("Foundation workflow uploads the normalized LCOV output as its diagnostic artifact", () => {
+  const workflow = readFileSync(
+    join(process.cwd(), ".github/workflows/identity-organization-foundation.yml"),
+    "utf8",
+  )
+  const artifactStart = workflow.indexOf("- name: Preserve normalized LCOV diagnostics (5 days)")
+  const artifactEnd = workflow.indexOf("- name:", artifactStart + 1)
+  assert.notEqual(artifactStart, -1, "The normalized diagnostic artifact step must exist")
+  const artifactStep = workflow.slice(artifactStart, artifactEnd === -1 ? undefined : artifactEnd)
+  assert.match(artifactStep, /steps\\.coverage_normalize\\.outcome == 'success'/)
+  assert.match(artifactStep, /runner\\.temp.*dogruadres-lcov-normalized.*\\*\\.normalized\\.info/)
+  assert.doesNotMatch(artifactStep, /packages\\/api\\/coverage|coverage\\/\\*\\*\\/lcov\\.info/)
+
+  const codecovStart = workflow.indexOf("- name: Upload coverage reports to Codecov")
+  const codecovEnd = workflow.indexOf("- name:", codecovStart + 1)
+  assert.notEqual(codecovStart, -1, "The Codecov upload step must exist")
+  const codecovStep = workflow.slice(codecovStart, codecovEnd === -1 ? undefined : codecovEnd)
+  assert.match(codecovStep, /files: \\${\\{ steps\\.coverage_normalize\\.outputs\\.files \\}\\}/)
 })
