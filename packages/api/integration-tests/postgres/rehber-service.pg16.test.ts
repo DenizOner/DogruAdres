@@ -516,6 +516,39 @@ async function run() {
           [`dacnt_pg_${i}`, ORG, `Sayfa Kart ${i}`, i === 42 ? "özel-takma" : null, String(105 - i)]
         )
       }
+      // Use an isolated organization so the microsecond fixtures do not
+      // change the independent 105-contact pagination baseline below.
+      const microOrg = "daorg_page_micro"
+      // Force three matching cards into distinct microseconds of the
+      // same millisecond. Date-valued cursor handling would truncate this
+      // ordering key and could repeat or skip a card on the next page.
+      const microIds = ["dacnt_micro_a", "dacnt_micro_b", "dacnt_micro_c"]
+      const microTimes = [
+        "2030-01-01T00:00:00.123456Z",
+        "2030-01-01T00:00:00.123789Z",
+        "2030-01-01T00:00:00.124000Z",
+      ]
+      for (let i = 0; i < microIds.length; i++) {
+        await tx.unsafe(
+          `insert into da_org_contact (id, organization_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id, created_at)
+           values ($1, $2, 'person', 'Mikrosaniye', 'Fixture', false, 'customer', 'Mikrosaniye Fixture', 'active', 'daprs_owner', 'daprs_owner', $3::timestamptz)`,
+          [microIds[i], microOrg, microTimes[i]]
+        )
+      }
+      const microSeen: string[] = []
+      let microCursor: string | null = null
+      for (let pageNo = 0; pageNo < 5; pageNo++) {
+        const page = await svc.listContactsPage(microOrg, { q: "mikrosaniye fixture", limit: 1, cursor: microCursor }, ctx)
+        microSeen.push(...page.contacts.map((c: any) => c.id))
+        if (!page.has_more) {
+          microCursor = null
+          break
+        }
+        microCursor = page.next_cursor
+      }
+      assert.deepEqual(microSeen, microIds, "PG16 keyset cursor must preserve six-digit timestamp precision")
+      assert.equal(microCursor, null)
+
       const seen: string[] = []
       let cursor: string | null = null
       let pages = 0

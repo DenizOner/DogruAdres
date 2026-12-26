@@ -86,8 +86,23 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(vehRows.length, 1, "Real PG16 must persist created vehicle")
   const vehicleId = String(vehRows[0].id)
 
-  // 3. Create active Rehber contact via real UI -> real PG16
+  // 3. Create active Rehber contact via real UI -> real PG16.
+  // Seed 105 older active cards first so the newly-created target is beyond
+  // the first 100-row API page. The quote selectors must follow every cursor.
   await browser.wait("!document.getElementById('company-contacts-panel').hidden")
+  const contactPageSeed = 'qpage' + Date.now().toString(36)
+  await q(
+    `INSERT INTO da_org_contact
+       (id, organization_id, card_kind, first_name, last_name, needs_reconciliation,
+        contact_type, display_name, status, created_by_person_id, updated_by_person_id, created_at)
+     SELECT 'dacnt_' || $2 || '_' || g::text, $1, 'person', 'Sayfa', 'Kontrol', false,
+            'customer', 'Teklif Sayfa Kontrolü ' || g::text, 'active',
+            'daprs_quote_page_seed', 'daprs_quote_page_seed',
+            now() - ((106 - g)::int * interval '1 minute')
+       FROM generate_series(1, 105) g
+     ON CONFLICT (id) DO NOTHING`,
+    [organizationId, contactPageSeed]
+  )
   await browser.eval(`(() => {
     const f = document.getElementById('company-contact-form');
     f.elements.card_kind.value = 'person';
@@ -96,12 +111,118 @@ export async function verifyVehicleAndQuoteE2E(
     f.elements.display_name.value = 'Ahmet Filo E2E';
     f.elements.contact_type.value = 'customer';
     f.elements.business_email.value = 'ahmet-e2e@example.invalid';
+    // A previous Chrome scenario may have left a Rehber filter in this
+    // long-lived signed-in workspace. This acceptance case requires the
+    // complete unfiltered first page containing all 105 seeded contacts.
+    const search = document.getElementById('company-contacts-search');
+    if (!search) throw new Error('Rehber search input is missing from the workspace');
+    search.value = '';
   })()`)
   await browser.click("#company-contact-form button[type='submit']")
+  // The form submits asynchronously and triggers a background list refresh.
+  // Explicitly refresh the unfiltered Rehber first page so the acceptance
+  // proves the visible list and its cursor control, not only a direct API call.
+  await browser.click("#company-contacts-search-btn")
+  await browser.wait(
+    "document.getElementById('company-contacts-status').textContent !== 'Rehber yükleniyor…' && document.getElementById('company-contacts-status').textContent !== 'Devamı yükleniyor…'",
+    "B06 Rehber unfiltered first-page refresh"
+  )
+  const firstContactPage = await browser.eval(`(async () => {
+    const response = await fetch('/organization/contacts?organization_id=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&limit=50');
+    const body = await response.json().catch(() => ({}));
+    return {
+      status: response.status,
+      message: typeof body.message === "string" ? body.message : null,
+      count: Array.isArray(body.contacts) ? body.contacts.length : 0,
+      hasMore: body.page?.has_more === true,
+      hasCursor: typeof body.page?.next_cursor === 'string' && body.page.next_cursor.length > 0,
+    };
+  })()`)
+  assert.equal(
+    firstContactPage.status,
+    200,
+    "Rehber first page must be readable over the real browser session; response=" +
+      String(firstContactPage.message ?? "no error message")
+  )
+  assert.equal(firstContactPage.count, 50, "Rehber first page must contain the requested 50 records")
+  assert.equal(firstContactPage.hasMore, true, "The 105 seeded records must produce a next page")
+  assert.equal(firstContactPage.hasCursor, true, "Rehber must provide an opaque cursor for the next page")
+  const firstPageUi = await browser.eval(`(() => {
+    const list = document.getElementById('company-contacts-list');
+    const search = document.getElementById('company-contacts-search');
+    return {
+      search: search?.value ?? null,
+      status: document.getElementById('company-contacts-status')?.textContent ?? null,
+      cardCount: list?.querySelectorAll('.da-card').length ?? 0,
+      hasMore: !!list?.querySelector('.da-contacts-more'),
+    };
+  })()`)
+  assert.equal(firstPageUi.search, '', "Rehber first-page acceptance must run without a stale search filter")
+  assert.equal(
+    firstPageUi.cardCount,
+    50,
+    "The real Rehber UI must render all 50 first-page cards; UI state=" + JSON.stringify(firstPageUi)
+  )
+  assert.equal(
+    firstPageUi.hasMore,
+    true,
+    "The real Rehber UI must render its cursor button; UI state=" + JSON.stringify(firstPageUi)
+  )
+  // The Rehber UI loads 50 cards per page; follow its real cursor until the
+  // newly-created contact appears (the 105 fixtures place it on page three).
+  for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
+    // Wait for the next cursor and dispatch its UI click handler in the same
+    // browser execution turn. The long-lived Chrome workspace may refresh the
+    // list between separate CDP round-trips, detaching this transient button.
+    const pageAction = await browser.eval(`(async () => {
+      const deadline = Date.now() + 25000;
+      const list = document.getElementById('company-contacts-list');
+      const status = document.getElementById('company-contacts-status');
+      while (Date.now() < deadline) {
+        const found = list?.textContent.includes('Ahmet Filo E2E') ?? false;
+        if (found) return { found: true, clicked: false, before: list?.querySelectorAll('.da-card').length ?? 0 };
+        const button = list?.querySelector('.da-contacts-more');
+        const loading = ['Rehber yükleniyor…', 'Devamı yükleniyor…'].includes(status?.textContent ?? '');
+        const rect = button?.getBoundingClientRect();
+        if (button?.isConnected && !loading && rect && rect.width > 0 && rect.height > 0 &&
+            getComputedStyle(button).visibility !== 'hidden') {
+          const before = list.querySelectorAll('.da-card').length;
+          button.click();
+          return { found: false, clicked: true, before };
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      return {
+        found: list?.textContent.includes('Ahmet Filo E2E') ?? false,
+        clicked: false,
+        before: list?.querySelectorAll('.da-card').length ?? 0,
+        status: status?.textContent ?? null,
+        hasMore: !!list?.querySelector('.da-contacts-more')
+      };
+    })()`)
+    if (pageAction.found) break
+    assert.equal(pageAction.clicked, true, "Rehber cursor must become visible and clickable; UI state=" + JSON.stringify(pageAction))
+    await browser.wait(
+      "document.getElementById('company-contacts-status').textContent !== 'Rehber yükleniyor…' && document.getElementById('company-contacts-status').textContent !== 'Devamı yükleniyor…'",
+      "B06 Rehber cursor page append"
+    )
+    const afterPage = await browser.eval(`(() => ({
+      cardCount: document.getElementById('company-contacts-list')?.querySelectorAll('.da-card').length ?? 0,
+      found: document.getElementById('company-contacts-list')?.textContent.includes('Ahmet Filo E2E') ?? false
+    }))()`)
+    assert.ok(afterPage.cardCount > pageAction.before, "Rehber cursor click must append the next page; before=" + pageAction.before + " after=" + afterPage.cardCount)
+    if (afterPage.found) break
+  }
   await browser.wait("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
   const contactRows = await q("SELECT id FROM da_org_contact WHERE organization_id=$1 AND display_name='Ahmet Filo E2E' AND deleted_at IS NULL", [organizationId])
   assert.equal(contactRows.length, 1, "Real PG16 must persist Rehber contact")
   const contactId = String(contactRows[0].id)
+  // Make the target newer than all 105 synthetic cards. Rehber orders
+  // contacts by (created_at ASC, id ASC), so this target must be on page 2.
+  await q("UPDATE da_org_contact SET created_at = now() + interval '2 hours' WHERE id=$1 AND organization_id=$2", [contactId, organizationId])
+  // This select is populated from the quote target cache, not from the
+  // contact-row click helper; seeing the target proves page two was fetched.
+  await browser.wait(`Array.from(document.querySelectorAll('#company-vehicle-quote-contact-select option')).some(o => o.value === ${JSON.stringify(contactId)})`)
 
   // 4. Link & unlink Rehber contact to Vehicle + edit Vehicle via real Detail Card UI -> PG16
   await browser.eval(`(() => {
@@ -109,8 +230,25 @@ export async function verifyVehicleAndQuoteE2E(
     Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Detay').click();
   })()`)
   await browser.wait("!document.getElementById('company-vehicle-detail-card').hidden && !document.getElementById('company-vehicle-contact-link-form').hidden")
+  const vehicleContactPicker = await browser.eval(`(() => {
+    const select = document.getElementById('company-vehicle-contact-select');
+    return {
+      optionCount: select?.options.length ?? 0,
+      hasTarget: !!select && Array.from(select.options).some(option => option.value === ${JSON.stringify(contactId)}),
+    };
+  })()`)
+  assert.equal(
+    vehicleContactPicker.hasTarget,
+    true,
+    "Vehicle contact selector must include Rehber contacts from every active cursor page; picker=" +
+      JSON.stringify(vehicleContactPicker)
+  )
   await browser.eval(`(() => {
-    document.getElementById('company-vehicle-contact-select').value = ${JSON.stringify(contactId)};
+    const select = document.getElementById('company-vehicle-contact-select');
+    if (!select || !Array.from(select.options).some(option => option.value === ${JSON.stringify(contactId)})) {
+      throw new Error('Vehicle contact selector is missing the target Rehber card');
+    }
+    select.value = ${JSON.stringify(contactId)};
   })()`)
   await browser.click("#company-vehicle-contact-link-form button[type='submit']")
   await browser.wait("document.getElementById('company-vehicle-contacts-list').textContent.includes('Ahmet Filo E2E')")
@@ -127,7 +265,71 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(unlinkedRows.length, 0, "Real PG16 must mark vehicle-contact link unlinked")
 
   // F01: Multi-item Quote creation from Vehicle Detail Card with custom validity & watermark override -> PG16
-  await browser.wait("!document.getElementById('company-vehicle-quote-create-form').hidden")
+  // Do not let a quote-list API failure collapse into an opaque 90s "B06 workspace" timeout.
+  // Wait for either a ready form or a terminal status, then preserve the UI state and
+  // probe the same read-only endpoint if the form never became visible.
+  let vehicleQuoteWaitError: string | null = null
+  try {
+    await browser.wait(
+      `(()=>{const form=document.getElementById('company-vehicle-quote-create-form');const status=document.getElementById('company-vehicle-quotes-status');return Boolean(form&&!form.hidden)||(Boolean(status)&&status.textContent.trim()!=='Araç teklifleri yükleniyor…');})()`,
+      "Vehicle quote list reaches a ready or error state"
+    )
+  } catch (error) {
+    vehicleQuoteWaitError = error instanceof Error ? error.message : String(error)
+  }
+  const vehicleQuoteUi = await browser.eval(`(async () => {
+    const form = document.getElementById('company-vehicle-quote-create-form');
+    const status = document.getElementById('company-vehicle-quotes-status');
+    const list = document.getElementById('company-vehicle-quotes-list');
+    const state = {
+      detailHidden: document.getElementById('company-vehicle-detail-card')?.hidden ?? null,
+      formExists: Boolean(form),
+      formHidden: form?.hidden ?? null,
+      formDisabled: form?.disabled ?? null,
+      status: status?.textContent ?? null,
+      listText: list?.textContent ?? null,
+    };
+    let directGet = null;
+    if (!form || form.hidden) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const response = await fetch(
+          '/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) +
+            '&vehicle_id=' + encodeURIComponent(${JSON.stringify(vehicleId)}),
+          { credentials: 'same-origin', signal: controller.signal }
+        );
+        let body = null;
+        try { body = await response.json(); } catch {}
+        directGet = {
+          httpStatus: response.status,
+          ok: response.ok,
+          message: typeof body?.message === 'string' ? body.message : null,
+          quoteCount: Array.isArray(body?.quotes) ? body.quotes.length : null,
+          hasSettings: Boolean(body?.settings),
+          responseKeys: body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort() : [],
+        };
+      } catch (error) {
+        directGet = {
+          errorName: error instanceof Error ? error.name : null,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    return { ...state, directGet };
+  })()`);
+  assert.equal(
+    vehicleQuoteWaitError,
+    null,
+    "Vehicle quote list did not reach a ready or error state; ui=" + JSON.stringify(vehicleQuoteUi)
+  )
+  assert.equal(
+    vehicleQuoteUi.formHidden,
+    false,
+    "Vehicle quote creation form must be visible after quote-list load; ui=" + JSON.stringify(vehicleQuoteUi)
+  )
   await browser.click("#company-vehicle-quote-add-item")
   await browser.eval(`(() => {
     const f = document.getElementById('company-vehicle-quote-create-form');
@@ -256,6 +458,22 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.click("#company-quote-send-form button[type='submit']")
   await browser.wait("document.getElementById('company-quotes-list').textContent.includes('[Gönderildi]')")
 
+  // Expiry is derived for reads. Persisted lifecycle status remains sent;
+  // the quote list exposes effective_status=expired without writing a transition.
+  await q("UPDATE da_quote SET valid_until = now() - interval '1 day' WHERE id=$1", [quoteId])
+  await q("UPDATE da_quote_version SET valid_until = now() - interval '1 day' WHERE quote_id=$1 AND version_number=1", [quoteId])
+  const expiryProjection = await browser.eval(`(async () => {
+    const response = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}));
+    const body = await response.json().catch(() => ({}));
+    const quote = (body.quotes || []).find(row => row.id === ${JSON.stringify(quoteId)});
+    return { status: response.status, persistedStatus: quote?.status, effectiveStatus: quote?.effective_status };
+  })()`)
+  assert.equal(expiryProjection.status, 200)
+  assert.equal(expiryProjection.persistedStatus, "sent")
+  assert.equal(expiryProjection.effectiveStatus, "expired")
+
+  // Explicitly renew using the SAME 10-business-day value as the stored quote.
+  // This is a real PG16 + browser path, not a service-only mock.
   // Edit quote items, quantity, and price -> creates v2 draft, clears approval, and recalculates persisted totals
   await browser.eval(`(() => {
     const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem Teklifi'));
@@ -265,6 +483,10 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.eval(`(() => {
     const f = document.getElementById('company-quote-edit-form');
     f.elements.title.value = 'E2E Coklu Kalem v2';
+    // The stored validity is still 10 business days. Explicit renewal must
+    // recalculate from today even though the numeric value is unchanged.
+    f.elements.validity_business_days.value = '10';
+    f.elements.renew_validity.checked = true;
     const rows = f.querySelectorAll('.da-quote-item-row');
     rows[0].querySelector('[name="quantity"]').value = '3';
     rows[0].querySelector('[name="unit_price_tl"]').value = '600.00';
@@ -276,6 +498,9 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(Number(v2Row.active_version), 2)
   assert.equal(v2Row.approved_version, null)
   assert.equal(Number(v2Row.total_kurus), 246060, "Recalculated v2 total_kurus (3*600 + 250.50 + 20% KDV) must persist")
+  const [renewedQuote] = await q("SELECT validity_business_days, valid_until FROM da_quote WHERE id=$1", [quoteId])
+  assert.equal(Number(renewedQuote.validity_business_days), 10, "Renewal must preserve the same selected business-day count")
+  assert.ok(new Date(renewedQuote.valid_until).getTime() > Date.now(), "Explicit renewal must move valid_until forward from today")
 
   // Re-approve v2 and send using inline NEW Rehber contact creation (F02)
   await approveViaSecondOwner(quoteId, 2)

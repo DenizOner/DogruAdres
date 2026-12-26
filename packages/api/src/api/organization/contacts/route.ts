@@ -4,7 +4,7 @@ import { access, csrf, enabled, sessionToken } from "../../../infrastructure/htt
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
-import type { RehberAuthorizationAdapter } from "../../../modules/dogruadres-rehber/service"
+import type { RehberAuthorizationAdapter, RehberMutationContext } from "../../../modules/dogruadres-rehber/service"
 import { CONTACT_OPERATION_ACTIONS, mapRehberUniqueViolation } from "../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../modules/dogruadres-rehber/validation"
 import { contactsRateAllow } from "./rate-limit"
@@ -212,6 +212,22 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
+  // Some Medusa module-service instances do not expose __pg_connection__ or
+  // baseRepository_ on the generated service object. Resolve the request's
+  // already-registered PostgreSQL connection explicitly so keyset paging
+  // uses the same real DB connection as the surrounding Organization routes.
+  const pageContext: RehberMutationContext | undefined = (() => {
+    try {
+      const pgConnection = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+      return pgConnection && typeof pgConnection.raw === "function"
+        ? { rehberPageConnection: pgConnection }
+        : undefined
+    } catch {
+      // Preserve the service's own transaction/repository fallback. If no
+      // executor exists there either, listContactsPage fails closed with 503.
+      return undefined
+    }
+  })()
   let page: Awaited<ReturnType<RehberModuleService["listContactsPage"]>>
   try {
     page = await rehberService.listContactsPage(rehberDecision.organization_id, {
@@ -220,10 +236,13 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       limit: limitValue,
       cursor: (cursorParam as string | undefined) ?? null,
       q: (qParam as string | undefined) ?? null,
-    })
+    }, pageContext)
   } catch (error: any) {
     if (error?.message === "REHBER_CURSOR_INVALID") {
       return res.status(400).json({ message: "Invalid cursor" })
+    }
+    if (error?.message === "REHBER_CURSOR_PG_UNAVAILABLE" || error?.message === "REHBER_CURSOR_ROW_INVALID") {
+      return res.status(503).json({ message: "Contact pagination is temporarily unavailable" })
     }
     throw error
   }

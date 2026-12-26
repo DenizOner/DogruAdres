@@ -305,7 +305,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
           })
         }
         if (path.startsWith("/organization/contacts")) {
-          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }] }
+          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }], page: { limit: 100, has_more: false, next_cursor: null } }
         }
         if (path.startsWith("/organization/vehicles/orders")) {
           if (failOrders) {
@@ -433,7 +433,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
             err.httpStatus = 403
             throw err
           }
-          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }] }
+          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }], page: { limit: 100, has_more: false, next_cursor: null } }
         }
         if (path.startsWith("/organization/vehicles/orders")) {
           return { assignments: [], available_items: [] }
@@ -484,6 +484,115 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicle-detail-edit").onclick).toBeNull()
     expect(getEl("company-vehicle-detail-delete").onclick).toBeNull()
     expect(getEl("company-vehicle-order-item-select").onchange).toBeNull()
+  })
+
+
+  it("loads every active Rehber cursor page before enabling the vehicle contact selector", async () => {
+    const elements = new Map<string, any>()
+    const makeEl = (id = "") => ({
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      children: [] as any[],
+      style: {},
+      className: "",
+      onclick: null as any,
+      onchange: null as any,
+      onsubmit: null as any,
+      replaceChildren(...args: any[]) {
+        this.children = args
+      },
+      append(...args: any[]) {
+        this.children.push(...args)
+      },
+      reset() {
+        this.value = ""
+      },
+      focus() {},
+      setAttribute() {},
+      querySelectorAll() {
+        return []
+      },
+      querySelector() {
+        return null
+      },
+    })
+    const getEl = (id: string) => {
+      if (!elements.has(id)) elements.set(id, makeEl(id))
+      return elements.get(id)
+    }
+
+    const firstPage = Array.from({ length: 100 }, (_, index) => ({
+      id: "dacnt_vehicle_page_" + index,
+      display_name: "Rehber Kişi " + index,
+      contact_type: "customer",
+      status: "active",
+    }))
+    const target = {
+      id: "dacnt_vehicle_page_two",
+      display_name: "Ahmet Filo E2E",
+      contact_type: "customer",
+      status: "active",
+    }
+    const pageRequests: string[] = []
+    const context: Record<string, any> = {
+      el: getEl,
+      document: {
+        hidden: false,
+        getElementById: getEl,
+        createElement: (tag: string) => makeEl(tag),
+      },
+      viewEpoch: 1,
+      currentOrg: "daorg_1",
+      organizationRequest: 1,
+      api: async (path: string) => {
+        if (path.startsWith("/organization/vehicles/contacts")) {
+          return { contacts: [] }
+        }
+        if (path.startsWith("/organization/vehicles/orders")) {
+          return { assignments: [], available_items: [] }
+        }
+        if (path.startsWith("/organization/contacts")) {
+          pageRequests.push(path)
+          if (path.includes("cursor=vehicle-page-2")) {
+            return {
+              contacts: [target, ...Array.from({ length: 5 }, (_, index) => ({
+                id: "dacnt_vehicle_late_" + index,
+                display_name: "Geç Sayfa " + index,
+                contact_type: "customer",
+                status: "active",
+              }))],
+              page: { limit: 100, has_more: false, next_cursor: null },
+            }
+          }
+          return {
+            contacts: firstPage,
+            page: { limit: 100, has_more: true, next_cursor: "vehicle-page-2" },
+          }
+        }
+        return {}
+      },
+    }
+
+    const vmCtx = vm.createContext(context)
+    vm.runInContext(
+      `${scriptVehicles}\nthis.__test = { openVehicleDetail };`,
+      vmCtx
+    )
+
+    vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(pageRequests).toHaveLength(2)
+    expect(pageRequests[0]).toContain("status=active&limit=100")
+    expect(pageRequests[1]).toContain("cursor=vehicle-page-2")
+    const selector = getEl("company-vehicle-contact-select")
+    expect(selector.children).toHaveLength(106)
+    expect(selector.children.some((option: any) => option.value === target.id)).toBe(true)
+    expect(getEl("company-vehicle-contact-link-form").hidden).toBe(false)
+    expect(getEl("company-vehicle-contact-link-form").disabled).toBe(false)
   })
 
   it("compiles full organizationConsoleScripts cleanly in JS syntax check", () => {

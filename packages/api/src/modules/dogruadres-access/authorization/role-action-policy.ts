@@ -76,7 +76,9 @@ export const PERMISSION_CATALOG: Readonly<Record<OrganizationAction, string>> = 
  * non-Owner does requires an explicit audited grant (KM-03 group/personal
  * evaluation below). `organization.read` preserves the long-standing scoped
  * directory read; vehicle/quote reads are own-resource scoped reads that
- * every active member already had and KM-04 must not silently revoke. */
+ * every active member already had and KM-04 must not silently revoke.
+ * #779 separately decided that quote approval is not an edit baseline:
+ * a non-Owner needs an explicit audited quote.approve permission. */
 const MEMBER_BASELINE_ACTIONS: ReadonlySet<OrganizationAction> = new Set([
   "organization.read",
   "vehicle.read",
@@ -85,7 +87,6 @@ const MEMBER_BASELINE_ACTIONS: ReadonlySet<OrganizationAction> = new Set([
   "quote.create",
   "quote.read",
   "quote.update",
-  "quote.approve",
   "quote.send",
   "quote.export",
 ] as const)

@@ -134,18 +134,68 @@ describe("/organization/contacts routes", () => {
       },
     ])
 
+    const pgConnection = { raw: jest.fn(async () => ({ rows: [] })) }
+    const listContactsPage = jest.fn(async () => ({
+      contacts: await listLiveContacts(), has_more: false, next_cursor: null, limit: 50,
+    }))
     const res = makeRes()
     await GET(
       {
         query: { organization_id: "daorg_1" },
-        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listContactsPage: async () => ({ contacts: await listLiveContacts(), has_more: false, next_cursor: null, limit: 50 }) } : null) },
+        scope: {
+          resolve: (k: string) => k === DOGRUADRES_REHBER_MODULE
+            ? { listContactsPage }
+            : k === "__pg_connection__" ? pgConnection : null,
+        },
       } as any,
       res
     )
 
     expect(res._status).toBe(200)
+    expect(listContactsPage).toHaveBeenCalledWith(
+      "daorg_1",
+      expect.objectContaining({ limit: undefined, cursor: null, q: null }),
+      { rehberPageConnection: pgConnection },
+    )
     expect(res._body.contacts).toHaveLength(1)
     expect(res._body.contacts[0].display_name).toBe("Yedek Parça A.Ş.")
+  })
+
+  it("returns 503 for both Rehber keyset database failure modes instead of an empty page", async () => {
+    for (const errorCode of ["REHBER_CURSOR_PG_UNAVAILABLE", "REHBER_CURSOR_ROW_INVALID"]) {
+      ;(access as jest.Mock).mockReturnValue({
+        personalAuthorizedRehberDecision: jest.fn(async () => ({
+          person_id: "daprs_1",
+          organization_id: "daorg_1",
+          actor_type: "user",
+          actor_id: "usr_1",
+          role: "owner",
+        })),
+      })
+      const res = makeRes()
+      await GET(
+        {
+          query: { organization_id: "daorg_1", limit: "50" },
+          scope: {
+            resolve: (key: string) => {
+              if (key === DOGRUADRES_REHBER_MODULE) {
+                return { listContactsPage: async () => { throw new Error(errorCode) } }
+              }
+              // Exercise both the unavailable service-container seam (the
+              // request-scope resolver throws) and the valid-but-absent
+              // connection case without bypassing the fail-closed 503.
+              if (errorCode === "REHBER_CURSOR_PG_UNAVAILABLE" && key === "__pg_connection__") {
+                throw new Error("PG connection is not registered in this route test")
+              }
+              return null
+            },
+          },
+        } as any,
+        res
+      )
+      expect(res._status).toBe(503)
+      expect(res._body.message).toContain("pagination")
+    }
   })
 
   it("REH-042: non-protected-owner contacts.read never receives canonical Person fields", async () => {

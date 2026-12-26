@@ -22,11 +22,12 @@ import {
 } from "../../../modules/dogruadres-audit-index/envelope"
 import QuoteModuleService, { quoteIdempotencyHash_ } from "../../../modules/dogruadres-quote/service"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote/constants"
+import { Migration20261225000002 } from "../../../modules/dogruadres-quote/migrations/Migration20261225000002"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle/constants"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { relayOneQuoteAudit } from "../../../workflows/dogruadres-audit-relay/relay"
 import { renderOrganizationConsole } from "../../../workspaces/shared/composition/console-view"
-import { POST as quotePost, PATCH as quotePatch, DELETE as quoteDelete } from "../quotes/route"
+import { GET as quoteGet, POST as quotePost, PATCH as quotePatch, DELETE as quoteDelete } from "../quotes/route"
 
 describe("dogruadres-quote unit contracts (Slice 4)", () => {
   test("addBusinessDays calculates 7 business days skipping weekends", () => {
@@ -425,8 +426,13 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       actorId: "c1",
       role: "member",
     }
-    expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "approve")).not.toThrow()
+    expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "approve")).toThrow("QUOTE_ACCESS_DENIED")
     expect(() => (svc as any).assertActor_(memberActor, "daorg_01", "delete")).toThrow("QUOTE_ACCESS_DENIED")
+    expect(() => (svc as any).assertActor_(
+      { ...memberActor, grantedViaPermissionGroups: true },
+      "daorg_01",
+      "approve"
+    )).not.toThrow()
     expect(() => (svc as any).assertActor_(
       { ...memberActor, grantedViaPermissionGroups: true },
       "daorg_01",
@@ -632,16 +638,163 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(capturedTitle.endsWith(" (Kopya)")).toBe(true)
 
     // Pagination >100 quotes
-    const all120 = Array.from({ length: 120 }, (_, i) => ({ id: `daqt_${i}`, deleted_at: null }))
+    const all120 = Array.from({ length: 120 }, (_, i) => ({
+      id: `daqt_${i}`,
+      status: "draft",
+      valid_until: i === 0 ? new Date(Date.now() - 1000) : new Date(Date.now() + 86400000),
+      deleted_at: null,
+    }))
     ;(svc as any).listQuotes = async (_f: any, cfg: any) => all120.slice(cfg.skip ?? 0, (cfg.skip ?? 0) + (cfg.take ?? 100))
-    ;(svc as any).listQuoteVersions = async () => []
+    ;(svc as any).listQuoteVersions = async () => [
+      {
+        quote_id: "daqt_0",
+        version_number: 1,
+        status: "sent",
+        valid_until: new Date(Date.now() - 1000),
+        deleted_at: null,
+      },
+      {
+        quote_id: "daqt_1",
+        version_number: 1,
+        status: "accepted",
+        valid_until: new Date(Date.now() - 1000),
+        deleted_at: null,
+      },
+    ]
     const page1 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 0 })
     expect(page1.total).toBe(120)
     expect(page1.quotes.length).toBe(100)
+    expect(page1.quotes[0].effective_status).toBe("expired")
+    expect(page1.quotes[0].versions[0].effective_status).toBe("expired")
+    expect(page1.quotes[1].effective_status).toBe("draft")
+    expect(page1.quotes[1].versions[0].effective_status).toBe("accepted")
     expect(page1.has_more).toBe(true)
     const page2 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 100 })
     expect(page2.quotes.length).toBe(20)
     expect(page2.has_more).toBe(false)
+
+    // Cursor pagination remains stable when a newer quote is inserted between
+    // page requests. The second page is anchored to the exact (created_at,id)
+    // cursor, not to a mutable OFFSET.
+    const cursorRows = Array.from({ length: 101 }, (_, index) => {
+      const time = new Date(Date.UTC(2026, 11, 25, 12, 0, 0)).getTime() - index * 1000
+      return {
+        id: `daqt_cur_${String(index).padStart(3, "0")}`,
+        status: "draft",
+        valid_until: new Date(Date.now() + 86400000),
+        created_at: new Date(time),
+        _cursor_created_at: new Date(time).toISOString().replace(".000Z", ".000001Z"),
+        deleted_at: null,
+      }
+    })
+    ;(svc as any).listQuotes = async () => [[], cursorRows.length]
+    ;(svc as any).listQuoteVersions = async () => []
+    let capturedCursorSql = ""
+    let capturedCursorParams: unknown[] = []
+    ;(svc as any).quoteListPgExecute_ = async (sql: string, params: unknown[]) => {
+      capturedCursorSql = sql
+      capturedCursorParams = params
+      const cursorTime = params[5] as string | null
+      const cursorId = params[7] as string | null
+      let eligible = cursorRows
+      if (cursorTime && cursorId) {
+        eligible = eligible.filter(row =>
+          row._cursor_created_at < cursorTime ||
+          (row._cursor_created_at === cursorTime && row.id < cursorId)
+        )
+      }
+      return eligible.slice(0, Number(params[8]))
+    }
+    const cursorPage1 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, useCursor: true })
+    expect(cursorPage1.quotes).toHaveLength(100)
+    expect(cursorPage1.has_more).toBe(true)
+    expect(cursorPage1.next_cursor).toBeTruthy()
+    expect(capturedCursorSql).toContain('(q."created_at", q."id") <')
+    expect(capturedCursorParams[5]).toBeNull()
+    expect(cursorPage1.quotes[0]).not.toHaveProperty("_cursor_created_at")
+
+    // A new top-of-list row appears after page one; it must not shift page two.
+    cursorRows.unshift({
+      id: "daqt_cur_new",
+      status: "draft",
+      valid_until: new Date(Date.now() + 86400000),
+      created_at: new Date(Date.UTC(2026, 11, 25, 12, 1, 0)),
+      _cursor_created_at: "2026-12-25T12:01:00.000001Z",
+      deleted_at: null,
+    })
+    const cursorPage2 = await svc.listLiveQuotes("daorg_01", null, {
+      limit: 100,
+      useCursor: true,
+      cursor: cursorPage1.next_cursor,
+    })
+    expect(cursorPage2.quotes.map(q => q.id)).toEqual(["daqt_cur_100"])
+    expect(cursorPage2.has_more).toBe(false)
+    expect(cursorPage2.next_cursor).toBeNull()
+    expect(capturedCursorParams[5]).toBe("2026-12-25T11:58:21.000001Z")
+    expect(capturedCursorParams[7]).toBe("daqt_cur_099")
+
+    // Null from a connection adapter uses the documented empty-page
+    // fallback instead of throwing while applying the row filter.
+    ;(svc as any).quoteListPgExecute_ = async () => null
+    const emptyCursorPage = await svc.listLiveQuotes("daorg_01", null, { limit: 10, useCursor: true })
+    expect(emptyCursorPage.quotes).toEqual([])
+    expect(emptyCursorPage.has_more).toBe(false)
+    expect(emptyCursorPage.next_cursor).toBeNull()
+
+    // Older offset clients may receive MikroORM's nested [rows] result.
+    let offsetPageCall = 0
+    ;(svc as any).listQuotes = async (_filters: any, config: any) => {
+      offsetPageCall++
+      if (config.take === 0) return [[], 1]
+      return [[{
+        id: "daqt_offset_nested",
+        status: "draft",
+        valid_until: new Date(Date.now() + 86400000),
+        created_at: new Date("2026-12-25T12:00:00.000Z"),
+        deleted_at: null,
+      }], 1]
+    }
+    ;(svc as any).quoteListPgExecute_ = async () => []
+    const nestedOffsetPage = await svc.listLiveQuotes("daorg_01", null, { limit: 1, offset: 0 })
+    expect(offsetPageCall).toBe(2)
+    expect(nestedOffsetPage.quotes.map((quote: any) => quote.id)).toEqual(["daqt_offset_nested"])
+    expect(nestedOffsetPage.has_more).toBe(false)
+
+    // Also cover the legacy generated-service path that returns a flat row
+    // array (rather than MikroORM's nested [rows, count] shape).
+    ;(svc as any).listQuotes = async (_filters: any, config: any) => {
+      if (config.take === 0) return [[], 1]
+      return [{
+        id: "daqt_offset_flat",
+        status: "draft",
+        valid_until: new Date(Date.now() + 86400000),
+        created_at: new Date("2026-12-25T12:00:00.000Z"),
+        deleted_at: null,
+      }]
+    }
+    const flatOffsetPage = await svc.listLiveQuotes("daorg_01", null, { limit: 1, offset: 0 })
+    expect(flatOffsetPage.quotes.map((quote: any) => quote.id)).toEqual(["daqt_offset_flat"])
+    expect(flatOffsetPage.has_more).toBe(false)
+
+    // The legacy offset adapter can also return null/undefined; the empty
+    // page fallback is explicit and must not throw on .filter().
+    ;(svc as any).listQuotes = async (_filters: any, config: any) => {
+      if (config.take === 0) return [[], 1]
+      return undefined
+    }
+    const nullOffsetPage = await svc.listLiveQuotes("daorg_01", null, { limit: 1, offset: 0 })
+    expect(nullOffsetPage.quotes).toEqual([])
+    expect(nullOffsetPage.has_more).toBe(true)
+
+    // Cursor mode fails closed rather than falling back to millisecond Date
+    // serialization when PostgreSQL omits the precise ordering projection.
+    ;(svc as any).quoteListPgExecute_ = async () => [
+      { id: "daqt_no_precision_1", status: "draft", valid_until: new Date(Date.now() + 86400000), deleted_at: null },
+      { id: "daqt_no_precision_2", status: "draft", valid_until: new Date(Date.now() + 86400000), deleted_at: null },
+    ]
+    await expect(
+      svc.listLiveQuotes("daorg_01", null, { limit: 1, useCursor: true })
+    ).rejects.toThrow("QUOTE_CURSOR_ROW_INVALID")
 
     // Pre-send approval gate: draft cannot be sent directly; approveQuote -> approved -> recordSend -> sent; updateQuoteVersion resets to draft
     let updatedSendPayload: any = null
@@ -684,7 +837,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(approved.status).toBe("approved")
     expect(approved.approved_by_person_id).toBe("p_approver")
 
-    // #779 four-eyes: creator cannot approve own quote; baseline Member/Admin approvers may approve
+    // #779 four-eyes: creator cannot approve own quote; non-Owners need an explicit quote.approve grant.
     await expect(
       svc.approveQuote(
         "daorg_01",
@@ -694,15 +847,13 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         { expected_version: 1 }
       )
     ).rejects.toThrow("QUOTE_SELF_APPROVAL_FORBIDDEN")
-    const baselineMemberApprove = await svc.approveQuote(
+    await expect(svc.approveQuote(
       "daorg_01",
       "daqt_send",
       async () => ({ organizationId: "daorg_01", personId: "p_member", actorType: "customer", actorId: "c1", role: "member" }),
       { transactionManager: { execute: async () => [] } } as any,
       { expected_version: 1 }
-    )
-    expect(baselineMemberApprove.status).toBe("approved")
-    expect(baselineMemberApprove.approved_by_person_id).toBe("p_member")
+    )).rejects.toThrow("QUOTE_ACCESS_DENIED")
 
     // #779 Slice 2: KM grant path — non-owner WITH adapter-proven grant
     // flag may approve (still four-eyes: grant holder != creator).
@@ -716,16 +867,23 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     )
     expect(grantedApprove.status).toBe("approved")
     expect(grantedApprove.approved_by_person_id).toBe("p_grantee")
-    // Legacy Admin shares the central quote.approve baseline and needs no separate group grant.
-    const baselineAdminApprove = await svc.approveQuote(
+    // Legacy Admin is also a non-Owner: the role label alone cannot approve.
+    await expect(svc.approveQuote(
       "daorg_01",
       "daqt_send",
       async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin" }),
       { transactionManager: { execute: async () => [] } } as any,
       { expected_version: 1 }
+    )).rejects.toThrow("QUOTE_ACCESS_DENIED")
+    const grantedAdminApprove = await svc.approveQuote(
+      "daorg_01",
+      "daqt_send",
+      async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin", grantedViaPermissionGroups: true }),
+      { transactionManager: { execute: async () => [] } } as any,
+      { expected_version: 1 }
     )
-    expect(baselineAdminApprove.status).toBe("approved")
-    expect(baselineAdminApprove.approved_by_person_id).toBe("p_legacy_admin")
+    expect(grantedAdminApprove.status).toBe("approved")
+    expect(grantedAdminApprove.approved_by_person_id).toBe("p_legacy_admin")
 
     // #779 Slice 2/G04: send-history read returns append-only rows in
     // (sent_at, id) order, cursor-paged instead of silently capped.
@@ -783,6 +941,24 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       )
     ).rejects.toThrow("QUOTE_EXPIRED")
 
+    // The API must reject commercial responses to expired sent quotes too;
+    // the UI's effective_status projection is not an authorization boundary.
+    ;(svc as any).listQuotes = async () => [{
+      id: "daqt_exp_sent", status: "sent", active_version: 1,
+      valid_until: new Date(Date.now() - 1000), deleted_at: null,
+    }]
+    for (const status of ["accepted", "rejected"] as const) {
+      await expect(
+        svc.transitionStatus(
+          "daorg_01",
+          "daqt_exp_sent",
+          { status, expected_version: 1 },
+          async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+          { transactionManager: { execute: async () => [] } } as any
+        )
+      ).rejects.toThrow("QUOTE_EXPIRED")
+    }
+
     // Editing an approved/sent quote creates a new unapproved draft version
     let updatedVersionPayload: any = null
     ;(svc as any).listQuotes = async () => [{
@@ -821,6 +997,35 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     // validity_business_days must PRESERVE the stored valid_until exactly
     // (N4 regression would recompute from today and extend expiry).
     expect(new Date(updatedVersionPayload.valid_until).toISOString()).toBe("2026-12-16T20:59:59.999Z")
+
+    // Echoing the same business-day count without the explicit flag must also
+    // preserve the historical timestamp and must not audit a false renewal.
+    let unchangedValidityAuditFields: string[] = []
+    ;(svc as any).emitAudit_ = async (...args: any[]) => { unchangedValidityAuditFields = args[5] }
+    await svc.updateQuoteVersion(
+      "daorg_01",
+      "daqt_send",
+      { title: "Aynı Geçerlilik", validity_business_days: 7, expected_version: 1 },
+      async () => ({ organizationId: "daorg_01", personId: "p2", actorType: "customer", actorId: "c2", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(new Date(updatedVersionPayload.valid_until).toISOString()).toBe("2026-12-16T20:59:59.999Z")
+    expect(unchangedValidityAuditFields).not.toContain("valid_until")
+
+    // Explicit renewal recalculates expiry from today even when the business-day
+    // count is unchanged; the opt-in flag is the only same-count renewal path.
+    let renewalAuditFields: string[] = []
+    ;(svc as any).emitAudit_ = async (...args: any[]) => { renewalAuditFields = args[5] }
+    await svc.updateQuoteVersion(
+      "daorg_01",
+      "daqt_send",
+      { title: "Yeni Surum Baslik (Yenile)", validity_business_days: 7, renew_validity: true, expected_version: 1 },
+      async () => ({ organizationId: "daorg_01", personId: "p2", actorType: "customer", actorId: "c2", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(updatedVersionPayload.validity_business_days).toBe(7)
+    expect(new Date(updatedVersionPayload.valid_until).getTime()).toBeGreaterThan(Date.now())
+    expect(renewalAuditFields).toContain("valid_until")
 
     // #779 strict matrix: transition can never set sent/approved/draft;
     // cancelled->accepted and rejected->sent are invalid transitions.
@@ -1091,6 +1296,99 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       expect(allowed.body.deleted).toBe(true)
       expect(requestedPermission).toBe("quote.delete")
       expect(deleteCalls).toBe(1)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("PATCH /organization/quotes requires an explicit delegated approval permission for non-owners", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let role: "member" | "admin" = "member"
+    let grantAllowed = false
+    let requestedPermission = ""
+    let approveCalls = 0
+    let approvedActor: any = null
+
+    const runApprove = async () => {
+      const res: any = {
+        statusCode: 0,
+        body: null,
+        setHeader: () => res,
+        status: (c: number) => { res.statusCode = c; return res },
+        json: (b: any) => { res.body = b; return res },
+      }
+      const req: any = {
+        headers: {
+          cookie: "da_session=tok_valid",
+          "x-csrf-token": csrfToken,
+          origin: "https://example.com",
+        },
+        query: { organization: "daorg_01", quote_id: "daqt_01" },
+        body: { action: "approve", expected_version: 1 },
+        scope: {
+          resolve: (key: string) => {
+            if (key === "dogruadresAccess") {
+              return {
+                personalOrganizations: async () => ({
+                  organizations: [{
+                    id: "daorg_01",
+                    role,
+                    membership_id: "mem_non_owner_01",
+                    person_id: "p_non_owner_01",
+                  }],
+                  actor_type: "customer",
+                  actor_id: "customer_01",
+                  person_id: "p_non_owner_01",
+                }),
+                personalSession: async () => ({ csrf_hash: csrfHash }),
+                personalEffectivePermission: async (membershipId: string, permission: string) => {
+                  expect(membershipId).toBe("mem_non_owner_01")
+                  requestedPermission = permission
+                  return grantAllowed
+                },
+              }
+            }
+            if (key === DOGRUADRES_QUOTE_MODULE) {
+              return {
+                approveQuote: async (_org: string, _quote: string, adapter: any) => {
+                  approvedActor = await adapter("approve", "daorg_01")
+                  approveCalls += 1
+                  return { id: "daqt_01", status: "approved", active_version: 1 }
+                },
+              }
+            }
+            return {}
+          },
+        },
+      }
+      await quotePatch(req, res)
+      return res
+    }
+
+    try {
+      for (const candidateRole of ["member", "admin"] as const) {
+        role = candidateRole
+        grantAllowed = false
+        const denied = await runApprove()
+        expect(denied.statusCode).toBe(403)
+        expect(requestedPermission).toBe("quote.approve")
+        expect(approveCalls).toBe(candidateRole === "member" ? 0 : 1)
+
+        grantAllowed = true
+        const allowed = await runApprove()
+        expect(allowed.statusCode).toBe(200)
+        expect(approvedActor.grantedViaPermissionGroups).toBe(true)
+        expect(approveCalls).toBe(candidateRole === "member" ? 1 : 2)
+      }
     } finally {
       if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
       else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
@@ -1442,6 +1740,103 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     }
   })
 
+
+  test("GET /organization/quotes exposes effective approval permission and fails closed", async () => {
+    const previousEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const runGet = async (
+      role: "owner" | "member" | "admin",
+      permission: boolean | Error,
+    ) => {
+      let permissionCalls = 0
+      const accessService = {
+        personalOrganizations: async () => ({
+          person_id: "p_quote_01",
+          organizations: [{
+            id: "daorg_01",
+            role,
+            membership_id: "mem_quote_01",
+            protected_owner: role === "owner",
+          }],
+        }),
+        personalEffectivePermission: async (membershipId: string, action: string) => {
+          permissionCalls += 1
+          expect(membershipId).toBe("mem_quote_01")
+          expect(action).toBe("quote.approve")
+          if (permission instanceof Error) throw permission
+          return permission
+        },
+      }
+      const quoteService = {
+        listLiveQuotes: async () => ({
+          quotes: [
+            { id: "daqt_creator", quote_number: "TKL-1", title: "Kendi teklifim", active_version: 1, status: "draft", created_by_person_id: "p_quote_01" },
+            { id: "daqt_other", quote_number: "TKL-2", title: "Diğer teklif", active_version: 1, status: "draft", created_by_person_id: "p_other" },
+          ],
+          total: 2,
+          limit: 100,
+          offset: 0,
+          has_more: false,
+          next_cursor: null,
+        }),
+        getOrgSettings: async () => ({ default_validity_business_days: 7 }),
+      }
+      const res: any = {
+        statusCode: 0,
+        body: null,
+        setHeader: () => res,
+        status: (status: number) => { res.statusCode = status; return res },
+        json: (body: any) => { res.body = body; return res },
+      }
+      const req: any = {
+        headers: { cookie: "da_session=tok_valid" },
+        query: { organization: "daorg_01" },
+        scope: {
+          resolve: (key: string) => {
+            if (key === "dogruadresAccess") return accessService
+            if (key === DOGRUADRES_QUOTE_MODULE) return quoteService
+            return undefined
+          },
+        },
+      }
+      await quoteGet(req, res)
+      return { res, permissionCalls }
+    }
+
+    try {
+      const owner = await runGet("owner", false)
+      expect(owner.res.statusCode).toBe(200)
+      expect(owner.res.body.permissions).toEqual({ can_approve: true })
+      expect(owner.res.body.quotes.map((quote: any) => quote.can_approve)).toEqual([false, true])
+      expect(owner.res.body.quotes[0]).not.toHaveProperty("created_by_person_id")
+      expect(owner.permissionCalls).toBe(0)
+
+      for (const role of ["member", "admin"] as const) {
+        const denied = await runGet(role, false)
+        expect(denied.res.statusCode).toBe(200)
+        expect(denied.res.body.permissions).toEqual({ can_approve: false })
+        expect(denied.res.body.quotes.map((quote: any) => quote.can_approve)).toEqual([false, false])
+        expect(denied.permissionCalls).toBe(1)
+
+        const granted = await runGet(role, true)
+        expect(granted.res.statusCode).toBe(200)
+        expect(granted.res.body.permissions).toEqual({ can_approve: true })
+        expect(granted.res.body.quotes.map((quote: any) => quote.can_approve)).toEqual([false, true])
+        expect(granted.permissionCalls).toBe(1)
+
+        const unavailable = await runGet(role, new Error("permission store unavailable"))
+        expect(unavailable.res.statusCode).toBe(200)
+        expect(unavailable.res.body.permissions).toEqual({ can_approve: false })
+        expect(unavailable.res.body.quotes.map((quote: any) => quote.can_approve)).toEqual([false, false])
+        expect(unavailable.permissionCalls).toBe(1)
+      }
+    } finally {
+      if (previousEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = previousEnabled
+    }
+  })
+
   test("renderOrganizationConsole includes scriptQuotes and #company-quotes-panel, and clearVehicleQuotes resets quoteSubmitting", () => {
     const html = renderOrganizationConsole("nonce_test")
     expect(html).toContain("company-quotes-panel")
@@ -1453,12 +1848,77 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(html).toContain("loadCompanyQuotes")
     expect(html).toContain("loadVehicleQuotes")
     expect(html).toContain("refreshQuoteTargets")
+    expect(html).toContain("loadAllQuoteContacts")
+    expect(html).toContain("&limit=100")
+    expect(html).toContain("effective_status")
+    expect(html).toContain('name="renew_validity"')
     expect(html).toContain("submitQuoteCreateForm")
 
     const quotesScript = readFileSync(join(__dirname, "../../../workspaces/features/quotes/script.ts"), "utf8")
+    expect(quotesScript).toContain("permissions?.can_approve===true&&q.can_approve===true")
+    expect(quotesScript).toContain("data.permissions||{can_approve:false}")
+    expect(quotesScript).toContain("cachedQuoteContacts=Array.isArray(contacts)?contacts:[]")
+    expect(quotesScript).toContain("quoteContactsCacheOrg===orgId")
+    expect(quotesScript).toContain("&status=active&limit=100")
+    expect(quotesScript).toContain("Date.now()-quoteContactsCacheAt<30_000")
+    expect(quotesScript).toContain("quoteContactsCacheAt=Date.now()")
+    expect(quotesScript).toContain("quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId")
+    expect(quotesScript.indexOf("quoteContactsLoadPromise&&quoteContactsLoadOrg===orgId")).toBeLessThan(
+      quotesScript.indexOf("quoteContactsCacheOrg===orgId&&Date.now()-quoteContactsCacheAt<30_000")
+    )
+    expect(quotesScript).toContain("loadAllQuoteContacts(orgId,true)")
+    expect(quotesScript).toContain("quoteContactsLoadSeq++")
+    const clearCompanyBlock = quotesScript.slice(quotesScript.indexOf("function clearCompanyQuotes()"), quotesScript.indexOf("function formatTryKurus("))
+    expect(clearCompanyBlock).toContain("quoteContactsCacheOrg=''")
+    expect(clearCompanyBlock).not.toContain("cachedQuoteContactsOrg")
+    expect(quotesScript).toContain("let nextCursor=data.next_cursor||null")
+    expect(quotesScript).toContain("&cursor='+encodeURIComponent(nextCursor)")
+    expect(quotesScript).toContain("page.has_more&&!page.next_cursor")
     const clearBlock = quotesScript.slice(quotesScript.indexOf("function clearVehicleQuotes()"), quotesScript.indexOf("function clearCompanyQuotes()"))
     expect(clearBlock).toContain("quoteSubmitting=false")
     const loadVehBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("async function loadVehicleQuotes(") + 220)
     expect(loadVehBlock).toContain("if(!vehicleId||vehicleId!==detailVehicleId)return;")
+    const companyLoadBlock = quotesScript.slice(quotesScript.indexOf("async function loadCompanyQuotes("), quotesScript.indexOf("async function loadVehicleQuotes("))
+    const vehicleLoadBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("if(el('company-quote-add-item'))"))
+    expect(companyLoadBlock).toContain("loadAllQuoteContacts(orgId).catch(err=>{")
+    expect(companyLoadBlock).toContain("if(!Array.isArray(contactsRes)){")
+    expect(vehicleLoadBlock).toContain("loadAllQuoteContacts(org).catch(()=>null)")
+    expect(vehicleLoadBlock).toContain("if(!Array.isArray(contactsRes)){")
+
+    // Rehber writes that can archive, replace or add target cards must
+    // invalidate the quote selector cache, including CSV/XLSX and merge flows.
+    const contactsScript = readFileSync(join(__dirname, "../../../workspaces/features/contacts/script.ts"), "utf8")
+    const mergeBlock = contactsScript.slice(contactsScript.indexOf("const unmergeBtn"), contactsScript.indexOf("// CSV/XLSX import flow"))
+    expect(mergeBlock).toContain("refreshQuoteTargets(orgId,orgReq)")
+    const importBlock = contactsScript.slice(contactsScript.indexOf("// CSV/XLSX import flow"), contactsScript.length)
+    expect(importBlock).toContain("refreshQuoteTargets(orgId,organizationRequest)")
   })
+  test("Migration20261225000002 creates and drops every live quote-list index", async () => {
+    const upStatements: string[] = []
+    const upMigration: any = new Migration20261225000002(null as any, null as any)
+    upMigration.addSql = (sql: string) => { upStatements.push(sql) }
+
+    await upMigration.up()
+
+    expect(upStatements).toHaveLength(3)
+    expect(upStatements.join("\n")).toContain('"IDX_da_quote_org_created_live"')
+    expect(upStatements.join("\n")).toContain('"IDX_da_quote_org_vehicle_created_live"')
+    expect(upStatements.join("\n")).toContain('"IDX_da_quote_org_target_created_live"')
+    for (const sql of upStatements) {
+      expect(sql).toContain('ON "da_quote"')
+      expect(sql).toContain('WHERE "deleted_at" IS NULL')
+    }
+
+    const downStatements: string[] = []
+    const downMigration: any = new Migration20261225000002(null as any, null as any)
+    downMigration.addSql = (sql: string) => { downStatements.push(sql) }
+
+    await downMigration.down()
+
+    expect(downStatements).toHaveLength(3)
+    expect(downStatements.join("\n")).toContain('DROP INDEX IF EXISTS "IDX_da_quote_org_target_created_live"')
+    expect(downStatements.join("\n")).toContain('DROP INDEX IF EXISTS "IDX_da_quote_org_vehicle_created_live"')
+    expect(downStatements.join("\n")).toContain('DROP INDEX IF EXISTS "IDX_da_quote_org_created_live"')
+  })
+
 })
