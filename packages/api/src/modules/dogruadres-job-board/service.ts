@@ -106,6 +106,25 @@ export default class JobBoardModuleService extends MedusaService({
     if(rows.length!==1)throw denied()
   }
 
+  private async assertModerator(db:JobSql,moderator:JobModeratorActor) {
+    if(moderator.role!=="platform_staff"||!PERSON_RE.test(moderator.personId)||!moderator.actorId||
+       !["user","member","customer"].includes(moderator.actorType))throw denied()
+    // The route has already checked the live session and recent strong auth.
+    // Lock the exact task grant again in this transaction, so a concurrent
+    // revoke/expiry cannot slip between the route decision and moderation.
+    const grants=await db.execute(
+      `select g.id from da_platform_staff_grant g
+       join da_person p on p.id=g.person_id and p.disabled_at is null and p.deleted_at is null
+       where g.person_id=? and g.task='job.moderate' and g.resource='platform'
+         and g.revoked_at is null
+         and (g.expires_at is null or g.expires_at>clock_timestamp())
+       order by g.created_at desc,g.id desc limit 2 for share of g,p`,
+      [moderator.personId],
+    )
+    if(grants.length!==1)throw denied()
+  }
+
+
   /** Only a trusted identity-provider adapter may write this proof. */
   private async assertRealPersonIdentity(db:JobSql,personId:string) {
     const rows=await db.execute(
@@ -222,8 +241,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async moderationQueue(moderator:JobModeratorActor,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);if(moderator.role!=="platform_staff"||!PERSON_RE.test(moderator.personId)||!moderator.actorId||
-      !["user","member","customer"].includes(moderator.actorType))throw denied()
+    const db=this.db(ctx);await this.assertModerator(db,moderator)
     return db.execute(
       `select l.id,l.organization_id,o.name as organization_name,l.title,l.summary,l.description,
        l.employment_type,l.workplace_type,l.location,l.status,l.version,l.submitted_at
@@ -237,10 +255,9 @@ export default class JobBoardModuleService extends MedusaService({
   async moderateListing(moderator:JobModeratorActor,listingId:string,decision:"approve"|"reject"|"suspend"|"remove",
     expectedVersion:number,reason:string|null,@MedusaContext() ctx:Context={}) {
     const db=this.db(ctx)
-    if(moderator.role!=="platform_staff"||!PERSON_RE.test(moderator.personId)||!moderator.actorId||
-       !["user","member","customer"].includes(moderator.actorType)||!LISTING_RE.test(listingId)||
-       !Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw denied()
+    if(!LISTING_RE.test(listingId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw denied()
     if(["reject","suspend","remove"].includes(decision)&&(!reason||reason.trim().length<5||reason.trim().length>500))throw bad()
+    await this.assertModerator(db,moderator)
     const rows=await db.execute("select organization_id,status,version from da_job_listing where id=? and deleted_at is null for update",[listingId]) as Array<{organization_id:string;status:string;version:number}>
     if(rows.length!==1)throw missing()
     if(Number(rows[0].version)!==expectedVersion)throw conflict()
@@ -284,7 +301,8 @@ export default class JobBoardModuleService extends MedusaService({
       `select l.id,l.title,l.summary,l.description,l.employment_type,l.workplace_type,l.location,l.published_at
        from da_job_listing l
        join da_organization o on o.id=l.organization_id and o.status='active' and o.deleted_at is null
-       where l.id=? and l.status='published' and l.deleted_at is null`,
+       where l.id=? and l.status='published' and l.deleted_at is null
+       for share of l,o`,
       [listingId],
     )
     if(rows.length!==1)throw missing()
