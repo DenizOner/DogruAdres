@@ -137,6 +137,19 @@ test('paired snapshot captures snapshot and feedback inventory from the same sta
   assert.deepEqual(pair.snapshot.ci, s.ci)
   assert.deepEqual(pair.inventory, feedbackInventory(s))
 })
+test('stage evaluation defers source-review and final GAP work until those stages', () => {
+  const s = good()
+  const preReview = evaluate(s, { requireLearning: false, requireReview: false, requireGap: false })
+  assert.equal(preReview.reports, null)
+  assert.equal(preReview.gapReports, null)
+  assert.ok(!preReview.failures.includes('PR-READY-03'))
+  assert.ok(!preReview.failures.includes('PR-GAP-01'))
+
+  const preMerge = evaluate(s, { requireLearning: false, requireReview: true, requireGap: false })
+  assert.ok(Array.isArray(preMerge.reports), 'the independent source review remains required after pre-review')
+  assert.equal(preMerge.gapReports, null, 'final GAP is not evaluated before the final check stage')
+  assert.deepEqual(evaluate(s).failures, [], 'the full merge evaluation still requires every gate')
+})
 test('all gates pass; no material learning and no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
 
 test('material learning requires an observation-to-prevention chain', () => {
