@@ -518,12 +518,12 @@ export function LoginClient() {
                   >
                     Parola
                   </label>
-                  <LocalizedClientLink
+                  <Link
                     href="/forgot-password"
                     className="text-xs font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1"
                   >
                     Parolamı Unuttum
-                  </LocalizedClientLink>
+                  </Link>
                 </div>
                 <div className="relative">
                   <input
