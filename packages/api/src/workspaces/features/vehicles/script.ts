@@ -103,6 +103,34 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     if(typeof loadVehicleOrders==='function')void loadVehicleOrders(v.id);
     if(typeof loadVehicleQuotes==='function')void loadVehicleQuotes(v.id);
   }
+  // The vehicle contact selector is a full-list control, not a first-page
+  // preview. Rehber is cursor-paged, so fetch every active page before
+  // enabling the link form; silently omitting later contacts would make
+  // otherwise valid cards impossible to link to a vehicle.
+  async function loadAllActiveVehicleContacts(orgId){
+    const contactsById=new Map(),seenCursors=new Set();
+    let cursor=null;
+    while(true){
+      // Stop fetching as soon as the user switches Organization.
+      if(orgId!==currentOrg)return [];
+      let path='/organization/contacts?organization='+encodeURIComponent(orgId)+'&status=active&limit=100';
+      if(cursor)path+='&cursor='+encodeURIComponent(cursor);
+      const response=await api(path);
+      if(!response||!Array.isArray(response.contacts)||!response.page||typeof response.page.has_more!=='boolean'){
+        throw new Error('Rehber kişi sayfalaması doğrulanamadı.');
+      }
+      for(const contact of response.contacts){
+        if(contact&&contact.id&&contact.status==='active')contactsById.set(String(contact.id),contact);
+      }
+      if(!response.page.has_more)return [...contactsById.values()];
+      const nextCursor=response.page.next_cursor;
+      if(typeof nextCursor!=='string'||!nextCursor||nextCursor===cursor||seenCursors.has(nextCursor)){
+        throw new Error('Rehber kişi sayfalaması tamamlanamadı; yinelenen veya eksik imleç alındı.');
+      }
+      seenCursors.add(nextCursor);
+      cursor=nextCursor;
+    }
+  }
   async function loadVehicleContacts(vehicleId,preservedStatus){
     const org=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),orgReq=(typeof organizationRequest!=='undefined'?organizationRequest:0);
     const list=el('company-vehicle-contacts-list'),st=el('company-vehicle-contacts-status'),sel=el('company-vehicle-contact-select');
@@ -113,13 +141,12 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     list.replaceChildren();if(sel&&typeof sel.replaceChildren==='function')sel.replaceChildren();
     st.textContent=preservedStatus||'Bağlı kişiler yükleniyor…';
     try{
-      const [linksRes,contactsRes]=await Promise.all([
+      const [linksRes,active]=await Promise.all([
         api('/organization/vehicles/contacts?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true'),
-        api('/organization/contacts?organization='+encodeURIComponent(org))
+        loadAllActiveVehicleContacts(org)
       ]);
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
       list.replaceChildren();
-      const active=(contactsRes.contacts||[]).filter(c=>c.status==='active');
       if(sel){
         sel.replaceChildren();
         if(!active.length){
