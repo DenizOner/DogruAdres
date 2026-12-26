@@ -300,8 +300,10 @@ export default class JobBoardModuleService extends MedusaService({
     if(!profile)return {profile:null,employment_history:[]}
     const employment=await db.execute(
       `select id,employer_name,position_title,start_date,end_date,description,sort_order
-[personId,profile.id],`,
-      [personId,profile.id],
+       from da_job_candidate_employment
+       where person_id=? and profile_id=? and profile_version=? and deleted_at is null
+       order by sort_order asc,start_date desc,id asc`,
+      [personId,profile.id,profile.version],
     )
     return {profile,employment_history:employment}
   }
