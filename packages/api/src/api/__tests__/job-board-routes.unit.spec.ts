@@ -169,8 +169,9 @@ describe("Organization Job Board HTTP routes", () => {
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
     expectStatus(res, 200)
     expect(res.json).toHaveBeenCalledWith({
-      listings: [], can_manage_listings: false, can_read_applications: true, can_manage_applications: false,
+      listings: [], applications: [], access_level: "applications", can_manage_applications: false,
     })
+    expect(svc.organizationApplicationInbox).toHaveBeenCalledWith(expect.objectContaining({ role: "member" }), ORG)
 
     // A manage-only grant does not bypass the separate read permission.
     port.personalAuthorizedJobDecision.mockReset()
