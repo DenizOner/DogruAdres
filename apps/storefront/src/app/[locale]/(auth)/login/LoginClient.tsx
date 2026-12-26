@@ -5,9 +5,6 @@ import Link from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 type AuthStage = "credentials" | "challenge" | "enrollment"
 
-// Keep the locale-aware registration link creation independently testable.
-// This is also used by LoginClient so the production link contract is exercised
-// without needing to force the entire authentication state machine in a unit test.
 export function LoginClient() {
   const [stage, setStage] = useState<AuthStage>("credentials")
   const [email, setEmail] = useState("")
