@@ -743,9 +743,10 @@ export function snapshotPayload(s, inventory = feedbackInventory(s)) {
   // Keep one canonical live feedback version beside the evidence snapshot.
   // Foundation and owner-dispatched consumers pair this with pre-resume.json;
   // both must describe the same PR/HEAD/base and feedback inventory.
-  // Reuse one deterministic evaluation for both report diagnostics and
-  // failure codes; parsing the same reports twice adds no independent proof.
-  const evaluation = evaluate(s)
+  // Parse review reports once and reuse the exact result for gate status and
+  // diagnostics; a second parse over the same immutable snapshot adds no proof.
+  const reviewEvidence = reviewStateResult(s)
+  const evaluation = evaluate(s, { reviewEvidence })
   return {
     pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
     main: s.main, behind: s.behind, state: s.state, mergeable: s.mergeable, draft: s.draft,
@@ -756,7 +757,7 @@ export function snapshotPayload(s, inventory = feedbackInventory(s)) {
     ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
     reviewFingerprint: reviewDiffFingerprint(s),
     reviewDiffFileCount: s.prFiles.length,
-    reviewDiagnostics: reviewStateDiagnostics(s),
+    reviewDiagnostics: reviewEvidence.diagnostics,
     ci: s.ci, reports: evaluation.reports, failures: evaluation.failures
   }
 }
@@ -944,12 +945,12 @@ export function prReady06Ok(s) {
   return true
 }
 
-export function evaluate(s, { requireLearning = true, requireReview = true, requireGap = true } = {}) {
+export function evaluate(s, { requireLearning = true, requireReview = true, requireGap = true, reviewEvidence = null } = {}) {
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
   fail(Array.isArray(s.threads) && s.threads.every(t => t.isResolved === true), 'PR-READY-01')
   fail(Array.isArray(s.reviews) && s.reviews.every(r => ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
-  const reports = requireReview ? reviewState(s) : null
+  const reports = requireReview ? (reviewEvidence ?? reviewStateResult(s)).versions : null
   fail(!requireReview || !!reports, 'PR-READY-03')
   fail(s.draft === false, 'PR-READY-04')
   fail(s.mergeable === 'MERGEABLE', 'PR-READY-05')
