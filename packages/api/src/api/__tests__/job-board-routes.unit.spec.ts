@@ -468,7 +468,7 @@ describe("Personal candidate Job Board routes", () => {
     configureAccess()
     ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(true)
     res = response()
-    await postPersonalJob(request(svc, { body: {} }), res)
+    await postPersonalJob(request(svc, { query: null }), res)
     expectStatus(res, 201)
     expect(svc.apply).toHaveBeenCalledWith(SESSION.person_id, expect.objectContaining({ personId: SESSION.person_id }), LISTING)
 

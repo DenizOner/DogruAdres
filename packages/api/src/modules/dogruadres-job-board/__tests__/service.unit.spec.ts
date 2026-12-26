@@ -823,6 +823,20 @@ describe("Job Board transaction defaults and write failure branches", () => {
     await expect(
       instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, context(failedInsertDb)),
     ).rejects.toBe(infrastructureFailure)
+
+    const noMessageFailure = {
+      message: undefined,
+      toString: () => "synthetic profile database outage without a message property",
+    }
+    const noMessageDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }])
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(noMessageFailure),
+    } as unknown as ReturnType<typeof makeDb>
+    await expect(
+      instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, context(noMessageDb)),
+    ).rejects.toBe(noMessageFailure)
   })
 
   it("classifies duplicate application writes as an optimistic conflict without hiding other errors", async () => {

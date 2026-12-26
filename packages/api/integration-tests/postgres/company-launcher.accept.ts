@@ -260,13 +260,14 @@ export async function verifyB20CompanyLauncher(input:{
       "links:Array.from(nav.querySelectorAll('a')).map(a=>a.getAttribute('href')),"+
       "jobUnavailable:nav.textContent.includes('İş İlanları Panosu — henüz kullanıma açık değil.'),"+
       "targetOrg:!!document.getElementById('organizations-title'),"+
-      "targetDraft:!!document.getElementById('organization-draft-title')}})()")
+      "targetDraft:!!document.getElementById('organization-draft-title'),"+
+      "targetJobBoard:!!document.getElementById('personal-job-board-panel')}})()")
     assert.equal(await owner.eval("!!document.getElementById('company-launcher-panel')"),false)
     assert.equal(await owner.eval("!!document.getElementById('smtp-platform')"),false)
     assert.deepEqual(entry,{
       authenticated:true,inside:true,
-      links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel'],
-      jobUnavailable:true,targetOrg:true,targetDraft:true,
+      links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel','#personal-job-board-panel'],
+      jobUnavailable:false,targetOrg:true,targetDraft:true,targetJobBoard:true,
     })
     // Protect unsaved private Organization DRAFT inputs through both real
     // keyboard navigations. Snapshot/restore only DOM state in the disposable
