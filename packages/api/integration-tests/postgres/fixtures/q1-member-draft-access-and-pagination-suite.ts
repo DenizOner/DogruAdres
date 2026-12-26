@@ -22,13 +22,12 @@ import { runBuyerOrderHistorySuite } from "./buyer-order-history-suite"
 
 export async function runQ1MemberDraftAccessAndPaginationSuite(input: Record<string, any>): Promise<Record<string, any>> {
   const {
-    browser, reviewer, q, until, foundation, container, organizations, alphaMember, ownerStoreId, A, B,
+    browser, reviewer, q, until, foundation, container, organizations, ownerStoreId, A, B,
     rand, native, primary, memberships, stores, products, crt, host, binding, cookie,
     betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
-    sameRequest, groupInput, groupChange, companyRight, choice, candidate,
-      temporaryNotificationCoOwner, verifyMembershipNonDisclosure,
+    sameRequest, groupInput, groupChange, companyRight, choice, temporaryNotificationCoOwner, verifyMembershipNonDisclosure,
   } = input
     // P2 regression: 101 real synthetic active Members in one disposable
     // Organization. Owner must page every Member without leaking other

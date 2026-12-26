@@ -22,12 +22,10 @@ import { runBuyerOrderHistorySuite } from "./buyer-order-history-suite"
 
 export async function runQ1PersonMobileAndStoreDraftSuite(input: Record<string, any>): Promise<Record<string, any>> {
   const {
-    browser, reviewer, q, until, foundation, container, organizations, alphaMember, ownerStoreId, A, B,
-    rand, native, primary, memberships, stores, products, crt, host, binding, cookie,
-    betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
+    browser, q, until, foundation, container, organizations, alphaMember, A, B,
+    rand, native, primary, memberships, stores, crt, host, betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
-    secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
-    sameRequest, groupInput, groupChange, companyRight, choice, candidate,
+    secondGammaOwnerId, sales, region, certificate, sameRequest, groupInput, groupChange, companyRight, choice, candidate,
       assertWcag22AxeInChrome, browsers, member, otp, reg, secondaryEnrolledCounter, u, verifyInvisibleStoreNameRejection, verifyStoreApplicationInitialReadRetry, verifyStoreDraftPhonePersonLockRace,
   } = input
     // M0 private contact slice uses the already strongly authenticated Person.

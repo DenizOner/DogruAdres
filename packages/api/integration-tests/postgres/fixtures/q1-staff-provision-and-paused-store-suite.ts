@@ -22,13 +22,13 @@ import { runBuyerOrderHistorySuite } from "./buyer-order-history-suite"
 
 export async function runQ1StaffProvisionAndPausedStoreSuite(input: Record<string, any>): Promise<Record<string, any>> {
   const {
-    browser, reviewer, q, until, foundation, container, organizations, alphaMember, ownerStoreId, A, B,
-    rand, native, primary, memberships, stores, products, crt, host, binding, cookie,
+    browser, reviewer, q, until, foundation, container, organizations, ownerStoreId, A, B,
+    rand, native, primary, products, crt, host, binding, cookie,
     betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
-    sameRequest, groupInput, groupChange, companyRight, choice, candidate,
-      draftUrl, get, grantId, member, olderPending, projectFoundationAuditEvent, reg, replaceStoreDraftText, storeDraftId, u, verifyReasonedStoreRejectionDuringPause,
+    sameRequest, groupInput, groupChange, choice, candidate,
+      draftUrl, get, member, olderPending, projectFoundationAuditEvent, reg, replaceStoreDraftText, storeDraftId, u, verifyReasonedStoreRejectionDuringPause,
   } = input
     // CR-01: a real strongly authenticated Staff browser provisions a new
     // Organization using the installed personal HTTP route and native Medusa

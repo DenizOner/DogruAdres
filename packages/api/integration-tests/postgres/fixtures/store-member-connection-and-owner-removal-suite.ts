@@ -15,13 +15,13 @@ import { runSellerDay31ApprovalSuite } from "./seller-day31-approval-suite"
 export async function runStoreMemberConnectionAndOwnerRemovalSuite(input: Record<string, any>): Promise<any> {
   const {
     browser, q, until, foundation, organizations, alphaMember, ownerStoreId, A, B,
-    rand, native, primary, memberships, stores, products, crt, host, binding, cookie,
-    betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
+    rand, native, primary, memberships, stores, products, crt, host, binding, betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
     sameRequest, groupInput, groupChange, companyRight, choice, candidate, reviewer,
       bNativeMember, container, currentOwnerCookieForLock, gammaOwnerMembership, get, grantId, member, otp, runCoownerClosingNoticeSuite, selected, sellerGamma, u, unapprovedStore, verifyOwnerSubmittedMemberDraft, verifyVehicleAndQuoteE2E,
-  } = input
+    } = input
+  let cookie = input.cookie
     // B22 PG16 negative race: the native INSERT is held while a current
     // protected Owner revokes a different ordinary Member's products.edit.
     // The real Chrome requests and native Mercur workflow run unmocked.
