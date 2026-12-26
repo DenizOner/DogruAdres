@@ -76,9 +76,10 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
         const actions=jobBoardNode('div','da-action-row');
         const detail=jobBoardNode('button','da-btn da-btn-sm','Tam ilan ayrıntısı');
         detail.type='button';detail.onclick=()=>void openPersonalJobDetail(item.id);
-        const apply=jobBoardNode('button','da-btn da-btn-primary da-btn-sm','Başvur');
-        apply.type='button';apply.onclick=()=>void applyPersonalJob(item.id);
-        actions.append(detail,apply);card.append(actions);host.append(card);
+        // A preview never starts an application. The only application control
+        // lives in the full-detail panel, which is enabled after the server
+        // confirms the candidate's real-person identity proof.
+        actions.append(detail);card.append(actions);host.append(card);
       }
       jobBoardStatus('personal-job-board-status',data.listings.length+' ilan önizlemesi listelendi. Önizlemeler tam ilan veya başvuru yetkisi sağlamaz.');
     }catch(error){
