@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * #632: Real-browser Chrome/Edge CDP + axe-core (4.14.0) WCAG 2.2 A/AA acceptance test
  * for the /organization corporate vehicle workspace (#company-vehicles-panel).

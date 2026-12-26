@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../../infrastructure/http/security"
@@ -46,6 +47,7 @@ function normalizeOrderStatus(value: unknown): string | null {
 function buildPolicyAAdapter(
   accessSvc: ReturnType<typeof access>,
   token: string,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   _orgParam: string
 ): VehicleAuthorizationAdapter {
   return async (_operation, orgId) => {

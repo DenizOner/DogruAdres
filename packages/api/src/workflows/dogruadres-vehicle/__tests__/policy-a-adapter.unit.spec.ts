@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { buildWorkflowPolicyAAdapter } from "../policy-a-adapter"
 import { DOGRUADRES_ACCESS_MODULE } from "../../../modules/dogruadres-access/constants"
 

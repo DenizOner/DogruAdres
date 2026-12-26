@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import vm from "node:vm"
 import { organizationConsoleHtml, personalConsoleHtml, platformConsoleHtml } from "../../../shared/composition/html"
 import { organizationConsoleScripts, scriptApiClient, scriptVehicles } from "../../../shared/composition/scripts"
@@ -401,6 +402,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
 
     // 4. concealPrivateView in lifecycle.ts must invoke clearCompanyVehicles
     expect(organizationConsoleScripts).toContain("clearCompanyVehicles")
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { scriptLifecycle } = require("../../../shared/runtime/lifecycle")
     expect(scriptLifecycle).toContain("clearCompanyVehicles()")
   })

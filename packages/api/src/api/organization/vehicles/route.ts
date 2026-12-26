@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
@@ -198,7 +199,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   let csrfValid = false
-  try { csrfValid = await csrf(req) } catch {}
+  try { csrfValid = await csrf(req) } catch { /* ignore parse error */ }
   if (!csrfValid) return res.status(403).json({ message: "Access denied" })
 
   const token = sessionToken(req)
@@ -256,7 +257,7 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   let csrfValid = false
-  try { csrfValid = await csrf(req) } catch {}
+  try { csrfValid = await csrf(req) } catch { /* ignore parse error */ }
   if (!csrfValid) return res.status(403).json({ message: "Access denied" })
 
   const token = sessionToken(req)
@@ -315,7 +316,7 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   let csrfValid = false
-  try { csrfValid = await csrf(req) } catch {}
+  try { csrfValid = await csrf(req) } catch { /* ignore parse error */ }
   if (!csrfValid) return res.status(403).json({ message: "Access denied" })
 
   const token = sessionToken(req)

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import Service from "../service"
 import { vehicleValues } from "../validation"
 import { readFileSync } from "node:fs"

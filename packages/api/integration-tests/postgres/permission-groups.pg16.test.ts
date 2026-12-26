@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * KM-22 (#780): company permission groups (KM-01/KM-02/KM-03) exercised
  * against REAL disposable PostgreSQL 16.15 — the real migration DDL
@@ -32,8 +33,7 @@
  * claimed by this node.
  */
 import assert from "node:assert/strict"
-import { randomUUID, createHash, randomBytes } from "node:crypto"
-import AccessService from "../../src/modules/dogruadres-access/service"
+import { createHash, randomBytes } from "node:crypto"
 import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
 import { Migration20261017150237 } from "../../src/modules/dogruadres-access/migrations/Migration20261017150237"
 import { Migration20261018000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261018000000"

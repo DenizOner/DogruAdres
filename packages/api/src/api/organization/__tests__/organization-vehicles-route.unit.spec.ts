@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Route handler unit tests for GET/POST/PATCH/DELETE /organization/vehicles.
  *
@@ -26,7 +27,7 @@ jest.mock("../../../infrastructure/http/security", () => ({
 }))
 
 import { GET, POST, PATCH, DELETE } from "../vehicles/route"
-import { access, sessionToken, enabled, csrf } from "../../../infrastructure/http/security"
+import { access, sessionToken, csrf } from "../../../infrastructure/http/security"
 
 function makeRes() {
   const res: any = {

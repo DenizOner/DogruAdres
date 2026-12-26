@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { PermissionGroupOperations } from "../authorization/permission-groups"
 import {
   PERMISSION_CATALOG,
