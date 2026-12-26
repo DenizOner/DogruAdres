@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
+import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { ApiLoader, expressLoader } from "@medusajs/framework/http"
 import type { IAuthModuleService, MedusaContainer } from "@medusajs/framework/types"
@@ -13,7 +14,8 @@ import { getFreePort, until, verifyNativeBrowser } from "./native-verification-b
 import { verificationBoundarySnapshot } from "./native-verification-http"
 import { isStrongPassword } from "../../src/infrastructure/http/password-policy"
 
-const express = require(require.resolve("express", { paths: [require.resolve("@medusajs/medusa/package.json")] }))
+const req = createRequire(import.meta.url)
+const express = req(req.resolve("express", { paths: [req.resolve("@medusajs/medusa/package.json")] }))
 
 export async function verifyNativePasswordResetHttp(container: MedusaContainer, params: {
   recipient: string
@@ -46,7 +48,7 @@ export async function verifyNativePasswordResetHttp(container: MedusaContainer, 
   const storefrontOrigin = "http://127.0.0.1:" + storefrontPort
   let shutdown: (() => Promise<void>) | undefined
   try {
-    app.use((req: any, _res: any, next: any) => {
+    app.use((req: { scope?: unknown; requestId?: string }, _res: unknown, next: () => void) => {
       req.scope = container.createScope()
       req.requestId = "synthetic-customer-password-reset"
       next()

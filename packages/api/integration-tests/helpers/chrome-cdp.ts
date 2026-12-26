@@ -105,8 +105,8 @@ export async function removeDirWithRetry(dirPath: string, timeoutMs = 6000): Pro
       try {
         rmSync(dirPath, { recursive: true, force: true })
         if (!existsSync(dirPath)) return
-      } catch (err: any) {
-        const code = err?.code
+      } catch (err: unknown) {
+        const code = (err as { code?: string } | null)?.code
         if (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") {
           throw err
         }
@@ -136,7 +136,7 @@ export function installNssTrust(rootDir: string, caCertPath: string, certName = 
 }
 
 export interface PendingCdpCommand {
-  resolve: (value: any) => void
+  resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
   method: string
@@ -150,7 +150,7 @@ export interface ManagedChromeOptions {
   cdpStartupTimeoutMs?: number
   initialUrl?: string
   extraArgs?: string[]
-  onEvent?: (msg: { method: string; params?: any }) => void
+  onEvent?: (msg: { method: string; params?: unknown }) => void
 }
 
 export class ManagedChrome {
@@ -339,7 +339,7 @@ export class ManagedChrome {
     }
 
     ws.onmessage = (e) => {
-      let m: any
+      let m: { method?: string; params?: unknown; id?: number; error?: { code?: number; message?: string }; result?: unknown }
       try {
         m = JSON.parse(e.data.toString())
       } catch {
@@ -378,7 +378,7 @@ export class ManagedChrome {
     params: object = {},
     timeoutOrDeadline: number | Deadline = 20000,
     signal?: AbortSignal,
-  ): Promise<any> {
+  ): Promise<unknown> {
     if (this.closed) {
       return Promise.reject(new TerminalTestError(`CDP closed before ${method}`, FailureCategory.CANCELLED))
     }
@@ -511,7 +511,7 @@ async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string)
       }
     })
     const rpc = (id: number, method: string, params: object = {}) =>
-      new Promise<any>((resolve, reject) => {
+      new Promise<unknown>((resolve, reject) => {
         const timer = setTimeout(() => reject(new TestTimeoutError(`Browser WS timeout ${method}`, FailureCategory.CDP_CONNECTION_LOST, 5000, 5000)), 5000)
         const onMessage = (ev: MessageEvent) => {
           try {
