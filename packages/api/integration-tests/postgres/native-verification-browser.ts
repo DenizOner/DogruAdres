@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Real Chrome -> Next.js Storefront -> native Medusa API -> PostgreSQL verification acceptance.
  * Runs on the existing free runner / loopback network against the disposable PG16 service.
@@ -5,8 +6,8 @@
  */
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs"
+import { spawn, type ChildProcess } from "node:child_process"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import {
@@ -16,9 +17,7 @@ import {
   killProcessTree,
   removeDirWithRetry,
 } from "../helpers/chrome-cdp"
-import {
-  BrowserEvalError,
-  until,
+import {  until,
   sleep as pause,
   FailureCategory,
   TerminalTestError,
@@ -58,10 +57,7 @@ export async function verifyNativeBrowser({
   apiOrigin,
   publishableKey,
   storefrontPort: providedPort,
-  token,
-  recipient: _recipient,
-  identityId: _identityId,
-  initialRow,
+  token,  initialRow,
   pg,
   logs,
   passwordReset,
@@ -86,7 +82,7 @@ export async function verifyNativeBrowser({
       try {
         process.kill(-storefront.pid, "SIGKILL")
         return
-      } catch {}
+      } catch { /* ignore */ }
     }
     killProcess(storefront)
   }
@@ -511,7 +507,7 @@ export async function verifyNativeBrowser({
       assert.ok(submitted, "Real password reset submit button missing")
       try {
         await until(async () => {
-          return await evaluate<boolean>("Array.from(document.querySelectorAll(\'h1\')).some(el=>el.textContent?.trim()===\'Password changed\' && el.getClientRects().length>0)")
+          return await evaluate<boolean>("Array.from(document.querySelectorAll('h1')).some(el=>el.textContent?.trim()==='Password changed' && el.getClientRects().length>0)")
         }, 30000, "Next.js real password update action")
       } catch {
         // Diagnostic contains only booleans, counts and HTTP status codes.
@@ -774,7 +770,7 @@ export async function verifyNativeBrowser({
     await rejectUntrustedApiOrigin("https://[::ffff:7f00:1]:9443", "IPv4-mapped loopback")
   } finally {
     if (ws) {
-      try { ws.close() } catch {}
+      try { ws.close() } catch { /* ignore */ }
     }
     killProcess(chrome)
     await removeDirWithRetry(tempProfile, 6000).catch(() => {})
