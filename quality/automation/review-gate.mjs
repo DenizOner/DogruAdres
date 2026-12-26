@@ -739,11 +739,10 @@ export function snapshotTarget(s) {
     draft: s.draft
   }
 }
-export function snapshotPayload(s) {
+export function snapshotPayload(s, inventory = feedbackInventory(s)) {
   // Keep one canonical live feedback version beside the evidence snapshot.
   // Foundation and owner-dispatched consumers pair this with pre-resume.json;
   // both must describe the same PR/HEAD/base and feedback inventory.
-  const inventory = feedbackInventory(s)
   return {
     pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
     main: s.main, behind: s.behind, state: s.state, mergeable: s.mergeable, draft: s.draft,
@@ -757,6 +756,16 @@ export function snapshotPayload(s) {
     reviewDiagnostics: reviewStateDiagnostics(s),
     ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures
   }
+}
+
+// Capture snapshot and feedback inventory from one immutable in-memory read.
+// Prefer this paired command over separate snapshot/pre-resume invocations.
+export function snapshotEvidencePair(s) {
+  const inventory = feedbackInventory(s)
+  const snapshot = snapshotPayload(s, inventory)
+  if (snapshot.feedbackVersion !== inventory.feedbackVersion)
+    throw Error('Snapshot and feedback inventory diverged')
+  return { snapshot, inventory }
 }
 function latestBy(items, key, when) {
   const result = new Map()
@@ -1500,14 +1509,14 @@ function main() {
   const stages = ['pre-review', 'pre-ready', 'pre-ci', 'check']
   const reportValidators = ['validate-review-report', 'validate-gap-report', 'validate-learning']
   const validArgs = Number.isSafeInteger(pr) && pr > 0 && extra.length === 0 && (
-    (['snapshot', 'pre-resume'].includes(command) && !phase && !file) ||
+    (['snapshot', 'snapshot-pair', 'pre-resume'].includes(command) && !phase && !file) ||
     (stages.includes(command) && phase && !file) ||
     (command === 'validate-assessment' && stages.includes(phase) && file) ||
     (reportValidators.includes(command) && phase && !file) ||
     (command === 'record' && ['interim', 'final', 'observation'].includes(phase) && file)
   )
   if (!validArgs)
-    throw Error('Usage: review-gate.mjs snapshot <PR> | pre-resume <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | validate-assessment <PR> <stage> <assessment.json> | validate-review-report <PR> <report.txt> | validate-gap-report <PR> <report.txt> | validate-learning <PR> <learning.json> | record <PR> <interim|final|observation> <JSON file>')
+    throw Error('Usage: review-gate.mjs snapshot <PR> | snapshot-pair <PR> | pre-resume <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | validate-assessment <PR> <stage> <assessment.json> | validate-review-report <PR> <report.txt> | validate-gap-report <PR> <report.txt> | validate-learning <PR> <learning.json> | record <PR> <interim|final|observation> <JSON file>')
   const c = client()
   if (command === 'record') {
     console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
@@ -1547,6 +1556,10 @@ function main() {
   }
   if (command === 'snapshot') {
     console.log(JSON.stringify(snapshotPayload(s)))
+    return
+  }
+  if (command === 'snapshot-pair') {
+    console.log(JSON.stringify(snapshotEvidencePair(s)))
     return
   }
   if (command === 'pre-resume') {
