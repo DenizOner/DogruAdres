@@ -496,7 +496,7 @@ describe("Job Board lifecycle and failure-path contracts", () => {
     ])
     expect(await instance.updateListing(OWNER, ORG, LISTING, 4, LISTING_INPUT, context(publishedUpdate)))
       .toMatchObject({ status: "pending_review", version: 5 })
-    expect(publishedUpdate.execute.mock.calls[2][1][6]).toBe("pending_review")
+    expect(publishedUpdate.execute.mock.calls[2]?.[1]?.[6]).toBe("pending_review")
 
     await deniedCode(
       instance.updateListing(OWNER, ORG, LISTING, 4, LISTING_INPUT, context(makeDb([
@@ -581,7 +581,7 @@ describe("Job Board lifecycle and failure-path contracts", () => {
     expect(await instance.saveCandidateProfile(PERSON, CANDIDATE, noPriorInput, context(createDb)))
       .toMatchObject({ version: 1, profile_completed: true })
     const profileInsert = createDb.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_candidate_profile("))
-    expect(profileInsert?.[1][2]).toBeNull()
+    expect(profileInsert?.[1]?.[2]).toBeNull()
     expect(createDb.execute.mock.calls.some(call => String(call[0]).includes("insert into da_job_candidate_employment"))).toBe(false)
 
     await deniedCode(
