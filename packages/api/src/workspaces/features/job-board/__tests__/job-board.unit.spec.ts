@@ -84,6 +84,12 @@ describe("Job Board workspace composition", () => {
     expect(scriptJobBoard).toContain("Başvuru için gerçek kişi kimlik doğrulaması gerekiyor.")
   })
 
+  it("keeps application submission behind successful full-detail verification", () => {
+    expect(scriptJobBoard).toContain("actions.append(detail);card.append(actions);host.append(card)")
+    expect(scriptJobBoard).not.toContain("apply.onclick=()=>void applyPersonalJob(item.id)")
+    expect(scriptJobBoard).toContain("personalJobBoardListingId=listingId;el('personal-job-apply').disabled=false")
+  })
+
   it("keeps read-only application access available after a published listing is suspended or removed", () => {
     expect(scriptJobBoard).toContain("capabilities.can_read_applications===true&&['published','closed','suspended','removed'].includes(item.status)")
     expect(scriptJobBoard).toContain("data.can_manage_applications===true")
