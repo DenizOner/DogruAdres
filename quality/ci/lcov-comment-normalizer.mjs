@@ -157,16 +157,18 @@ function main() {
   const outputFiles = []
   let removedRows = 0
   let totalDaRows = 0
+  let totalSources = 0
   for (let index = 0; index < args.reports.length; index++) {
     const report = args.reports[index]
     const input = readFileSync(report, "utf8")
     if (!input.trim()) throw new Error("EMPTY_LCOV_REPORT:" + report)
     const normalized = normalizeLcovContent(input)
-    const output = join(outputDir, String(index + 1).padStart(2, "0") + "-" + basename(report) + ".normalized")
+    const output = join(outputDir, String(index + 1).padStart(2, "0") + "-" + basename(report).replace(/\.info$/i, "") + ".normalized.info")
     writeFileSync(output, normalized.content, "utf8")
     outputFiles.push(output)
     removedRows += normalized.removedRows
     totalDaRows += normalized.totalDaRows
+    totalSources += normalized.sourceFiles
     process.stdout.write(
       "LCOV_NORMALIZED " + report + " -> " + output +
       " (removed " + normalized.removedRows + " comment/blank DA rows of " + normalized.totalDaRows + ")\n"
@@ -178,7 +180,7 @@ function main() {
   }
   process.stdout.write(
     "LCOV_NORMALIZATION_PASS reports=" + outputFiles.length +
-    " sources=" + outputFiles.length + " removed=" + removedRows +
+    " sources=" + totalSources + " removed=" + removedRows +
     " da_rows=" + totalDaRows + "\n"
   )
 }
