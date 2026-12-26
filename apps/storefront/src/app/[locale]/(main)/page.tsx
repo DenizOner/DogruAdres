@@ -37,7 +37,7 @@ export async function generateMetadata({
   const headersList = await headers()
   const host = headersList.get("host")
   const protocol = headersList.get("x-forwarded-proto") || "https"
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || `${protocol}://${host}`
+  const baseUrl = (process.env.NEXT_PUBLIC_BASE_URL || `${protocol}://${host}`).replace(/\/+$/, "")
 
   let locales: string[] = []
   try {
@@ -61,7 +61,7 @@ export async function generateMetadata({
   const siteName = APPROVED_SITE_NAME
 
   return {
-    title,
+    title: { absolute: title },
     description,
     robots: {
       index: true,
@@ -114,9 +114,7 @@ export default async function Home({
   const headersList = await headers()
   const host = headersList.get("host")
   const protocol = headersList.get("x-forwarded-proto") || "https"
-  const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || `${protocol}://${host}`
-
-  const siteName = APPROVED_SITE_NAME
+  const baseUrl = (process.env.NEXT_PUBLIC_BASE_URL || `${protocol}://${host}`).replace(/\/+$/, "")
 
   return (
     <main

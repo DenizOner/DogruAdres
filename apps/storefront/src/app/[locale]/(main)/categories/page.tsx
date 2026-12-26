@@ -10,6 +10,7 @@ import Script from "next/script"
 import { serializeJsonLd } from "@/lib/helpers/serialize-json-ld"
 import { listRegions } from "@/lib/data/regions"
 import { listProducts } from "@/lib/data/products"
+import { APPROVED_SITE_NAME } from "@/lib/helpers/brand-metadata"
 import {
   buildHreflangAlternates,
   getStorefrontLocales,
@@ -43,9 +44,7 @@ export async function generateMetadata({
   })
 
   const title = "All Products"
-  const description = `Browse all products on ${
-    process.env.NEXT_PUBLIC_SITE_NAME || "our store"
-  }`
+  const description = `Browse all products on ${APPROVED_SITE_NAME}`
 
   return {
     title,
@@ -56,10 +55,10 @@ export async function generateMetadata({
     },
     robots: { index: true, follow: true },
     openGraph: {
-      title: `${title} | ${process.env.NEXT_PUBLIC_SITE_NAME || "Storefront"}`,
+      title: `${title} | ${APPROVED_SITE_NAME}`,
       description,
       url: canonical,
-      siteName: process.env.NEXT_PUBLIC_SITE_NAME || "Storefront",
+      siteName: APPROVED_SITE_NAME,
       type: "website",
     },
   }
