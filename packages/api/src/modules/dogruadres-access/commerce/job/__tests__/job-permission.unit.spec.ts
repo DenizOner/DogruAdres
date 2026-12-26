@@ -226,7 +226,15 @@ describe("Job Board permission evaluator defensive branches", () => {
 
 describe("Job Board legacy Admin authorization", () => {
   it("requires a current group grant for a legacy Admin and never grants from the role label alone", async () => {
-    const legacyAdmin = { ...current, role: "admin" }
+    const legacyAdmin = {
+      person_id: "daprs_actor",
+      organization_id: "daorg_company",
+      actor_type: "user",
+      actor_id: "usr_actor",
+      role: "admin",
+      membership_id: "daomem_actor",
+      protected_owner: false,
+    }
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(legacyAdmin)
 
     const deniedDb = { execute: jest.fn()
@@ -234,7 +242,7 @@ describe("Job Board legacy Admin authorization", () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]) }
     await expect(authorizedJobOrganizationDecision(
-      deniedDb as any, "token", "daorg_company", "job.applications.read",
+      deniedDb as unknown as SecuritySql, "token", "daorg_company", "job.applications.read",
     )).resolves.toBeNull()
 
     const grantedDb = { execute: jest.fn()
@@ -242,7 +250,7 @@ describe("Job Board legacy Admin authorization", () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ actions: ["job.applications.read"] }]) }
     await expect(authorizedJobOrganizationDecision(
-      grantedDb as any, "token", "daorg_company", "job.applications.read",
+      grantedDb as unknown as SecuritySql, "token", "daorg_company", "job.applications.read",
     )).resolves.toMatchObject({ role: "admin", membership_id: "daomem_actor" })
   })
 })
