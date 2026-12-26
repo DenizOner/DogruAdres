@@ -8135,7 +8135,7 @@ export default async function({container}:any){
     await signupChrome.start(crt)
     const signupEmail="b22-signup-"+randomBytes(10).toString("hex")+"@example.invalid"
     const signupPassword="Task-Strong-9f4c2a7e6b1d8c3a"
-    assert.equal(isStrongPassword(const signupPassword),true)
+    assert.equal(isStrongPassword(signupPassword),true)
     const signupPhone="+905551234569"
     const beforePeople=Number((await q("select count(*)::int n from da_person"))[0].n)
     const badSignup=await signupChrome.eval(`(async()=>{
@@ -8564,7 +8564,7 @@ export default async function({container}:any){
     await foreignDraftChrome.start(crt)
     const foreignEmail="b22-foreign-draft-"+randomBytes(10).toString("hex")+"@example.invalid"
     const foreignPassword="Task-Strong-7c2e5b9d4a8f1c6e"
-    assert.equal(isStrongPassword(const foreignPassword),true)
+    assert.equal(isStrongPassword(foreignPassword),true)
     await foreignDraftChrome.click("#register-details summary")
     await foreignDraftChrome.input("#register input[name=first_name]","Synthetic")
     await foreignDraftChrome.input("#register input[name=last_name]","Other")
@@ -9214,7 +9214,7 @@ export default async function({container}:any){
     await reviewChrome.start(crt)
     const reviewEmail="b22-review-"+randomBytes(10).toString("hex")+"@example.invalid"
     const reviewPassword="Task-Strong-3d8a6f1c9e4b2a7d"
-    assert.equal(isStrongPassword(const reviewPassword),true)
+    assert.equal(isStrongPassword(reviewPassword),true)
     await reviewChrome.click("#register-details summary")
     await reviewChrome.input("#register input[name=first_name]","Synthetic")
     await reviewChrome.input("#register input[name=last_name]","Reviewer")
