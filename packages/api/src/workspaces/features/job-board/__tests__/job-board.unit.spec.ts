@@ -101,6 +101,12 @@ describe("Job Board workspace composition", () => {
     expect(scriptJobBoard).toContain("Yayımlanmış ilandaki değişiklik kaydedildi ve yeniden platform incelemesine alındı.")
   })
 
+  it("preserves unsaved work-history rows when toggling no prior experience", () => {
+    expect(scriptJobBoard).toContain("rows.hidden=event.target.checked;")
+    expect(scriptJobBoard).not.toContain("if(event.target.checked)rows.replaceChildren()")
+    expect(scriptJobBoard).toContain("const employment_history=form.elements.no_prior_experience.checked?[]:rows.map(row=>")
+  })
+
   it("exposes a platform moderation action through the authorized launcher", () => {
     expect(scriptJobBoard).toContain("moderatePlatformJobListing")
     expect(scriptJobBoard).toContain("expected_version:item.version")
