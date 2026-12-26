@@ -313,6 +313,71 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(resolve).not.toHaveBeenCalled()
   })
 
+  it("POST fails closed when personal organization resolution is ambiguous", async () => {
+    const personalEffectivePermission = jest.fn()
+    const resolve = jest.fn()
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [
+          { id: orgId, membership_id: "damem_vehicle_test", role: "member" },
+          { id: "org_another", membership_id: "damem_another", role: "member" },
+        ],
+      }),
+      personalEffectivePermission,
+    })
+    const req: any = {
+      body: {
+        organization_id: orgId,
+        vehicle_id: vehicleId,
+        order_group_id: orderGroupId,
+        order_id: orderId,
+        order_item_id: orderItemId,
+        quantity: 1,
+      },
+      scope: { resolve },
+    }
+    const res = makeRes()
+    await POST(req, res)
+
+    expect(res.statusCode).toBe(403)
+    expect(personalEffectivePermission).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
+  it("POST fails closed when the active membership has no membership binding", async () => {
+    const personalEffectivePermission = jest.fn()
+    const resolve = jest.fn()
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalEffectivePermission,
+    })
+    const req: any = {
+      body: {
+        organization_id: orgId,
+        vehicle_id: vehicleId,
+        order_group_id: orderGroupId,
+        order_id: orderId,
+        order_item_id: orderItemId,
+        quantity: 1,
+      },
+      scope: { resolve },
+    }
+    const res = makeRes()
+    await POST(req, res)
+
+    expect(res.statusCode).toBe(403)
+    expect(personalEffectivePermission).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
   it("POST rejects denied or unavailable vehicle.update before reading Buyer/order details", async () => {
     for (const decision of [false, new Error("permission store unavailable")]) {
       const personalBuyerOrganization = jest.fn()
@@ -1459,6 +1524,12 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(res.body.available_items_unavailable).toBe(false)
 
     setOrderGraph([], [{ cart_id: "cart_01", order_id: orderId }])
+    res = await callGet()
+    expect(res.body.available_items).toEqual([])
+    expect(res.body.available_items_unavailable).toBe(false)
+
+    // An order with no items field takes the explicit empty-list fallback.
+    setOrderGraph([{ id: orderId, status: "completed" }])
     res = await callGet()
     expect(res.body.available_items).toEqual([])
     expect(res.body.available_items_unavailable).toBe(false)
