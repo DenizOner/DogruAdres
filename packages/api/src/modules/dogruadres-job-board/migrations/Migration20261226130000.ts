@@ -17,8 +17,7 @@ export class Migration20261226130000 extends Migration {
         if exists (
           select 1
           from da_job_application a
-          where a.deleted_at is null
-            and (
+          where (
               select count(*)
               from da_job_candidate_profile p
               where p.person_id=a.person_id
