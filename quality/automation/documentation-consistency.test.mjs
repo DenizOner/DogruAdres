@@ -77,10 +77,15 @@ test('planner and acceptance contract suites have one PR-time owner', () => {
   const suites = 'quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs'
   assert.ok(foundation.includes(suites),
     'Foundation static must retain the canonical PR-time planner and acceptance tests')
-  assert.ok(hygiene.includes("if: github.event_name != 'pull_request'"),
-    'CI Workflow & Secret Hygiene must retain manual/scheduled fallback only')
-  assert.ok(hygiene.includes('CI impact planner contract tests'))
-  assert.ok(hygiene.includes(suites))
+  const plannerStepAt = hygiene.indexOf('      - name: CI impact planner contract tests')
+  const plannerStepEnd = hygiene.indexOf('\n      - name:', plannerStepAt + 1)
+  const plannerStep = hygiene.slice(plannerStepAt, plannerStepEnd)
+  assert.match(plannerStep, /if: github\.event_name != 'pull_request'/,
+    'the duplicate planner suite must remain limited to manual/scheduled runs')
+  assert.ok(plannerStep.includes(suites))
+  const setupNodeAt = hygiene.indexOf('      - name: Setup Node for scheduled/manual planner contracts')
+  assert.ok(setupNodeAt >= 0)
+  assert.match(hygiene.slice(setupNodeAt, plannerStepAt), /if: github\.event_name != 'pull_request'/)
 })
 
 test('GAP skill documents the bound format', () => {
