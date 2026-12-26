@@ -20,10 +20,7 @@ export class CompanyLauncherConflict extends Error {
 const OWNER = ALL_COMPANY_LAUNCHER_IDS
 const BASE = OWNER.filter(id => id !== "memberships" && id !== "audit-timeline")
 export function companyLauncherAvailable(role: string, hasJobBoardPermission = false): CompanyLauncherId[] {
-  // The current, unrevoked protected-Owner role has already been established
-  // using Foundation membership and protected-owner ACL, not caller input.
-  // Other members see Job Board navigation only after the server calculates
-  // a live listing-management or application read/manage permission.
+  // The current, unrevoked protected-Owner role is established from Foundation membership and ACL proof.
   const available = [...(role === "owner" ? OWNER : BASE)]
   return role === "owner"
     ? available
