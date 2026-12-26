@@ -18,9 +18,7 @@ export async function effectiveJobAllowed(db:SecuritySql,membershipId:string,act
   ) as Array<{mode:string}>
   const mode=(personal.length===1?personal[0].mode:null) as PersonalPermissionMode|null
   const groups=await db.execute(
-    `select g.actions from da_organization_permission_group_member gm
-     join da_organization_permission_group g on g.id=gm.group_id
-     where gm.membership_id=? and gm.deleted_at is null and g.deleted_at is null and g.is_system_owner_group=false`,
+    `select g.actions from da_organization_permission_group_member gm join da_organization_permission_group g on g.id=gm.group_id where gm.membership_id=? and gm.deleted_at is null and g.deleted_at is null and g.is_system_owner_group=false`,
     [membershipId],
   ) as Array<{actions:unknown}>
   const allowed:OrganizationAction[]=[]
