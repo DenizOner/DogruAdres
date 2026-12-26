@@ -10262,7 +10262,7 @@ export default async function({container}:any){
         assert.ok(gap01ApproveIndex>=0)
         await reviewChrome.input('#organization-review-list p:nth-child('+(gap01ApproveIndex+1)+') input','GAP01 UI approve note')
         await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='İşletmeyi Onayla');if(!button)throw Error('Missing gap01 approve');button.click();return true})()")
-        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture')) && Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('))")
         const gap01Approved=(await q("select status,version,organization_id from da_organization_application where id=$1",[gap01ApproveId]))[0]
         assert.equal(gap01Approved.status,"approved")
         assert.ok(gap01Approved.organization_id,"UI approval must provision the organization")
@@ -10286,7 +10286,7 @@ export default async function({container}:any){
         assert.ok(gap01CorrectionIndex>=0,"Fixture 2 must be in the active reviewer queue")
         await reviewChrome.input('#organization-review-list p:nth-child('+(gap01CorrectionIndex+1)+') input','GAP01 correction note')
         await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Düzeltme İste');if(!button)throw Error('Missing staff correction');button.click();return true})()")
-        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('))")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 2 (')) && Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('))")
         assert.equal((await q("select status from da_organization_application where id=$1",[gap01CorrectionId]))[0].status,"correction_requested")
         assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_correction_requested' and target_id=$1",[gap01CorrectionId]))[0].n),1,
           "UI correction audit exactly once")
@@ -10298,7 +10298,7 @@ export default async function({container}:any){
         assert.ok(gap01RejectIndex>=0,"Fixture 3 must be in the active reviewer queue")
         await reviewChrome.input('#organization-review-list p:nth-child('+(gap01RejectIndex+1)+') input','GAP01 reject note')
         await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Reddet');if(!button)throw Error('Missing staff reject');button.click();return true})()")
-        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('))")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 3 (')) && Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 4 ('))")
         assert.equal((await q("select status from da_organization_application where id=$1",[gap01RejectId]))[0].status,"rejected")
         assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_rejected' and target_id=$1",[gap01RejectId]))[0].n),1,
           "UI reject audit exactly once")
