@@ -97,6 +97,13 @@ mock.module("@/lib/data/cart", () => ({
   addToCart: async () => undefined,
 }))
 
+// The layout metadata test does not exercise cart interactions. Keep the
+// client provider boundary inert so importing layout metadata does not load
+// the unrelated cart mutation tree.
+mock.module("@/components/providers", () => ({
+  CartProvider: ({ children }: React.PropsWithChildren) => children,
+}))
+
 mock.module("next/link", () => ({
   default: ({ href, children, ...props }: Record<string, unknown>) =>
     React.createElement("a", { href: String(href), ...props }, children as React.ReactNode),
