@@ -3,7 +3,7 @@ import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusaj
 import type { Context } from "@medusajs/framework/types"
 import { retryDelaySeconds, type DeliveryErrorCode, type OutboxClaim } from "../dogruadres-audit-index/delivery-policy"
 import { projectJobBoardAudit } from "./audit-envelope"
-import { JobApplication, JobBoardAuditEvent, JobBoardAuditOutbox, JobCandidateEmployment, JobCandidateProfile, JobListing, JobRealPersonProof } from "./models"
+import { JobApplication, JobBoardAuditEvent, JobBoardAuditOutbox, JobCandidateEmployment, JobCandidateProfile, JobCandidateProfileVersion, JobListing, JobRealPersonProof } from "./models"
 import { JOB_APPLICATION_RETENTION_CLASS, JOB_BOARD_PLATFORM_SCOPE, JOB_BOARD_SOURCE, JOB_PROFILE_RETENTION_CLASS } from "./constants"
 
 type JobSql = { execute(sql:string,params?:unknown[]):Promise<any[]> }
@@ -54,7 +54,7 @@ export function validateJobListingInput(input:JobListingInput):JobListingInput {
 }
 
 export default class JobBoardModuleService extends MedusaService({
-  JobListing,JobApplication,JobCandidateProfile,JobCandidateEmployment,JobRealPersonProof,JobBoardAuditEvent,JobBoardAuditOutbox,
+  JobListing,JobApplication,JobCandidateProfile,JobCandidateProfileVersion,JobCandidateEmployment,JobRealPersonProof,JobBoardAuditEvent,JobBoardAuditOutbox,
 }) {
   private db(ctx:Context):JobSql {
     const manager = ctx?.transactionManager as JobSql | undefined
@@ -300,8 +300,7 @@ export default class JobBoardModuleService extends MedusaService({
     if(!profile)return {profile:null,employment_history:[]}
     const employment=await db.execute(
       `select id,employer_name,position_title,start_date,end_date,description,sort_order
-       from da_job_candidate_employment where person_id=? and profile_id=? and deleted_at is null
-       order by sort_order asc,start_date desc,id asc`,
+[personId,profile.id],`,
       [personId,profile.id],
     )
     return {profile,employment_history:employment}
@@ -353,12 +352,23 @@ export default class JobBoardModuleService extends MedusaService({
       ) as Array<{version:number}>
       if(rows.length!==1)throw conflict()
       version=Number(rows[0].version)
-      await db.execute("update da_job_candidate_employment set deleted_at=clock_timestamp(),updated_at=clock_timestamp() where profile_id=? and person_id=? and deleted_at is null",[profileId,personId])
     }
+
+    // Persist a new immutable Person-owned version before its employment rows.
+    // Applications reference this version; later edits never rewrite a prior
+    // application view or copy the profile into Organization-owned data.
+    const versionRows=await db.execute(
+      `insert into da_job_candidate_profile_version
+        (id,profile_id,person_id,version,summary,no_prior_experience,profile_completed_at,retention_class)
+       values(?,?,?,?,?,?,clock_timestamp(),?) returning id`,
+      [id("dajcpv"),profileId,personId,version,summary,input.no_prior_experience,JOB_PROFILE_RETENTION_CLASS],
+    ) as Array<{id:string}>
+    if(versionRows.length!==1||!versionRows[0].id)throw new JobBoardError("PROFILE_VERSION_SNAPSHOT_CARDINALITY")
+
     for(const e of employment)await db.execute(
-      `insert into da_job_candidate_employment(id,profile_id,person_id,employer_name,position_title,start_date,end_date,description,sort_order)
-       values(?,?,?,?,?,?::timestamptz,?::timestamptz,?,?)`,
-      [id("dajce"),profileId,personId,e.employer,e.position,isoDate(e.start),e.end?isoDate(e.end):null,e.description,e.sort],
+      `insert into da_job_candidate_employment(id,profile_id,person_id,profile_version,employer_name,position_title,start_date,end_date,description,sort_order)
+       values(?,?,?,?,?,?::timestamptz,?::timestamptz,?,?,?)`,
+      [id("dajce"),profileId,personId,version,e.employer,e.position,isoDate(e.start),e.end?isoDate(e.end):null,e.description,e.sort],
     )
     await this.audit(db,{...actor,role:"candidate"},null,"candidate_profile.updated","job_candidate_profile",profileId,{version})
     return {id:profileId,version,profile_completed:true}
@@ -385,9 +395,9 @@ export default class JobBoardModuleService extends MedusaService({
     const appId=id("dajapp")
     try{
       await db.execute(
-        `insert into da_job_application(id,listing_id,organization_id,person_id,status,submitted_at,profile_version_at_submission,version,retention_class)
-         values(?,?,?,?,'submitted',clock_timestamp(),?,1,?)`,
-        [appId,listingId,listings[0].organization_id,personId,profiles[0].version,JOB_APPLICATION_RETENTION_CLASS],
+        `insert into da_job_application(id,listing_id,organization_id,person_id,candidate_profile_id,status,submitted_at,profile_version_at_submission,version,retention_class)
+         values(?,?,?,?,?,'submitted',clock_timestamp(),?,1,?)`,
+        [appId,listingId,listings[0].organization_id,personId,profiles[0].id,profiles[0].version,JOB_APPLICATION_RETENTION_CLASS],
       )
     }catch(e){if(/23505|duplicate key|unique constraint/i.test(String((e as any)?.message??e)))throw conflict();throw e}
     await this.audit(db,{...actor,role:"candidate"},listings[0].organization_id,"application.submitted","job_application",appId,{listing_id:listingId,profile_version:profiles[0].version})
@@ -400,13 +410,18 @@ export default class JobBoardModuleService extends MedusaService({
     if(!LISTING_RE.test(listingId))throw bad()
     return db.execute(
       `select a.id,a.listing_id,a.status,a.submitted_at,a.version,p.display_name as candidate_name,
-       p.mobile_phone as candidate_phone,false as phone_verified,cp.summary as candidate_summary,cp.no_prior_experience,cp.version as profile_version,
+       p.mobile_phone as candidate_phone,false as phone_verified,pv.summary as candidate_summary,
+       pv.no_prior_experience,pv.version as profile_version,
        coalesce((select json_agg(json_build_object('employer_name',e.employer_name,'position_title',e.position_title,
           'start_date',e.start_date,'end_date',e.end_date,'description',e.description) order by e.sort_order,e.start_date desc)
-        from da_job_candidate_employment e where e.person_id=a.person_id and e.profile_id=cp.id and e.deleted_at is null),'[]'::json) as employment_history
+        from da_job_candidate_employment e
+        where e.person_id=a.person_id and e.profile_id=pv.profile_id
+          and e.profile_version=pv.version and e.deleted_at is null),'[]'::json) as employment_history
        from da_job_application a join da_job_listing l on l.id=a.listing_id and l.organization_id=a.organization_id and l.deleted_at is null
        join da_person p on p.id=a.person_id and p.disabled_at is null and p.deleted_at is null
-       join da_job_candidate_profile cp on cp.person_id=a.person_id and cp.deleted_at is null
+       join da_job_candidate_profile_version pv on pv.profile_id=a.candidate_profile_id
+        and pv.person_id=a.person_id and pv.version=a.profile_version_at_submission and pv.deleted_at is null
+       join da_job_candidate_profile cp on cp.id=pv.profile_id and cp.person_id=a.person_id and cp.deleted_at is null
        where a.organization_id=? and a.listing_id=? and a.deleted_at is null
        order by a.submitted_at desc,a.id desc limit 100`,
       [organizationId,listingId],
