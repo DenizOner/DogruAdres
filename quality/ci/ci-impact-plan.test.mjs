@@ -36,10 +36,9 @@ test("CI plan catalog contains the exact 11 producer and observable contexts", (
     "codecov/patch"]);
 });
 
-test("branch ruleset contract lists exactly its seven merge-blocking contexts", () => {
+test("branch ruleset contract lists exactly its six merge-blocking contexts", () => {
   assert.deepEqual(RULESET_REQUIRED_CONTEXTS, [
     "Foundation static checks",
-    "TypeScript & ESLint quality gate",
     "API backend build — test configuration",
     "B22 browser acceptance and document scanner — Chrome and ClamAV",
     "Analyze (javascript-typescript)",

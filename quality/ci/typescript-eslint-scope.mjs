@@ -181,7 +181,7 @@ export function classifyTypescriptEslintScope(
 
     if (isTypeScriptProjectConfig(path)) {
       pkg.typecheck = true;
-      continue;
+      if (JSON_INPUT.test(relativePath)) continue;
     }
 
     if (isEslintConfig(path)) {
