@@ -216,7 +216,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // baseRepository_ on the generated service object. Resolve the request's
   // already-registered PostgreSQL connection explicitly so keyset paging
   // uses the same real DB connection as the surrounding Organization routes.
-  let pageContext: { rehberPageConnection?: { raw?: (sql: string, params: unknown[]) => Promise<any> } } | undefined
+  let pageContext: any
   try {
     const pgConnection = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
     if (pgConnection && typeof pgConnection.raw === "function") {

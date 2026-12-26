@@ -1265,7 +1265,7 @@ export default class RehberModuleService extends RehberBaseService {
   async listContactsPage(
     organizationId: string,
     options: { cursor?: string | null; limit?: number; q?: string | null; contact_type?: string; status?: string } = {},
-    @MedusaContext() sharedContext: Context = {}
+    @MedusaContext() sharedContext: RehberMutationContext = {}
   ) {
     const limit = clampRehberPageLimit(options.limit)
     const cursor = decodeRehberCursor(options.cursor)
