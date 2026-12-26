@@ -74,9 +74,12 @@ export class Migration20261226130000 extends Migration {
       foreign key ("profile_id","person_id","profile_version")
       references "da_job_candidate_profile_version" ("profile_id","person_id","version")
       on update cascade;`)
+    this.addSql(`drop index if exists "IDX_da_job_candidate_employment_profile_live";`)
     this.addSql(`create index if not exists "IDX_da_job_candidate_employment_profile_version_live"
       on da_job_candidate_employment("profile_id","profile_version","sort_order")
       where deleted_at is null;`)
+    this.addSql(`create index if not exists "IDX_da_job_candidate_profile_version_person"
+      on da_job_candidate_profile_version("person_id","version");`)
 
     this.addSql(`alter table "da_job_application" add column "candidate_profile_id" text;`)
     this.addSql(`update da_job_application a
