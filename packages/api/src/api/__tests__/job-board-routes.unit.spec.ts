@@ -171,14 +171,13 @@ describe("Organization Job Board HTTP routes", () => {
       listings: [], can_manage_listings: false, can_read_applications: true, can_manage_applications: false,
     })
 
-    // A manage-only grant is also sufficient to read the application queue.
+    // A manage-only grant does not bypass the separate read permission.
     port.personalAuthorizedJobDecision.mockReset()
       .mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(DECISION)
     res = response()
     await getOrganizationJobs(request(svc, { query: { organization_id: ORG, view: "applications", listing_id: LISTING } }), res)
-    expectStatus(res, 200)
-    expect(res.json).toHaveBeenCalledWith({ applications: [], can_manage_applications: true })
-    expect(svc.organizationApplications).toHaveBeenCalledWith(expect.objectContaining({ role: "owner" }), ORG, LISTING)
+    expectStatus(res, 403)
+    expect(svc.organizationApplications).not.toHaveBeenCalled()
 
     // A listing-only member must not be told that they can read applications.
     port.personalAuthorizedJobDecision.mockReset()
@@ -267,6 +266,70 @@ describe("Organization Job Board HTTP routes", () => {
     res = response()
     await postOrganizationJobs(request(svc, { body: { action: "create_listing", organization_id: ORG, ...LISTING_INPUT } }), res)
     expectStatus(res, 403)
+  })
+
+  it("requires both application-read and application-manage grants before changing a candidate decision", async () => {
+    const svc = serviceDouble()
+    const port = configureAccess()
+
+    // Manage-only membership cannot read or change candidate applications.
+    port.personalAuthorizedJobDecision.mockReset()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(DECISION)
+    let res = response()
+    await postOrganizationJobs(request(svc, {
+      body: {
+        action: "update_application",
+        organization_id: ORG,
+        application_id: APPLICATION,
+        expected_version: 1,
+        status: "reviewing",
+      },
+    }), res)
+    expectStatus(res, 403)
+    expect(svc.updateApplicationStatus).not.toHaveBeenCalled()
+
+    // A read-only reviewer can inspect applications but cannot decide.
+    port.personalAuthorizedJobDecision.mockReset()
+      .mockResolvedValueOnce(DECISION)
+      .mockResolvedValueOnce(null)
+    res = response()
+    await postOrganizationJobs(request(svc, {
+      body: {
+        action: "update_application",
+        organization_id: ORG,
+        application_id: APPLICATION,
+        expected_version: 1,
+        status: "reviewing",
+      },
+    }), res)
+    expectStatus(res, 403)
+    expect(svc.updateApplicationStatus).not.toHaveBeenCalled()
+
+    // Both exact live grants are required for an application decision.
+    port.personalAuthorizedJobDecision.mockReset()
+      .mockResolvedValueOnce(DECISION)
+      .mockResolvedValueOnce(DECISION)
+    res = response()
+    await postOrganizationJobs(request(svc, {
+      body: {
+        action: "update_application",
+        organization_id: ORG,
+        application_id: APPLICATION,
+        expected_version: 1,
+        status: "reviewing",
+      },
+    }), res)
+    expectStatus(res, 200)
+    expect(port.personalAuthorizedJobDecision).toHaveBeenNthCalledWith(1, "session-token", ORG, "job.applications.read")
+    expect(port.personalAuthorizedJobDecision).toHaveBeenNthCalledWith(2, "session-token", ORG, "job.applications.manage")
+    expect(svc.updateApplicationStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: ORG }),
+      ORG,
+      APPLICATION,
+      1,
+      "reviewing",
+    )
   })
 
   it("maps typed write conflicts, invalid input and unexpected failures", async () => {
