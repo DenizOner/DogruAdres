@@ -1,5 +1,6 @@
 import {
   envelopeFingerprint,
+  matchesAuditIndexProjection,
   projectFoundationAuditEvent,
   projectHrAuditEvent,
   projectRehberAuditEvent,
@@ -390,5 +391,28 @@ describe("registered non-Foundation Audit Index source projectors", () => {
       resource: "canonical_product_mapping",
       target_id: "daprd_mapping",
     })
+  })
+})
+
+
+describe("Audit Index projection defensive comparison", () => {
+  it("returns false for persisted rows whose timestamp cannot be normalized", () => {
+    const envelope = projectFoundationAuditEvent(source())
+    const row = {
+      source_module: envelope.source_module,
+      source_event_id: envelope.source_event_id,
+      organization_id: envelope.organization_id,
+      actor_person_id: envelope.actor.person_id,
+      actor_type: envelope.actor.type,
+      actor_id: envelope.actor.id,
+      action: envelope.action,
+      resource: envelope.resource,
+      target_id: envelope.target_id,
+      occurred_at: new Date("not-a-date"),
+      envelope_version: envelope.version,
+      envelope,
+      deleted_at: null,
+    }
+    expect(matchesAuditIndexProjection(row, envelope)).toBe(false)
   })
 })
