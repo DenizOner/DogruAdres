@@ -30,6 +30,7 @@ import { resolveChromeCoreShard } from "./fixtures/chrome-core-shard"
 import { runCartConcurrencySuite } from "./fixtures/cart-concurrency-suite"
 import { runBuyerRevokeRaceSuite } from "./fixtures/buyer-revoke-race-suite"
 import { runAlphaBuyerRevokeSuite } from "./fixtures/alpha-buyer-revoke-suite"
+import { runAdminRoleGuardSuite } from "./fixtures/admin-role-guard-suite"
 import { runStoreNameTransferSuite } from "./fixtures/store-name-transfer-suite"
 import { runStoreNameRaceSuite } from "./fixtures/store-name-race-suite"
 import {createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
@@ -5676,47 +5677,13 @@ export default async function({container}:any){
     await verifyCustomerUnlinkRace({reviewer,q,person:B.person,host,crt,
       privateOrigin:topology.privateOrigin,publishableToken:b22PublishableKey.token})
 
-    // The Organization Owner may explicitly grant AND revoke products.edit
-    // for an active member; platform staff status is not sufficient.
-    await browser.send("Page.bringToFront")
-    await browser.wait("document.visibilityState==='visible'")
-    await browser.select(organizations[0].name,"owner")
-    // A matching role is not a sufficient signal if the previous selected
-    // Organization also had an Owner role. Wait for exact Organization scope
-    // and freshly loaded Store/member options before the real Chrome click.
-    await browser.wait(`location.pathname==='/organization/'+(JSON.parse(document.getElementById('detail').textContent||'{}').slug||${JSON.stringify(organizations[0].id)}) && JSON.parse(document.getElementById('detail').textContent||'{}').id===${JSON.stringify(organizations[0].id)}`)
-    const adminMemberBefore=await q(`select role,status,protected_owner from da_organization_membership where id=$1`,[alphaMember.id])
-    const adminAuditBefore=await q(`select id from da_audit_event where organization_id=$1 order by id`,[organizations[0].id])
-    const attemptedAdmin=await browser.eval(`(async()=>{
-      const session=await(await fetch('/personal/session')).json()
-      const response=await fetch('/organization/memberships',{method:'POST',
-        headers:{'content-type':'application/json','x-csrf-token':session.csrf_token},
-        body:JSON.stringify({action:'role',organization_id:${JSON.stringify(organizations[0].id)},
-          membership_id:${JSON.stringify(alphaMember.id)},role:'admin'})})
-      return response.status
-    })()`)
-    assert.equal(attemptedAdmin,400,"Owner cannot assign retired Organization Admin")
-    assert.deepEqual(await q(`select role,status,protected_owner from da_organization_membership where id=$1`,[alphaMember.id]),adminMemberBefore)
-    assert.deepEqual(await q(`select id from da_audit_event where organization_id=$1 order by id`,[organizations[0].id]),adminAuditBefore)
+    await runAdminRoleGuardSuite({
+      browser,
+      q,
+      organizations,
+      alphaMember,
+    })
     process.stdout.write("\nPASS B22 Chrome: no new Organization Admin assignment; Owner HTTP400, membership/audit unchanged\n")
-    // A second ingress must not recreate company Admin via a pending invite.
-    const formerInvites=await q(`select id,role,status from da_organization_invitation
-      where organization_id=$1 order by id`,[organizations[0].id])
-    const formerInviteAudits=await q(`select id from da_audit_event where
-      organization_id=$1 and resource='invitation' order by id`,[organizations[0].id])
-    const forbiddenInvite=await browser.eval(`(async()=>{
-      const session=await(await fetch('/personal/session')).json()
-      const response=await fetch('/organization/invitations',{method:'POST',
-        headers:{'content-type':'application/json','x-csrf-token':session.csrf_token},
-        body:JSON.stringify({action:'create',organization_id:${JSON.stringify(organizations[0].id)},
-          email:'retired-admin-invite@example.invalid',role:'admin'})})
-      return response.status
-    })()`)
-    assert.equal(forbiddenInvite,400,"Owner cannot invite a retired Organization Admin")
-    assert.deepEqual(await q(`select id,role,status from da_organization_invitation
-      where organization_id=$1 order by id`,[organizations[0].id]),formerInvites)
-    assert.deepEqual(await q(`select id from da_audit_event where
-      organization_id=$1 and resource='invitation' order by id`,[organizations[0].id]),formerInviteAudits)
     process.stdout.write("\nPASS B22 Chrome: retired company Admin invitation Owner HTTP400; no invitation or audit write\n")
     await browser.wait(`!document.getElementById('product-grants-panel').hidden && Array.from(document.querySelector('#product-grants-form select[name=seller_id]').options).some(o=>o.value===${JSON.stringify(ownerStoreId)}) && Array.from(document.querySelector('#product-grants-form select[name=membership_id]').options).some(o=>o.value===${JSON.stringify(alphaMember.id)}) && !document.querySelector('#product-grants-form button[value=grant]').disabled`)
     const editableMembers=await browser.eval("Array.from(document.querySelector('#product-grants-form select[name=membership_id]').options).map(o=>o.value)")
