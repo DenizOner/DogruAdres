@@ -507,6 +507,31 @@ test('scoped route exports match actual public HTTP relay and deny unexported me
   }
 })
 
+test("Job Board routes relay only exact methods and canonical identifiers",()=>{
+  assert.equal(allowedPublicRequest("GET","/personal/jobs"),true)
+  assert.equal(allowedPublicRequest("POST","/personal/jobs"),false)
+  assert.equal(allowedPublicRequest("GET","/personal/job-profile"),true)
+  assert.equal(allowedPublicRequest("POST","/personal/job-profile"),true)
+  for(const method of ["GET","POST"]){
+    assert.equal(allowedPublicRequest(method,"/personal/jobs/dajob_listing_1"),true)
+    assert.equal(allowedPublicRequest(method,"/organization/jobs"),true)
+    assert.equal(allowedPublicRequest(method,"/platform/jobs"),true)
+  }
+  for(const method of ["HEAD","OPTIONS","PUT","PATCH","DELETE"]){
+    assert.equal(allowedPublicRequest(method,"/personal/jobs/dajob_listing_1"),false)
+    assert.equal(allowedPublicRequest(method,"/personal/job-profile"),false)
+    assert.equal(allowedPublicRequest(method,"/organization/jobs"),false)
+    assert.equal(allowedPublicRequest(method,"/platform/jobs"),false)
+  }
+  for(const path of [
+    "/personal/jobs/unknown_1","/personal/jobs/dajob_listing_1/",
+    "/organization/jobs/","/platform/jobs/","/personal/job-profile/",
+  ]){
+    assert.equal(allowedPublicRequest("GET",path),false)
+    assert.equal(allowedPublicRequest("POST",path),false)
+  }
+})
+
 test('frontdoor and private-api ESM entrypoints load .ts contracts without MODULE_TYPELESS_PACKAGE_JSON warning',()=>{
   const frontdoor=spawnSync(process.execPath,['--input-type=module','-e',"import('./scripts/personal-frontdoor.mjs').then(m=>{if(typeof m.allowedPublicRequest!=='function')process.exit(2)})"],{
     cwd:new URL('../../',import.meta.url),
