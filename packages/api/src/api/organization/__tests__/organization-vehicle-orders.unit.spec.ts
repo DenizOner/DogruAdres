@@ -442,6 +442,26 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       expect.any(Function)
     )
 
+    // Buyer order-history also permits pending Orders when the native Cart is completed.
+    querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+      if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+      return { data: [{
+        id: orderGroupId,
+        cart_id: "cart_01",
+        customer_id: "cus_01",
+        orders: [{
+          id: orderId,
+          display_id: 42,
+          status: "pending",
+          items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
+        }],
+      }] }
+    })
+    const pendingRes = makeRes()
+    await POST(req, pendingRes)
+    expect(pendingRes.statusCode).toBe(200)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
+
     // The availability list already hides cancelled orders; direct POSTs
     // must enforce the same rule and must not reach the assignment service.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
@@ -463,7 +483,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const cancelledRes = makeRes()
     await POST(req, cancelledRes)
     expect(cancelledRes.statusCode).toBe(409)
-    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
 
     // Also reject the US spelling used by the upstream order status enum.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
@@ -489,7 +509,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
 
     // Missing or blank upstream order status is not enough evidence to
     // attach a purchase-history snapshot to a vehicle.
-    for (const invalidStatus of [undefined, "   "]) {
+    for (const invalidStatus of [undefined, "   ", "archived", "requires_action"]) {
       querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
         if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
         return {
@@ -589,11 +609,12 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         }],
       }] }
     })
-    // Let the preflight pass so the one-shot failure is exercised at the post-lock Policy A check.\n    vehicleUpdatePermission.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("permission store unavailable"))
+    // Let the preflight pass so the one-shot failure is exercised at the post-lock Policy A check.
+    vehicleUpdatePermission.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("permission store unavailable"))
     const permissionUnavailableRes = makeRes()
     await POST(req, permissionUnavailableRes)
     expect(permissionUnavailableRes.statusCode).toBe(403)
-    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(2)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(3)
 
     const accessService = (access as jest.Mock).mock.results[0].value as any
     // Buyer and Organization identity observations must be the same actor at
