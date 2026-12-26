@@ -3,6 +3,7 @@ import { SellerPageHeader } from "@/components/sections"
 import { retrieveCustomer } from "@/lib/data/customer"
 import { listRegions } from "@/lib/data/regions"
 import { getSellerByHandle } from "@/lib/data/seller"
+import { APPROVED_SITE_NAME } from "@/lib/helpers/brand-metadata"
 import {
   buildHreflangAlternates,
   getStorefrontLocales,
@@ -44,9 +45,7 @@ export async function generateMetadata({
   })
 
   const title = seller.name
-  const description = `${seller.name} - ${
-    process.env.NEXT_PUBLIC_SITE_NAME || "Storefront"
-  }`
+  const description = `${seller.name} - ${APPROVED_SITE_NAME}`
 
   return {
     title,
@@ -57,10 +56,10 @@ export async function generateMetadata({
       languages,
     },
     openGraph: {
-      title: `${title} | ${process.env.NEXT_PUBLIC_SITE_NAME || "Storefront"}`,
+      title: `${title} | ${APPROVED_SITE_NAME}`,
       description,
       url: canonical,
-      siteName: process.env.NEXT_PUBLIC_SITE_NAME || "Storefront",
+      siteName: APPROVED_SITE_NAME,
       type: "website",
     },
   }

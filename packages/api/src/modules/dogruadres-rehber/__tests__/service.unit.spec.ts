@@ -1,4 +1,4 @@
-import RehberModuleService from "../service"
+import RehberModuleService, { decodeRehberCursor, encodeRehberCursor, resolveRehberPageExecutor_ } from "../service"
 
 describe("RehberModuleService", () => {
   const makeService = () => {
@@ -143,6 +143,47 @@ describe("RehberModuleService", () => {
       const idx = merges.findIndex((m) => m.id === data.id)
       merges[idx] = { ...merges[idx], ...data }
       return merges[idx]
+    })
+
+
+    // Deterministic adapter for the production raw keyset page query. Keep
+    // timestamp text at PostgreSQL's six-digit precision for regression tests.
+    svc.rehberPageExecute_ = jest.fn(async (_query: string, params: unknown[]) => {
+      const cursorTime = params[1] == null ? null : String(params[1])
+      const cursorId = params[3] == null ? null : String(params[3])
+      const contactType = params[4] == null ? null : String(params[4])
+      const status = params[6] == null ? null : String(params[6])
+      const hasSearch = _query.includes("ILIKE")
+      const pattern = hasSearch ? String(params[8] ?? "") : ""
+      const needle = pattern.slice(1, -1).replace(/\\([%_\\])/g, "$1").toLowerCase()
+      const matchedIds = hasSearch ? params.slice(13, -1).map(String) : []
+      const pageLimit = Number(params[params.length - 1])
+      const timeText = (value: any) => {
+        if (typeof value === "string") return value
+        const iso = new Date(value ?? 0).toISOString()
+        return iso.replace(/(\.\d{3})Z$/, (_match, ms) => ms + "000Z")
+      }
+      return store
+        .filter((row) => {
+          if (row.organization_id !== params[0] || row.deleted_at != null) return false
+          if (contactType && row.contact_type !== contactType) return false
+          if (status && row.status !== status) return false
+          if (cursorTime) {
+            const stamp = timeText(row.created_at)
+            if (!(stamp > cursorTime || (stamp === cursorTime && String(row.id) > String(cursorId)))) return false
+          }
+          if (hasSearch) {
+            const fields = [row.display_name, row.legal_name, row.company_alias, row.business_email, row.business_phone]
+            if (!fields.some((value) => String(value ?? "").toLowerCase().includes(needle)) && !matchedIds.includes(String(row.id))) return false
+          }
+          return true
+        })
+        .sort((a, b) => {
+          const left = timeText(a.created_at), right = timeText(b.created_at)
+          return left === right ? String(a.id).localeCompare(String(b.id)) : left.localeCompare(right)
+        })
+        .slice(0, pageLimit)
+        .map((row) => ({ id: String(row.id), _cursor_created_at: timeText(row.created_at) }))
     })
 
     return { svc, txManager, calls, store, audits, outboxes, relationships, channels, merges }
@@ -958,6 +999,48 @@ describe("RehberModuleService", () => {
     expect(outboxes).toHaveLength(0)
   })
 
+  it("resolves the raw Rehber page executor through each supported Medusa connection seam", async () => {
+    const txExecute = jest.fn(async () => [{ id: "tx" }])
+    expect(await resolveRehberPageExecutor_({ transactionManager: { execute: txExecute } }, undefined, undefined).execute("select 1", [])).toEqual([{ id: "tx" }])
+    expect(txExecute).toHaveBeenCalledWith("select 1", [])
+
+    const raw = jest.fn(async () => ({ rows: [{ id: "raw" }] }))
+    expect(await resolveRehberPageExecutor_({}, { raw }, undefined).execute("select 2", [])).toEqual([{ id: "raw" }])
+    expect(raw).toHaveBeenCalledWith("select 2", [])
+
+    // The real Organization contacts route supplies its request-scoped PG
+    // connection explicitly when the generated module service has no local
+    // __pg_connection__/baseRepository executor to fall back to.
+    const requestRaw = jest.fn(async () => ({ rows: [{ id: "request-scope" }] }))
+    // listContactsPage forwards its request-scoped connection through the
+    // helper's module-connection seam when its generated service has no local
+    // PostgreSQL connection.
+    expect(await resolveRehberPageExecutor_(
+      {}, { raw: requestRaw }, undefined
+    ).execute("select 2-request", [])).toEqual([{ id: "request-scope" }])
+    expect(requestRaw).toHaveBeenCalledWith("select 2-request", [])
+
+    // Some supported connection adapters return a row array directly instead
+    // of wrapping it in { rows }. Cover the fallback side of rows ?? result.
+    const rawDirect = jest.fn(async () => [{ id: "raw-direct" }])
+    expect(await resolveRehberPageExecutor_({}, { raw: rawDirect }, undefined).execute("select 2b", [])).toEqual([{ id: "raw-direct" }])
+
+    const entityExecute = jest.fn(async () => [{ id: "entity" }])
+    const entityConn = { execute: entityExecute }
+    expect(await resolveRehberPageExecutor_({}, undefined, { __em__: { getConnection: () => entityConn } }).execute("select 3", [])).toEqual([{ id: "entity" }])
+
+    const repositoryExecute = jest.fn(async () => [{ id: "repository" }])
+    expect(await resolveRehberPageExecutor_({}, undefined, { getConnection: () => ({ execute: repositoryExecute }) }).execute("select 4", [])).toEqual([{ id: "repository" }])
+
+    await expect(resolveRehberPageExecutor_({}, undefined, {}).execute("select 5", [])).rejects.toThrow("REHBER_CURSOR_PG_UNAVAILABLE")
+  })
+
+  it("REH-049 preserves PostgreSQL microseconds when decoding an opaque cursor", () => {
+    const timestamp = "2026-12-25T12:00:00.123456Z"
+    const cursor = encodeRehberCursor({ t: timestamp, id: "dacnt_micro_01" })
+    expect(decodeRehberCursor(cursor)).toEqual({ t: timestamp, id: "dacnt_micro_01" })
+  })
+
   it("REH-049: keyset pagination walks pages without overlap, clamps limit, rejects bad cursor", async () => {
     const { svc, txManager, store } = makeService()
     const adapter = async () => ({
@@ -1005,12 +1088,150 @@ describe("RehberModuleService", () => {
     expect(pageCount).toBe(3)
     expect(seen).toEqual(ids)
     expect(seen).not.toContain(foreign.id)
+    const firstPageSql = (svc.rehberPageExecute_ as jest.Mock).mock.calls[0][0]
+    expect(firstPageSql).toContain('WHERE c."organization_id" = ?')
+    expect(firstPageSql).toContain('HH24:MI:SS.US')
+
+    // Multiple committed rows inside one millisecond must remain reachable.
+    const microIds = ["dacnt_micro_a", "dacnt_micro_b", "dacnt_micro_c"]
+    const microTimes = [
+      "2026-12-25T12:00:00.123456Z",
+      "2026-12-25T12:00:00.123789Z",
+      "2026-12-25T12:00:00.124000Z",
+    ]
+    microIds.forEach((id, index) => store.push({
+      id, organization_id: "daorg_1", display_name: "Mikrosaniye Fixture " + index,
+      contact_type: "customer", status: "active", deleted_at: null, created_at: microTimes[index],
+    }))
+    const microSeen: string[] = []
+    let microCursor: string | null = null
+    for (let pageNo = 0; pageNo < 5; pageNo++) {
+      const page = await svc.listContactsPage("daorg_1", { limit: 1, q: "mikrosaniye fixture", cursor: microCursor }, {} as any)
+      microSeen.push(...page.contacts.map((row: any) => row.id))
+      if (!page.has_more) {
+        microCursor = null
+        break
+      }
+      microCursor = page.next_cursor
+    }
+    expect(microSeen).toEqual(microIds)
+    expect(microCursor).toBeNull()
+
+    // Restore the valid query adapter after testing a malformed database row.
+    const validPageExecutor = svc.rehberPageExecute_
+    svc.rehberPageExecute_ = async () => [
+      { id: "dacnt_bad_cursor_1" },
+      { id: "dacnt_bad_cursor_2" },
+    ]
+    await expect(svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)).rejects.toThrow("REHBER_CURSOR_ROW_INVALID")
+    svc.rehberPageExecute_ = validPageExecutor
 
     const clamped = await svc.listContactsPage("daorg_1", { limit: 500 }, {} as any)
     expect(clamped.limit).toBe(100)
     await expect(svc.listContactsPage("daorg_1", { cursor: "not-a-cursor!!" }, {} as any)).rejects.toThrow(
       "REHBER_CURSOR_INVALID"
     )
+  })
+
+  it("REH-049 forwards optional contact type and lifecycle status into the canonical model lookup", async () => {
+    const { svc } = makeService()
+    const row = {
+      id: "dacnt_filtered_page",
+      _cursor_created_at: "2026-12-25T12:00:00.123456Z",
+    }
+    const contact = {
+      id: "dacnt_filtered_page",
+      organization_id: "daorg_1",
+      display_name: "Filtered Contact",
+      contact_type: "customer",
+      status: "active",
+      deleted_at: null,
+    }
+    const modelLookup = jest.fn(async () => [contact])
+    svc.rehberPageExecute_ = jest.fn(async (query: string) => {
+      expect(query).toContain('c."contact_type" = ?::text')
+      expect(query).toContain('c."status" = ?::text')
+      return [row]
+    })
+    svc.listOrgContacts = modelLookup
+    // Include one ordinary relationship before an ended employee relation.
+    // This exercises both outcomes of the employee/ends_at predicate.
+    svc.listOrgContactRelationships = jest.fn(async () => [
+      { contact_id: "dacnt_filtered_page", relationship_type: "customer", ends_at: null },
+      { contact_id: "dacnt_filtered_page", relationship_type: "employee", ends_at: new Date("2026-12-01T00:00:00.000Z") },
+    ])
+
+    // Omitting Medusa context intentionally exercises the real default
+    // parameter path (and keeps the generated-service adapter optional).
+    const page = await svc.listContactsPage(
+      "daorg_1",
+      { limit: 10, contact_type: "customer", status: "active" }
+    )
+    expect(page.contacts.map((item: any) => item.id)).toEqual(["dacnt_filtered_page"])
+    expect(page.contacts[0].active_relationship_types).toEqual(["customer"])
+    expect(page.contacts[0].employee_relationship_ended).toBe(true)
+    expect(modelLookup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organization_id: "daorg_1",
+        deleted_at: null,
+        id: { $in: ["dacnt_filtered_page"] },
+        contact_type: "customer",
+        status: "active",
+      }),
+      { take: 1 },
+      {}
+    )
+  })
+
+  it("REH-049 normalizes each PostgreSQL row-result shape and empty model lookups", async () => {
+    const { svc } = makeService()
+    const cursorRow = {
+      id: "dacnt_raw_page",
+      _cursor_created_at: "2026-12-25T12:00:00.123456Z",
+    }
+    const contact = {
+      id: "dacnt_raw_page",
+      organization_id: "daorg_1",
+      display_name: "Raw Pagination Contact",
+      contact_type: "customer",
+      status: "active",
+      deleted_at: null,
+      created_at: new Date("2026-12-25T12:00:00.123Z"),
+    }
+
+    // Exercise the three supported PG driver result envelopes:
+    // { rows }, [[rows]], and a direct row array.
+    const rowResults = [
+      { rows: [cursorRow] },
+      [[cursorRow]],
+      [cursorRow],
+    ]
+    for (const result of rowResults) {
+      svc.rehberPageExecute_ = async () => result
+      svc.listOrgContacts = jest.fn(async () => [contact])
+      const page = await svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)
+      expect(page.contacts.map((row: any) => row.id)).toEqual(["dacnt_raw_page"])
+      expect(page.has_more).toBe(false)
+    }
+
+    // A non-array driver result must fail closed to an empty page, not throw.
+    svc.rehberPageExecute_ = async () => null
+    const emptySqlPage = await svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)
+    expect(emptySqlPage.contacts).toEqual([])
+    expect(emptySqlPage.has_more).toBe(false)
+
+    // A raw SQL key can exist while the generated model lookup returns no
+    // row (e.g. concurrent archival). The response must not fabricate a card.
+    svc.rehberPageExecute_ = async () => [cursorRow]
+    svc.listOrgContacts = jest.fn(async () => undefined)
+    const missingModelPage = await svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)
+    expect(missingModelPage.contacts).toEqual([])
+    expect(missingModelPage.has_more).toBe(false)
+
+    // Exercise MikroORM's nested [rows] result shape from generated CRUD.
+    svc.listOrgContacts = jest.fn(async () => [[contact]])
+    const nestedModelPage = await svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)
+    expect(nestedModelPage.contacts.map((row: any) => row.id)).toEqual(["dacnt_raw_page"])
   })
 
   it("S6a/A2-residual: upsertContactChannels rejects duplicate defaults", async () => {
