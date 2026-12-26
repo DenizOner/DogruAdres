@@ -1770,8 +1770,11 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       }
       const quoteService = {
         listLiveQuotes: async () => ({
-          quotes: [],
-          total: 0,
+          quotes: [
+            { id: "daqt_creator", quote_number: "TKL-1", title: "Kendi teklifim", active_version: 1, status: "draft", created_by_person_id: "p_quote_01" },
+            { id: "daqt_other", quote_number: "TKL-2", title: "Diğer teklif", active_version: 1, status: "draft", created_by_person_id: "p_other" },
+          ],
+          total: 2,
           limit: 100,
           offset: 0,
           has_more: false,
@@ -1805,22 +1808,27 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       const owner = await runGet("owner", false)
       expect(owner.res.statusCode).toBe(200)
       expect(owner.res.body.permissions).toEqual({ can_approve: true })
+      expect(owner.res.body.quotes.map((quote: any) => quote.can_approve)).toEqual([false, true])
+      expect(owner.res.body.quotes[0]).not.toHaveProperty("created_by_person_id")
       expect(owner.permissionCalls).toBe(0)
 
       for (const role of ["member", "admin"] as const) {
         const denied = await runGet(role, false)
         expect(denied.res.statusCode).toBe(200)
         expect(denied.res.body.permissions).toEqual({ can_approve: false })
+        expect(denied.res.body.quotes.map((quote: any) => quote.can_approve)).toEqual([false, false])
         expect(denied.permissionCalls).toBe(1)
 
         const granted = await runGet(role, true)
         expect(granted.res.statusCode).toBe(200)
         expect(granted.res.body.permissions).toEqual({ can_approve: true })
+        expect(granted.res.body.quotes.map((quote: any) => quote.can_approve)).toEqual([false, true])
         expect(granted.permissionCalls).toBe(1)
 
         const unavailable = await runGet(role, new Error("permission store unavailable"))
         expect(unavailable.res.statusCode).toBe(200)
         expect(unavailable.res.body.permissions).toEqual({ can_approve: false })
+        expect(unavailable.res.body.quotes.map((quote: any) => quote.can_approve)).toEqual([false, false])
         expect(unavailable.permissionCalls).toBe(1)
       }
     } finally {
@@ -1847,7 +1855,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(html).toContain("submitQuoteCreateForm")
 
     const quotesScript = readFileSync(join(__dirname, "../../../workspaces/features/quotes/script.ts"), "utf8")
-    expect(quotesScript).toContain("permissions?.can_approve===true")
+    expect(quotesScript).toContain("permissions?.can_approve===true&&q.can_approve===true")
     expect(quotesScript).toContain("data.permissions||{can_approve:false}")
     expect(quotesScript).toContain("cachedQuoteContacts=Array.isArray(contacts)?contacts:[]")
     expect(quotesScript).toContain("quoteContactsCacheOrg===orgId")
