@@ -4,6 +4,18 @@ import {
   organizationConsoleHtml,
   platformConsoleHtml,
   consoleHtml,
+  htmlShellHeader as composedShellHeader,
+  htmlAuth as composedAuth,
+  htmlProfileSecurity as composedProfileSecurity,
+  htmlPlatformSecurity as composedPlatformSecurity,
+  htmlInvitations as composedInvitations,
+  htmlOrganizationsLaunchers as composedOrganizationsLaunchers,
+  htmlMemberships as composedMemberships,
+  htmlStores as composedStores,
+  htmlBuyer as composedBuyer,
+  htmlAudit as composedAudit,
+  htmlPlatformExtras as composedPlatformExtras,
+  htmlShellFooter as composedShellFooter,
   htmlJobBoardPersonal as composedJobBoardPersonal,
   htmlJobBoardOrganization as composedJobBoardOrganization,
   htmlJobBoardPlatform as composedJobBoardPlatform,
@@ -35,6 +47,12 @@ describe("Job Board workspace composition", () => {
     expect(composedJobBoardPersonal).toBe(htmlJobBoardPersonal)
     expect(composedJobBoardOrganization).toBe(htmlJobBoardOrganization)
     expect(composedJobBoardPlatform).toBe(htmlJobBoardPlatform)
+    for (const value of [
+      composedShellHeader, composedAuth, composedProfileSecurity,
+      composedPlatformSecurity, composedInvitations, composedOrganizationsLaunchers,
+      composedMemberships, composedStores, composedBuyer, composedAudit,
+      composedPlatformExtras, composedShellFooter,
+    ]) expect(value).toBeDefined()
   })
 
   it("keeps the Company Job Board permission UI independent from the HR panel", () => {
