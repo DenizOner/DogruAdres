@@ -16,6 +16,7 @@ import { Migration20261211000001 } from "../../src/modules/dogruadres-quote/migr
 import { Migration20261212120000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261212120000"
 import { Migration20261215000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261215000001"
 import { Migration20261225000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261225000001"
+import { Migration20261225000002 } from "../../src/modules/dogruadres-quote/migrations/Migration20261225000002"
 import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
 import { Migration20261212130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212130000"
 import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
@@ -50,6 +51,13 @@ function bindQuoteServiceToTx(tx: Query) {
         return tx.unsafe(stmt, params)
       },
     },
+  }
+  // The main quote-list keyset path executes the exact production SQL via
+  // the same PostgreSQL transaction used by the rest of this PG16 harness.
+  svc.quoteListPgExecute_ = async (query: string, params: unknown[] = []) => {
+    let n = 0
+    const stmt = query.replace(/\?/g, () => "$" + ++n)
+    return tx.unsafe(stmt, params)
   }
 
   svc.listQuoteOrgSettings = async (filter: Record<string, any>) => {
@@ -1114,8 +1122,24 @@ async function run() {
   assert.equal(legOrgRow.official_address, null, "no address source existed; none invented")
   console.log("PASS #779 G02/G03 seeded legacy migration backfills (evidence-bound, unknown flagged)")
 
-  // New quote-key fingerprints are additive and applied only to the disposable PG16 test schema.
+  // New quote-key fingerprints and keyset query indexes are additive and
+  // applied only to the disposable PG16 test schema.
   await applyMigration(new Migration20261225000001(null as any, null as any))
+  await applyMigration(new Migration20261225000002(null as any, null as any))
+  const quoteListIndexes = await db.unsafe(
+    `SELECT indexname FROM pg_indexes
+     WHERE schemaname = current_schema() AND tablename = 'da_quote'
+       AND indexname IN (
+         'IDX_da_quote_org_created_live',
+         'IDX_da_quote_org_vehicle_created_live',
+         'IDX_da_quote_org_target_created_live'
+       )`
+  )
+  assert.deepEqual(
+    new Set(quoteListIndexes.map((row: any) => row.indexname)),
+    new Set(["IDX_da_quote_org_created_live", "IDX_da_quote_org_vehicle_created_live", "IDX_da_quote_org_target_created_live"]),
+    "PG16 migration must create both live quote keyset indexes"
+  )
 
   const orgId = `daorg_qt_${randomUUID().slice(0, 8)}`
   const otherOrgId = `daorg_other_${randomUUID().slice(0, 8)}`
@@ -1284,6 +1308,62 @@ async function run() {
       allowOwner,
       ctx as any
     )
+
+    // Make the pre-insert ordering deterministic inside this transaction:
+    // targetHistoryQuote is first, the original quote is second.
+    await tx.unsafe(
+      `UPDATE da_quote SET created_at = CASE
+         WHEN id = $1 THEN now() + interval '2 seconds'
+         WHEN id = $2 THEN now() + interval '1 second'
+         ELSE created_at
+       END
+       WHERE organization_id = $3 AND id IN ($1, $2)`,
+      [targetHistoryQuote.id, quoteId, orgId]
+    )
+
+    // Real PostgreSQL 16 keyset pagination for the main quote list.
+    const liveQuotePage1 = await svc.listLiveQuotes(orgId, null, { limit: 1, useCursor: true })
+    assert.equal(liveQuotePage1.quotes.length, 1)
+    assert.equal(liveQuotePage1.has_more, true)
+    assert.ok(liveQuotePage1.next_cursor)
+    assert.equal(Object.prototype.hasOwnProperty.call(liveQuotePage1.quotes[0], "_cursor_created_at"), false)
+    // Add a newer quote after page one. The next page must still return the
+    // prior second row; OFFSET-based pagination would be shifted by this insert.
+    const insertedAfterCursor = await svc.createQuote(
+      orgId,
+      {
+        vehicle_id: "daveh_test1",
+        title: "Imleç sonrası yeni teklif",
+        target_contact_id: "dact_keep_99",
+        recipient_name: "Ali",
+        items: [{ description: "Concurrent insert", quantity: 1, unit_price_kurus: 2000 }],
+      },
+      allowOwner,
+      ctx as any
+    )
+    await tx.unsafe(
+      `UPDATE da_quote SET created_at = now() + interval '3 seconds' WHERE id = $1 AND organization_id = $2`,
+      [insertedAfterCursor.id, orgId]
+    )
+    const liveQuotePage2 = await svc.listLiveQuotes(orgId, null, {
+      limit: 1,
+      useCursor: true,
+      cursor: liveQuotePage1.next_cursor,
+    })
+    assert.equal(liveQuotePage2.quotes.length, 1)
+    assert.equal(liveQuotePage2.quotes[0].id, quoteId)
+    assert.notEqual(liveQuotePage2.quotes[0].id, insertedAfterCursor.id)
+    assert.equal(liveQuotePage2.has_more, false)
+    assert.equal(liveQuotePage2.next_cursor, null)
+
+    // Make the original sent quote expire without changing its persisted
+    // lifecycle status. Both main-list and Rehber history must derive the
+    // same display state from the stored validity timestamp.
+    await tx.unsafe(
+      `UPDATE da_quote SET status = 'sent', valid_until = now() - interval '1 day'
+       WHERE id = $1 AND organization_id = $2`,
+      [quoteId, orgId]
+    )
     const contactHistoryPage1 = await svc.listContactQuoteHistory(
       orgId, "dact_veli_99", { limit: 1 }, ctx as any
     )
@@ -1302,6 +1382,8 @@ async function run() {
     const recipientHistoryRow = contactHistoryRows.find(q => q.id === quoteId)
     const targetHistoryRow = contactHistoryRows.find(q => q.id === targetHistoryQuote.id)
     assert.equal(recipientHistoryRow.relation, "recipient")
+    assert.equal(recipientHistoryRow.status, "sent", "the persisted lifecycle status remains unchanged")
+    assert.equal(recipientHistoryRow.effective_status, "expired", "Rehber history derives the same expired display state")
     assert.equal(recipientHistoryRow.sends.length, 1)
     assert.equal(recipientHistoryRow.sends[0].recipient_contact_id, "dact_veli_99")
     assert.equal(targetHistoryRow.relation, "target")
