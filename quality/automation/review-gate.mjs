@@ -743,6 +743,9 @@ export function snapshotPayload(s, inventory = feedbackInventory(s)) {
   // Keep one canonical live feedback version beside the evidence snapshot.
   // Foundation and owner-dispatched consumers pair this with pre-resume.json;
   // both must describe the same PR/HEAD/base and feedback inventory.
+  // Reuse one deterministic evaluation for both report diagnostics and
+  // failure codes; parsing the same reports twice adds no independent proof.
+  const evaluation = evaluate(s)
   return {
     pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
     main: s.main, behind: s.behind, state: s.state, mergeable: s.mergeable, draft: s.draft,
@@ -754,7 +757,7 @@ export function snapshotPayload(s, inventory = feedbackInventory(s)) {
     reviewFingerprint: reviewDiffFingerprint(s),
     reviewDiffFileCount: s.prFiles.length,
     reviewDiagnostics: reviewStateDiagnostics(s),
-    ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures
+    ci: s.ci, reports: evaluation.reports, failures: evaluation.failures
   }
 }
 
