@@ -88,6 +88,30 @@ test('planner and acceptance contract suites have one PR-time owner', () => {
   assert.match(hygiene.slice(setupNodeAt, plannerStepAt), /if: github\.event_name != 'pull_request'/)
 })
 
+test('Foundation owns shared automation tests while Governance runs only the remaining PR suites', () => {
+  const foundation = read('.github/workflows/identity-organization-foundation.yml')
+  const governance = read('.github/workflows/governance-automation.yml')
+  const foundationStepAt = foundation.indexOf('name: Review and learning record unit contracts')
+  const foundationStepEnd = foundation.indexOf('\n      - name:', foundationStepAt + 1)
+  const foundationStep = foundation.slice(foundationStepAt, foundationStepEnd)
+  const shared = [
+    'quality/automation/review-gate.test.mjs',
+    'quality/automation/documentation-consistency.test.mjs',
+    'quality/automation/session-contract.test.mjs',
+    'quality/automation/task-completion-gate.test.mjs',
+    'quality/automation/repo-pulse.test.mjs',
+  ]
+  for (const path of shared) {
+    assert.ok(foundationStep.includes(path), 'Foundation must run ' + path + ' on every PR')
+    assert.ok(governance.includes(path), 'the broader Governance inventory must know about ' + path)
+  }
+  assert.ok(governance.includes('if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]'))
+  assert.ok(governance.includes('test_files+=("$path")'))
+  assert.ok(governance.includes('node --test "${test_files[@]}"'))
+  assert.ok(governance.includes('node --test quality/automation/*.test.mjs quality/governance/*.test.mjs'),
+    'manual/scheduled runs must retain the complete automation suite')
+})
+
 test('GAP skill documents the bound format', () => {
   const skill = read('.agents/skills/task-completion-audit/SKILL.md')
   assert.ok(skill.includes('TASK-GAP-AUDIT'))
