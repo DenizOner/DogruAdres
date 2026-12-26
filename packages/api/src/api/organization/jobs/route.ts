@@ -52,7 +52,7 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
     can_manage_applications:Boolean(applicationReadActor&&applicationManageActor),
    })
   }
-  const actor=listingActor??applicationReadActor??applicationManageActor
+  const actor=listingActor??applicationReadActor
   if(!actor)return res.status(403).json({message:"Access denied"})
   return res.status(200).json({
    listings:await service.organizationListings(actor,p.data.organization_id),
