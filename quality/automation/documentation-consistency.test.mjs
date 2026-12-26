@@ -71,6 +71,18 @@ test('PR review, GAP, and learning instructions share one paired evidence captur
   assert.ok(handoff.includes('do not repeat the same live evidence capture'))
 })
 
+test('planner and acceptance contract suites have one PR-time owner', () => {
+  const foundation = read('.github/workflows/identity-organization-foundation.yml')
+  const hygiene = read('.github/workflows/ci-workflow-and-secret-hygiene.yml')
+  const suites = 'quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs'
+  assert.ok(foundation.includes(suites),
+    'Foundation static must retain the canonical PR-time planner and acceptance tests')
+  assert.ok(hygiene.includes("if: github.event_name != 'pull_request'"),
+    'CI Workflow & Secret Hygiene must retain manual/scheduled fallback only')
+  assert.ok(hygiene.includes('CI impact planner contract tests'))
+  assert.ok(hygiene.includes(suites))
+})
+
 test('GAP skill documents the bound format', () => {
   const skill = read('.agents/skills/task-completion-audit/SKILL.md')
   assert.ok(skill.includes('TASK-GAP-AUDIT'))
