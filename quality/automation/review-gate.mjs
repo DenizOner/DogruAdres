@@ -910,13 +910,24 @@ export function prReady06Ok(s) {
   if (s.base === s.main && s.behind === 0) return true
   if (s.mergeable !== 'MERGEABLE') return false
   if (!Array.isArray(s.prFiles) || !Array.isArray(s.mainDeltaFiles)) return false
-  const prPaths = new Set(s.prFiles.map(f => typeof f === 'string' ? f : f?.filename).filter(Boolean))
+  const prPaths = new Set()
+  for (const f of s.prFiles) {
+    if (typeof f === 'string' && f) prPaths.add(f)
+    else if (f && typeof f === 'object') {
+      if (typeof f.filename === 'string' && f.filename) prPaths.add(f.filename)
+      if (typeof f.previous_filename === 'string' && f.previous_filename) prPaths.add(f.previous_filename)
+    }
+  }
   if (prPaths.size === 0 && s.prFiles.length > 0) return false
   for (const raw of s.mainDeltaFiles) {
     const file = typeof raw === 'string' ? raw : raw?.filename
     if (!file || typeof file !== 'string') return false
     if (SHARED_SENSITIVE_MAIN_DELTA_RE.test(file)) return false
     if (prPaths.has(file)) return false
+    if (raw && typeof raw === 'object' && typeof raw.previous_filename === 'string' && raw.previous_filename) {
+      if (SHARED_SENSITIVE_MAIN_DELTA_RE.test(raw.previous_filename)) return false
+      if (prPaths.has(raw.previous_filename)) return false
+    }
   }
   return true
 }
@@ -1364,10 +1375,20 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const comparison = api(root + '/compare/' + p.baseRefOid + '...' + p.headRefOid)
     let mainDeltaFiles = []
     if (p.baseRefOid !== main || comparison.behind_by > 0) {
-      const mainComparison = api(root + '/compare/' + p.baseRefOid + '...' + main)
-      mainDeltaFiles = Array.isArray(mainComparison.files) && mainComparison.files.length < 300
-        ? mainComparison.files.map(f => f.filename)
-        : null
+      const deltaBase = comparison.behind_by > 0 ? comparison.merge_base_commit?.sha : p.baseRefOid
+      if (!sha(deltaBase)) {
+        mainDeltaFiles = null
+      } else {
+        const mainComparison = api(root + '/compare/' + deltaBase + '...' + main)
+        if (mainComparison.merge_base_commit?.sha === deltaBase &&
+            Array.isArray(mainComparison.files) &&
+            mainComparison.files.length < 300) {
+          mainDeltaFiles = mainComparison.files.flatMap(f =>
+            [f?.filename, f?.previous_filename].filter(x => typeof x === 'string' && x.length > 0))
+        } else {
+          mainDeltaFiles = null
+        }
+      }
     }
     // Use REST issue comments for the stable user.type + author_association
     // trust contract; gh pr view above is intentionally limited to PR metadata.
