@@ -71,6 +71,14 @@ describe("Job Board workspace composition", () => {
     ]) expect(value).toBeDefined()
   })
 
+  it("preserves the Organization-wide application inbox for read-authorized members", () => {
+    expect(htmlJobBoardOrganization).toContain('id="company-job-applications-all"')
+    expect(scriptJobBoard).toContain("loadCompanyJobApplications(null)")
+    expect(scriptJobBoard).toContain("data.access_level==='applications'")
+    expect(scriptJobBoard).toContain("companyJobApplicationListingId?'&listing_id='")
+    expect(scriptJobBoard).toContain("Kuruluş başvuru kutusu")
+  })
+
   it("keeps the Company Job Board permission UI independent from the HR panel", () => {
     expect(htmlJobBoardOrganization).toContain('id="company-job-permissions"')
     expect(htmlJobBoardOrganization).toContain('value="job.listings.manage"')
