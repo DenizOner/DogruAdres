@@ -16,7 +16,7 @@ export const JobCandidateProfileVersion = model.define("da_job_candidate_profile
   profile_completed_at:model.dateTime().nullable(),
   retention_class:model.text().default("job-candidate-profile"),
 }).indexes([
-  {name:"IDX_da_job_candidate_profile_version_identity",on:["profile_id","person_id","version"],unique:true},
+  {name:"da_job_candidate_profile_version_identity",on:["profile_id","person_id","version"],unique:true},
   {name:"IDX_da_job_candidate_profile_version_person",on:["person_id","version"]},
 ]).checks([
   {name:"da_job_candidate_profile_version_positive",expression:'"version" > 0'},
