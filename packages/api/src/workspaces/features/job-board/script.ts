@@ -121,11 +121,13 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
       if(!result||result.status!=='submitted')throw new Error('Invalid application response');
       jobBoardStatus('personal-job-detail-status','Başvurunuz alındı.');
     }catch(error){
-      jobBoardStatus('personal-job-detail-status',error&&error.httpStatus===403
-        ?'Başvuru için gerçek kişi kimlik doğrulaması gerekiyor. Platformda onaylı bir doğrulama sağlayıcısı bağlanana kadar başvuru kabul edilmiyor.'
-        :error&&error.httpStatus===409
-          ?'Başvuru yapılamadı. Kişisel cep telefonunuzu ve aday profilinizi tamamlayın; aynı ilana ikinci kez başvurulamaz.'
-          :jobBoardMessage(error,'Başvuru gönderilemedi.'));
+      jobBoardStatus('personal-job-detail-status',error&&error.data&&error.data.code==='JOB_APPLICATION_RETENTION_POLICY_REQUIRED'
+        ?'Başvuru kaydı, merkezi kişisel veri saklama/silme politikası (#589) ve gerçek kişi doğrulama entegrasyonu etkinleşene kadar kapalıdır.'
+        :error&&error.httpStatus===403
+          ?'Başvuru için gerçek kişi kimlik doğrulaması gerekiyor. Platformda onaylı bir doğrulama sağlayıcısı bağlanana kadar başvuru kabul edilmiyor.'
+          :error&&error.httpStatus===409
+            ?'Başvuru yapılamadı. Kişisel cep telefonunuzu ve aday profilinizi tamamlayın; aynı ilana ikinci kez başvurulamaz.'
+            :jobBoardMessage(error,'Başvuru gönderilemedi.'));
     }
   }
   function checkedJobActions(form){
