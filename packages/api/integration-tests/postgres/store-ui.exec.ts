@@ -31,6 +31,7 @@ import { runCartConcurrencySuite } from "./fixtures/cart-concurrency-suite"
 import { runBuyerRevokeRaceSuite } from "./fixtures/buyer-revoke-race-suite"
 import { runAlphaBuyerRevokeSuite } from "./fixtures/alpha-buyer-revoke-suite"
 import { runAdminRoleGuardSuite } from "./fixtures/admin-role-guard-suite"
+import { isStrongPassword } from "../../src/infrastructure/http/password-policy"
 import { runProductGrantSuite } from "./fixtures/product-grant-suite"
 import { runStoreNameTransferSuite } from "./fixtures/store-name-transfer-suite"
 import { runStoreNameRaceSuite } from "./fixtures/store-name-race-suite"
@@ -8133,7 +8134,8 @@ export default async function({container}:any){
     const signupChrome=new B06Chrome(host,"B");browsers.push(signupChrome)
     await signupChrome.start(crt)
     const signupEmail="b22-signup-"+randomBytes(10).toString("hex")+"@example.invalid"
-    const signupPassword="Task-Strong-"+randomBytes(18).toString("hex")
+    const signupPassword="Task-Strong-9f4c2a7e6b1d8c3a"
+    assert.equal(isStrongPassword(const signupPassword),true)
     const signupPhone="+905551234569"
     const beforePeople=Number((await q("select count(*)::int n from da_person"))[0].n)
     const badSignup=await signupChrome.eval(`(async()=>{
@@ -8561,7 +8563,8 @@ export default async function({container}:any){
     const foreignDraftChrome=new B06Chrome(host,"B");browsers.push(foreignDraftChrome)
     await foreignDraftChrome.start(crt)
     const foreignEmail="b22-foreign-draft-"+randomBytes(10).toString("hex")+"@example.invalid"
-    const foreignPassword="Task-Strong-"+randomBytes(18).toString("hex")
+    const foreignPassword="Task-Strong-7c2e5b9d4a8f1c6e"
+    assert.equal(isStrongPassword(const foreignPassword),true)
     await foreignDraftChrome.click("#register-details summary")
     await foreignDraftChrome.input("#register input[name=first_name]","Synthetic")
     await foreignDraftChrome.input("#register input[name=last_name]","Other")
@@ -9210,7 +9213,8 @@ export default async function({container}:any){
     const reviewChrome=new B06Chrome(host,"B");browsers.push(reviewChrome)
     await reviewChrome.start(crt)
     const reviewEmail="b22-review-"+randomBytes(10).toString("hex")+"@example.invalid"
-    const reviewPassword="Task-Strong-"+randomBytes(18).toString("hex")
+    const reviewPassword="Task-Strong-3d8a6f1c9e4b2a7d"
+    assert.equal(isStrongPassword(const reviewPassword),true)
     await reviewChrome.click("#register-details summary")
     await reviewChrome.input("#register input[name=first_name]","Synthetic")
     await reviewChrome.input("#register input[name=last_name]","Reviewer")
