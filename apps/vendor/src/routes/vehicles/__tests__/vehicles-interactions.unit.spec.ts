@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { describe, it, expect } from "bun:test"
 import { VehicleModals } from "../VehicleModals"
 import { VehiclesTable } from "../VehiclesTable"

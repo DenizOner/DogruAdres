@@ -15,6 +15,7 @@ import { VehiclesHeader } from "./VehiclesHeader"
 import { VehiclesTable } from "./VehiclesTable"
 import { VehicleModals } from "./VehicleModals"
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const config = defineRouteConfig({
   label: "Müşteri Araçları",
   icon: TruckFast,
@@ -26,7 +27,9 @@ export type { VehicleItem, OrgInfo, VehicleFormValues }
 export default function VehiclesPage() {
   const { t } = useTranslation()
   const tRef = useRef(t)
-  tRef.current = t
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
   const [loadingOrgs, setLoadingOrgs] = useState(true)
   const [loadingVehicles, setLoadingVehicles] = useState(false)
   const [organizations, setOrganizations] = useState<OrgInfo[]>([])
@@ -71,6 +74,7 @@ export default function VehiclesPage() {
   }, [])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchCsrfToken()
   }, [fetchCsrfToken])
 
@@ -126,6 +130,7 @@ export default function VehiclesPage() {
   }, [])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchOrganizations()
   }, [fetchOrganizations])
 
@@ -211,6 +216,7 @@ export default function VehiclesPage() {
 
   useEffect(() => {
     if (activeOrg) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       void fetchVehicles(activeOrg.id)
     }
   }, [activeOrg, fetchVehicles])
