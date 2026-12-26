@@ -58,7 +58,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     view:z.enum(["listings","applications"]).optional(),
     listing_id:listing.optional(),
   }).strict().safeParse(req.query)
-  if (!parsed.success) return res.status(400).json({message:"Invalid input"})
+  if (!parsed.success || (parsed.data.view !== "applications" && parsed.data.listing_id)) {
+    return res.status(400).json({message:"Invalid input"})
+  }
   try {
     const service = req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
     const organizationId = parsed.data.organization_id
