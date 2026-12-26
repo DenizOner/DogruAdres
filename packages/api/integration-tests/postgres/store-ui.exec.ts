@@ -28,6 +28,8 @@ import {verifyVehicleAndQuoteE2E} from "./vehicle-quote-e2e.accept"
 import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
 import { resolveChromeCoreShard } from "./fixtures/chrome-core-shard"
 import { runCartConcurrencySuite } from "./fixtures/cart-concurrency-suite"
+import { runBuyerRevokeRaceSuite } from "./fixtures/buyer-revoke-race-suite"
+import { runAlphaBuyerRevokeSuite } from "./fixtures/alpha-buyer-revoke-suite"
 import { runStoreNameTransferSuite } from "./fixtures/store-name-transfer-suite"
 import { runStoreNameRaceSuite } from "./fixtures/store-name-race-suite"
 import {createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
@@ -5587,101 +5589,31 @@ export default async function({container}:any){
     process.stdout.write("\nPASS B22 native Cart TTL units: actual PostgreSQL Cart lease bounded by 120 seconds on Mercur 2.4; checkout/payment still disabled\n")
     process.stdout.write("\nPASS B22 concurrent native Cart checkout: two separate Medusa processes observed shared PostgreSQL Cart lock after L at PG16 OrderGroup INSERT barrier; one completed Cart, one OrderGroup/Order, zero payment, unchanged Buyer attribution\n")
 
-    // Deterministic L/commit race using the production buyer-permission
-    // advisory lock and the real Chrome Owner mutation. No successful Cart
-    // completion, OrderGroup or payment is exercised in this test.
-    await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible'")
-    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
-    const buyerRevokeBarrier=new Client({connectionString:u.toString()})
-    await buyerRevokeBarrier.connect()
-    let pendingBuyerRevoke:Promise<{status:number;error?:string}>|undefined
-    try{
-      await buyerRevokeBarrier.query("BEGIN")
-      const barrierPid=(await buyerRevokeBarrier.query(
-        "select pg_backend_pid()::int as pid"
-      )).rows[0].pid as number
-      await buyerRevokeBarrier.query(
-        "select pg_advisory_xact_lock(hashtext('b22-buyer-purchase'),hashtext($1))",
-        [organizations[1].id+":"+B.person]
-      )
-      pendingBuyerRevoke=betaPermission("revoke").then(
-        (response:any)=>({status:response.status as number}),
-        (error:unknown)=>({status:0,error:String(error)})
-      )
-      // Prove that the actual browser-driven mutation is already waiting on
-      // this exact lock; merely starting a Promise would not prove overlap.
-      await until(async()=>{
-        const waiting=await q(`select count(*)::int n from pg_locks held
-          join pg_locks waiting
-            on waiting.locktype='advisory'
-           and waiting.database=held.database
-           and waiting.classid=held.classid
-           and waiting.objid=held.objid
-           and waiting.objsubid=held.objsubid
-           and waiting.pid<>held.pid
-           and waiting.granted=false
-          where held.pid=$1 and held.locktype='advisory'
-            and held.granted=true`,[barrierPid])
-        return waiting[0].n===1
-      },30000,"B22 real Chrome Owner revoke waits on existing grant lock")
-      assert.equal(await foundation.authorizeBuyerCheckout(
-        hookProbeCart.id,nativeCustomer.id,[gammaSellerId]
-      ),true,"L before the concurrent Owner revoke commits must see the prior grant")
-    } finally {
-      try{await buyerRevokeBarrier.query("ROLLBACK")}
-      finally{await buyerRevokeBarrier.end()}
-    }
-    assert.ok(pendingBuyerRevoke,"Expected a real in-flight browser revocation")
-    assert.equal((await pendingBuyerRevoke).status,200)
-    assert.equal(await foundation.authorizeBuyerCheckout(
-      hookProbeCart.id,nativeCustomer.id,[gammaSellerId]
-    ),true,"An independent Beta protected Owner retains authority after self-grant revoke")
+    await runBuyerRevokeRaceSuite({
+      u,
+      reviewer,
+      browser,
+      q,
+      until,
+      organizations,
+      B,
+      betaPermission,
+      foundation,
+      hookProbeCart,
+      hookProbeOffer,
+      nativeCustomer,
+      gammaSellerId,
+      sellerGamma,
+      readNativeCart,
+      betaScopeUrl,
+      claimCart,
+      customerCart,
+      betaSellerBlock,
+      completeCartWithSplitOrdersWorkflow,
+      container,
+      query,
+    })
     process.stdout.write("PASS B22 Owner authority: advisory barrier proved a real grant revocation commit; native Buyer scope remains authorized by protected Owner, not an obsolete self-grant\n")
-    assert.equal((await readNativeCart(betaScopeUrl)).status,200,
-      "Protected Beta Owner's own Cart stays readable after self-grant revocation")
-    assert.equal((await claimCart(organizations[1].id,customerCart.id)).status,403,
-      "Even an Owner cannot replace an existing Alpha immutable Cart attribution")
-    // Keep this test a safe native checkout DENIAL: a fresh Owner Store block
-    // (not self-grant revocation) causes the actual Mercur hook to refuse.
-    await browser.send("Page.bringToFront")
-    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
-    assert.equal((await betaSellerBlock("block",sellerGamma.id,gammaSellerId)).status,200)
-    assert.equal(await foundation.authorizeBuyerCheckout(
-      hookProbeCart.id,nativeCustomer.id,[gammaSellerId]
-    ),false,"Store Buyer Organization block overrides even protected Owner authority")
-    const hookRun=await completeCartWithSplitOrdersWorkflow(container).run({
-      input:{cart_id:hookProbeCart.id},throwOnError:false
-    })
-    const hookErrorText=(hookRun.errors??[]).map((entry:any)=>
-      String(entry.error?.message??entry.error??entry.message??"")).join("\n")
-    assert.match(hookErrorText,/B22_CHECKOUT_AUTHORIZATION_DENIED/,
-      "Mercur validate must deny the protected Owner's Cart because its Store buyer block is active")
-    assert.equal((await q("select count(*)::int n from order_group where cart_id=$1",[hookProbeCart.id]))[0].n,0)
-    const {data:hookOrderLinks}=await query.graph({
-      entity:"order_cart",fields:["order_id"],filters:{cart_id:hookProbeCart.id}
-    })
-    assert.equal(hookOrderLinks.length,0)
-    const {data:hookPaymentLinks}=await query.graph({
-      entity:"cart_payment_collection",fields:["payment_collection_id"],
-      filters:{cart_id:hookProbeCart.id}
-    })
-    assert.equal(hookPaymentLinks.length,0)
-    const {data:hookCartAfter}=await query.graph({
-      entity:"cart",fields:["id","total","completed_at","customer.id","items.id",
-        "items.offer.id","items.offer.seller_id"],filters:{id:hookProbeCart.id}
-    })
-    assert.equal(hookCartAfter.length,1)
-    assert.equal(Number(hookCartAfter[0].total),0)
-    assert.equal(hookCartAfter[0].completed_at,null)
-    assert.equal(hookCartAfter[0].customer?.id,nativeCustomer.id)
-    assert.equal(hookCartAfter[0].items.length,1)
-    assert.equal(hookCartAfter[0].items[0].offer?.id,hookProbeOffer.id)
-    assert.equal(hookCartAfter[0].items[0].offer?.seller_id,gammaSellerId)
-    assert.equal((await betaSellerBlock("unblock",sellerGamma.id,gammaSellerId)).status,200)
-    assert.equal(await foundation.authorizeBuyerCheckout(
-      hookProbeCart.id,nativeCustomer.id,[gammaSellerId]
-    ),true,"Unblocking restores inherited Owner authority independently of an explicit grant")
     process.stdout.write("PASS B22 real Mercur validate: protected Owner still authorized after self-grant revoke, but Store Buyer Organization block denies native checkout with zero OrderGroup/Order/payment; unblock restores L\n")
     process.stdout.write("NOT TESTED B22: successful order placement, authorization/capture with a real payment provider, post-L overlap orchestration, independent exact-PR acceptance\n")
 
@@ -5721,76 +5653,26 @@ export default async function({container}:any){
       pgUrl: u.toString(),
       container,
     })
-    // Continue the Alpha Buyer/permission tests from the real Owner workspace.
-    await browser.send("Page.bringToFront")
-    await browser.wait("document.visibilityState==='visible'")
-    await browser.select(organizations[0].name,"owner")
-    await browser.wait("!document.getElementById('buyer-grants-panel').hidden")
-
-    const forgedBuyer=await reviewer.eval(`(async()=>{
-      const r=await fetch('/organization/buyer-context?organization_id=${encodeURIComponent(organizations[0].id)}&actor_id=cus_forged')
-      return r.status
-    })()`)
-    assert.equal(forgedBuyer,400,"Forged Customer context rejected")
-    // Actual browser selection, not only an HTTP request: B's newly-active
-    // Alpha membership is refreshed before selecting that Organization.
-    await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible'")
-    await reviewer.eval("window.__b22ReloadMarker=true")
-    await reviewer.send("Page.reload",{ignoreCache:true})
-    await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('workspace').hidden===false && document.readyState==='complete' && document.getElementById('status').textContent === 'Oturum açık' && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
-    await reviewer.select(organizations[0].name,"member")
-    await reviewer.wait("!document.getElementById('buyer-context-panel').hidden")
-    assert.equal(await reviewer.eval(`document.getElementById('buyer-context-status').textContent.includes('Sepet ve ödeme henüz kullanıma açık değil')`),true)
-
-    await browser.send("Page.bringToFront")
-    await browser.wait("document.visibilityState==='visible'")
-    await browser.wait("!document.getElementById('buyer-grants-panel').hidden")
-    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
-    await browser.eval(`document.querySelector('#buyer-grants-form select[name=membership_id]').value=${JSON.stringify(alphaMember.id)}`)
-    await browser.click('#buyer-grants-form button[value="revoke"]')
-    await until(async()=>{
-      const rows=await q(`select revoked_at from da_organization_buyer_permission
-        where id=$1`,[buyerGrant.id])
-      return rows.length===1&&!!rows[0].revoked_at
-    },19000,"B22 Chrome Owner revokes explicit buyer.purchase")
-    const buyerRevoked=await q(`select count(*)::int n from da_audit_event e
-      join da_audit_outbox x on x.source_audit_event_id=e.id
-      where e.action='organization.buyer_permission_revoked'
-        and e.actor_person_id=$1 and e.organization_id=$2
-        and e.target_id=$3 and e.previous_values->>'grant_id'=$4`,
-      [A.person,organizations[0].id,B.person,buyerGrant.id])
-    assert.equal(buyerRevoked[0].n,1,"Revocation must emit canonical outbox")
-    assert.equal(await foundation.authorizeBuyerCheckout(
-      customerCart.id,nativeCustomer.id,cartStoreIds
-    ),false,"A buyer.purchase revocation committed before L must deny checkout")
-    await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible'")
-    const deniedAfterRevoke=await reviewer.eval(`(async()=>{
-      const r=await fetch('/organization/buyer-context?organization_id=${encodeURIComponent(organizations[0].id)}')
-      return r.status
-    })()`)
-    assert.equal(deniedAfterRevoke,403,"Server rechecks revoked buyer.purchase")
-    assert.equal((await readNativeCart(
-      buyerCart(organizations[0].id,customerCart.id))).status,403,
-      "Revoked buyer.purchase cannot read even its own native Cart")
-    assert.equal((await claimCart(organizations[0].id,customerCart.id)).status,403,
-      "Revoked buyer.purchase must not renew an earlier immutable Cart attribution")
-
-    assert.equal(await reviewer.eval(`(async()=>{
-      const r=await fetch(${JSON.stringify(customerContext(organizations[0].id))})
-      return r.status
-    })()`),403,"Revoked buyer.purchase denies even a valid native Customer")
-
-    await reviewer.click('#buyer-context-refresh')
-    await reviewer.wait("document.getElementById('buyer-context-panel').hidden===true")
-    await browser.send("Page.bringToFront")
-    await browser.wait("document.visibilityState==='visible'")
+    await runAlphaBuyerRevokeSuite({
+      browser,
+      reviewer,
+      q,
+      until,
+      organizations,
+      A,
+      B,
+      alphaMember,
+      buyerGrant,
+      foundation,
+      customerCart,
+      nativeCustomer,
+      cartStoreIds,
+      readNativeCart,
+      buyerCart,
+      claimCart,
+      customerContext,
+    })
     process.stdout.write("PASS B22 Chrome: explicit buyer.purchase remains mandatory for Alpha Member; cross-Organization, forged actor and revoked Member denied; protected Owner independent\n")
-
-    assert.equal((await q(`select count(*)::int n from da_organization_buyer_permission
-      where person_id=$1 and organization_id=$2 and revoked_at is null`,
-      [B.person,organizations[0].id]))[0].n,0)
     process.stdout.write("PASS B22 Chrome: Owner grants and revokes Alpha Member buyer.purchase with real audit/outbox, idempotent replay; independent protected Owner authority creates no self-grant\n")
     await verifyCustomerUnlinkRace({reviewer,q,person:B.person,host,crt,
       privateOrigin:topology.privateOrigin,publishableToken:b22PublishableKey.token})
