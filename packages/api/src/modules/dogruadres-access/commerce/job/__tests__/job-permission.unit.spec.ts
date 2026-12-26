@@ -1,4 +1,4 @@
-import { authorizedJobOrganizationDecision, effectiveJobAllowed, isJobPermission } from "../job-permission"
+import { authorizedJobOrganizationDecision, effectiveJobAllowed, hasCanonicalJobBoardProvisioning, isJobPermission } from "../job-permission"
 import { IdentityAccessDenied, isCurrentProtectedOwner } from "../../../sessions/identity-session"
 import { verifiedActiveHrMembership } from "../../hr/hr-permission"
 import DogruAdresAccessModuleService from "../../../service"
@@ -154,5 +154,95 @@ describe("Job Board Access module service adapter", () => {
       membership_id:adapterActor.membership_id,role:"member",
     })
     expect(db.execute).toHaveBeenCalledTimes(3)
+  })
+})
+
+
+
+describe("Canonical Job Board Organization provisioning proof", () => {
+  const organizationId = "daorg_company"
+
+  it("accepts exactly one active Organization with the complete canonical Staff provisioning evidence", async () => {
+    const db = { execute: jest.fn().mockResolvedValue([{ id: organizationId }]) }
+    await expect(hasCanonicalJobBoardProvisioning(db as any, organizationId)).resolves.toBe(true)
+
+    expect(db.execute).toHaveBeenCalledTimes(1)
+    const [sql, parameters] = db.execute.mock.calls[0]
+    expect(parameters).toEqual([organizationId])
+    for (const required of [
+      "o.status='active'",
+      "o.deleted_at is null",
+      "e.action='organization.provisioned'",
+      "e.module='dogruadres-access'",
+      "e.role_context='platform_staff'",
+      "e.resource='organization'",
+      "e.target_id=o.id",
+      "e.new_values->>'staff_grant_id' is not null",
+      "e.new_values->>'staff_resource'='platform'",
+      "e.new_values->>'staff_task' in ('organization.provision','organization.review')",
+      "e.deleted_at is null",
+      "join da_security_outbox so on so.audit_event_id=e.id",
+      "limit 2 for share of o",
+    ]) expect(sql).toContain(required)
+  })
+
+  it.each([
+    ["no active provisioned Organization", []],
+    ["a row outside the requested Organization", [{ id: "daorg_other" }]],
+    ["ambiguous duplicate Organization rows", [{ id: organizationId }, { id: organizationId }]],
+  ])("rejects %s", async (_label, rows) => {
+    const db = { execute: jest.fn().mockResolvedValue(rows) }
+    await expect(hasCanonicalJobBoardProvisioning(db as any, organizationId)).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledWith(expect.any(String), [organizationId])
+  })
+})
+
+describe("Job Board permission evaluator defensive branches", () => {
+  it("treats duplicate personal rows as no personal decision and still evaluates the group union", async () => {
+    const db = fakeDb([
+      [{ mode: "deny" }, { mode: "allow" }],
+      [{ actions: ["job.applications.read"] }],
+    ])
+    await expect(effectiveJobAllowed(db, "damem_member", "job.applications.read")).resolves.toBe(true)
+  })
+
+  it("ignores malformed group action containers and non-Job-Board actions", async () => {
+    const db = fakeDb([
+      [],
+      [
+        { actions: "job.listings.manage" },
+        { actions: null },
+        { actions: ["hr.employees.read", "job.applications.manage", "job.applications.manage"] },
+      ],
+    ])
+    await expect(effectiveJobAllowed(db, "damem_member", "job.applications.manage")).resolves.toBe(true)
+  })
+
+  it("does not treat an unknown personal permission mode as a grant", async () => {
+    const db = fakeDb([[{ mode: "unexpected" }], []])
+    await expect(effectiveJobAllowed(db, "damem_member", "job.listings.manage")).resolves.toBe(false)
+  })
+})
+
+describe("Job Board legacy Admin authorization", () => {
+  it("requires a current group grant for a legacy Admin and never grants from the role label alone", async () => {
+    const legacyAdmin = { ...current, role: "admin" }
+    ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(legacyAdmin)
+
+    const deniedDb = { execute: jest.fn()
+      .mockResolvedValueOnce([{ id: "daorg_company" }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]) }
+    await expect(authorizedJobOrganizationDecision(
+      deniedDb as any, "token", "daorg_company", "job.applications.read",
+    )).resolves.toBeNull()
+
+    const grantedDb = { execute: jest.fn()
+      .mockResolvedValueOnce([{ id: "daorg_company" }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ actions: ["job.applications.read"] }]) }
+    await expect(authorizedJobOrganizationDecision(
+      grantedDb as any, "token", "daorg_company", "job.applications.read",
+    )).resolves.toMatchObject({ role: "admin", membership_id: current.membership_id })
   })
 })
