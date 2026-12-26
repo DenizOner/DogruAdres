@@ -1,3 +1,5 @@
+import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+
 /**
  * HTTP boundary contracts for DA-JOB.
  *
@@ -64,19 +66,19 @@ const PROFILE_INPUT = {
   }],
 }
 
-function response() {
-  const res: any = {}
+function response(): MedusaResponse {
+  const res: Record<string, jest.Mock> = {}
   for (const method of ["setHeader", "status", "json"]) {
     res[method] = jest.fn().mockReturnValue(res)
   }
-  return res
+  return res as unknown as MedusaResponse
 }
-function request(service: any, overrides: Record<string, unknown> = {}) {
+function request(service: object, overrides: Record<string, unknown> = {}): MedusaRequest {
   return {
     query: {}, params: { id: LISTING }, body: undefined, headers: {},
     scope: { resolve: jest.fn(() => service) },
     ...overrides,
-  } as any
+  } as unknown as MedusaRequest
 }
 function serviceDouble() {
   return {
@@ -98,9 +100,9 @@ function serviceDouble() {
   }
 }
 function configureAccess(options: {
-  decision?: any
-  session?: any
-  staff?: any
+  decision?: unknown
+  session?: unknown
+  staff?: unknown
 } = {}) {
   const port = {
     personalSession: jest.fn().mockResolvedValue(options.session === undefined ? SESSION : options.session),
@@ -290,7 +292,7 @@ describe("Organization Job Board HTTP routes", () => {
       const res = response()
       await postOrganizationJobs(request(svc, { body: { action, ...body } }), res)
       expectStatus(res, 200)
-      expect((svc as any)[method]).toHaveBeenCalled()
+      expect(svc[method]).toHaveBeenCalled()
     }
   })
 
