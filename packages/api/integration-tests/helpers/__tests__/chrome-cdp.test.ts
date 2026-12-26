@@ -1,12 +1,32 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, existsSync, writeFileSync } from "node:fs"
+import { mkdtempSync, existsSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawn } from "node:child_process"
-import { ManagedChrome, killProcessTree } from "../chrome-cdp"
+import { ManagedChrome, killProcessTree, readDevToolsActivePort } from "../chrome-cdp"
 import { FailureCategory, TerminalTestError, Deadline } from "../timing"
 import { sanitizeDiagnosticRecord, formatSanitizedDiagnostic, classifyFailureCategory } from "../diagnostics"
+
+test("readDevToolsActivePort: accepts only a complete valid Chrome port announcement", () => {
+  const root = mkdtempSync(join(tmpdir(), "chrome-active-port-test-"))
+  const activePortFile = join(root, "DevToolsActivePort")
+  try {
+    assert.equal(readDevToolsActivePort(root), null)
+    writeFileSync(activePortFile, "9222\n")
+    assert.equal(readDevToolsActivePort(root), null, "A partial file must not be treated as ready")
+    writeFileSync(activePortFile, "0\n/devtools/browser/abcdefgh\n")
+    assert.equal(readDevToolsActivePort(root), null, "Port zero is not a listening endpoint")
+    writeFileSync(activePortFile, "65536\n/devtools/browser/abcdefgh\n")
+    assert.equal(readDevToolsActivePort(root), null, "Out-of-range ports must be rejected")
+    writeFileSync(activePortFile, "9222\n/devtools/page/abcdefgh\n")
+    assert.equal(readDevToolsActivePort(root), null, "A page target is not the browser startup marker")
+    writeFileSync(activePortFile, "9222\n/devtools/browser/abcdefgh\n")
+    assert.equal(readDevToolsActivePort(root), 9222)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
 
 test("ManagedChrome: send rejects immediately if not started or closed", async () => {
   const mc = new ManagedChrome({ profilePrefix: "chrome-unit-test-" })

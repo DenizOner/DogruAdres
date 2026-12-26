@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -52,6 +52,27 @@ export function getFreePort(): Promise<number> {
     })
     s.on("error", reject)
   })
+}
+
+/**
+ * Reads the port selected by Chrome when launched with --remote-debugging-port=0.
+ * Chrome writes the port and browser WebSocket path to DevToolsActivePort only
+ * after it has selected a real listening port. This removes the free-port TOCTOU
+ * race (time-of-check/time-of-use) between our test process and Chrome.
+ */
+export function readDevToolsActivePort(userDataDir: string): number | null {
+  const activePortFile = join(userDataDir, "DevToolsActivePort")
+  if (!existsSync(activePortFile)) return null
+  try {
+    const [rawPort, browserPath] = readFileSync(activePortFile, "utf8").split(/\r?\n/)
+    const port = Number(rawPort)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+    if (!/^\/devtools\/browser\/[A-Za-z0-9_-]{8,128}$/.test(browserPath ?? "")) return null
+    return port
+  } catch {
+    // Chrome may be writing the file; the caller retries until its own deadline.
+    return null
+  }
 }
 
 export function killProcessTree(proc: ChildProcess | undefined): void {
@@ -169,8 +190,8 @@ export class ManagedChrome {
     if (opts.caCertPath) {
       installNssTrust(this.root, opts.caCertPath, opts.certName ?? "B06 task CA")
     }
-    const port = await getFreePort()
-    const startupTimeoutMs = opts.cdpStartupTimeoutMs ?? 15000
+    let port = 0
+    const startupTimeoutMs = opts.cdpStartupTimeoutMs ?? 30000
     const userDataDir = join(this.root, "profile")
     const args = [
       "--headless=new",
@@ -193,8 +214,8 @@ export class ManagedChrome {
     this.chrome.stderr?.on("data", (chunk: Buffer | string) => {
       if (stderrBuf.length < 4096) {
         stderrBuf += String(chunk)
-        const m = stderrBuf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/([A-Za-z0-9_-]{8,128})/)
-        if (m) browserId = m[1]
+        const m = stderrBuf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/([A-Za-z0-9_-]{8,128})/)
+        if (m) { port = Number(m[1]); browserId = m[2] }
       }
     })
 
@@ -214,6 +235,8 @@ export class ManagedChrome {
             throw new TerminalTestError("B06 CDP startup failed: Chrome exited", FailureCategory.BROWSER_PROCESS_EXITED)
           }
           if (browserId) return true
+          if (!port) port = readDevToolsActivePort(userDataDir) ?? 0
+          if (!port) return false
           const reqMs = Math.max(100, Math.min(1500, remainingMs()))
           try {
             const res = await fetch(`http://127.0.0.1:${port}/json/version`, {

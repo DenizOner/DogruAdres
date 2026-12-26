@@ -12,6 +12,7 @@ import { join, resolve } from "node:path"
 import {
   findChromeBinary,
   getFreePort,
+  readDevToolsActivePort,
   killProcessTree,
   removeDirWithRetry,
 } from "../helpers/chrome-cdp"
@@ -68,7 +69,7 @@ export async function verifyNativeBrowser({
 }: NativeBrowserParams): Promise<void> {
   const chromePath = findChromeBinary()
   const storefrontPort = providedPort ?? (await getFreePort())
-  const cdpPort = await getFreePort()
+  let cdpPort = 0
   const storefrontDir = resolve(process.cwd(), "../../apps/storefront")
 
   const tempProfile = mkdtempSync(join(tmpdir(), "chrome-da-profile-"))
@@ -165,7 +166,7 @@ export async function verifyNativeBrowser({
     // 2. Launch real Chrome in headless mode with remote debugging port.
     chrome = spawn(chromePath, [
       "--headless=new",
-      `--remote-debugging-port=${cdpPort}`,
+      "--remote-debugging-port=0",
       "--remote-debugging-address=127.0.0.1",
       "--no-sandbox",
       "--disable-gpu",
@@ -174,7 +175,9 @@ export async function verifyNativeBrowser({
       "about:blank",
     ], { stdio: "ignore" })
 
-    // Wait for CDP readiness.
+    // Chrome selects an ephemeral debugging port itself and publishes it in
+    // DevToolsActivePort. This avoids a TOCTOU race from pre-allocating a port
+    // that another process may bind before Chrome starts listening.
     await until(async () => {
       if (chrome!.exitCode !== null || chrome!.signalCode !== null) {
         throw new TerminalTestError(
@@ -182,13 +185,25 @@ export async function verifyNativeBrowser({
           FailureCategory.BROWSER_PROCESS_EXITED,
         )
       }
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`, { signal: AbortSignal.timeout(2000) })
-      return res.ok
-    }, 15000, "Chrome CDP loopback readiness")
+      const announcedPort = readDevToolsActivePort(tempProfile)
+      if (!announcedPort) return false
+      cdpPort = announcedPort
+      try {
+        const res = await fetch(`http://127.0.0.1:${announcedPort}/json/version`, {
+          signal: AbortSignal.timeout(2000),
+        })
+        return res.ok
+      } catch {
+        // The ActivePort file can appear just before the HTTP endpoint accepts connections.
+        return false
+      }
+    }, 30000, "Chrome CDP loopback readiness via DevToolsActivePort")
+    assert.ok(Number.isInteger(cdpPort) && cdpPort > 0, "Chrome did not publish a valid CDP port")
+    const activeCdpPort = cdpPort
 
-    const tabs = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: AbortSignal.timeout(3000) })).json()
+    const tabs = await (await fetch(`http://127.0.0.1:${activeCdpPort}/json/list`, { signal: AbortSignal.timeout(3000) })).json()
     const pageTab = tabs.find((t: any) => t.type === "page") ||
-      (await (await fetch(`http://127.0.0.1:${cdpPort}/json/new`, { method: "PUT", signal: AbortSignal.timeout(3000) })).json())
+      (await (await fetch(`http://127.0.0.1:${activeCdpPort}/json/new`, { method: "PUT", signal: AbortSignal.timeout(3000) })).json())
     assert.ok(pageTab?.webSocketDebuggerUrl, "Missing Chrome page WebSocket debugger URL")
 
     ws = new WebSocket(pageTab.webSocketDebuggerUrl)
