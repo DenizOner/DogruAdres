@@ -11,6 +11,38 @@ export function isJobPermission(value:unknown):value is JobPermission {
   return typeof value==="string"&&(JOB_PERMISSIONS as readonly string[]).includes(value)
 }
 
+/**
+ * Job Board is only available to active Organizations with the canonical
+ * platform-staff provisioning/review proof. This is checked at the shared
+ * authorization boundary as well as again inside the Job Board transaction.
+ */
+export async function hasCanonicalJobBoardProvisioning(
+  db:SecuritySql,organizationId:string,
+):Promise<boolean>{
+  const rows=await db.execute(
+    `select o.id from da_organization o
+     where o.id=? and o.status='active' and o.deleted_at is null
+       and exists(
+         select 1
+         from da_audit_event e
+         join da_security_outbox so on so.audit_event_id=e.id
+         where e.organization_id=o.id
+           and e.action='organization.provisioned'
+           and e.module='dogruadres-access'
+           and e.role_context='platform_staff'
+           and e.resource='organization'
+           and e.target_id=o.id
+           and e.new_values->>'staff_grant_id' is not null
+           and e.new_values->>'staff_resource'='platform'
+           and e.new_values->>'staff_task' in ('organization.provision','organization.review')
+           and e.deleted_at is null
+       )
+     limit 2 for share of o`,
+    [organizationId],
+  ) as Array<{id:string}>
+  return rows.length===1&&rows[0].id===organizationId
+}
+
 export async function effectiveJobAllowed(db:SecuritySql,membershipId:string,action:JobPermission):Promise<boolean>{
   const personal=await db.execute(
     "select mode from da_organization_personal_permission where membership_id=? and action=? and deleted_at is null",
@@ -36,6 +68,9 @@ export async function authorizedJobOrganizationDecision(
   if(!isJobPermission(action))throw new IdentityAccessDenied()
   const current=await verifiedActiveHrMembership(db,token,organizationId)
   if(!current)return null
+  // Do not grant launcher or route permission for an Organization that the
+  // transactional Job Board service would later reject as unprovisioned.
+  if(!await hasCanonicalJobBoardProvisioning(db,organizationId))return null
   const owner=current.role==="owner"&&current.protected_owner&&
     await isCurrentProtectedOwner(db,current.person_id,organizationId)
   const allowed=owner
