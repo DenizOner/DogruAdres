@@ -264,10 +264,14 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
         const overridden = await generateMetadata({
           params: Promise.resolve({ locale: "tr" }),
         })
-        expect(overridden.title).toBe("DoğruAdres | Kurumsal Otomotiv AI4B Platformu")
+        expect(overridden.title).toEqual({
+          absolute: "DoğruAdres | Kurumsal Otomotiv AI4B Platformu",
+        })
         expect(overridden.description).toContain("Doğru müşteriye")
         expect(overridden.openGraph.siteName).toBe("DoğruAdres")
-        expect(overridden.openGraph.title).toBe(overridden.title)
+        expect(overridden.openGraph.title).toBe(
+          "DoğruAdres | Kurumsal Otomotiv AI4B Platformu",
+        )
         expect(overridden.openGraph.images[0]).toEqual(
           expect.objectContaining({
             url: "https://store.example.invalid/Logo.svg",
