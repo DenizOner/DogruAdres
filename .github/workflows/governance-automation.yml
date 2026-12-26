@@ -123,11 +123,7 @@ jobs:
             test_files=()
             for path in quality/automation/*.test.mjs quality/governance/*.test.mjs; do
               case "$path" in
-                quality/automation/review-gate.test.mjs|\\
-                quality/automation/documentation-consistency.test.mjs|\\
-                quality/automation/session-contract.test.mjs|\\
-                quality/automation/task-completion-gate.test.mjs|\\
-                quality/automation/repo-pulse.test.mjs) continue ;;
+                quality/automation/review-gate.test.mjs|quality/automation/documentation-consistency.test.mjs|quality/automation/session-contract.test.mjs|quality/automation/task-completion-gate.test.mjs|quality/automation/repo-pulse.test.mjs) continue ;;
               esac
               test_files+=("$path")
             done
