@@ -1,4 +1,13 @@
 import { htmlJobBoardPersonal, htmlJobBoardOrganization, htmlJobBoardPlatform } from "../html"
+import {
+  personalConsoleHtml,
+  organizationConsoleHtml,
+  platformConsoleHtml,
+  consoleHtml,
+  htmlJobBoardPersonal as composedJobBoardPersonal,
+  htmlJobBoardOrganization as composedJobBoardOrganization,
+  htmlJobBoardPlatform as composedJobBoardPlatform,
+} from "../../../shared/composition/html"
 import { scriptJobBoard } from "../script"
 import JobBoardModule, { DOGRUADRES_JOB_BOARD_MODULE } from "../../../../modules/dogruadres-job-board"
 import { JobBoardAuditOutbox } from "../../../../modules/dogruadres-job-board/models/job-board-audit-outbox"
@@ -16,6 +25,16 @@ describe("Job Board workspace composition", () => {
     expect(htmlJobBoardPersonal).toContain('id="personal-job-search-form"')
     expect(htmlJobBoardOrganization).toContain('id="company-job-board-panel"')
     expect(htmlJobBoardPlatform).toContain('id="platform-job-board-panel"')
+  })
+
+  it("composes and re-exports the three Job Board surfaces in their respective workspace documents", () => {
+    expect(personalConsoleHtml).toContain(htmlJobBoardPersonal)
+    expect(organizationConsoleHtml).toContain(htmlJobBoardOrganization)
+    expect(platformConsoleHtml).toContain(htmlJobBoardPlatform)
+    expect(consoleHtml).toBe(personalConsoleHtml)
+    expect(composedJobBoardPersonal).toBe(htmlJobBoardPersonal)
+    expect(composedJobBoardOrganization).toBe(htmlJobBoardOrganization)
+    expect(composedJobBoardPlatform).toBe(htmlJobBoardPlatform)
   })
 
   it("keeps the Company Job Board permission UI independent from the HR panel", () => {
