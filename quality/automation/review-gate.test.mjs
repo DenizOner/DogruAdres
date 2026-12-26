@@ -697,7 +697,8 @@ test('CLI adapter fetches full CI evidence only on the returned stable read', ()
     'source evidence is still read twice to detect concurrent feedback drift')
   const paths = f.calls.map(args => String(args.at(-1)))
   for (const path of ['/check-runs?', '/actions/runs?', '/statuses?', '/rulesets', '/actions/artifacts?name=']) {
-    assert.equal(paths.filter(value => value.includes(path)).length, 1,
+    const matches = paths.filter(value => path === '/rulesets' ? value.endsWith(path) : value.includes(path))
+    assert.equal(matches.length, 1,
       path + ' must be fetched only once, after source drift verification begins')
   }
 })
