@@ -111,15 +111,21 @@ export async function verifyVehicleAndQuoteE2E(
     f.elements.display_name.value = 'Ahmet Filo E2E';
     f.elements.contact_type.value = 'customer';
     f.elements.business_email.value = 'ahmet-e2e@example.invalid';
+    // A previous Chrome scenario may have left a Rehber filter in this
+    // long-lived signed-in workspace. This acceptance case requires the
+    // complete unfiltered first page containing all 105 seeded contacts.
+    const search = document.getElementById('company-contacts-search');
+    if (!search) throw new Error('Rehber search input is missing from the workspace');
+    search.value = '';
   })()`)
   await browser.click("#company-contact-form button[type='submit']")
   // The form submits asynchronously and triggers a background list refresh.
-  // Re-run the same visible Rehber search action so the following assertions
-  // observe a completed first page, not the previous organization's stale DOM.
+  // Explicitly refresh the unfiltered Rehber first page so the acceptance
+  // proves the visible list and its cursor control, not only a direct API call.
   await browser.click("#company-contacts-search-btn")
   await browser.wait(
     "document.getElementById('company-contacts-status').textContent !== 'Rehber yükleniyor…' && document.getElementById('company-contacts-status').textContent !== 'Devamı yükleniyor…'",
-    "B06 Rehber first-page refresh"
+    "B06 Rehber unfiltered first-page refresh"
   )
   const firstContactPage = await browser.eval(`(async () => {
     const response = await fetch('/organization/contacts?organization_id=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&limit=50');
@@ -141,6 +147,27 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(firstContactPage.count, 50, "Rehber first page must contain the requested 50 records")
   assert.equal(firstContactPage.hasMore, true, "The 105 seeded records must produce a next page")
   assert.equal(firstContactPage.hasCursor, true, "Rehber must provide an opaque cursor for the next page")
+  const firstPageUi = await browser.eval(`(() => {
+    const list = document.getElementById('company-contacts-list');
+    const search = document.getElementById('company-contacts-search');
+    return {
+      search: search?.value ?? null,
+      status: document.getElementById('company-contacts-status')?.textContent ?? null,
+      cardCount: list?.querySelectorAll('.da-card').length ?? 0,
+      hasMore: !!list?.querySelector('.da-contacts-more'),
+    };
+  })()`)
+  assert.equal(firstPageUi.search, '', "Rehber first-page acceptance must run without a stale search filter")
+  assert.equal(
+    firstPageUi.cardCount,
+    50,
+    "The real Rehber UI must render all 50 first-page cards; UI state=" + JSON.stringify(firstPageUi)
+  )
+  assert.equal(
+    firstPageUi.hasMore,
+    true,
+    "The real Rehber UI must render its cursor button; UI state=" + JSON.stringify(firstPageUi)
+  )
   // The Rehber UI loads 50 cards per page; follow its real cursor until the
   // newly-created contact appears (the 105 fixtures place it on page three).
   for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
