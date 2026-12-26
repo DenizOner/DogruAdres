@@ -26,6 +26,9 @@ import {B06Chrome} from "./mfa-enrollment-ui-browser"
 import {notificationSettingsJourney,verifyCustomerUnlinkRace} from "./personal-journeys.accept"
 import {verifyVehicleAndQuoteE2E} from "./vehicle-quote-e2e.accept"
 import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
+import { resolveChromeCoreShard } from "./fixtures/chrome-core-shard"
+import { runCartConcurrencySuite } from "./fixtures/cart-concurrency-suite"
+import { runBuyerRevokeRaceSuite } from "./fixtures/buyer-revoke-race-suite"
 import { runStoreNameTransferSuite } from "./fixtures/store-name-transfer-suite"
 import { runStoreNameRaceSuite } from "./fixtures/store-name-race-suite"
 import {createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
@@ -266,6 +269,7 @@ export default async function({container}:any){
   try{
     assert.equal((await q("select current_database() db"))[0].db,u.pathname.slice(1))
     assert.equal((await q("select mfa_activated from da_session_policy where id='current'"))[0].mfa_activated,!preparing)
+    const chromeCoreShard=resolveChromeCoreShard(process.env.CHROME_CORE_SHARD)
     const rand=randomBytes(8).toString("hex"),auth=container.resolve("auth")
     const users=container.resolve("user"),foundation=container.resolve("dogruadresAccess")
     const native=container.resolve("seller")
@@ -5551,6 +5555,10 @@ export default async function({container}:any){
       String(secondRedis.stdout??"").includes("B22_REDIS_NATIVE_LOCK_RECOVERED_AFTER_TTL"),
       "B22 native Redis must deny active key, then recover after expiry")
     process.stdout.write("\nPASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis\n")
+    if(chromeCoreShard==="q1-q2"){
+      process.stdout.write("\nPASS Chrome Core shard q1-q2 complete at measured 50% boundary\n")
+      return
+    }
 
 
     // Redis Cart crash recovery extracted into helper to fix TS2563
@@ -5564,254 +5572,46 @@ export default async function({container}:any){
       redisKey,redisEnv,cmd
     )
 
-    type NativeCartAttempt={run?:any;error?:string}
-    const startCartAttempt=():Promise<NativeCartAttempt>=>
-      completeCartWithSplitOrdersWorkflow(container).run({
-        input:{cart_id:concurrentCart.id},throwOnError:false
-      }).then((run:any)=>({run}),(error:unknown)=>({error:String(error)}))
-    const concurrentBarrier=new Client({connectionString:u.toString()})
-    await concurrentBarrier.connect()
-    let concurrentBarrierHeld=false
-    let firstConcurrentAttempt:Promise<NativeCartAttempt>|undefined
-    let secondaryProcessDone:Promise<{code:number|null;output:string}>|undefined
-    let primaryAttempt:NativeCartAttempt|undefined
-    let secondaryOutcome:{code:number|null;output:string}|undefined
-    try{
-      await concurrentBarrier.query("BEGIN")
-      concurrentBarrierHeld=true
-      const concurrentBarrierPid=(await concurrentBarrier.query(
-        "select pg_backend_pid()::int as pid"
-      )).rows[0].pid as number
-      await concurrentBarrier.query("LOCK TABLE order_group IN SHARE MODE")
-      firstConcurrentAttempt=startCartAttempt()
-      await until(async()=>{
-        const rows=await q(`select count(*)::int n from pg_locks l
-          where l.locktype='relation' and l.relation='order_group'::regclass
-            and l.mode='RowExclusiveLock' and l.granted=false
-            and l.pid<>$1`,[concurrentBarrierPid])
-        return rows[0].n===1
-      },19000,"B22 first native process passed L and waits on OrderGroup INSERT")
-      assert.equal((await q("select count(*)::int n from locking where id=$1",
-        [concurrentCart.id]))[0].n,1,
-        "First Medusa process must own the PostgreSQL Cart lock at L")
-      // Mercur 2.4.0 fixes #1677: lock TTL is now SECONDS, not milliseconds.
-      // Assert the real persisted Cart lease while waiting at the PG barrier.
-      const nativeLease=await q(
-        "select owner_id, extract(epoch from (expiration - now()))::double precision as seconds_left from locking where id=$1",
-        [concurrentCart.id])
-      assert.equal(nativeLease.length,1,
-        "Task-owned native Cart must have exactly one persisted lease")
-      assert.equal(nativeLease[0].owner_id,null)
-      const nativeLeaseSeconds=Number(nativeLease[0].seconds_left)
-      assert.ok(Number.isFinite(nativeLeaseSeconds) &&
-        nativeLeaseSeconds>90 && nativeLeaseSeconds<=120,
-        "Native Mercur 2.4 Cart lease must be bounded by roughly 120 seconds")
-      process.stdout.write("\nPASS B22 native Cart TTL units: actual PostgreSQL Cart lease bounded by 120 seconds on Mercur 2.4; checkout/payment still disabled\n")
-      let output=""
-      let stderr=""
-      let started=false
-      const classifiedStartupFailure=()=>{
-        // Logs can contain secrets; never echo them to CI or GitHub. Report
-        // only a bounded, predefined diagnostic label and process phase.
-        const source=(output+"\\n"+stderr).toLowerCase()
-        const phase=output.includes("B22_SECONDARY_NATIVE_INVOKED")
-          ?"native-invoked":output.includes("B22_SECONDARY_PG_LOCK_CONFLICT")
-          ?"lock-confirmed":output.includes("B22_SECONDARY_PROVIDER_READY")
-          ?"provider-ready":output.includes("B22_SECONDARY_SCOPE_READY")
-          ?"scope-ready":"before-script"
-        const cause=/eaddrinuse|address already in use/i.test(source)
-          ?"port-conflict":/cannot find module|module not found|module resolution/i.test(source)
-          ?"module-resolution":/permission denied|eacces/i.test(source)
-          ?"process-permission":/relation .*does not exist|migration/i.test(source)
-          ?"database-schema":/failed to acquire lock|already locked/i.test(source)
-          ?"lock-conflict":/connection refused|econnrefused/i.test(source)
-          ?"connection-refused":/error running script|assertionerror/i.test(source)
-          ?"script-error":"unclassified"
-        return "phase="+phase+"; category="+cause
-      }
-      let resolveStarted!:()=>void
-      let rejectStarted!:(reason:Error)=>void
-      const secondInvoked=new Promise<void>((resolve,reject)=>{
-        resolveStarted=resolve;rejectStarted=reject
-      })
-      // medusa exec may run under Node even when the CI parent is Bun.
-      // Use the existing installed Bun CLI explicitly for its `run` command.
-      const secondary=spawn("bun",[
-        "run","medusa","exec","./integration-tests/postgres/store-ui.exec.ts"
-      ],{
-        cwd:process.cwd(),
-        env:{...process.env,B22_SECOND_PROCESS_CART_ID:concurrentCart.id},
-        stdio:["ignore","pipe","pipe"],
-        signal:AbortSignal.timeout(60000)
-      })
-      secondaryProcessDone=new Promise(resolve=>{
-        secondary.stdout?.on("data",(chunk:Buffer)=>{
-          output=(output+String(chunk)).slice(-16000)
-          if(!started && output.includes("B22_SECONDARY_PG_LOCK_CONFLICT") &&
-              output.includes("B22_SECONDARY_NATIVE_INVOKED")){
-            started=true
-            resolveStarted()
-          }
-        })
-        // Keep any native Medusa diagnostics only in process-local memory.
-        // Report a fixed classification, never raw logs or environment.
-        secondary.stderr?.on("data",(chunk:Buffer)=>{
-          stderr=(stderr+String(chunk)).slice(-16000)
-        })
-        secondary.on("error",(error:Error)=>{
-          if(!started)rejectStarted(Error("B22 secondary Medusa process could not start"))
-          resolve({code:null,output})
-        })
-        secondary.on("close",(code:number|null)=>{
-          if(!started)rejectStarted(Error(
-            "B22 secondary process did not reach native workflow; exit="+
-            String(code)+"; "+classifiedStartupFailure()
-          ))
-          resolve({code,output})
-        })
-      })
-      await secondInvoked
-      assert.equal((await q(
-        "select count(*)::int n from order_group where cart_id=$1",
-        [concurrentCart.id]
-      ))[0].n,0,"Both processes must overlap before the first OrderGroup write")
-      await concurrentBarrier.query("ROLLBACK")
-      concurrentBarrierHeld=false
-      primaryAttempt=await firstConcurrentAttempt
-      secondaryOutcome=await secondaryProcessDone
-    }finally{
-      if(concurrentBarrierHeld)await concurrentBarrier.query("ROLLBACK")
-      await concurrentBarrier.end()
-      if(firstConcurrentAttempt)await firstConcurrentAttempt
-      if(secondaryProcessDone)await secondaryProcessDone
-    }
-    assert.equal(primaryAttempt?.error,undefined)
-    assert.equal(primaryAttempt?.run?.errors?.length??0,0,
-      "First native process must complete its authorized Cart")
-    assert.equal(secondaryOutcome?.code,0,
-      "Independent native Medusa process must complete its safe retry")
-    assert.ok(secondaryOutcome?.output.includes("B22_SECONDARY_NATIVE_DENIED")||
-      secondaryOutcome?.output.includes("B22_SECONDARY_NATIVE_SUCCESS"),
-      "Independent native process must return a classified safe result")
-    const concurrentGroups=await q(
-      "select id from order_group where cart_id=$1",[concurrentCart.id])
-    assert.equal(concurrentGroups.length,1,
-      "Independent native Medusa processes must persist exactly one OrderGroup")
-    assert.equal(primaryAttempt?.run?.result?.order_group_id,concurrentGroups[0].id)
-    const {data:concurrentOrderLinks}=await query.graph({
-      entity:"order_cart",fields:["order_id"],filters:{cart_id:concurrentCart.id}
+    await runCartConcurrencySuite({
+      container,
+      u,
+      cartService,
+      query,
+      q,
+      until,
+      completeCartWithSplitOrdersWorkflow,
+      concurrentCart,
+      organizations,
+      nativeCustomer,
     })
-    assert.equal(concurrentOrderLinks.length,1,
-      "Independent processes must persist exactly one Order")
-    assert.ok((await cartService.retrieveCart(concurrentCart.id)).completed_at)
-    const {data:concurrentPaymentLinks}=await query.graph({
-      entity:"cart_payment_collection",fields:["payment_collection_id"],
-      filters:{cart_id:concurrentCart.id}
-    })
-    assert.equal(concurrentPaymentLinks.length,0)
-    const concurrentAttribution=await q(
-      "select organization_id,customer_id from da_buyer_cart_attribution where cart_id=$1",
-      [concurrentCart.id])
-    assert.equal(concurrentAttribution.length,1)
-    assert.equal(concurrentAttribution[0].organization_id,organizations[1].id)
-    assert.equal(concurrentAttribution[0].customer_id,nativeCustomer.id)
+    process.stdout.write("\nPASS B22 native Cart TTL units: actual PostgreSQL Cart lease bounded by 120 seconds on Mercur 2.4; checkout/payment still disabled\n")
     process.stdout.write("\nPASS B22 concurrent native Cart checkout: two separate Medusa processes observed shared PostgreSQL Cart lock after L at PG16 OrderGroup INSERT barrier; one completed Cart, one OrderGroup/Order, zero payment, unchanged Buyer attribution\n")
 
-    // Deterministic L/commit race using the production buyer-permission
-    // advisory lock and the real Chrome Owner mutation. No successful Cart
-    // completion, OrderGroup or payment is exercised in this test.
-    await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible'")
-    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
-    const buyerRevokeBarrier=new Client({connectionString:u.toString()})
-    await buyerRevokeBarrier.connect()
-    let pendingBuyerRevoke:Promise<{status:number;error?:string}>|undefined
-    try{
-      await buyerRevokeBarrier.query("BEGIN")
-      const barrierPid=(await buyerRevokeBarrier.query(
-        "select pg_backend_pid()::int as pid"
-      )).rows[0].pid as number
-      await buyerRevokeBarrier.query(
-        "select pg_advisory_xact_lock(hashtext('b22-buyer-purchase'),hashtext($1))",
-        [organizations[1].id+":"+B.person]
-      )
-      pendingBuyerRevoke=betaPermission("revoke").then(
-        (response:any)=>({status:response.status as number}),
-        (error:unknown)=>({status:0,error:String(error)})
-      )
-      // Prove that the actual browser-driven mutation is already waiting on
-      // this exact lock; merely starting a Promise would not prove overlap.
-      await until(async()=>{
-        const waiting=await q(`select count(*)::int n from pg_locks held
-          join pg_locks waiting
-            on waiting.locktype='advisory'
-           and waiting.database=held.database
-           and waiting.classid=held.classid
-           and waiting.objid=held.objid
-           and waiting.objsubid=held.objsubid
-           and waiting.pid<>held.pid
-           and waiting.granted=false
-          where held.pid=$1 and held.locktype='advisory'
-            and held.granted=true`,[barrierPid])
-        return waiting[0].n===1
-      },30000,"B22 real Chrome Owner revoke waits on existing grant lock")
-      assert.equal(await foundation.authorizeBuyerCheckout(
-        hookProbeCart.id,nativeCustomer.id,[gammaSellerId]
-      ),true,"L before the concurrent Owner revoke commits must see the prior grant")
-    } finally {
-      try{await buyerRevokeBarrier.query("ROLLBACK")}
-      finally{await buyerRevokeBarrier.end()}
-    }
-    assert.ok(pendingBuyerRevoke,"Expected a real in-flight browser revocation")
-    assert.equal((await pendingBuyerRevoke).status,200)
-    assert.equal(await foundation.authorizeBuyerCheckout(
-      hookProbeCart.id,nativeCustomer.id,[gammaSellerId]
-    ),true,"An independent Beta protected Owner retains authority after self-grant revoke")
+    await runBuyerRevokeRaceSuite({
+      u,
+      reviewer,
+      browser,
+      q,
+      until,
+      organizations,
+      B,
+      betaPermission,
+      foundation,
+      hookProbeCart,
+      hookProbeOffer,
+      nativeCustomer,
+      gammaSellerId,
+      sellerGamma,
+      readNativeCart,
+      betaScopeUrl,
+      claimCart,
+      customerCart,
+      betaSellerBlock,
+      completeCartWithSplitOrdersWorkflow,
+      container,
+      query,
+    })
     process.stdout.write("PASS B22 Owner authority: advisory barrier proved a real grant revocation commit; native Buyer scope remains authorized by protected Owner, not an obsolete self-grant\n")
-    assert.equal((await readNativeCart(betaScopeUrl)).status,200,
-      "Protected Beta Owner's own Cart stays readable after self-grant revocation")
-    assert.equal((await claimCart(organizations[1].id,customerCart.id)).status,403,
-      "Even an Owner cannot replace an existing Alpha immutable Cart attribution")
-    // Keep this test a safe native checkout DENIAL: a fresh Owner Store block
-    // (not self-grant revocation) causes the actual Mercur hook to refuse.
-    await browser.send("Page.bringToFront")
-    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
-    assert.equal((await betaSellerBlock("block",sellerGamma.id,gammaSellerId)).status,200)
-    assert.equal(await foundation.authorizeBuyerCheckout(
-      hookProbeCart.id,nativeCustomer.id,[gammaSellerId]
-    ),false,"Store Buyer Organization block overrides even protected Owner authority")
-    const hookRun=await completeCartWithSplitOrdersWorkflow(container).run({
-      input:{cart_id:hookProbeCart.id},throwOnError:false
-    })
-    const hookErrorText=(hookRun.errors??[]).map((entry:any)=>
-      String(entry.error?.message??entry.error??entry.message??"")).join("\n")
-    assert.match(hookErrorText,/B22_CHECKOUT_AUTHORIZATION_DENIED/,
-      "Mercur validate must deny the protected Owner's Cart because its Store buyer block is active")
-    assert.equal((await q("select count(*)::int n from order_group where cart_id=$1",[hookProbeCart.id]))[0].n,0)
-    const {data:hookOrderLinks}=await query.graph({
-      entity:"order_cart",fields:["order_id"],filters:{cart_id:hookProbeCart.id}
-    })
-    assert.equal(hookOrderLinks.length,0)
-    const {data:hookPaymentLinks}=await query.graph({
-      entity:"cart_payment_collection",fields:["payment_collection_id"],
-      filters:{cart_id:hookProbeCart.id}
-    })
-    assert.equal(hookPaymentLinks.length,0)
-    const {data:hookCartAfter}=await query.graph({
-      entity:"cart",fields:["id","total","completed_at","customer.id","items.id",
-        "items.offer.id","items.offer.seller_id"],filters:{id:hookProbeCart.id}
-    })
-    assert.equal(hookCartAfter.length,1)
-    assert.equal(Number(hookCartAfter[0].total),0)
-    assert.equal(hookCartAfter[0].completed_at,null)
-    assert.equal(hookCartAfter[0].customer?.id,nativeCustomer.id)
-    assert.equal(hookCartAfter[0].items.length,1)
-    assert.equal(hookCartAfter[0].items[0].offer?.id,hookProbeOffer.id)
-    assert.equal(hookCartAfter[0].items[0].offer?.seller_id,gammaSellerId)
-    assert.equal((await betaSellerBlock("unblock",sellerGamma.id,gammaSellerId)).status,200)
-    assert.equal(await foundation.authorizeBuyerCheckout(
-      hookProbeCart.id,nativeCustomer.id,[gammaSellerId]
-    ),true,"Unblocking restores inherited Owner authority independently of an explicit grant")
     process.stdout.write("PASS B22 real Mercur validate: protected Owner still authorized after self-grant revoke, but Store Buyer Organization block denies native checkout with zero OrderGroup/Order/payment; unblock restores L\n")
     process.stdout.write("NOT TESTED B22: successful order placement, authorization/capture with a real payment provider, post-L overlap orchestration, independent exact-PR acceptance\n")
 
