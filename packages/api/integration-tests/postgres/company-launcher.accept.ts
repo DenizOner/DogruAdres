@@ -103,14 +103,14 @@ export async function verifyB20CompanyLauncher(input:{
       if(body)req.write(body)
       req.end()
     })
-  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
-  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
-  const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
+  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
+  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
+  const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
   try{
     const xGamma=await get(owner,organizationId)
     const xSecond=await get(owner,secondOrg.id)
     const yGamma=await get(other,organizationId)
-    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline")
+    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline"&&id!=="job-board")
     assert.equal(ordinaryDefaults.length,6)
     const nonOwner=await get(owner,ordinaryOrg.id)
     assert.equal(nonOwner.status,200)
