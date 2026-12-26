@@ -13,7 +13,7 @@
  * 4. Shard awareness: keep suites compatible with CHROME_CORE_SHARD (all | q1 | q2 | q3 | q4).
  * 5. Size guard: keep individual fixture suites focused and readable (~200-1000 lines).
  */
-﻿/**
+/**
  * M0 B22 — Real Chrome + native Medusa Auth MFA + real secondary Member
  * dual proof through /personal/links + same-origin Organization Store GET.
  * The Organization/Store approval rows are SYNTHETIC FIXTURES in a single

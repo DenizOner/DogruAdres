@@ -227,7 +227,7 @@ export async function runQ1PersonMobileAndStoreDraftSuite(input: Record<string, 
     await browser.wait("document.visibilityState==='visible'")
     try {
       await browser.select(organizations[0].name,"owner")
-    } catch (error) {
+    } catch {
       const info=await browser.eval(`({
         detailValid:(()=>{try{return !!JSON.parse(document.getElementById('detail').textContent).role}catch{return false}})(),
         workspaceVisible:!document.getElementById('workspace').hidden,

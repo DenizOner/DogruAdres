@@ -975,7 +975,7 @@ export async function runMfaRecoveryAndPolicyRacesSuite(input: Record<string, an
       try{
         const customerRows=await q("select count(*)::int n from public.customer where email=$1",[signupEmail])
         nativeCustomerCreated=Number(customerRows[0].n)>0
-      }catch{}
+      }catch{ /* best-effort diagnostic */ }
       // Read only a fixed, whitelisted server stage from the completed
       // HTTPS response. Never put raw request/response bodies or PII in CI logs.
       let serverStage="response-unavailable"
@@ -994,7 +994,7 @@ export async function runMfaRecoveryAndPolicyRacesSuite(input: Record<string, an
           }
           serverStage=stageCodes[parsed.message]??"unclassified-denial"
         }
-      }catch{}
+      }catch{ /* best-effort diagnostic */ }
       throw Error("B22 first Person signup failed: "+JSON.stringify({
         ui,requests,serverStage,personCountChange:postPeople-beforePeople,
         nativeCustomerCreated,registrationRequestCount:requests.length
