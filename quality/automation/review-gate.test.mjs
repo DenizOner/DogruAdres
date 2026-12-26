@@ -650,6 +650,7 @@ function makeZip(name, text, method = 0) {
 }
 function fixture(options = {}) {
   let s = snapshot(), writes = 0, reads = 0
+  if (options.noGap) s.comments = [s.comments[0]]
   const calls = []
   const run = (args, payload) => {
     calls.push(args)
@@ -702,6 +703,28 @@ function fixture(options = {}) {
       learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion })
   } }
 }
+test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
+  const f = fixture({ noGap: true })
+  const loaded = f.c.load(1, { includeCi: false })
+  assert.equal(loaded.ci, null)
+  const paths = f.calls.map(args => String(args.at(-1)))
+  for (const path of ['/check-runs?', '/actions/runs?', '/statuses?', '/rulesets', '/actions/artifacts?name=']) {
+    assert.equal(paths.some(value => value.includes(path)), false, path + ' must not be fetched for a source-only stage')
+  }
+  assert.equal(f.calls.filter(args => args[0] === 'pr').length, 2,
+    'the source/feedback drift check remains a two-read fail-closed comparison')
+})
+
+test('source-only preflight still loads CI when a trusted GAP receipt needs its current CI fingerprint', () => {
+  const f = fixture()
+  const loaded = f.c.load(1, { includeCi: false })
+  assert.ok(loaded.ci, 'trusted GAP freshness classification requires full CI evidence')
+  const paths = f.calls.map(args => String(args.at(-1)))
+  for (const path of ['/check-runs?', '/actions/runs?', '/statuses?', '/rulesets', '/actions/artifacts?name=']) {
+    const matches = paths.filter(value => path === '/rulesets' ? value.endsWith(path) : value.includes(path))
+    assert.equal(matches.length, 1, path + ' must be fetched once when trusted GAP evidence is present')
+  }
+})
 test('CLI adapter fetches full CI evidence only on the returned stable read', () => {
   const f = fixture()
   const loaded = f.c.load(1)
