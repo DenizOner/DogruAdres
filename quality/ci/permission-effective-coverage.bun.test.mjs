@@ -77,3 +77,15 @@ test("member baseline remains the final fallback when no personal or group grant
   expect(await operations.personalEffectivePermission(db, membershipId, "vehicle.create")).toBe(true)
   expect(db.calls).toHaveLength(3)
 })
+
+test("role-policy fallback is evaluated when an inherited action has no matching group grant", async () => {
+  const db = makeDb({
+    personal: [{ mode: "inherit" }],
+    groups: [{ actions: ["vehicle.read"] }],
+  })
+
+  // The group grants a different action; the effective group/personal decision
+  // is false, so the central Member/Admin baseline is evaluated as the final step.
+  expect(await operations.personalEffectivePermission(db, membershipId, "membership.manage")).toBe(false)
+  expect(db.calls).toHaveLength(3)
+})
