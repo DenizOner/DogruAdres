@@ -174,7 +174,10 @@ export async function verifyVehicleAndQuoteE2E(
     const found = await browser.eval("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
     if (found) break
     await browser.wait("!!document.querySelector('#company-contacts-list .da-contacts-more')")
-    await browser.click("#company-contacts-list .da-contacts-more")
+    // The preceding wait has confirmed this transient cursor button is present.
+    // Skip the helper's normal idle delay so a background list refresh cannot
+    // remove the button between readiness confirmation and the real pointer click.
+    await browser.click("#company-contacts-list .da-contacts-more", 0)
   }
   await browser.wait("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
   const contactRows = await q("SELECT id FROM da_org_contact WHERE organization_id=$1 AND display_name='Ahmet Filo E2E' AND deleted_at IS NULL", [organizationId])
