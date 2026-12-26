@@ -143,7 +143,9 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     try{
       const [linksRes,active]=await Promise.all([
         api('/organization/vehicles/contacts?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true'),
-        loadAllActiveVehicleContacts(org)
+        typeof loadAllQuoteContacts==='function'
+          ?loadAllQuoteContacts(org)
+          :loadAllActiveVehicleContacts(org)
       ]);
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
       list.replaceChildren();
