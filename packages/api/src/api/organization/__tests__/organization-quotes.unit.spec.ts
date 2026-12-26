@@ -27,7 +27,7 @@ import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle/c
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { relayOneQuoteAudit } from "../../../workflows/dogruadres-audit-relay/relay"
 import { renderOrganizationConsole } from "../../../workspaces/shared/composition/console-view"
-import { POST as quotePost, PATCH as quotePatch, DELETE as quoteDelete } from "../quotes/route"
+import { GET as quoteGet, POST as quotePost, PATCH as quotePatch, DELETE as quoteDelete } from "../quotes/route"
 
 describe("dogruadres-quote unit contracts (Slice 4)", () => {
   test("addBusinessDays calculates 7 business days skipping weekends", () => {
@@ -837,7 +837,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(approved.status).toBe("approved")
     expect(approved.approved_by_person_id).toBe("p_approver")
 
-    // #779 four-eyes: creator cannot approve own quote; baseline Member/Admin approvers may approve
+    // #779 four-eyes: creator cannot approve own quote; non-Owners need an explicit quote.approve grant.
     await expect(
       svc.approveQuote(
         "daorg_01",
@@ -1740,6 +1740,95 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     }
   })
 
+
+  test("GET /organization/quotes exposes effective approval permission and fails closed", async () => {
+    const previousEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const runGet = async (
+      role: "owner" | "member" | "admin",
+      permission: boolean | Error,
+    ) => {
+      let permissionCalls = 0
+      const accessService = {
+        personalOrganizations: async () => ({
+          organizations: [{
+            id: "daorg_01",
+            role,
+            membership_id: "mem_quote_01",
+            person_id: "p_quote_01",
+            protected_owner: role === "owner",
+          }],
+        }),
+        personalEffectivePermission: async (membershipId: string, action: string) => {
+          permissionCalls += 1
+          expect(membershipId).toBe("mem_quote_01")
+          expect(action).toBe("quote.approve")
+          if (permission instanceof Error) throw permission
+          return permission
+        },
+      }
+      const quoteService = {
+        listLiveQuotes: async () => ({
+          quotes: [],
+          total: 0,
+          limit: 100,
+          offset: 0,
+          has_more: false,
+          next_cursor: null,
+        }),
+        getOrgSettings: async () => ({ default_validity_business_days: 7 }),
+      }
+      const res: any = {
+        statusCode: 0,
+        body: null,
+        setHeader: () => res,
+        status: (status: number) => { res.statusCode = status; return res },
+        json: (body: any) => { res.body = body; return res },
+      }
+      const req: any = {
+        headers: { cookie: "da_session=tok_valid" },
+        query: { organization: "daorg_01" },
+        scope: {
+          resolve: (key: string) => {
+            if (key === "dogruadresAccess") return accessService
+            if (key === DOGRUADRES_QUOTE_MODULE) return quoteService
+            return undefined
+          },
+        },
+      }
+      await quoteGet(req, res)
+      return { res, permissionCalls }
+    }
+
+    try {
+      const owner = await runGet("owner", false)
+      expect(owner.res.statusCode).toBe(200)
+      expect(owner.res.body.permissions).toEqual({ can_approve: true })
+      expect(owner.permissionCalls).toBe(0)
+
+      for (const role of ["member", "admin"] as const) {
+        const denied = await runGet(role, false)
+        expect(denied.res.statusCode).toBe(200)
+        expect(denied.res.body.permissions).toEqual({ can_approve: false })
+        expect(denied.permissionCalls).toBe(1)
+
+        const granted = await runGet(role, true)
+        expect(granted.res.statusCode).toBe(200)
+        expect(granted.res.body.permissions).toEqual({ can_approve: true })
+        expect(granted.permissionCalls).toBe(1)
+
+        const unavailable = await runGet(role, new Error("permission store unavailable"))
+        expect(unavailable.res.statusCode).toBe(200)
+        expect(unavailable.res.body.permissions).toEqual({ can_approve: false })
+        expect(unavailable.permissionCalls).toBe(1)
+      }
+    } finally {
+      if (previousEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = previousEnabled
+    }
+  })
+
   test("renderOrganizationConsole includes scriptQuotes and #company-quotes-panel, and clearVehicleQuotes resets quoteSubmitting", () => {
     const html = renderOrganizationConsole("nonce_test")
     expect(html).toContain("company-quotes-panel")
@@ -1758,6 +1847,8 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(html).toContain("submitQuoteCreateForm")
 
     const quotesScript = readFileSync(join(__dirname, "../../../workspaces/features/quotes/script.ts"), "utf8")
+    expect(quotesScript).toContain("permissions?.can_approve===true")
+    expect(quotesScript).toContain("data.permissions||{can_approve:false}")
     expect(quotesScript).toContain("cachedQuoteContacts=Array.isArray(contacts)?contacts:[]")
     expect(quotesScript).toContain("quoteContactsCacheOrg===orgId")
     expect(quotesScript).toContain("&status=active&limit=100")
