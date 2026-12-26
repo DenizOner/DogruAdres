@@ -369,7 +369,7 @@ export default class JobBoardModuleService extends MedusaService({
 
     for(const e of employment)await db.execute(
       `insert into da_job_candidate_employment(id,profile_id,person_id,profile_version,employer_name,position_title,start_date,end_date,description,sort_order)
-       values(?,?,?,?,?,?::timestamptz,?::timestamptz,?,?,?)`,
+       values(?,?,?,?,?,?,?::timestamptz,?::timestamptz,?,?)`,
       [id("dajce"),profileId,personId,version,e.employer,e.position,isoDate(e.start),e.end?isoDate(e.end):null,e.description,e.sort],
     )
     await this.audit(db,{...actor,role:"candidate"},null,"candidate_profile.updated","job_candidate_profile",profileId,{version})
