@@ -6,7 +6,8 @@
     "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "check-types": "tsc --noEmit --incremental false --project tsconfig.json"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.1",

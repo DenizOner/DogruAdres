@@ -4,7 +4,7 @@ This directory and its companion workflows under `.github/workflows/` implement 
 
 ## Execution Classes
 
-- **Class A (Fast PR check):** `Gitleaks` OSS CLI PR-diff secret scan (`ci-workflow-and-secret-hygiene.yml`).
+- **Class A (Fast PR checks):** `Gitleaks` OSS CLI scans the PR commit diff (`ci-workflow-and-secret-hygiene.yml`). The TypeScript/ESLint required check uses `quality/ci/typescript-eslint-scope.mjs`: Markdown/docs-only and CI-tooling-only changes skip compiler/linter setup; source changes type-check only the affected workspace and lint only changed files; a workspace-local ESLint config change lints that config file plus changed source files, while root ESLint config or dependency/toolchain changes widen checks to all affected workspaces (or use a full fallback). `bun install --filter` installs the root toolchain plus only selected workspaces and their workspace dependencies. The same base-to-head scope is applied to pushes on `main`; manual dispatch runs all workspaces.
 - **Class B (Change-scoped PR checks):**
   - `actionlint` + `zizmor` on `.github/workflows/**` changes (`ci-workflow-and-secret-hygiene.yml`).
   - `dependency-cruiser`, `ast-grep`, `jscpd` on source/config changes (`architecture-and-code-quality.yml`).
@@ -48,7 +48,7 @@ per-required-check decisions: `RUN`, `REUSED` (verified previous real run with m
 fingerprint for the exact SHA), `NOT_APPLICABLE` (proven no impact), or `FULL_FALLBACK` (any
 uncertainty runs everything). `quality/ci/docs-only-classifier.mjs` is a thin legacy wrapper
 delegating to the planner; it remains only as a bootstrap fallback for bases predating the planner.
-Required status-check context names are unchanged; jobs are skipped only at job level. The four
+The separate `TypeScript & ESLint quality gate` job in `ci-workflow-and-secret-hygiene.yml` is intended to be a merge-blocking ruleset context. Its job name remains stable, but its work is scope-aware: documentation-only changes report a successful skipped quality job without installing dependencies; source changes install selected workspaces and run the compiler for affected workspace(s) and ESLint against only changed files; workspace-local lint/config changes lint only changed files and the changed config itself; root dependency/toolchain changes fail closed to all workspaces. TypeScript compiles the complete affected workspace project rather than isolated changed files because TypeScript module/type dependencies span files. The branch ruleset must list this exact context and enforce strict up-to-date branches before the gate can block merges. The four
 GitHub default CodeQL checks always run. `closure-20x` stays manual-only (`workflow_dispatch`).
 Previous-proof reuse is accepted only via proof records (`--proofs=<file>` or
 `CI_IMPACT_PROOFS_JSON`) that pass strict pure-shape checks (mandatory repository/PR, matching

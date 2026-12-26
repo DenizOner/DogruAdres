@@ -16,6 +16,7 @@ export const DECISIONS = ["RUN", "REUSED", "NOT_APPLICABLE", "FULL_FALLBACK"];
 // Only RULESET_REQUIRED_CONTEXTS below are hard merge-blocking branch checks.
 export const RULESET_REQUIRED_CONTEXTS = Object.freeze([
   "Foundation static checks",
+  "TypeScript & ESLint quality gate",
   "API backend build — test configuration",
   "B22 browser acceptance and document scanner — Chrome and ClamAV",
   "Analyze (javascript-typescript)",
