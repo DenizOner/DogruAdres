@@ -494,6 +494,9 @@ jobs:
               $snapshot.feedbackVersion == $inventory.feedbackVersion and
               ($snapshot.evidenceVersion | test("^[a-f0-9]{64}$")) and
               ($snapshot.feedbackVersion | test("^[a-f0-9]{64}$")) and
+              ($inventory.feedbackVersion | test("^[a-f0-9]{64}$")) and
+              ($snapshot.failures | type == "array") and
+              ($snapshot.ci.statuses | type == "array") and
               ($snapshot.reviewFingerprint | test("^[a-f0-9]{64}$")) and
               ($snapshot.reviewDiagnostics.expectedFingerprint == $snapshot.reviewFingerprint) and
               ($snapshot.reviewDiffFileCount | type == "number" and . > 0) and
