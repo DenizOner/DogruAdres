@@ -156,7 +156,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicles-create-open").hidden).toBe(true)
     expect(getEl("company-vehicle-detail-edit").hidden).toBe(true)
     expect(getEl("company-vehicle-detail-delete").hidden).toBe(true)
-    expect(getEl("company-vehicles-list").children[0].children[1].children).toHaveLength(1)
+    expect(getEl("company-vehicles-list").children[0].children[0].children[1].children).toHaveLength(1)
     resolveFirstRefresh!({
       vehicles: vehiclesByOrg.daorg_1,
       permissions: { vehicle_create: true, vehicle_update: true, vehicle_delete: true },
