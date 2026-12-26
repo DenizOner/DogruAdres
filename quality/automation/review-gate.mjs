@@ -746,7 +746,7 @@ export function snapshotPayload(s, inventory = feedbackInventory(s)) {
   // Parse review reports once and reuse the exact result for gate status and
   // diagnostics; a second parse over the same immutable snapshot adds no proof.
   const reviewEvidence = reviewStateResult(s)
-  const evaluation = evaluate(s, { reviewEvidence })
+  const evaluation = evaluateWithReviewEvidence(s, {}, reviewEvidence)
   return {
     pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
     main: s.main, behind: s.behind, state: s.state, mergeable: s.mergeable, draft: s.draft,
@@ -945,7 +945,7 @@ export function prReady06Ok(s) {
   return true
 }
 
-export function evaluate(s, { requireLearning = true, requireReview = true, requireGap = true, reviewEvidence = null } = {}) {
+function evaluateWithReviewEvidence(s, { requireLearning = true, requireReview = true, requireGap = true } = {}, reviewEvidence = null) {
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
   fail(Array.isArray(s.threads) && s.threads.every(t => t.isResolved === true), 'PR-READY-01')
@@ -968,6 +968,9 @@ export function evaluate(s, { requireLearning = true, requireReview = true, requ
       v.evidenceVersion === evidenceVersion(s) && !!reports && ciSettled(s.ci), 'PR-READY-08')
   }
   return { failures, reports, gapReports: gap }
+}
+export function evaluate(s, options = {}) {
+  return evaluateWithReviewEvidence(s, options)
 }
 // Bind the Lead's semantic assessment to every observable feedback record, not just resolved threads.
 // Keep this distinct from the final learning fingerprint: CI progress alone is not new feedback.
