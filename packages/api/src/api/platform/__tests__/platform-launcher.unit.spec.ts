@@ -101,7 +101,7 @@ describe("GET & POST /personal/platform/launcher route contract", () => {
     })
 
     it.each([
-      [["organization.review","organization.provision","store.approve","store.closing.manage","store.closing.review","security.mfa.manage","platform.smtp.manage","store.application.policy.manage","catalog.merge"],12],
+      [["organization.review","organization.provision","store.approve","store.closing.manage","store.closing.review","security.mfa.manage","platform.smtp.manage","store.application.policy.manage","catalog.merge","job.moderate"],13],
       [["organization.review"],1],
     ] as const)("round trips real task projection and live-grant validator",async(tasks,count)=>{
       const allowed=platformLauncherAvailable(tasks)
