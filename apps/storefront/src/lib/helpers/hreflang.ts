@@ -77,16 +77,19 @@ export const buildHreflangAlternates = ({
   locales: string[]
 }): HreflangAlternates => {
   const list = locales.length ? locales : [locale]
+  // NEXT_PUBLIC_BASE_URL is commonly configured with a trailing slash.
+  // Normalize it once so canonical and hreflang URLs never contain "//<locale>".
+  const normalizedBaseUrl = baseUrl.replace(/\\/+$/, "")
 
   const languages = list.reduce<Record<string, string>>((acc, code) => {
-    acc[toHreflang(code)] = `${baseUrl}/${code}${path}`
+    acc[toHreflang(code)] = `${normalizedBaseUrl}/${code}${path}`
     return acc
   }, {})
 
-  languages["x-default"] = `${baseUrl}/${resolveXDefaultLocale(list)}${path}`
+  languages["x-default"] = `${normalizedBaseUrl}/${resolveXDefaultLocale(list)}${path}`
 
   return {
-    canonical: `${baseUrl}/${locale}${path}`,
+    canonical: `${normalizedBaseUrl}/${locale}${path}`,
     languages,
   }
 }
