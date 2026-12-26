@@ -686,23 +686,59 @@ export async function verifyNativeBrowser({
       })
       storefront.stdout?.on("data", d => { storefrontLogs += d.toString() })
       storefront.stderr?.on("data", d => { storefrontLogs += d.toString() })
+      // Follow the locale rewrite to the actual page. Accepting the first 307
+      // only proves middleware is responding; it does not prove that Next has
+      // compiled/rendered the localized verification route before Chrome loads it.
+      let warmupStatus = 0
       await until(async () => {
         if (storefront!.exitCode !== null) throw Error("Untrusted-origin Storefront exited")
         const res = await fetch(`http://127.0.0.1:${storefrontPort}/auth/verify-email?token=probe`, {
-          redirect: "manual", signal: AbortSignal.timeout(10000),
+          redirect: "follow",
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
         })
-        return res.status === 200 || res.status === 307
-      }, 60000, "untrusted API origin Next route readiness")
+        warmupStatus = res.status
+        if (!res.ok) return false
+        const html = await res.text()
+        // The route is a client component. SSR must at least return its known
+        // loading state; React then switches to the fail-closed unavailable UI
+        // after hydration because NEXT_PUBLIC_MEDUSA_BACKEND_URL is empty or unsafe.
+        return html.includes("Bağlantı kontrol ediliyor...") ||
+          html.includes("Checking verification link...")
+      }, 60000, "untrusted API origin localized Next route SSR readiness")
+
       await cdpSend("Network.setCacheDisabled", { cacheDisabled: true })
       const requestStart = networkRequests.length
       await cdpSend("Page.navigate", { url: targetUrl })
-      await until(async () => {
-        const text = await evaluate<string>("document.body?.innerText ?? ''")
-        return typeof text === "string" && (
-          text.includes("Doğrulama Şu Anda Kullanılamıyor") ||
-          text.includes("Verification Unavailable")
+      try {
+        await until(async () => {
+          const text = await evaluate<string>("document.body?.innerText ?? ''")
+          return typeof text === "string" && (
+            text.includes("Doğrulama Şu Anda Kullanılamıyor") ||
+            text.includes("Verification Unavailable")
+          )
+        }, 40000, `fail-closed ${scenario} UI after localized route warmup`)
+      } catch (error) {
+        // Keep this diagnostic safe: never print the full URL, token, email,
+        // headers, request bodies, or unfiltered server logs.
+        const redact = (value: string) => value
+          .replaceAll(token, "[REDACTED]")
+          .replaceAll(encodeURIComponent(token), "[REDACTED]")
+        let browserState = { path: "", readyState: "unavailable", bodyText: "" }
+        try {
+          browserState = await evaluate<{ path: string; readyState: string; bodyText: string }>(
+            "({path:location.pathname,readyState:document.readyState,bodyText:(document.body?.innerText??'').slice(0,500)})",
+          )
+          browserState.bodyText = redact(browserState.bodyText)
+        } catch {
+          // Preserve the original timeout when CDP diagnostics are unavailable.
+        }
+        const safeNextLogs = redact(storefrontLogs).slice(-3000)
+        throw new Error(
+          `fail-closed ${scenario} UI did not hydrate: ${String(error)}; ` +
+          JSON.stringify({ warmupStatus, browserState, safeNextLogs }),
         )
-      }, 25000, `fail-closed ${scenario} UI`)
+      }
       const href = await evaluate<string>("window.location.href")
       assert.ok(!href.includes(token), `${scenario}: URL must scrub the verification bearer`)
       assert.ok(!await evaluate("document.getElementById('btn-confirm-email')"),
