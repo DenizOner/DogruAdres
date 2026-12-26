@@ -180,8 +180,9 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
     const form=el('personal-job-profile-form');
     if(!personalJobBoardProfileLoaded){jobBoardStatus('personal-job-profile-status','Önce profilinizi sunucudan yenileyin.');return;}
     const rows=[...el('personal-job-employment-rows').querySelectorAll('.personal-job-employment-row')];
-    const employment_history=rows.map(row=>{
-      const f=row.elements||{};
+    // Preserve draft rows while the checkbox is toggled; only the submitted
+    // value becomes empty when the candidate explicitly saves "no experience".
+    const employment_history=form.elements.no_prior_experience.checked?[]:rows.map(row=>{
       return {
         employer_name:row.querySelector('[name="employer_name"]').value,
         position_title:row.querySelector('[name="position_title"]').value,
@@ -567,8 +568,9 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
   const jobBoardNoPriorExperience=jobBoardProfileForm?.elements?.no_prior_experience;
   if(jobBoardNoPriorExperience&&typeof jobBoardNoPriorExperience.addEventListener==='function')jobBoardNoPriorExperience.addEventListener('change',event=>{
     const rows=el('personal-job-employment-rows');
+    // Hide draft experience instead of deleting it; the save handler decides
+    // whether to submit it based on the selected no-experience flag.
     rows.hidden=event.target.checked;
-    if(event.target.checked)rows.replaceChildren();
   });
   if(el('personal-job-apply'))el('personal-job-apply').onclick=()=>personalJobBoardListingId&&void applyPersonalJob(personalJobBoardListingId);
   jobBoardListen('company-job-listing-form','submit',saveCompanyJobListing);
