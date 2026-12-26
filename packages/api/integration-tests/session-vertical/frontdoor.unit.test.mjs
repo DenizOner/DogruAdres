@@ -6,6 +6,7 @@ import {once} from 'node:events'
 import {allowedPublicRequest,startFrontdoor} from '../../scripts/personal-frontdoor.mjs'
 import contracts from './public-route-contract.js'
 
+
 test("Owner temporary pause permits only exact GET/POST first-party relay",()=>{
   for(const method of ["GET","POST"])
     assert.equal(allowedPublicRequest(method,"/organization/store-owner-pause"),true)

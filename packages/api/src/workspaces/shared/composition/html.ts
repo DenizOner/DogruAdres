@@ -16,6 +16,7 @@ import { htmlOrgMemberships, htmlPlatformMemberships, htmlMemberships } from "..
 import { htmlHrOrg, htmlHrSelf } from "../../features/hr/html";
 import { htmlPlatformStores, htmlOrgStores, htmlStores } from "../../features/stores/html";
 import { htmlBuyer } from "../../features/buyer/html";
+import { htmlJobBoardPersonal, htmlJobBoardOrganization, htmlJobBoardPlatform } from "../../features/job-board/html";
 import { htmlAudit } from "../../features/audit/html";
 import { htmlPlatformExtras } from "../../platform/extras-html";
 import {
@@ -34,6 +35,7 @@ export const personalConsoleHtml: string = [
   htmlClosingEmailRecipient,
   htmlPersonalOrgDrafts,
   htmlOrganizationsList,
+  htmlJobBoardPersonal,
   htmlHrSelf,
   htmlPersonalBindings,
   htmlShellLogoutClose,
@@ -46,6 +48,7 @@ export const organizationConsoleHtml: string = [
   htmlOrganizationsList,
   htmlOrganizationLauncherAndDetail,
   htmlCompanyModules,
+  htmlJobBoardOrganization,
   htmlOrgStores,
   htmlBuyer,
   htmlAudit,
@@ -61,6 +64,7 @@ export const platformConsoleHtml: string = [
   `  <section id="workspace" hidden>\n    <p id="person" style="grid-column:1/-1;margin:0;font-size:.9375rem;font-weight:600;color:var(--da-ink)"></p>`,
   htmlPlatformSecurity,
   htmlPlatformPanels,
+  htmlJobBoardPlatform,
   htmlPlatformClosingPanels,
   htmlPlatformStores,
   htmlPlatformMemberships,
@@ -83,5 +87,8 @@ export {
   htmlBuyer,
   htmlAudit,
   htmlPlatformExtras,
+  htmlJobBoardPersonal,
+  htmlJobBoardOrganization,
+  htmlJobBoardPlatform,
   htmlShellFooter,
 };

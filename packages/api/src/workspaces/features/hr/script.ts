@@ -303,7 +303,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
     }catch(err){ el('hr-detail-status').textContent='Karar kaydedilemedi.'; }
   }
-  const hrGroupActionLabels={'hr.employees.read':'Çalışanları görme','hr.employees.create':'Çalışan oluşturma','hr.employees.update':'Çalışan güncelleme','hr.periods.manage':'İstihdam dönemleri','hr.departments.manage':'Departmanlar','hr.titles.manage':'Unvanlar','hr.compensation.read':'Ücret kayıtlarını görme','hr.compensation.manage':'Ücret kayıtlarını yönetme','hr.leave.read':'İzinleri görme','hr.leave.create':'İzin talebi','hr.leave.decide':'İzin onaylama','hr.leave.balance':'İzin bakiyesi','hr.documents.read':'Belgeleri görme','hr.documents.manage':'Belgeleri yönetme','hr.config.manage':'İK yapılandırması','hr.audit.read':'İK denetim kayıtları'};
+  const hrGroupActionLabels={'hr.employees.read':'Çalışanları görme','hr.employees.create':'Çalışan oluşturma','hr.employees.update':'Çalışan güncelleme','hr.periods.manage':'İstihdam dönemleri','hr.departments.manage':'Departmanlar','hr.titles.manage':'Unvanlar','hr.compensation.read':'Ücret kayıtlarını görme','hr.compensation.manage':'Ücret kayıtlarını yönetme','hr.leave.read':'İzinleri görme','hr.leave.create':'İzin talebi','hr.leave.decide':'İzin onaylama','hr.leave.balance':'İzin bakiyesi','hr.documents.read':'Belgeleri görme','hr.documents.manage':'Belgeleri yönetme','hr.config.manage':'İK yapılandırması','hr.audit.read':'İK denetim kayıtları','job.listings.manage':'İlan oluşturma ve düzenleme','job.applications.read':'İlan başvurularını görüntüleme','job.applications.manage':'Başvuru durumunu yönetme'};
   let hrGroupsCache=[];
   let hrGroupMembersCache=[];
   let hrGroupMembersFor=null;
@@ -318,9 +318,9 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
   }
   function hrUpdateGroupPreviews(){
     const createPrev=el('hr-group-create-preview');
-    if(createPrev){ const sel=hrCheckedActions('hr-group-create-actions').map(hrGroupActionLabel); createPrev.textContent=sel.length?('Oluşturulacak yetkiler: '+sel.join(', ')):'Seçili yetki yok — grup yetkisiz oluşturulacak.'; }
+    if(createPrev){ const sel=hrCheckedActions('hr-group-create-actions').map(hrGroupActionLabel); createPrev.textContent=sel.length?('Oluşturulacak şirket yetkileri: '+sel.join(', ')):'Seçili yetki yok — grup yetkisiz oluşturulacak.'; }
     const editPrev=el('hr-group-edit-preview');
-    if(editPrev){ const sel=hrCheckedActions('hr-group-edit-actions').map(hrGroupActionLabel); editPrev.textContent=sel.length?('Kaydedilecek İK yetkileri: '+sel.join(', ')):'Kaydedilecek İK yetkisi yok — gruptaki tüm İK yetkileri kaldırılacak.'; }
+    if(editPrev){ const sel=hrCheckedActions('hr-group-edit-actions').map(hrGroupActionLabel); editPrev.textContent=sel.length?('Kaydedilecek şirket yetkileri: '+sel.join(', ')):'Kaydedilecek ek yetki yok — gruptaki seçili modül yetkileri kaldırılacak.'; }
   }
   function hrRenderGroupActions(containerId,selected){
     const host=el(containerId); if(!host)return; host.replaceChildren();
@@ -389,9 +389,9 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         const row=document.createElement('div');
         row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;padding:.35rem 0;border-bottom:1px solid var(--da-line-light)';
         const label=document.createElement('span');
-        const hrActions=(g.actions||[]).filter(a=>String(a).startsWith('hr.'));
+        const hrActions=(g.actions||[]).filter(a=>String(a).startsWith('hr.')||String(a).startsWith('job.'));
         const members=(g.member_membership_ids||[]).map(hrMemberNameById);
-        label.textContent=g.name+' — '+(g.is_system_owner_group?'korunan Owner grubu':'normal grup')+' — yetkiler: '+(hrActions.map(hrGroupActionLabel).join(', ')||'İK yetkisi yok')+' — üyeler: '+(members.join(', ')||'yok');
+        label.textContent=g.name+' — '+(g.is_system_owner_group?'korunan Owner grubu':'normal grup')+' — yetkiler: '+(hrActions.map(hrGroupActionLabel).join(', ')||'şirket modül yetkisi yok')+' — üyeler: '+(members.join(', ')||'yok');
         label.style.flex='1 1 16rem'; label.style.fontSize='.875rem';
         row.append(label);
         if(!g.is_system_owner_group){
@@ -425,7 +425,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       const editCurrent=hrGroupsCache.find(x=>x.id===(editSel?editSel.value:''));
       if(editCurrent){
         if(editName)editName.value=editCurrent.name;
-        hrRenderGroupActions('hr-group-edit-actions',(editCurrent.actions||[]).filter(a=>String(a).startsWith('hr.')));
+        hrRenderGroupActions('hr-group-edit-actions',(editCurrent.actions||[]).filter(a=>String(a).startsWith('hr.')||String(a).startsWith('job.')));
       }else{
         if(editName)editName.value='';
         hrRenderGroupActions('hr-group-edit-actions',[]);
@@ -600,7 +600,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     if(groupEditSelect)groupEditSelect.addEventListener('change',()=>{
       const g=hrGroupsCache.find(x=>x.id===groupEditSelect.value);
       const nm=el('hr-group-edit-name'); if(nm)nm.value=g?g.name:'';
-      hrRenderGroupActions('hr-group-edit-actions',g?(g.actions||[]).filter(a=>String(a).startsWith('hr.')):[]);
+      hrRenderGroupActions('hr-group-edit-actions',g?(g.actions||[]).filter(a=>String(a).startsWith('hr.')||String(a).startsWith('job.')):[]);
     });
     const groupCreate=el('hr-group-create-form');
     if(groupCreate)groupCreate.addEventListener('submit',async(ev)=>{
@@ -618,7 +618,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       const current=hrGroupsCache.find(x=>x.id===groupId);
       if(!current){ el('hr-groups-status').textContent='Önce bir grup seçin.'; return; }
       try{
-        const preserved=(current.actions||[]).filter(a=>!String(a).startsWith('hr.'));
+        const preserved=(current.actions||[]).filter(a=>!String(a).startsWith('hr.')&&!String(a).startsWith('job.'));
         const actions=[...new Set([...hrCheckedActions('hr-group-edit-actions'),...preserved])];
         await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'update_group',organization_id:org,group_id:groupId,name:el('hr-group-edit-name').value.trim(),actions:actions,expected_version:current.version})});
         el('hr-groups-status').textContent='Grup güncellendi.';

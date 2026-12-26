@@ -381,3 +381,91 @@ test("browser platform workspace wrapper is mapped to browser alternative eviden
   assert.equal(rule.mode, "alternative")
   assert.equal(isCodecovPatchPathIncluded("packages/api/src/workspaces/platform/script.ts"), false)
 })
+
+
+test("Job Board SQL service and exact feature migrations require the named PG16 acceptance", () => {
+  const service = classifyCoverageSource("packages/api/src/modules/dogruadres-job-board/service.ts")
+  assert.equal(service.id, "job-board-service-pg16")
+  assert.equal(service.mode, "alternative")
+  assert.equal(isCodecovPatchPathIncluded("packages/api/src/modules/dogruadres-job-board/service.ts"), false)
+
+  const migrations = [
+    "packages/api/src/modules/dogruadres-job-board/migrations/Migration20261225180000.ts",
+    "packages/api/src/modules/dogruadres-job-board/migrations/Migration20261225200000.ts",
+    "packages/api/src/modules/dogruadres-job-board/migrations/Migration20261226130000.ts",
+    "packages/api/src/modules/dogruadres-access/migrations/Migration20261225190000.ts",
+    "packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts",
+  ]
+  for (const path of migrations) {
+    const rule = classifyCoverageSource(path)
+    assert.equal(rule.id, "job-board-pg16-migrations", path)
+    assert.equal(rule.mode, "alternative", path)
+    assert.equal(isCodecovPatchPathIncluded(path), false, path)
+    assert.deepEqual(rule.requiredFiles, ["packages/api/integration-tests/postgres/job-board.pg16.test.ts"])
+  }
+})
+
+test("Job Board PG16 evidence is exact-test and exact-workflow bound", () => {
+  const root = mkdtempSync(join(tmpdir(), "coverage-job-board-pg16-"))
+  try {
+    const testFile = "packages/api/integration-tests/postgres/job-board.pg16.test.ts"
+    const workflowFile = ".github/workflows/identity-organization-foundation.yml"
+    mkdirSync(join(root, "packages/api/integration-tests/postgres"), { recursive: true })
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    const testSource = [
+      'import { Migration20261225180000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225180000"',
+      'import { Migration20261225200000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225200000"',
+      'import { Migration20261226130000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261226130000"',
+      'import { Migration20261225190000 } from "../../src/modules/dogruadres-access/migrations/Migration20261225190000"',
+      'import { Migration20261225210000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261225210000"',
+      "await migrate(db, Migration20261225180000)",
+      "await migrate(db, Migration20261225190000)",
+      "await migrate(db, Migration20261225200000)",
+      "await migrate(db, Migration20261226130000)",
+      "await migrate(db, Migration20261225210000)",
+      "await service.createListing",
+      "await service.submitListing",
+      "await service.moderateListing",
+      "await service.candidatePreviews",
+      "await service.fullListing",
+      "await service.saveCandidateProfile",
+      "await service.apply",
+      "await service.organizationApplications",
+      "await service.updateApplicationStatus",
+      "await service.updateListing",
+      "await service.closeListing",
+      "await service.claimJobBoardAuditOutbox",
+      "await service.readClaimedJobBoardAudit",
+      "await service.deferJobBoardAudit",
+      "await service.quarantineJobBoardAudit",
+      "await service.acknowledgeJobBoardAudit",
+      "Owner permission migration updates only live protected Owner groups",
+      "Audit Index accepts Job Board source and rejects an unknown source",
+      "an Organization reads the profile version captured at submission after the Person updates their current profile",
+    ].join("\n")
+    writeFileSync(join(root, testFile), testSource)
+    writeFileSync(join(root, workflowFile), [
+      "jobs:",
+      "  pg16:",
+      "    name: MFA migration and transaction — isolated PostgreSQL 16",
+      "    steps:",
+      "      - name: DA-JOB real migration and service acceptance",
+      "        run: |",
+      "          bun integration-tests/postgres/job-board.pg16.test.ts",
+    ].join("\n"))
+
+    const paths = [
+      "packages/api/src/modules/dogruadres-job-board/service.ts",
+      "packages/api/src/modules/dogruadres-job-board/migrations/Migration20261225180000.ts",
+      "packages/api/src/modules/dogruadres-job-board/migrations/Migration20261225200000.ts",
+      "packages/api/src/modules/dogruadres-access/migrations/Migration20261225190000.ts",
+      "packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts",
+    ]
+    for (const path of paths) assert.deepEqual(validateCoverageEvidence(path, root), [], path)
+
+    writeFileSync(join(root, workflowFile), "jobs:\n  pg16:\n    steps:\n      - name: documentation only\n        run: echo no-test")
+    assert.ok(validateCoverageEvidence(paths[0], root).some(value => value.includes("MISSING_REQUIRED_WORKFLOW_EVIDENCE")))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

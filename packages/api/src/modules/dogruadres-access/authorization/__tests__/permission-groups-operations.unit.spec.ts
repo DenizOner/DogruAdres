@@ -146,3 +146,70 @@ describe("PermissionGroupOperations JSONB parameter bindings", () => {
     expect(manager.flush).toHaveBeenCalledTimes(1)
   })
 })
+
+
+describe("Job Board effective permission projection", () => {
+  const membershipId = "daomem_job_board_target"
+
+  function effectiveHarness(target: {id:string;person_id:string;role:string;status:string;protected_owner:boolean},
+    execute: (sql:string,parameters?:unknown[])=>Promise<any[]> = async()=>[]) {
+    const h = harness(execute)
+    ;(h.operations as any).systemGroup = jest.fn(async()=>({id:"daggrp_owner",actions:[],version:1}))
+    ;(h.operations as any).resolveTargetMembership = jest.fn(async()=>target)
+    return h
+  }
+
+  it("includes Job Board catalog actions in the protected Owner breakdown", async () => {
+    const h = effectiveHarness({
+      id:membershipId,person_id:"daprs_job_owner",role:"owner",status:"active",protected_owner:true,
+    })
+    const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Protected Owner effective permission detail was denied")
+    const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
+    for (const action of ["job.listings.manage","job.applications.read","job.applications.manage"]) {
+      expect(permissions.get(action)).toMatchObject({allowed:true,source:"owner",personal_mode:null,via_groups:[]})
+    }
+    expect(h.manager.execute).not.toHaveBeenCalled()
+  })
+
+  it("reports all Job Board capabilities as inactive for a revoked membership", async () => {
+    const h = effectiveHarness({
+      id:membershipId,person_id:"daprs_job_inactive",role:"member",status:"revoked",protected_owner:false,
+    })
+    const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Inactive membership detail unexpectedly denied")
+    const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
+    for (const action of ["job.listings.manage","job.applications.read","job.applications.manage"]) {
+      expect(permissions.get(action)).toMatchObject({allowed:false,source:"inactive-membership",personal_mode:null,via_groups:[]})
+    }
+    expect(h.manager.execute).not.toHaveBeenCalled()
+  })
+
+  it("applies current Job Board group grants and personal denies in the active membership breakdown", async () => {
+    const h = effectiveHarness({
+      id:membershipId,person_id:"daprs_job_member",role:"member",status:"active",protected_owner:false,
+    },async sql=>{
+      if(sql.includes("select action, mode from da_organization_personal_permission")) {
+        return [{action:"job.applications.read",mode:"deny"}]
+      }
+      if(sql.includes("select g.id, g.name, g.actions")) {
+        return [{id:"daggrp_job_reader",name:"İlan Okuyucu",actions:["job.listings.manage","job.applications.read","job.applications.read","unregistered.permission"]}]
+      }
+      throw new Error("Unexpected effective-permission SQL: "+sql)
+    })
+    const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Active member effective permission detail was denied")
+    const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
+    expect(permissions.get("job.listings.manage")).toMatchObject({
+      allowed:true,source:"group",personal_mode:null,
+      via_groups:[{id:"daggrp_job_reader",name:"İlan Okuyucu"}],
+    })
+    expect(permissions.get("job.applications.read")).toMatchObject({
+      allowed:false,source:"personal-deny",personal_mode:"deny",via_groups:[{id:"daggrp_job_reader",name:"İlan Okuyucu"}],
+    })
+    expect(permissions.get("job.applications.manage")).toMatchObject({
+      allowed:false,source:"none",personal_mode:null,via_groups:[],
+    })
+    expect(h.manager.execute).toHaveBeenCalledTimes(2)
+  })
+})

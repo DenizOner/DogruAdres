@@ -55,6 +55,7 @@ describe("HR workspace UI composition", () => {
   it("HR html fragment carries accessible status regions", () => {
     expect(htmlHrOrg).toContain('role="status"')
     expect(htmlHrOrg).toContain('aria-live="polite"')
-    expect(htmlHrOrg).toContain("Yetki grupları (yalnız Owner yönetir)")
+    // Job Board owns the corresponding permission UI independently of HR.
+    expect(htmlHrOrg).not.toContain("Yetki grupları (yalnız Owner yönetir)")
   })
 })

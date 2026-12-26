@@ -47,6 +47,8 @@ export function allowedPublicRequest(method,path){
     '/personal/lock':['GET','POST','PUT','DELETE'],
     '/personal/challenge':['POST'], '/personal/register':['POST'], '/personal/organizations':['GET'],
     '/personal/profile':['GET','POST'],
+    '/personal/jobs':['GET'],
+    '/personal/job-profile':['GET','POST'],
     '/personal/account-deletion':['GET','POST'], '/personal/email-change':['POST'],     '/personal/exceptional-recovery':['POST'], '/personal/appearance':['GET','POST'],
     '/personal/notification-preferences':['GET','POST'],
     '/personal/organization-applications':['GET','POST'],
@@ -69,6 +71,7 @@ export function allowedPublicRequest(method,path){
     '/organization/permission-groups':['GET','POST'],
     '/organization/owner-removals':['GET','POST'],
     '/organization/hr':['GET','POST'],
+    '/organization/jobs':['GET','POST'],
     '/organization/invitations':['GET','POST'],
     '/organization/launcher':['GET','POST'],
     '/organization/audit-timeline':['GET'],
@@ -109,6 +112,7 @@ export function allowedPublicRequest(method,path){
     '/platform/session-policy':['GET','POST'],
     '/platform/smtp':['GET','POST'],
     '/platform/staff-grants':['GET','POST'],
+    '/platform/jobs':['GET','POST'],
     '/platform/launcher':['GET','POST'],
     '/platform/stores':['GET','POST'],
     '/platform/store-renames':['GET','POST'],
@@ -121,10 +125,11 @@ export function allowedPublicRequest(method,path){
     '/platform/catalog-merges':['GET','POST'],
   }
   if(platform[path]?.includes(method))return true
+  if(/^\/personal\/jobs\/dajob_[A-Za-z0-9_-]{1,80}$/.test(path) && ['GET','POST'].includes(method))return true
   if(/^\/organization\/contacts\/dacnt_[A-Za-z0-9_-]{1,80}$/.test(path) && ['GET','POST','DELETE'].includes(method))return true
 if(/^\/organization\/contacts\/dacnt_[A-Za-z0-9_-]{1,80}\/detail$/.test(path) && method==='GET')return true
   if(/^\/organization\/inventory\/daii_[A-Za-z0-9_-]{1,80}\/(adjust|transfer-to-offer)$/.test(path) && method==='POST')return true
-  if(/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|profile|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups|owner-removals|hr)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && method==='GET')return true
+  if(/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|profile|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups|owner-removals|hr|jobs)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && method==='GET')return true
   if(/^\/platform\/catalog-merges\/dacpm_[A-Za-z0-9_-]{1,80}\/unmerge$/.test(path) && method==='POST')return true
   // #217 closed AI4B: no unscoped catalog or seller/offer/search relay.
   // Region bootstrap supports the existing welcome/login locale middleware;

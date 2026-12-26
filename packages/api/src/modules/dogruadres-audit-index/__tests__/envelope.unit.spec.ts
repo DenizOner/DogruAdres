@@ -1,4 +1,13 @@
-import { envelopeFingerprint, projectFoundationAuditEvent, projectHrAuditEvent, validateAuditIndexEnvelope } from "../envelope"
+import {
+  envelopeFingerprint,
+  matchesAuditIndexProjection,
+  projectFoundationAuditEvent,
+  projectHrAuditEvent,
+  projectRehberAuditEvent,
+  projectInventoryAuditEvent,
+  projectCatalogMergeAuditEvent,
+  validateAuditIndexEnvelope,
+} from "../envelope"
 
 export const source = () => ({
   id: "daaud_example", module: "dogruadres-access", organization_id: "daorg_example",
@@ -309,4 +318,101 @@ describe("Audit Index version 1 validation and redaction", () => {
     expect(validateAuditIndexEnvelope(restored)).toEqual(restored)
   })
 
+})
+
+
+describe("registered non-Foundation Audit Index source projectors", () => {
+  const canonical = {
+    id: "daevt_projector",
+    organization_id: "daorg_example",
+    actor_person_id: "daprs_example",
+    actor_type: "user",
+    actor_id: "user_example",
+    role_context: "owner",
+    occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+    deleted_at: null,
+  }
+
+  it("projects Rehber and Inventory sources through their exact allow-listed contracts", () => {
+    const rehber = projectRehberAuditEvent({
+      ...canonical,
+      module: "dogruadres-rehber",
+      action: "contact.created",
+      resource: "org_contact",
+      target_id: "dacontact_example",
+    })
+    expect(rehber).toMatchObject({
+      source_module: "dogruadres-rehber",
+      source_event_id: "daevt_projector",
+      organization_id: "daorg_example",
+      action: "contact.created",
+      resource: "org_contact",
+      target_id: "dacontact_example",
+    })
+
+    const inventory = projectInventoryAuditEvent({
+      ...canonical,
+      module: "dogruadres-inventory",
+      action: "inventory.created",
+      resource: "internal_inventory_item",
+      target_id: "daii_example",
+    })
+    expect(inventory).toMatchObject({
+      source_module: "dogruadres-inventory",
+      source_event_id: "daevt_projector",
+      organization_id: "daorg_example",
+      action: "inventory.created",
+      resource: "internal_inventory_item",
+      target_id: "daii_example",
+    })
+  })
+
+  it("projects Catalog Merge as a platform-scoped Staff action", () => {
+    const projected = projectCatalogMergeAuditEvent({
+      ...canonical,
+      module: "dogruadres-catalog-merge",
+      organization_id: "daorg_untrusted_input",
+      role_context: "owner",
+      action: "catalog.merged",
+      resource: "canonical_product_mapping",
+      target_id: "daprd_mapping",
+    })
+    expect(projected).toMatchObject({
+      source_module: "dogruadres-catalog-merge",
+      source_event_id: "daevt_projector",
+      organization_id: "platform",
+      actor: {
+        person_id: "daprs_example",
+        type: "user",
+        id: "user_example",
+        role_context: "platform_staff",
+      },
+      action: "catalog.merged",
+      resource: "canonical_product_mapping",
+      target_id: "daprd_mapping",
+    })
+  })
+})
+
+
+describe("Audit Index projection defensive comparison", () => {
+  it("returns false for persisted rows whose timestamp cannot be normalized", () => {
+    const envelope = projectFoundationAuditEvent(source())
+    const row = {
+      source_module: envelope.source_module,
+      source_event_id: envelope.source_event_id,
+      organization_id: envelope.organization_id,
+      actor_person_id: envelope.actor.person_id,
+      actor_type: envelope.actor.type,
+      actor_id: envelope.actor.id,
+      action: envelope.action,
+      resource: envelope.resource,
+      target_id: envelope.target_id,
+      occurred_at: new Date("not-a-date"),
+      envelope_version: envelope.version,
+      envelope,
+      deleted_at: null,
+    }
+    expect(matchesAuditIndexProjection(row, envelope)).toBe(false)
+  })
 })

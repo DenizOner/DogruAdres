@@ -44,7 +44,7 @@ describe("effectiveGroupOrPersonalAllowed (KM-02/KM-03)", () => {
   })
 
   it("allow never grants a non-delegable action", () => {
-    for (const a of ["vehicle.delete", "quote.delete", "quote.settings", "membership.manage"] as OrganizationAction[]) {
+    for (const a of ["vehicle.delete", "quote.delete", "quote.settings", "membership.manage", "job.listings.manage", "job.applications.read", "job.applications.manage"] as OrganizationAction[]) {
       expect(
         effectiveGroupOrPersonalAllowed({ action: a, personalMode: "allow", groupActions: [] }),
       ).toBe(false)

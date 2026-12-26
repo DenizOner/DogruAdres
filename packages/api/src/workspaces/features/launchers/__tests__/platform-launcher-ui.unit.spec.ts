@@ -90,6 +90,9 @@ describe("Platform admin launcher frontdoor UI contract", () => {
     expect(html).toContain("'session-policy':{label:'Oturum zaman aşımı politikası',target:'platform-session-policy-panel'}")
     expect(html).toContain("'platform-smtp':{label:'Platform SMTP ve bildirim ayarları',target:'smtp-platform'}")
     expect(html).toContain("'store-policy':{label:'Şirket mağaza başvuru hakkı yönetimi',target:'platform-store-policy-panel'}")
+    expect(html).toContain("'job-moderation':{label:'İş ilanları moderasyonu',target:'platform-job-board-panel'}")
+    expect(html).toContain("data.available_ids.length<=13")
+    expect(html).toContain("await loadPlatformJobBoard()")
 
     for (const targetId of [
       "organization-review-panel",
@@ -261,5 +264,60 @@ describe("Platform launcher focus ownership through real render and save (DOM do
     }
     f.other.focus();resolve({...initial,collapsed_ids:[ids[0]],version:4});await pending
     expect(f.doc.activeElement).toBe(f.other)
+  })
+})
+
+
+describe("Platform Job Board moderation launcher target loading", () => {
+  function fixture(loader: () => Promise<void>) {
+    const target = {
+      hidden: true,
+      setAttribute: jest.fn(),
+      scrollIntoView: jest.fn(),
+      focus: jest.fn(),
+    }
+    const status = { textContent: "" }
+    const context: any = {
+      document: { getElementById: jest.fn(() => target) },
+      window: { location: { assign: jest.fn() } },
+      el: (id: string) => ({ "platform-launcher-status": status } as Record<string, unknown>)[id],
+      openNameTransfer: jest.fn().mockResolvedValue(true),
+      loadPlatformJobBoard: jest.fn(loader),
+    }
+    const start = scriptLaunchers.indexOf("  async function openPlatformLauncherTarget(")
+    const end = scriptLaunchers.indexOf("  function clearPlatformLauncher()", start)
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+    const open = runInNewContext(
+      scriptLaunchers.slice(start, end) + ";openPlatformLauncherTarget",
+      context,
+    )
+    const live = jest.fn(() => true)
+    const data = { available_ids: ["job-moderation"] }
+    const link = { disabled: false, hidden: false }
+    const meta = { target: "platform-job-board-panel" }
+    return { open, context, target, status, live, data, link, meta }
+  }
+
+  it("loads the moderation queue after the platform task projection grants access", async () => {
+    const f = fixture(async () => { f.target.hidden = false })
+    await f.open("job-moderation", f.meta, f.link, f.live, f.data)
+    expect(f.context.loadPlatformJobBoard).toHaveBeenCalledTimes(1)
+    expect(f.target.scrollIntoView).toHaveBeenCalledWith({ block: "start" })
+    expect(f.target.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not expose a moderation panel when the permissioned load fails", async () => {
+    const f = fixture(async () => { f.status.textContent = "Access denied" })
+    await f.open("job-moderation", f.meta, f.link, f.live, f.data)
+    expect(f.target.focus).not.toHaveBeenCalled()
+    expect(f.status.textContent).toBe("Access denied")
+  })
+
+  it("does not start a moderation load when the platform permission is stale", async () => {
+    const f = fixture(async () => { f.target.hidden = false })
+    f.live.mockReturnValue(false)
+    await f.open("job-moderation", f.meta, f.link, f.live, f.data)
+    expect(f.context.loadPlatformJobBoard).not.toHaveBeenCalled()
   })
 })

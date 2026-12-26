@@ -1,7 +1,8 @@
 import { canManageMembership, isOwnerDemotionAllowed, invitationTokenMatches, hashInvitationToken, deriveInvitationToken, verifiedEmailForActor } from "../authorization/security"
 import { mayAcceptInvitation } from "../invitations/invitation-policy"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
-import { DOGRUADRES_AUDIT_MODULE } from "../service"
+import { DOGRUADRES_AUDIT_MODULE, jobPermissionSecuritySql } from "../service"
+import { IdentityAccessDenied } from "../sessions/identity-session"
 
 describe("DogruAdres organization security rules", () => {
   it("does not allow removing the final protected active Owner", () => {
@@ -16,6 +17,10 @@ describe("DogruAdres organization security rules", () => {
 
   it("uses the server-owned module identifier for audit events", () => {
     expect(DOGRUADRES_AUDIT_MODULE).toBe("dogruadres-access")
+  })
+
+  it("fails closed when a Job Board SQL adapter has no injected transaction context", () => {
+    expect(() => jobPermissionSecuritySql(undefined)).toThrow(IdentityAccessDenied)
   })
 
   it("requires pending, unexpired invitation and matching verified recipient", () => {

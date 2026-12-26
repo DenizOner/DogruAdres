@@ -103,14 +103,14 @@ export async function verifyB20CompanyLauncher(input:{
       if(body)req.write(body)
       req.end()
     })
-  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
-  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
-  const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
+  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
+  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
+  const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
   try{
     const xGamma=await get(owner,organizationId)
     const xSecond=await get(owner,secondOrg.id)
     const yGamma=await get(other,organizationId)
-    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline")
+    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline"&&id!=="job-board")
     assert.equal(ordinaryDefaults.length,6)
     const nonOwner=await get(owner,ordinaryOrg.id)
     assert.equal(nonOwner.status,200)
@@ -205,8 +205,8 @@ export async function verifyB20CompanyLauncher(input:{
     }
     const tabTo=async(selector:string)=>{
       await owner.eval("document.querySelector('#select-org button').focus()")
-      // Eight cards each have four collapsed-state tab stops, including the position picker.
-      for(let n=0;n<8*4+3;n++){
+      // Nine Owner cards each have four collapsed-state tab stops, including the position picker.
+      for(let n=0;n<9*4+3;n++){
         await key("Tab","Tab",9)
         if(await owner.eval("document.activeElement?.matches("+
           JSON.stringify(selector)+")===true"))return
@@ -216,7 +216,8 @@ export async function verifyB20CompanyLauncher(input:{
     const targetIds:Record<string,string>={
       organization:"detail",vehicles:"company-vehicles-panel",memberships:"memberships",
       "store-applications":"store-application-panel","org-stores":"org-stores-panel",
-      "product-drafts":"product-draft-panel",buyer:"buyer-context-panel","audit-timeline":"audit-timeline-section"
+      "product-drafts":"product-draft-panel",buyer:"buyer-context-panel","audit-timeline":"audit-timeline-section",
+      "job-board":"company-job-board-panel"
     }
     // Independent expected targets; never read the mapping under test.
     const verifyOpenTargets=async(org:string,ids:string[],role:string)=>{
@@ -260,13 +261,14 @@ export async function verifyB20CompanyLauncher(input:{
       "links:Array.from(nav.querySelectorAll('a')).map(a=>a.getAttribute('href')),"+
       "jobUnavailable:nav.textContent.includes('İş İlanları Panosu — henüz kullanıma açık değil.'),"+
       "targetOrg:!!document.getElementById('organizations-title'),"+
-      "targetDraft:!!document.getElementById('organization-draft-title')}})()")
+      "targetDraft:!!document.getElementById('organization-draft-title'),"+
+      "targetJobBoard:!!document.getElementById('personal-job-board-panel')}})()")
     assert.equal(await owner.eval("!!document.getElementById('company-launcher-panel')"),false)
     assert.equal(await owner.eval("!!document.getElementById('smtp-platform')"),false)
     assert.deepEqual(entry,{
       authenticated:true,inside:true,
-      links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel'],
-      jobUnavailable:true,targetOrg:true,targetDraft:true,
+      links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel','#personal-job-board-panel'],
+      jobUnavailable:false,targetOrg:true,targetDraft:true,targetJobBoard:true,
     })
     // Protect unsaved private Organization DRAFT inputs through both real
     // keyboard navigations. Snapshot/restore only DOM state in the disposable
@@ -353,16 +355,16 @@ export async function verifyB20CompanyLauncher(input:{
     assert.equal(await owner.callFunction("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization/'+(d.slug||org)&&d.id===org&&location.search===''}catch{return false}}",organizationId),true,"Canonical slug URL for the selected Organization")
     assert.equal(await owner.eval("!!document.getElementById('personal-entry')"),false)
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
-      "document.querySelectorAll('#company-launcher-list > li').length===8")
+      "document.querySelectorAll('#company-launcher-list > li').length===9")
     const accessible=await owner.eval("(()=>{const list=document.getElementById('company-launcher-list');"+
       "const p=document.getElementById('company-launcher-status');"+
       "return {list:!!list,role:p.getAttribute('role'),"+
       "handles:list.querySelectorAll('button[data-company-action=move][aria-pressed=false][aria-describedby=company-launcher-move-help]').length,"+
       "separate:list.querySelectorAll('button[data-company-action=up],button[data-company-action=down]').length}})()")
-    assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
-    assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),8)
+    assert.deepEqual(accessible,{list:true,role:"status",handles:9,separate:0})
+    assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),9)
     await verifyOpenTargets(organizationId,defaults,"owner")
-    assert.equal((await get(owner,organizationId)).body.version,0,"All eight target activations are read-only")
+    assert.equal((await get(owner,organizationId)).body.version,0,"All nine target activations are read-only")
     const moveHandle="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=move]"
     const launcherPostCount=()=>owner.companyLauncherPosts
     const beforeCancel=launcherPostCount()
@@ -469,7 +471,7 @@ export async function verifyB20CompanyLauncher(input:{
       "folded:document.querySelector('#company-launcher-list li:nth-child(2) "+
       "button[aria-expanded]')?.getAttribute('aria-expanded')})")
     assert.deepEqual(restored,{
-      names:["Kuruluş bilgileri","Üyelik yönetimi","Kurumsal araçlar","Mağaza başvuruları","Mağazalar","Ürün taslakları","Satın alma","Denetim zaman çizelgesi"],
+      names:["Kuruluş bilgileri","Üyelik yönetimi","Kurumsal araçlar","Mağaza başvuruları","Mağazalar","Ürün taslakları","Satın alma","Denetim zaman çizelgesi","İş ilanları"],
       folded:"false"
     },"A→B→A restores only the original company's saved visible order/collapse")
     // A real document reload must restore persisted layout; do not accept
@@ -627,7 +629,7 @@ export async function verifyB20CompanyLauncher(input:{
     assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder)
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
     // Actual six-ID GET -> real Chrome handle -> POST -> DB readback under
-    // the live non-Owner membership, separate from the eight-ID Owner route.
+    // the live non-Owner membership, separate from the nine-ID Owner route.
     await owner.select(ordinaryOrg.name,ordinaryOrg.role)
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && document.querySelectorAll('#company-launcher-list > li').length===6")
     const visibleOrdinary=await owner.eval("Array.from(document.querySelectorAll('#company-launcher-list > li')).map(x=>x.dataset.companyApp)")
@@ -699,7 +701,7 @@ export async function verifyB20CompanyLauncher(input:{
       "where person_id in ($1,$2) order by person_id",
       [ownerPersonId,otherPersonId]),legacyBefore,
       "Legacy Person-only data must remain bit-for-bit unchanged")
-    process.stdout.write("PASS B20 Chrome/HTTPS/PG16: eight/six live role apps, Person x Organization separate writes, keyboard/mouse/touch/RTL and Escape zero POST, real MFA re-login, uncertain response recovery, DB permission invariance, CSRF/Origin/foreign/no-cookie/revoked/forged/CAS negatives, legacy preferences untouched\n")
+    process.stdout.write("PASS B20 Chrome/HTTPS/PG16: nine/six live role apps, Person x Organization separate writes, keyboard/mouse/touch/RTL and Escape zero POST, real MFA re-login, uncertain response recovery, DB permission invariance, CSRF/Origin/foreign/no-cookie/revoked/forged/CAS negatives, legacy preferences untouched\n")
   }finally{
     // All four exact Person+Org rows were absent at the verified start of
     // this CI-only test; do not delete preexisting/unknown or legacy data.

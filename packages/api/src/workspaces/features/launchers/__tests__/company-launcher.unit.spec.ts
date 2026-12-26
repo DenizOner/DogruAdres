@@ -1,5 +1,6 @@
 import { GET, POST } from "../../../../api/organization/launcher/route"
 import { scriptLaunchers } from "../script"
+import { scriptInvitations } from "../../invitations/script"
 import { runInNewContext } from "node:vm"
 import { access, csrf, enabled, sessionToken } from "../../../../infrastructure/http/security"
 import { CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject, companyLauncherValidate } from "../../../../modules/dogruadres-access/launchers/company-launcher"
@@ -34,6 +35,14 @@ describe("B20 company launcher current Person x Organization HTTP contract", () 
     ;(access as jest.Mock).mockReturnValue(service)
     service.personalCompanyLauncher.mockResolvedValue(entry)
     service.personalSaveCompanyLauncher.mockResolvedValue({...entry,version:2})
+  })
+
+  it("exposes the Job Board destination only from the server-derived permission projection", () => {
+    expect(companyLauncherAvailable("member")).not.toContain("job-board")
+    expect(companyLauncherAvailable("member", true)).toContain("job-board")
+    expect(scriptInvitations).toContain("'job-board':{label:'İş ilanları',target:'company-job-board-panel'}")
+    expect(scriptLaunchers).toContain("data.available_ids.length<=9")
+    expect(scriptLaunchers).toContain("await loadJobBoardOrganization(scope.org,scope.organizationRequest)")
   })
 
   it("rejects a forged Organization selector or Seller selector without touching persistence",async()=>{
@@ -102,8 +111,8 @@ describe("B20 company launcher current Person x Organization HTTP contract", () 
     expect(res.json).toHaveBeenCalledWith({message:"Invalid preference"})
   })
 
-  it.each([["owner",8],["member",6]] as const)("round trips real %s projection and live-role validator (%i apps)",async(role,count)=>{
-    const allowed=companyLauncherAvailable(role)
+  it.each([["owner",9],["member",6],["member with a Job Board grant",7]] as const)("round trips real %s projection and live-role validator (%i apps)",async(role,count)=>{
+    const allowed=companyLauncherAvailable(role,role==="member with a Job Board grant")
     expect(allowed).toHaveLength(count)
     service.personalCompanyLauncher.mockResolvedValue({organization_id:org,...companyLauncherProject(null,allowed)})
     service.personalSaveCompanyLauncher.mockImplementation(async(_token,data)=>{
@@ -371,3 +380,85 @@ describe("Company discrete position selection (WCAG 2.5.7 source regression)",()
       f.buttons[0].onclick();expect(f.save).not.toHaveBeenCalled();
     });
 });
+
+
+describe("Company Job Board launcher target loading", () => {
+  function fixture(loader: () => Promise<void>) {
+    const target = {
+      hidden: true,
+      closest: jest.fn(() => null),
+      classList: { contains: jest.fn(() => false) },
+      setAttribute: jest.fn(),
+      scrollIntoView: jest.fn(),
+      focus: jest.fn(),
+    }
+    const workspace = { hidden: false }
+    const launcherPanel = { hidden: false }
+    const boardStatus = { textContent: "" }
+    const launcherStatus = { textContent: "" }
+    const data = { app_ids: ["job-board"], version: 1 }
+    const scope = {
+      request: 3,
+      organizationRequest: 4,
+      epoch: 5,
+      person: "daprs_A",
+      org: "daorg_A",
+    }
+    const context: any = {
+      companyLauncherData: data,
+      companyLauncherRequest: 3,
+      organizationRequest: 4,
+      viewEpoch: 5,
+      currentPersonId: "daprs_A",
+      currentOrg: "daorg_A",
+      companyLauncherBusy: false,
+      document: { hidden: false, getElementById: jest.fn(() => target) },
+      el: (id: string) => ({
+        workspace,
+        "company-launcher-panel": launcherPanel,
+        "company-launcher-status": launcherStatus,
+        "company-job-board-status": boardStatus,
+      } as Record<string, unknown>)[id],
+      loadJobBoardOrganization: jest.fn(loader),
+    }
+    const start = scriptLaunchers.indexOf("  async function openCompanyLauncherTarget(")
+    const end = scriptLaunchers.indexOf("  function clearCompanyLauncher()", start)
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+    const open = runInNewContext(
+      scriptLaunchers.slice(start, end) + ";openCompanyLauncherTarget",
+      context,
+    )
+    const link = { hidden: false, disabled: false, isConnected: true }
+    return { open, context, target, data, scope, link, boardStatus, launcherStatus }
+  }
+
+  it("loads and opens the Company panel only after the scoped Organization read succeeds", async () => {
+    const f = fixture(async () => {
+      f.target.hidden = false
+    })
+    await f.open("job-board", { target: "company-job-board-panel" }, f.link, f.data, f.scope)
+    expect(f.context.loadJobBoardOrganization).toHaveBeenCalledWith("daorg_A", 4)
+    expect(f.target.scrollIntoView).toHaveBeenCalledWith({ block: "start" })
+    expect(f.target.focus).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps a denied panel closed and preserves the Job Board's own error status", async () => {
+    const f = fixture(async () => {
+      f.boardStatus.textContent = "Access denied"
+    })
+    await f.open("job-board", { target: "company-job-board-panel" }, f.link, f.data, f.scope)
+    expect(f.target.focus).not.toHaveBeenCalled()
+    expect(f.boardStatus.textContent).toBe("Access denied")
+    expect(f.launcherStatus.textContent).toBe("")
+  })
+
+  it("does not open a stale response after the selected Organization changes during loading", async () => {
+    const f = fixture(async () => {
+      f.target.hidden = false
+      f.context.currentOrg = "daorg_B"
+    })
+    await f.open("job-board", { target: "company-job-board-panel" }, f.link, f.data, f.scope)
+    expect(f.target.focus).not.toHaveBeenCalled()
+  })
+})
