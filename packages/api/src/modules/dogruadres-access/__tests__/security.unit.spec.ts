@@ -1,7 +1,7 @@
 import { canManageMembership, isOwnerDemotionAllowed, invitationTokenMatches, hashInvitationToken, deriveInvitationToken, verifiedEmailForActor } from "../authorization/security"
 import { mayAcceptInvitation } from "../invitations/invitation-policy"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
-import DogruAdresAccessModuleService, { DOGRUADRES_AUDIT_MODULE } from "../service"
+import { DOGRUADRES_AUDIT_MODULE, jobPermissionSecuritySql } from "../service"
 import { IdentityAccessDenied } from "../sessions/identity-session"
 
 describe("DogruAdres organization security rules", () => {
@@ -19,16 +19,8 @@ describe("DogruAdres organization security rules", () => {
     expect(DOGRUADRES_AUDIT_MODULE).toBe("dogruadres-access")
   })
 
-  it("fails closed when a Job Board authorization call has no injected transaction context", async () => {
-    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
-    await expect(
-      service.personalAuthorizedJobDecision(
-        "synthetic-session-token",
-        "daorg_security_test",
-        "job.listings.manage",
-        undefined,
-      ),
-    ).rejects.toBeInstanceOf(IdentityAccessDenied)
+  it("fails closed when a Job Board SQL adapter has no injected transaction context", () => {
+    expect(() => jobPermissionSecuritySql(undefined)).toThrow(IdentityAccessDenied)
   })
 
   it("requires pending, unexpired invitation and matching verified recipient", () => {
