@@ -90,10 +90,6 @@ mock.module("@/lib/helpers/isBot", () => ({
   default: () => false,
 }))
 
-mock.module("@/components/atoms/HtmlLangSetter/HtmlLangSetter", () => ({
-  HtmlLangSetter: () => null,
-}))
-
 mock.module("@/lib/data/cart", () => ({
   retrieveCart: async () => null,
 }))
