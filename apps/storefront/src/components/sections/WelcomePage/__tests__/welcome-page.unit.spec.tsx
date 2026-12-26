@@ -1,7 +1,7 @@
 import { describe, it, expect, mock, beforeAll } from "bun:test"
 import React from "react"
 
-let activeLocale = "tr"
+const activeLocale = "tr"
 
 mock.module("next/image", () => ({
   default: ({ src, alt, ...props }: Record<string, unknown>) =>
