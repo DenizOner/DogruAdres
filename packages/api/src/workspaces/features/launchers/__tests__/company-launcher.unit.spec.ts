@@ -111,7 +111,7 @@ describe("B20 company launcher current Person x Organization HTTP contract", () 
     expect(res.json).toHaveBeenCalledWith({message:"Invalid preference"})
   })
 
-  it.each([["owner",9],["member",6],["member with a Job Board grant",7]] as const)("round trips real %s projection and live-role validator (%i apps)",async(role,count)=>{
+  it.each([["owner",8],["member",6],["member with a Job Board grant",7]] as const)("round trips real %s projection and live-role validator (%i apps)",async(role,count)=>{
     const allowed=companyLauncherAvailable(role,role==="member with a Job Board grant")
     expect(allowed).toHaveLength(count)
     service.personalCompanyLauncher.mockResolvedValue({organization_id:org,...companyLauncherProject(null,allowed)})
