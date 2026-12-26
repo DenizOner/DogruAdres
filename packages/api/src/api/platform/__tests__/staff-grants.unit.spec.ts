@@ -22,7 +22,7 @@ describe("KM-17 staff-grants route contract (mock-only)", () => {
     ;(csrf as jest.Mock).mockResolvedValue(true)
     service = {
       personalListStaffGrants: jest.fn().mockResolvedValue([{ id: "g1", task: "job.moderate", status: "active" }]),
-      personalAssignStaffGrant: jest.fn().mockResolvedValue({ id: "g2", person_id: "daprs_x", task: "catalog.merge", resource: "platform", expires_at: null, revoked_at: null }),
+      personalAssignStaffGrant: jest.fn().mockResolvedValue({ id: "g2", person_id: "daprs_x", task: "job.moderate", resource: "platform", expires_at: null, revoked_at: null }),
       personalRevokeStaffGrant: jest.fn().mockResolvedValue({ id: "g2", revoked: true }),
       personalListPersons: jest.fn().mockResolvedValue({ persons: [], total: 0, limit: 50, offset: 0, has_more: false }),
     }
@@ -52,7 +52,7 @@ describe("KM-17 staff-grants route contract (mock-only)", () => {
   it("POST assign delegates and returns 201", async () => {
     req.body = { action: "assign", person_id: "daprs_targetperson", task: "job.moderate", reason: "İş ilanları moderasyonu" }
     await POST(req, res)
-    expect(service.personalAssignStaffGrant).toHaveBeenCalledWith("synthetic-token", expect.objectContaining({ person_id: "daprs_targetperson", task: "catalog.merge" }))
+    expect(service.personalAssignStaffGrant).toHaveBeenCalledWith("synthetic-token", expect.objectContaining({ person_id: "daprs_targetperson", task: "job.moderate" }))
     expect(res.status).toHaveBeenCalledWith(201)
   })
 
