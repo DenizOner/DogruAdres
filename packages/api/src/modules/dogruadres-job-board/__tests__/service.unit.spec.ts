@@ -761,6 +761,8 @@ describe("Job Board transaction defaults and write failure branches", () => {
       () => instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT),
       () => instance.apply(PERSON, CANDIDATE, LISTING),
       () => instance.organizationApplications(OWNER, ORG, LISTING),
+      // Cover the default empty Context branch as well as an explicit transaction.
+      () => instance.organizationApplicationInbox(OWNER, ORG),
       () => instance.updateApplicationStatus(OWNER, ORG, APP, 1, "reviewing"),
       () => instance.claimJobBoardAuditOutbox(),
       () => instance.readClaimedJobBoardAudit(claim),
