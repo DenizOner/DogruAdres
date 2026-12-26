@@ -389,6 +389,17 @@ describe("Job Board candidate profile and applications", () => {
     expect(applicationSql).toContain("pv.version=a.profile_version_at_submission")
     expect(applicationSql).toContain("e.profile_version=pv.version")
     expect(applicationSql).toContain("a.candidate_profile_id")
+
+    const inboxRows = [{ id: APP, listing_id: LISTING, listing_title: "Uzman" }]
+    const inboxDb = makeDb([[{ id: ORG, role: "owner" }], inboxRows])
+    expect(await instance.organizationApplicationInbox(OWNER, ORG, context(inboxDb))).toEqual(inboxRows)
+    const inboxSql = inboxDb.execute.mock.calls[1][0] as string
+    expect(inboxSql).toContain("where a.organization_id=? and a.deleted_at is null")
+    expect(inboxSql).toContain("l.title as listing_title")
+    expect(inboxSql).toContain("a.profile_version_at_submission")
+    expect(inboxSql).toContain("limit 200")
+    expect(inboxDb.execute.mock.calls[1][1]).toEqual([ORG])
+
     const db = makeDb([
       [{ id: ORG, role: "owner" }], [{ status: "submitted", version: 1 }], [{ version: 2 }],
       ...auditRows("dajbe_status"),
