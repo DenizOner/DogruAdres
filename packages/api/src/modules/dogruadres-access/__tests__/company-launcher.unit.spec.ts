@@ -311,7 +311,7 @@ describe("Job Board Company launcher live permission projection", () => {
     )
     expect(provisioned?.available_ids).toEqual(companyLauncherAvailable("owner", true))
     expect(provisioned?.available_ids).toContain("job-board")
-    expect(authorizedJobOrganizationDecision).toHaveBeenCalledTimes(6)
+    expect(authorizedJobOrganizationDecision).toHaveBeenCalledTimes(4)
   })
 
   it("fails closed when multiple Company launcher preference rows exist", async () => {
