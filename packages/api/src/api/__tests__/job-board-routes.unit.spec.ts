@@ -195,6 +195,7 @@ describe("Organization Job Board HTTP routes", () => {
     expect(svc.organizationApplications).toHaveBeenCalledWith(expect.objectContaining({ role: "member" }), ORG, LISTING)
 
     // An application-manager grant alone cannot disclose the listing index.
+    svc.organizationListings.mockClear()
     port.personalAuthorizedJobDecision.mockReset()
       .mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(DECISION)
     res = response()
