@@ -23,6 +23,7 @@ import JobBoardModuleService, {
   JobBoardError,
   isValidJobDateOnly,
   validateJobListingInput,
+  type JobModeratorActor,
 } from "../service"
 import DogruAdresAccessModuleService from "../../dogruadres-access/service"
 import { securitySql } from "../../dogruadres-access/sessions/identity-session"
@@ -916,7 +917,10 @@ describe("Job Board moderator identity and grant cardinality", () => {
     const instance = service()
     const db = makeDb([])
     await deniedCode(
-      instance.moderationQueue({ ...MODERATOR, ...overrides } as any, context(db)),
+      instance.moderationQueue(
+        { ...MODERATOR, ...overrides } as unknown as JobModeratorActor,
+        context(db),
+      ),
       "ACCESS_DENIED",
     )
     expect(db.execute).not.toHaveBeenCalled()
