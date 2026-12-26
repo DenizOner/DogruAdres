@@ -144,6 +144,9 @@ jobs:
           }, null, 2) + '\n')
           NODE
               result=$?
+              if [ "$result" -eq 0 ]; then
+                rm -f "$PAIR_PATH"
+              fi
             fi
             set -e
             if [ "$result" -ne 0 ]; then
