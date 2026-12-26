@@ -2754,6 +2754,8 @@ test('strict low-risk documentation PRs reuse the scoped review instead of requi
   assert.equal(isLowRiskDocumentationChange(s), true)
   assert.deepEqual(evaluate(s).failures, [],
     'the scoped independent document review, normal readiness and applicable CI are still required')
+  assert.deepEqual(evaluate(s, { requireGap: false }).failures, [],
+    'deferring the GAP calculation must not remove the strict docs-only learning exception')
 
   for (const filename of [
     'AGENTS.md',
