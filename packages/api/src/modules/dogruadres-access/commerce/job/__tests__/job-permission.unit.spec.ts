@@ -1,5 +1,5 @@
 import { authorizedJobOrganizationDecision, effectiveJobAllowed, isJobPermission } from "../job-permission"
-import { IdentityAccessDenied, isCurrentProtectedOwner, securitySql } from "../../../sessions/identity-session"
+import { IdentityAccessDenied, isCurrentProtectedOwner } from "../../../sessions/identity-session"
 import { verifiedActiveHrMembership } from "../../hr/hr-permission"
 import DogruAdresAccessModuleService from "../../../service"
 
@@ -122,18 +122,6 @@ describe("Job Board Access module service adapter", () => {
     actor_type:"user",actor_id:"usr_adapter",role:"member",
     membership_id:"daomem_adapter",protected_owner:false,
   }
-
-  it("rejects a missing injected transaction context before permission evaluation", async () => {
-    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
-    ;(securitySql as jest.Mock).mockImplementation((manager: unknown) => {
-      if (!manager) throw new IdentityAccessDenied()
-      return manager
-    })
-    await expect(
-      service.personalAuthorizedJobDecision("token", "daorg_company", "job.listings.manage", undefined),
-    ).rejects.toBeInstanceOf(IdentityAccessDenied)
-    expect(securitySql).toHaveBeenCalledWith(undefined)
-  })
 
   it("passes the module transaction into the canonical Job Board decision", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(adapterActor)
