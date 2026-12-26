@@ -534,7 +534,8 @@ export class PermissionGroupOperations {
     const groupOrPersonalAllowed = effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
     if (groupOrPersonalAllowed) return true
     if (mode === "allow") return false
-    return organizationActionAllowed(m.role, action, false, false) // Member/Admin baseline is the final fallback.
+    const baselineAllowed = organizationActionAllowed(m.role, action, false, false) // Final Member/Admin role-policy fallback.
+    return baselineAllowed
   }
 
   /** HR-REM-03 (#253): per-action effective-permission breakdown for ONE
