@@ -77,6 +77,14 @@ export async function authorizedJobOrganizationDecision(
     ? organizationActionAllowed("owner",action,true,false)
     : current.role==="owner"?false:await effectiveJobAllowed(db,current.membership_id,action)
   if(!allowed)return null
-  const {protected_owner:_protectedOwner,...decision}=current
-  return decision
+  // Return only the authorization principal; the internal protection proof
+  // is deliberately not part of the public decision shape.
+  return {
+    person_id: current.person_id,
+    organization_id: current.organization_id,
+    actor_type: current.actor_type,
+    actor_id: current.actor_id,
+    role: current.role,
+    membership_id: current.membership_id,
+  }
 }
