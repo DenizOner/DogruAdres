@@ -281,12 +281,21 @@ describe("Organization Job Board HTTP routes", () => {
     await postOrganizationJobs(request(svc, { body: { action: "create_listing", organization_id: ORG, ...LISTING_INPUT } }), res)
     expectStatus(res, 403)
 
-    for (const code of ["CONFLICT", "PHONE_REQUIRED", "ACCESS_DENIED"]) {
-      svc.createListing.mockRejectedValueOnce(new JobBoardError(code))
-      res = response()
-      await postOrganizationJobs(request(svc, { body: { action: "create_listing", organization_id: ORG, ...LISTING_INPUT } }), res)
-      expect([403, 409]).toContain(res.status.mock.calls[0][0])
-    }
+    svc.createListing.mockRejectedValueOnce(new JobBoardError("CONFLICT"))
+    res = response()
+    await postOrganizationJobs(request(svc, { body: { action: "create_listing", organization_id: ORG, ...LISTING_INPUT } }), res)
+    expectStatus(res, 409)
+    expect(svc.createListing).toHaveBeenCalledTimes(4)
+
+    svc.createListing.mockRejectedValueOnce(new JobBoardError("PHONE_REQUIRED"))
+    res = response()
+    await postOrganizationJobs(request(svc, { body: { action: "create_listing", organization_id: ORG, ...LISTING_INPUT } }), res)
+    expectStatus(res, 409)
+
+    svc.createListing.mockRejectedValueOnce(new JobBoardError("ACCESS_DENIED"))
+    res = response()
+    await postOrganizationJobs(request(svc, { body: { action: "create_listing", organization_id: ORG, ...LISTING_INPUT } }), res)
+    expectStatus(res, 403)
 
     svc.createListing.mockRejectedValueOnce(new Error("unexpected"))
     res = response()
