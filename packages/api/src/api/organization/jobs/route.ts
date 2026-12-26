@@ -36,9 +36,9 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
  if(!enabled())return res.status(503).json({message:"Unavailable"})
  const p=z.object({organization_id:org,view:z.enum(["listings","applications"]).optional(),listing_id:listing.optional()}).strict().safeParse(req.query)
  if(!p.success)return res.status(400).json({message:"Invalid input"})
+ if(p.data.view!=="applications"&&p.data.listing_id)return res.status(400).json({message:"Invalid input"})
  try{
   const view=p.data.view??"listings"
-  if(view==="applications"&&!p.data.listing_id)return res.status(400).json({message:"Invalid input"})
   // Read and manage are separate grants. Managing a candidate decision
   // never bypasses the explicit application-read permission.
   const listingActor=await actorFor(req,p.data.organization_id,"job.listings.manage")
@@ -47,16 +47,28 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
   const service=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
   if(view==="applications") {
    if(!applicationReadActor)return res.status(403).json({message:"Access denied"})
+   const applications=p.data.listing_id
+    ?await service.organizationApplications(applicationReadActor,p.data.organization_id,p.data.listing_id)
+    :await service.organizationApplicationInbox(applicationReadActor,p.data.organization_id)
    return res.status(200).json({
-    applications:await service.organizationApplications(actor,p.data.organization_id,p.data.listing_id!),
+    applications,
     can_manage_applications:Boolean(applicationReadActor&&applicationManageActor),
+    application_scope:p.data.listing_id?"listing":"organization",
    })
   }
-  const actor=listingActor??applicationReadActor
-  if(!actor)return res.status(403).json({message:"Access denied"})
+  // An application-only member sees the Organization-scoped inbox, not the
+  // listing management index. No listing or application data is returned
+  // without its dedicated read capability.
+  if(!listingActor){
+   if(!applicationReadActor)return res.status(403).json({message:"Access denied"})
+   return res.status(200).json({
+    listings:[],applications:await service.organizationApplicationInbox(applicationReadActor,p.data.organization_id),
+    access_level:"applications",can_manage_applications:Boolean(applicationReadActor&&applicationManageActor),
+   })
+  }
   return res.status(200).json({
-   listings:await service.organizationListings(actor,p.data.organization_id),
-   can_manage_listings:Boolean(listingActor),
+   listings:await service.organizationListings(listingActor,p.data.organization_id),
+   can_manage_listings:true,
    can_read_applications:Boolean(applicationReadActor),
    can_manage_applications:Boolean(applicationReadActor&&applicationManageActor),
   })
