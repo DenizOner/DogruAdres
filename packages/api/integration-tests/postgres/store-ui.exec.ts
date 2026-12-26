@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * ARCHITECTURE POLICY (IMMUTABLE CONVENTIONS FOR store-ui.exec.ts):
  *
@@ -68,8 +69,6 @@ import { runPlatformClosingAppealSuite } from "./fixtures/platform-closing-appea
 
 
 import {
-  runAuthorizedForeignHistoricalOrderCheck,
-  runForeignHistoricalOrderCheck,
 } from "./fixtures/foreign-order-history-suite"
 
 
@@ -80,7 +79,7 @@ import { otp, until } from "./managed-chrome-browser"
 
 
 
-import taxCertificateInventory, {inspectTaxCertificateSnapshot} from "../../src/scripts/tax-certificate-inventory"
+
 
 
 
@@ -93,17 +92,6 @@ import taxCertificateInventory, {inspectTaxCertificateSnapshot} from "../../src/
  */
 
 import {
-  withLegacyPlatformClosingOrigin,
-  currentOwnerCookieForLock,
-  verifyStoreApplicationInitialReadRetry,
-  verifyStoreDraftPhonePersonLockRace,
-  verifyStoreDraftClosingPersonLockRace,
-  verifyOwnerSubmittedMemberDraft,
-  verifyTwoOwnersStoreDraftApplicationLockOrder,
-  verifyStoreDraftSubmissionNegativePaths,
-  verifyReasonedStoreRejectionDuringPause,
-  verifyConcurrentCrossOrganizationStoreNames,
-  verifyInvisibleStoreNameRejection
 } from "./store-draft-lifecycle.accept"
 
 import {
@@ -112,30 +100,14 @@ import {
 } from "./store-closing-lifecycle.accept"
 
 import {
-  verifyPanelCspModes,
   verifyAdminSmtp,
-  verifyMembershipNonDisclosure,
-  verifyOwnerMembershipManagePolicy,
-  verifyOwnerAuditTimelinePolicy,
-  verifyNativeOrganizationReadPolicy
 } from "./store-security-policies.accept"
 
 import {
-  verifyOwnerRenameTargetRefresh,
-  verifyOwnerStoreRenameRequest,
-  verifyConcurrentOwnerStoreRenameRequests,
-  verifyPlatformStoreRenameApproval,
-  preparePreviouslyRenamedStoreForTransfer,
-  verifySuspendedStoreRenameBeforeReopen,
-  verifyStaffReopensSuspendedStore,
-  verifyOwnerWithdrawPendingStoreRename,
-  verifyRealNextStorefrontRenameUrls
 } from "./store-rename-lifecycle.accept"
 
 import {
-  verifyB22ConcurrentOwnerOrganizationStores,
   runB22NativeRedisCartCrashRecovery,
-  restoreStorePriceGroupOwnerBrowser
 } from "./store-commerce-multiorg.accept"
 
 import { runB22ProbeSections } from "./store-ui-exec-probe"
@@ -195,7 +167,8 @@ async function finalizeVerifiedRegistrationFixture(
 }
 
 
-async function completePendingB22CustomerSignupFixture(
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+async function _completePendingB22CustomerSignupFixture(
   q: (sql: string, params?: unknown[]) => Promise<any[]>,
   browser: B06Chrome,
   input: {
@@ -429,7 +402,8 @@ export default async function({container}:any){
       auth_identity_id:customerReg.authIdentity.id,
       provider:"totp",issuer:"B22 isolated verified Customer"
     })
-    const customerEnrollCounter=Math.floor(Date.now()/30000)
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const _customerEnrollCounter=Math.floor(Date.now()/30000)
     await auth.verifyAuthMfa({
       id:customerMfa.mfa.id,
       auth_identity_id:customerReg.authIdentity.id,
@@ -995,8 +969,8 @@ export default async function({container}:any){
       "Both independent Store block revocation histories must persist")
     process.stdout.write("PASS B22 two platform-approved Stores: each Store's buyer block separately denies whole multi-Store scope; unblock A cannot lift B; both unblocked restores 200, no cart writes\n")
     process.stdout.write("PASS B22 audited Owner Store Buyer Organization block: two-Store scope 403 if one blocked, idempotent unblock restores 200; no checkout\n")
-
-    const completedOrder=await createB22CompletedSourceOrderFixture({
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const _completedOrder=await createB22CompletedSourceOrderFixture({
       container,rand,sourceSellerId:secondOwnerStoreId,
       productCreatorSellerId:stores[0].id,memberId:member.id,
       shippingProfileId:b22Profile.id,customerId:nativeCustomer.id,
