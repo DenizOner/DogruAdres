@@ -326,9 +326,12 @@ async function main() {
         db.unsafe("delete from da_job_board_audit_event"),
         /Job Board audit evidence is append-only/,
       )
+      // TRUNCATE is statement-scoped and the outbox has a FK to the
+      // source event. Include both tables so PostgreSQL reaches the
+      // append-only triggers instead of stopping at the FK precondition.
       await assert.rejects(
-        db.unsafe("truncate da_job_board_audit_event"),
-        /Job Board audit evidence is append-only/,
+        db.unsafe("truncate da_job_board_audit_event, da_job_board_audit_outbox"),
+        /Job Board audit (evidence is append-only|outbox evidence cannot be deleted)/,
       )
       await assert.rejects(
         db.unsafe("delete from da_job_board_audit_outbox"),
