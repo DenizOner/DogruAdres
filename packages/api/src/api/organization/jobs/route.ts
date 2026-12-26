@@ -39,19 +39,17 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
  try{
   const view=p.data.view??"listings"
   if(view==="applications"&&!p.data.listing_id)return res.status(400).json({message:"Invalid input"})
-  // Evaluate each capability independently so the UI can offer only the
-  // actions the active Company member actually has. A manage grant also
-  // permits reading the applications being managed.
+  // Read and manage are separate grants. Managing a candidate decision
+  // never bypasses the explicit application-read permission.
   const listingActor=await actorFor(req,p.data.organization_id,"job.listings.manage")
   const applicationReadActor=await actorFor(req,p.data.organization_id,"job.applications.read")
   const applicationManageActor=await actorFor(req,p.data.organization_id,"job.applications.manage")
   const service=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
   if(view==="applications") {
-   const actor=applicationReadActor??applicationManageActor
-   if(!actor)return res.status(403).json({message:"Access denied"})
+   if(!applicationReadActor)return res.status(403).json({message:"Access denied"})
    return res.status(200).json({
     applications:await service.organizationApplications(actor,p.data.organization_id,p.data.listing_id!),
-    can_manage_applications:Boolean(applicationManageActor),
+    can_manage_applications:Boolean(applicationReadActor&&applicationManageActor),
    })
   }
   const actor=listingActor??applicationReadActor??applicationManageActor
@@ -59,8 +57,8 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
   return res.status(200).json({
    listings:await service.organizationListings(actor,p.data.organization_id),
    can_manage_listings:Boolean(listingActor),
-   can_read_applications:Boolean(applicationReadActor||applicationManageActor),
-   can_manage_applications:Boolean(applicationManageActor),
+   can_read_applications:Boolean(applicationReadActor),
+   can_manage_applications:Boolean(applicationReadActor&&applicationManageActor),
   })
  }catch(e){const s=statusFor(e);return res.status(s).json({message:s===403?"Access denied":"Job Board data unavailable"})}
 }
@@ -71,8 +69,17 @@ export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
  if(!allowed)return res.status(403).json({message:"Access denied"})
  const p=body.safeParse(req.body);if(!p.success)return res.status(400).json({message:"Invalid input"})
  try{
-  const v=p.data,permission=v.action==="update_application"?"job.applications.manage":"job.listings.manage"
-  const actor=await actorFor(req,v.organization_id,permission);if(!actor)return res.status(403).json({message:"Access denied"})
+  const v=p.data
+  let actor:JobActor|null
+  if(v.action==="update_application"){
+   const reader=await actorFor(req,v.organization_id,"job.applications.read")
+   const manager=await actorFor(req,v.organization_id,"job.applications.manage")
+   if(!reader||!manager)return res.status(403).json({message:"Access denied"})
+   actor=manager
+  }else{
+   actor=await actorFor(req,v.organization_id,"job.listings.manage")
+   if(!actor)return res.status(403).json({message:"Access denied"})
+  }
   const service=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService
   // Return each discriminated action directly. This keeps the handler's
   // control flow exhaustive and avoids an uninitialized result sentinel.
