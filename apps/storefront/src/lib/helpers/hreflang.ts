@@ -1,3 +1,29 @@
+// These are the only locale prefixes exposed by the current public Storefront.
+// Keep crawler discovery and runtime locale negotiation on this same contract.
+export const SUPPORTED_STOREFRONT_LOCALES = ["tr", "en", "ar"] as const
+
+export const getPublicSiteOrigin = (baseUrl?: string | null): string | null => {
+  if (!baseUrl?.trim()) return null
+
+  try {
+    const parsed = new URL(baseUrl)
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      parsed.username ||
+      parsed.password ||
+      parsed.pathname !== "/" ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return null
+    }
+
+    return parsed.origin
+  } catch {
+    return null
+  }
+}
+
 export const toHreflang = (code: string): string => {
   const map: Record<string, string> = {
     tr: "tr-TR",
@@ -77,16 +103,19 @@ export const buildHreflangAlternates = ({
   locales: string[]
 }): HreflangAlternates => {
   const list = locales.length ? locales : [locale]
+  // NEXT_PUBLIC_BASE_URL is commonly configured with a trailing slash.
+  // Normalize it once so canonical and hreflang URLs never contain "//<locale>".
+  const normalizedBaseUrl = baseUrl.replace(/\/+$/, "")
 
   const languages = list.reduce<Record<string, string>>((acc, code) => {
-    acc[toHreflang(code)] = `${baseUrl}/${code}${path}`
+    acc[toHreflang(code)] = `${normalizedBaseUrl}/${code}${path}`
     return acc
   }, {})
 
-  languages["x-default"] = `${baseUrl}/${resolveXDefaultLocale(list)}${path}`
+  languages["x-default"] = `${normalizedBaseUrl}/${resolveXDefaultLocale(list)}${path}`
 
   return {
-    canonical: `${baseUrl}/${locale}${path}`,
+    canonical: `${normalizedBaseUrl}/${locale}${path}`,
     languages,
   }
 }
