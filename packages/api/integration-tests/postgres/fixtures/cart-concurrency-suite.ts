@@ -8,7 +8,11 @@ export interface CartConcurrencySuiteInput {
   cartService: any
   query: any
   q: (sql: string, args?: unknown[]) => Promise<any[]>
-  until: (fn: () => Promise<boolean>, timeoutMs: number, message: string) => Promise<void>
+  until: <T>(
+    check: () => Promise<false | T | null | undefined>,
+    timeoutMs?: number,
+    desc?: string,
+  ) => Promise<T>
   completeCartWithSplitOrdersWorkflow: any
   concurrentCart: any
   organizations: any[]
