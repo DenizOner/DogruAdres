@@ -399,7 +399,12 @@ async function main() {
         [ORG],
       )
       const outboxes = await db.unsafe(
-        "select count(*)::int as n from da_job_board_audit_outbox where source_module='dogruadres-job-board'",
+        `select count(*)::int as n
+         from da_job_board_audit_outbox o
+         join da_job_board_audit_event e on e.id=o.source_audit_event_id
+         where o.source_module='dogruadres-job-board'
+           and e.organization_id=$1 and e.action='listing.created' and e.target_id=$2`,
+        [ORG,listingId],
       )
       assert.equal(events[0].n,1)
       assert.equal(outboxes[0].n,1)
