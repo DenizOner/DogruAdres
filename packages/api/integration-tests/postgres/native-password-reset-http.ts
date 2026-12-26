@@ -156,7 +156,10 @@ export async function verifyNativePasswordResetHttp(container: MedusaContainer, 
       jwtOptions: { jwtid: expiredRow.jti },
     })
     const expired = await update(expiredBearer, "ExpiredA9!" + randomBytes(20).toString("hex"))
-    assert.equal(expired.status, 401, "Signed but expired native token row must be rejected")
+    // A malformed Bearer is rejected as 401 above. A cryptographically valid
+    // reset JWT whose single-use database row has expired is an invalid reset
+    // state, which Medusa 2.22.3 reports as 400 from this Auth route.
+    assert.equal(expired.status, 400, "Signed but expired native token row must be rejected as invalid reset state")
     assert.ok(await validPassword(newPassword), "Expired bearer changed the password")
     assert.equal(Number((await pg("auth_identity").count("*").first())!.count), identitiesBefore, "Password recovery created extra identity records")
     assert.equal(JSON.stringify(await verificationBoundarySnapshot(pg)), domainSnapshot, "Password recovery changed unrelated domain records")
