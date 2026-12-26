@@ -62,7 +62,7 @@ test("rename-safe changed-path discovery retains both old and new browser input 
   }
 });
 
-test("Foundation captures snapshot and feedback inventory as one bounded matching pair", () => {
+test("Foundation captures snapshot and feedback inventory with one paired live read", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
   const at = workflow.indexOf("name: Live read-only review metadata contract");
   assert.ok(at >= 0, "the read-only live evidence step must exist");
@@ -70,27 +70,22 @@ test("Foundation captures snapshot and feedback inventory as one bounded matchin
   const block = workflow.slice(at, end < 0 ? workflow.length : end);
 
   assert.match(block, /for attempt in 1 2 3/);
-  assert.equal(block.split(': > "$error_path"').length - 1, 2,
-    "each read must clear its own prior diagnostic before a new attempt");
-  const snapshotAt = block.indexOf("review-gate.mjs snapshot");
-  const inventoryAt = block.indexOf("review-gate.mjs pre-resume");
-  const pairAt = block.indexOf(".feedbackVersion == $version");
+  const pairAt = block.indexOf("review-gate.mjs snapshot-pair");
+  assert.ok(pairAt >= 0, "one paired command must capture both artifacts from a single live snapshot");
+  assert.equal(block.includes("review-gate.mjs pre-resume"), false,
+    "Foundation must not perform a second complete source/CI inventory");
+  assert.equal(block.includes("review-gate.mjs snapshot "), false,
+    "Foundation must not call the standalone snapshot command");
   assert.equal(block.includes(".gapFeedbackVersion == $version"), false,
-    "GAP freshness intentionally excludes GAP records and is not the full feedback inventory digest");
-  assert.ok(block.includes('(.feedbackVersion | test("^[a-f0-9]{64}$"))'));
-  const snapshotWriteAt = block.indexOf('> "$snapshot_path"');
-  const inventoryWriteAt = block.indexOf('> "$feedback_path"');
-  assert.ok(snapshotAt >= 0 && inventoryAt > snapshotAt,
-    "both live reads must happen in the same bounded retry loop");
-  assert.ok(pairAt > inventoryAt,
-    "the snapshot and inventory feedback versions must match before publication");
-  assert.ok(snapshotWriteAt > pairAt && inventoryWriteAt > pairAt,
-    "neither file may be published before pair validation");
-  assert.equal((block.match(/grep -Fq 'PR evidence changed during check'/g) ?? []).length, 2,
-    "both live-read failure points must retry only the known transient condition");
+    "GAP freshness intentionally excludes GAP records and is not the feedback inventory digest");
+  assert.ok(block.includes(".snapshot.feedbackVersion == .inventory.feedbackVersion"),
+    "the paired payload must be validated before writing compatibility artifacts");
+  assert.ok(block.includes("jq -c '.snapshot'"));
+  assert.ok(block.includes("jq -c '.inventory'"));
+  assert.equal((block.match(/snapshot-pair/g) ?? []).length, 1);
   assert.ok(block.includes('test -s "$snapshot_path"'));
   assert.ok(block.includes('test -s "$feedback_path"'));
-});
+});;
 
 test("fingerprint hashes only meaningfully visible report", () => {
   const a = renderPulse(state());
