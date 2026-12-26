@@ -373,9 +373,9 @@ export async function verifyB20CompanyLauncher(input:{
       "handles:list.querySelectorAll('button[data-company-action=move][aria-pressed=false][aria-describedby=company-launcher-move-help]').length,"+
       "separate:list.querySelectorAll('button[data-company-action=up],button[data-company-action=down]').length}})()")
     assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
-    assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),9)
+    assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),8)
     await verifyOpenTargets(organizationId,defaults,"owner")
-    assert.equal((await get(owner,organizationId)).body.version,0,"All nine target activations are read-only")
+    assert.equal((await get(owner,organizationId)).body.version,0,"All eight currently authorized target activations are read-only")
     const moveHandle="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=move]"
     const launcherPostCount=()=>owner.companyLauncherPosts
     const beforeCancel=launcherPostCount()
