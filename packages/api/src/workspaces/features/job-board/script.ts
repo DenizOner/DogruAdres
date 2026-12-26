@@ -330,7 +330,8 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
       }
       card.append(actions);host.append(card);
     }
-    if(!items.length)host.append(jobBoardNode('p','da-muted-note','Henüz ilan oluşturulmadı.'));
+    if(!items.length)host.append(jobBoardNode('p','da-muted-note',
+      capabilities.can_manage_listings===true?'Henüz ilan oluşturulmadı.':'İlan yönetimi izniniz yok; kuruluş başvuruları aşağıda listelenir.'));
   }
   function editCompanyJobListing(item){
     const form=el('company-job-listing-form');companyJobBoardEditing=item;
