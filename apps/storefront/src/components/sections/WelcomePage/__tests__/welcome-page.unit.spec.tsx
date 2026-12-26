@@ -92,6 +92,9 @@ mock.module("@/lib/helpers/isBot", () => ({
 
 mock.module("@/lib/data/cart", () => ({
   retrieveCart: async () => null,
+  // Other application modules import this server action from the same
+  // module even though the layout metadata test never invokes it.
+  addToCart: async () => undefined,
 }))
 
 mock.module("next/link", () => ({
