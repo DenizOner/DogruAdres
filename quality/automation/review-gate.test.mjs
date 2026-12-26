@@ -2608,8 +2608,11 @@ test('snapshot workflow publishes only a validated pair and never exposes raw mi
   assert.doesNotMatch(workflow, /cat "\$SNAPSHOT_PATH" "\$INVENTORY_PATH"/,
     'a rejected pair must never be printed into the workflow summary')
   assert.match(workflow, /no snapshot pair was published/)
-  assert.match(workflow, /SNAPSHOT_ERROR_PATH/)
-  assert.match(workflow, /VALIDATION_ERROR_PATH/)
+  assert.match(workflow, /review-gate\.mjs snapshot-pair/)
+  assert.match(workflow, /validateSnapshotPair\(pair\.snapshot, pair\.inventory/)
+  assert.match(workflow, /PAIR_ERROR_PATH/)
+  assert.doesNotMatch(workflow, /review-gate\.mjs pre-resume/,
+    'the snapshot stage must not repeat the complete live inventory')
 
   const summaryAt = workflow.indexOf('name: Publish run summary and enforce gate result')
   assert.ok(summaryAt >= 0, 'final workflow status must be enforced')
