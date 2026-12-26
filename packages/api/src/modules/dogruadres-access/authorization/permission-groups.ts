@@ -486,8 +486,8 @@ export class PermissionGroupOperations {
   }
 
   /** KM-02/KM-03 effective decision for ONE membership+action, read live
-   * on every call (no cache): protected Owner via central catalog; otherwise
-   * deny > personal/group grants > the Member/Admin baseline. */
+   * on every call (no cache): protected Owner via central catalog, else
+   * deny > allow > group-union via effectiveGroupOrPersonalAllowed. */
   async personalEffectivePermission(
     db: SecuritySql,
     membershipId: string,
@@ -501,9 +501,7 @@ export class PermissionGroupOperations {
     )
     if (membership.length !== 1 || membership[0].status !== "active") return false
     const m = membership[0]
-    // Match the central role catalog before personal/group grants are applied.
-    // Unknown membership roles must not gain delegable access from a group.
-    if (!["owner", "admin", "member"].includes(m.role)) return false
+    if (!["owner", "admin", "member"].includes(m.role)) return false // Unknown roles cannot receive group-delegated access.
     if (m.role === "owner" && m.protected_owner === true) {
       return organizationActionAllowed("owner", action, true, false)
     }
@@ -512,10 +510,8 @@ export class PermissionGroupOperations {
        where membership_id = ? and action = ? and deleted_at is null`,
       [membershipId, action],
     )
-    // Duplicate or malformed active rows indicate corrupted permission state;
-    // never reinterpret them as "inherit" and accidentally restore a baseline.
-    if (personal.length > 1) return false
-    if (personal.length === 1 && !["allow", "deny", "inherit"].includes(personal[0].mode)) return false
+    if (personal.length > 1) return false // Duplicate active rows fail closed.
+    if (personal.length === 1 && !["allow", "deny", "inherit"].includes(personal[0].mode)) return false // Unknown modes fail closed.
     const mode = (personal.length === 1 ? personal[0].mode : null) as PersonalPermissionMode | null
     const groups = await db.execute(
       `select g.actions from da_organization_permission_group_member gm
@@ -538,7 +534,7 @@ export class PermissionGroupOperations {
     const groupOrPersonalAllowed = effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
     if (groupOrPersonalAllowed) return true
     if (mode === "allow") return false
-    return organizationActionAllowed(m.role, action, false, false)
+    return organizationActionAllowed(m.role, action, false, false) // Member/Admin baseline is the final fallback.
   }
 
   /** HR-REM-03 (#253): per-action effective-permission breakdown for ONE
