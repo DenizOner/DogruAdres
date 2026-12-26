@@ -244,18 +244,12 @@ export class LauncherOperations {
     if (rows.length !== 1 || rows[0].role !== candidate.role) return null
     if (candidate.role==="owner" &&
        !await isCurrentProtectedOwner(db,decision.person_id,org))return null
-
-    // The launcher is navigation, never the authority. Derive visibility from
-    // the same canonical decision methods used by the Job Board API. Evaluate
-    // sequentially so we can stop after the first sufficient capability while
-    // keeping all reads inside this Access-owned transaction.
     const listingPermission = await authorizedJobOrganizationDecision(
       db,token,org,"job.listings.manage")
     const applicationReadPermission = listingPermission ? null
       : await authorizedJobOrganizationDecision(db,token,org,"job.applications.read")
     const applicationManagePermission = listingPermission || applicationReadPermission ? null
       : await authorizedJobOrganizationDecision(db,token,org,"job.applications.manage")
-
     return {
       person_id:decision.person_id,
       role:candidate.role,
