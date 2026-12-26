@@ -78,7 +78,7 @@ test("Foundation captures snapshot and feedback inventory with one paired live r
     "Foundation must not call the standalone snapshot command");
   assert.equal(block.includes(".gapFeedbackVersion == $version"), false,
     "GAP freshness intentionally excludes GAP records and is not the feedback inventory digest");
-  assert.ok(block.includes(".snapshot.feedbackVersion == .inventory.feedbackVersion"),
+  assert.ok(block.includes("$snapshot.feedbackVersion == $inventory.feedbackVersion"),
     "the paired payload must be validated before writing compatibility artifacts");
   assert.ok(block.includes("jq -c '.snapshot'"));
   assert.ok(block.includes("jq -c '.inventory'"));
