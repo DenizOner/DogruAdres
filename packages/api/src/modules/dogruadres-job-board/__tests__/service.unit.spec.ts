@@ -20,10 +20,12 @@ jest.mock("../../dogruadres-access/commerce/job/job-permission", () => {
 })
 
 import type { Context } from "@medusajs/framework/types"
+import type { OutboxClaim } from "../../dogruadres-audit-index/delivery-policy"
 import JobBoardModuleService, {
   JobBoardError,
   isValidJobDateOnly,
   validateJobListingInput,
+  type JobActor,
   type JobModeratorActor,
   type JobListingInput,
 } from "../service"
@@ -137,7 +139,7 @@ describe("Job Board transaction and organization boundaries", () => {
     await instance.organizationListings(OWNER, ORG, context(db))
     expect(db.execute).toHaveBeenCalledTimes(2)
     expect(db.execute.mock.calls[0][0]).toContain("organization.provisioned")
-    await deniedCode(instance.organizationListings({ ...OWNER, role: "guest" }, ORG, context(makeDb([]))), "ACCESS_DENIED")
+    await deniedCode(instance.organizationListings({ ...OWNER, role: "guest" } as unknown as JobActor, ORG, context(makeDb([]))), "ACCESS_DENIED")
     await deniedCode(instance.organizationListings({ ...OWNER, organizationId: "daorg_other" }, ORG, context(makeDb([]))), "ACCESS_DENIED")
   })
 
@@ -194,7 +196,7 @@ describe("Job Board transaction and organization boundaries", () => {
     const instance = service()
     const queueDb = makeDb([[{ id: "dastaff_unit" }],[]])
     expect(await instance.moderationQueue(MODERATOR, context(queueDb))).toEqual([])
-    await deniedCode(instance.moderationQueue({ ...MODERATOR, role: "member" }, context(makeDb([]))), "ACCESS_DENIED")
+    await deniedCode(instance.moderationQueue({ ...MODERATOR, role: "member" } as unknown as JobModeratorActor, context(makeDb([]))), "ACCESS_DENIED")
     await deniedCode(instance.moderationQueue(MODERATOR, context(makeDb([[]]))), "ACCESS_DENIED")
 
     const db = makeDb([
@@ -422,21 +424,21 @@ describe("Job Board durable audit outbox API", () => {
     expect(claimed).toMatchObject({ id: "outbox", attempt: 1, reconcileOnly: false })
 
     const event = { id: "dajbe_unit", deleted_at: null, module: "dogruadres-job-board" }
-    expect(await instance.readClaimedJobBoardAudit({ id: "outbox", leaseToken: "lease" }, context(makeDb([[event]]))))
+    expect(await instance.readClaimedJobBoardAudit({ id: "outbox", leaseToken: "lease", attempt: 1, reconcileOnly: false }, context(makeDb([[event]]))))
       .toEqual({ state: "valid", event })
-    expect(await instance.readClaimedJobBoardAudit({ id: "outbox", leaseToken: "bad" }, context(makeDb([]))))
+    expect(await instance.readClaimedJobBoardAudit({ id: "outbox", leaseToken: "bad", attempt: 1, reconcileOnly: false }, context(makeDb([]))))
       .toEqual({ state: "lost" })
     const ack = await instance.acknowledgeJobBoardAudit(
-      { id: "outbox", leaseToken: "lease" },
+      { id: "outbox", leaseToken: "lease", attempt: 1, reconcileOnly: false },
       context(makeDb([[{ id: "outbox" }]])),
     )
     const deferred = await instance.deferJobBoardAudit(
-      { id: "outbox", leaseToken: "lease", attempt: 1 },
+      { id: "outbox", leaseToken: "lease", attempt: 1, reconcileOnly: false },
       "INDEX_UNAVAILABLE",
       context(makeDb([[{ id: "outbox" }]])),
     )
     const quarantined = await instance.quarantineJobBoardAudit(
-      { id: "outbox", leaseToken: "lease" },
+      { id: "outbox", leaseToken: "lease", attempt: 1, reconcileOnly: false },
       "SOURCE_INVALID",
       context(makeDb([[{ id: "outbox" }]])),
     )
@@ -727,7 +729,7 @@ describe("Job Board lifecycle and failure-path contracts", () => {
 
   it("covers lost and invalid audit leases plus failed state transitions", async () => {
     const instance = service()
-    const staleClaim = { id: "outbox", leaseToken: "stale", attempt: 5 }
+    const staleClaim: OutboxClaim = { id: "outbox", leaseToken: "stale", attempt: 5, reconcileOnly: true }
     const fifthClaim = await instance.claimJobBoardAuditOutbox(context(makeDb([[
       { id: "outbox-5", attempt_count: 5, previous_attempt: 5 },
     ]])))
@@ -744,7 +746,7 @@ describe("Job Board lifecycle and failure-path contracts", () => {
 describe("Job Board transaction defaults and write failure branches", () => {
   it("requires an explicit module transaction for every public operation", async () => {
     const instance = service()
-    const claim = { id: "outbox", leaseToken: "lease", attempt: 1 }
+    const claim: OutboxClaim = { id: "outbox", leaseToken: "lease", attempt: 1, reconcileOnly: false }
     const operations = [
       () => instance.organizationListings(OWNER, ORG),
       () => instance.createListing(OWNER, ORG, LISTING_INPUT),
