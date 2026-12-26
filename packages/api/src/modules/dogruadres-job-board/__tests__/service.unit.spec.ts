@@ -189,11 +189,13 @@ describe("Job Board transaction and organization boundaries", () => {
 
   it("loads the moderation queue and enforces the Platform Staff decision state machine", async () => {
     const instance = service()
-    const queueDb = makeDb([[]])
+    const queueDb = makeDb([[{ id: "dastaff_unit" }],[]])
     expect(await instance.moderationQueue(MODERATOR, context(queueDb))).toEqual([])
     await deniedCode(instance.moderationQueue({ ...MODERATOR, role: "member" }, context(makeDb([]))), "ACCESS_DENIED")
+    await deniedCode(instance.moderationQueue(MODERATOR, context(makeDb([[]]))), "ACCESS_DENIED")
 
     const db = makeDb([
+      [{ id: "dastaff_unit" }],
       [{ organization_id: ORG, status: "pending_review", version: 2 }],
       [{ version: 3 }],
       ...auditRows("dajbe_approved"),
@@ -203,10 +205,10 @@ describe("Job Board transaction and organization boundaries", () => {
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "reject", 2, "no", context(makeDb([]))), "INVALID_INPUT")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "suspend", 2, "x".repeat(501), context(makeDb([]))), "INVALID_INPUT")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 0, null, context(makeDb([]))), "ACCESS_DENIED")
-    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[]]))), "NOT_FOUND")
-    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 3, null, context(makeDb([[{ organization_id: ORG, status: "pending_review", version: 2 }]]))), "CONFLICT")
-    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[{ organization_id: ORG, status: "published", version: 2 }]]))), "CONFLICT")
-    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "suspend", 2, "Yetkili karar gerekçesi.", context(makeDb([[{ organization_id: ORG, status: "pending_review", version: 2 }]]))), "CONFLICT")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[{ id: "dastaff_unit" }],[]]))), "NOT_FOUND")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 3, null, context(makeDb([[{ id: "dastaff_unit" }],[{ organization_id: ORG, status: "pending_review", version: 2 }]]))), "CONFLICT")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[{ id: "dastaff_unit" }],[{ organization_id: ORG, status: "published", version: 2 }]]))), "CONFLICT")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "suspend", 2, "Yetkili karar gerekçesi.", context(makeDb([[{ id: "dastaff_unit" }],[{ organization_id: ORG, status: "pending_review", version: 2 }]]))), "CONFLICT")
   })
 })
 
@@ -529,6 +531,7 @@ describe("Job Board lifecycle and failure-path contracts", () => {
     ]
     for (const item of decisions) {
       const db = makeDb([
+        [{ id: "dastaff_unit" }],
         [{ organization_id: ORG, status: item.sourceStatus, version: 7 }],
         [{ version: 8 }],
         ...auditRows("dajbe_" + item.decision),
@@ -540,6 +543,7 @@ describe("Job Board lifecycle and failure-path contracts", () => {
 
     await deniedCode(
       instance.moderateListing(MODERATOR, LISTING, "reject", 7, "Gerekçeli karar.", context(makeDb([
+        [{ id: "dastaff_unit" }],
         [{ organization_id: ORG, status: "pending_review", version: 7 }],
         [],
       ]))),
