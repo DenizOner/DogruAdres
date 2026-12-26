@@ -715,6 +715,19 @@ test('CLI adapter fetches full CI evidence only on the returned stable read', ()
       path + ' must be fetched only once, after source drift verification begins')
   }
 })
+test('learning write source-only recheck does not re-fetch CI evidence', () => {
+  const f = fixture()
+  const initial = f.c.load(1)
+  const payload = analyzed(initial)
+  f.calls.length = 0
+  assert.equal(f.c.record(1, payload, 'final'), 'updated')
+  assert.equal(f.calls.filter(args => String(args.at(-1)).includes('/check-runs?')).length, 2,
+    'full CI evidence is fetched for initial and post-write snapshots only')
+  assert.equal(f.calls.filter(args => String(args.at(-1)).includes('/actions/runs?')).length, 2)
+  assert.equal(f.calls.filter(args => String(args.at(-1)).includes('/statuses?')).length, 2)
+  assert.equal(f.calls.filter(args => String(args.at(-1)).endsWith('/rulesets')).length, 2)
+  assert.equal(f.calls.filter(args => String(args.at(-1)).includes('/actions/artifacts?name=')).length, 2)
+})
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
   const f = fixture(); f.restamp()
   assert.equal(f.c.load(1).comments.length,2)
