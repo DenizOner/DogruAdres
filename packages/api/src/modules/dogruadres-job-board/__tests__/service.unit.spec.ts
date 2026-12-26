@@ -903,3 +903,34 @@ describe("Job Board transaction defaults and write failure branches", () => {
     ).rejects.toBe(noMessageFailure)
   })
 })
+
+
+
+describe("Job Board moderator identity and grant cardinality", () => {
+  it.each([
+    ["non-Staff role", { role: "member" }],
+    ["invalid Person identifier", { personId: "invalid" }],
+    ["missing actor identifier", { actorId: "" }],
+    ["unsupported native actor type", { actorType: "service" }],
+  ])("rejects a moderator with %s before querying staff grants", async (_label, overrides) => {
+    const instance = service()
+    const db = makeDb([])
+    await deniedCode(
+      instance.moderationQueue({ ...MODERATOR, ...overrides } as any, context(db)),
+      "ACCESS_DENIED",
+    )
+    expect(db.execute).not.toHaveBeenCalled()
+  })
+
+  it("rejects ambiguous active moderator grant rows", async () => {
+    const instance = service()
+    const db = makeDb([[
+      { id: "dastaff_grant_a" },
+      { id: "dastaff_grant_b" },
+    ]])
+    await deniedCode(instance.moderationQueue(MODERATOR, context(db)), "ACCESS_DENIED")
+    expect(db.execute).toHaveBeenCalledTimes(1)
+    expect(db.execute.mock.calls[0][0]).toContain("g.task='job.moderate'")
+    expect(db.execute.mock.calls[0][0]).toContain("g.resource='platform'")
+  })
+})
