@@ -31,6 +31,8 @@ import { runCartConcurrencySuite } from "./fixtures/cart-concurrency-suite"
 import { runBuyerRevokeRaceSuite } from "./fixtures/buyer-revoke-race-suite"
 import { runAlphaBuyerRevokeSuite } from "./fixtures/alpha-buyer-revoke-suite"
 import { runAdminRoleGuardSuite } from "./fixtures/admin-role-guard-suite"
+import { isStrongPassword } from "../../src/infrastructure/http/password-policy"
+import { runProductGrantSuite } from "./fixtures/product-grant-suite"
 import { runStoreNameTransferSuite } from "./fixtures/store-name-transfer-suite"
 import { runStoreNameRaceSuite } from "./fixtures/store-name-race-suite"
 import {createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
@@ -53,7 +55,6 @@ import {otp,until} from "./managed-chrome-browser"
 import {projectFoundationAuditEvent} from "../../src/modules/dogruadres-audit-index/envelope"
 import {platformApprovedSellerIds} from "../../src/modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
 import {IdentityAccessDenied} from "../../src/modules/dogruadres-access/sessions/identity-session"
-import {isStrongPassword} from "../../src/infrastructure/http/password-policy"
 import taxCertificateInventory, {inspectTaxCertificateSnapshot} from "../../src/scripts/tax-certificate-inventory"
 
 
@@ -5686,119 +5687,19 @@ export default async function({container}:any){
     })
     process.stdout.write("\nPASS B22 Chrome: no new Organization Admin assignment; Owner HTTP400, membership/audit unchanged\n")
     process.stdout.write("\nPASS B22 Chrome: retired company Admin invitation Owner HTTP400; no invitation or audit write\n")
-    await browser.wait(`!document.getElementById('product-grants-panel').hidden && Array.from(document.querySelector('#product-grants-form select[name=seller_id]').options).some(o=>o.value===${JSON.stringify(ownerStoreId)}) && Array.from(document.querySelector('#product-grants-form select[name=membership_id]').options).some(o=>o.value===${JSON.stringify(alphaMember.id)}) && !document.querySelector('#product-grants-form button[value=grant]').disabled`)
-    const editableMembers=await browser.eval("Array.from(document.querySelector('#product-grants-form select[name=membership_id]').options).map(o=>o.value)")
-    assert.deepEqual(editableMembers,[alphaMember.id],
-      "Protected Owner and legacy Admin cannot be edited through an ordinary personal-grant selector")
-    const protectedGrantBefore=await q(`select id,revoked_at from da_store_product_permission
-      where person_id=$1 and organization_id=$2 and seller_id=$3 order by id`,
-      [A.person,organizations[0].id,ownerStoreId])
-    const auditBefore=await q(`select id from da_audit_event where organization_id=$1
-      and resource='store-product-permission' and target_id=$2 order by id`,
-      [organizations[0].id,ownerStoreId])
-    for(const action of ["grant","revoke"]){
-      const denied=await browser.eval(`(async()=>{
-        const session=await(await fetch('/personal/session')).json()
-        const r=await fetch('/organization/store-product-permissions',{
-          method:'POST',headers:{'content-type':'application/json','x-csrf-token':session.csrf_token},
-          body:JSON.stringify(${JSON.stringify({action,organization_id:organizations[0].id,
-            seller_id:ownerStoreId,membership_id:memberships[0].id})})
-        })
-        return r.status
-      })()`)
-      assert.equal(denied,403,"Protected Owner's fixed permission group denies normal personal "+action)
-    }
-    assert.deepEqual(await q(`select id,revoked_at from da_store_product_permission
-      where person_id=$1 and organization_id=$2 and seller_id=$3 order by id`,
-      [A.person,organizations[0].id,ownerStoreId]),protectedGrantBefore)
-    assert.deepEqual(await q(`select id from da_audit_event where organization_id=$1
-      and resource='store-product-permission' and target_id=$2 order by id`,
-      [organizations[0].id,ownerStoreId]),auditBefore,
-      "Rejected Owner grant/revoke has no audit or permission side effects")
-    assert.equal(await browser.eval("document.getElementById('product-grants-effective').textContent.includes('Yetkisiz')"),true)
+    const { sameRequest } = await runProductGrantSuite({
+      browser,
+      reviewer,
+      q,
+      until,
+      organizations,
+      memberships,
+      A,
+      B,
+      alphaMember,
+      ownerStoreId,
+    })
     process.stdout.write("\nPASS B22 Chrome: protected Owner excluded from individual products.edit; forged grant/revoke HTTP403, PG16 grant/audit unchanged\n")
-    await browser.eval(`(()=>{
-      const f=document.getElementById('product-grants-form');
-      f.elements.namedItem('seller_id').value=${JSON.stringify(ownerStoreId)};
-      f.elements.namedItem('membership_id').value=${JSON.stringify(alphaMember.id)};
-    })()`)
-    const priorProductGrantPosts=browser.http.filter((x:any)=>
-      x.path==="/organization/store-product-permissions"&&x.method==="POST").length
-    await browser.click('#product-grants-form button[value="grant"]')
-    await until(async()=>browser.http.filter((x:any)=>
-      x.path==="/organization/store-product-permissions"&&x.method==="POST"
-    ).length>priorProductGrantPosts,19000,
-      "B22 Chrome Owner products.edit POST reaches first-party HTTP")
-    const productGrantPosts=browser.http.filter((x:any)=>
-      x.path==="/organization/store-product-permissions"&&x.method==="POST")
-    assert.equal(productGrantPosts[productGrantPosts.length-1].status,200,
-      "Actual Chrome Owner products.edit POST must be accepted")
-    await until(async()=>{
-      const rows=await q(`select g.id from da_store_product_permission g
-        where g.person_id=$1 and g.organization_id=$2 and g.seller_id=$3
-          and g.permission='products.edit' and g.revoked_at is null`,
-        [B.person,organizations[0].id,ownerStoreId])
-      return rows.length===1
-    },19000,"B22 Chrome Owner actual products.edit permission")
-    await browser.wait("document.getElementById('product-grants-effective').textContent.includes('Yetkili')")
-    const [issued]=await q(`select g.id,g.source_audit_event_id from da_store_product_permission g
-      where g.person_id=$1 and g.organization_id=$2 and g.seller_id=$3
-        and g.revoked_at is null`,[B.person,organizations[0].id,ownerStoreId])
-    const auditGrant=await q(`select e.action,e.actor_person_id,e.organization_id,e.target_id,x.id outbox_id
-      from da_audit_event e join da_audit_outbox x on x.source_audit_event_id=e.id
-      where e.id=$1 and e.new_values->>'grant_id'=$2`,[issued.source_audit_event_id,issued.id])
-    assert.equal(auditGrant.length,1)
-    assert.equal(auditGrant[0].action,"organization.store_product_permission_granted")
-    assert.equal(auditGrant[0].actor_person_id,A.person)
-    assert.equal(auditGrant[0].organization_id,organizations[0].id)
-    assert.equal(auditGrant[0].target_id,ownerStoreId)
-    // Repeating the exact grant cannot create a second event or grant.
-    const sameRequest={action:"grant",organization_id:organizations[0].id,
-      seller_id:ownerStoreId,membership_id:alphaMember.id}
-    const replayGrant=await browser.eval(`(async()=>{
-      const s=await(await fetch('/personal/session')).json();
-      const response=await fetch('/organization/store-product-permissions',{
-        method:'POST',headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
-        body:JSON.stringify(${JSON.stringify(sameRequest)})
-      });return {status:response.status,body:await response.json()}
-    })()`)
-    assert.equal(replayGrant.status,200)
-    assert.equal(replayGrant.body.grant_id,issued.id)
-    assert.equal((await q(`select count(*)::int n from da_store_product_permission
-      where person_id=$1 and organization_id=$2 and seller_id=$3`,
-      [B.person,organizations[0].id,ownerStoreId]))[0].n,1)
-    // A Person who is only a MEMBER of Alpha cannot grant products.edit,
-    // even if that Person has an unrelated Beta Owner and platform staff role.
-    await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible'")
-    const forbiddenGrant=await reviewer.eval(`(async()=>{
-      const s=await(await fetch('/personal/session')).json();
-      const response=await fetch('/organization/store-product-permissions',{
-        method:'POST',headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
-        body:JSON.stringify(${JSON.stringify(sameRequest)})
-      });return response.status
-    })()`)
-    assert.equal(forbiddenGrant,403,"Other Organization Owner / platform staff cannot grant Alpha")
-    await browser.send("Page.bringToFront")
-    await browser.wait("document.visibilityState==='visible'")
-    await browser.wait("!document.getElementById('product-grants-panel').hidden")
-    await browser.eval(`(()=>{
-      const f=document.getElementById('product-grants-form');
-      f.elements.namedItem('seller_id').value=${JSON.stringify(ownerStoreId)};
-      f.elements.namedItem('membership_id').value=${JSON.stringify(alphaMember.id)};
-    })()`)
-    await browser.click('#product-grants-form button[value="revoke"]')
-    await until(async()=>{
-      const rows=await q(`select revoked_at from da_store_product_permission where id=$1`,[issued.id])
-      return rows.length===1&&!!rows[0].revoked_at
-    },19000,"B22 Chrome Owner actual products.edit revocation")
-    await browser.wait("document.getElementById('product-grants-effective').textContent.includes('Yetkisiz')")
-    const revokeAudit=await q(`select count(*)::int n from da_audit_event e
-      join da_audit_outbox x on x.source_audit_event_id=e.id
-      where e.action='organization.store_product_permission_revoked'
-        and e.actor_person_id=$1 and e.organization_id=$2 and e.target_id=$3`,
-      [A.person,organizations[0].id,ownerStoreId])
-    assert.equal(revokeAudit[0].n,1,"Revocation requires canonical outbox")
     process.stdout.write("PASS B22 Chrome: Owner grants active Member scoped products.edit, retry idempotent, foreign Member/staff 403, Owner revokes with PG16 audit/outbox\n")
 
     // A legacy Admin may retain a product grant even though new Admin grants
@@ -8234,12 +8135,7 @@ export default async function({container}:any){
     await signupChrome.start(crt)
     const signupEmail="b22-signup-"+randomBytes(10).toString("hex")+"@example.invalid"
     const signupPassword="Task-Strong-9f4c2a7e6b1d8c3a"
-    // Random hexadecimal passwords can occasionally contain four identical
-    // characters in a row and then fail the canonical policy. Keep email
-    // identity random, but make password fixtures deterministic and policy-valid.
-    assert.equal(isStrongPassword(signupPassword),true)
-    assert.equal(isStrongPassword("Task-Strong-7c2e5b9d4a8f1c6e"),true)
-    assert.equal(isStrongPassword("Task-Strong-3d8a6f1c9e4b2a7d"),true)
+    assert.equal(isStrongPassword(const signupPassword),true)
     const signupPhone="+905551234569"
     const beforePeople=Number((await q("select count(*)::int n from da_person"))[0].n)
     const badSignup=await signupChrome.eval(`(async()=>{
@@ -8668,6 +8564,7 @@ export default async function({container}:any){
     await foreignDraftChrome.start(crt)
     const foreignEmail="b22-foreign-draft-"+randomBytes(10).toString("hex")+"@example.invalid"
     const foreignPassword="Task-Strong-7c2e5b9d4a8f1c6e"
+    assert.equal(isStrongPassword(const foreignPassword),true)
     await foreignDraftChrome.click("#register-details summary")
     await foreignDraftChrome.input("#register input[name=first_name]","Synthetic")
     await foreignDraftChrome.input("#register input[name=last_name]","Other")
@@ -9317,6 +9214,7 @@ export default async function({container}:any){
     await reviewChrome.start(crt)
     const reviewEmail="b22-review-"+randomBytes(10).toString("hex")+"@example.invalid"
     const reviewPassword="Task-Strong-3d8a6f1c9e4b2a7d"
+    assert.equal(isStrongPassword(const reviewPassword),true)
     await reviewChrome.click("#register-details summary")
     await reviewChrome.input("#register input[name=first_name]","Synthetic")
     await reviewChrome.input("#register input[name=last_name]","Reviewer")
