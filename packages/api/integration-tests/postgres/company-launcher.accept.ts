@@ -482,7 +482,7 @@ export async function verifyB20CompanyLauncher(input:{
       "folded:document.querySelector('#company-launcher-list li:nth-child(2) "+
       "button[aria-expanded]')?.getAttribute('aria-expanded')})")
     assert.deepEqual(restored,{
-      names:["Kuruluş bilgileri","Üyelik yönetimi","Kurumsal araçlar","Mağaza başvuruları","Mağazalar","Ürün taslakları","Satın alma","Denetim zaman çizelgesi","İş ilanları"],
+      names:["Kuruluş bilgileri","Üyelik yönetimi","Kurumsal araçlar","Mağaza başvuruları","Mağazalar","Ürün taslakları","Satın alma","Denetim zaman çizelgesi"],
       folded:"false"
     },"A→B→A restores only the original company's saved visible order/collapse")
     // A real document reload must restore persisted layout; do not accept
@@ -640,7 +640,7 @@ export async function verifyB20CompanyLauncher(input:{
     assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder)
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
     // Actual six-ID GET -> real Chrome handle -> POST -> DB readback under
-    // the live non-Owner membership, separate from the nine-ID Owner route.
+    // the live non-Owner membership, separate from the eight-ID unprovisioned Owner route.
     await owner.select(ordinaryOrg.name,ordinaryOrg.role)
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && document.querySelectorAll('#company-launcher-list > li').length===6")
     const visibleOrdinary=await owner.eval("Array.from(document.querySelectorAll('#company-launcher-list > li')).map(x=>x.dataset.companyApp)")
@@ -712,7 +712,7 @@ export async function verifyB20CompanyLauncher(input:{
       "where person_id in ($1,$2) order by person_id",
       [ownerPersonId,otherPersonId]),legacyBefore,
       "Legacy Person-only data must remain bit-for-bit unchanged")
-    process.stdout.write("PASS B20 Chrome/HTTPS/PG16: nine/six live role apps, Person x Organization separate writes, keyboard/mouse/touch/RTL and Escape zero POST, real MFA re-login, uncertain response recovery, DB permission invariance, CSRF/Origin/foreign/no-cookie/revoked/forged/CAS negatives, legacy preferences untouched\n")
+    process.stdout.write("PASS B20 Chrome/HTTPS/PG16: eight/six live role apps, Person x Organization separate writes, keyboard/mouse/touch/RTL and Escape zero POST, real MFA re-login, uncertain response recovery, DB permission invariance, CSRF/Origin/foreign/no-cookie/revoked/forged/CAS negatives, legacy preferences untouched\n")
   }finally{
     // All four exact Person+Org rows were absent at the verified start of
     // this CI-only test; do not delete preexisting/unknown or legacy data.
