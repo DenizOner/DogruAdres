@@ -257,6 +257,15 @@ describe("Job Board candidate profile and applications", () => {
       expect.stringMatching(/^dajcpv_/), profileId, PERSON, 1,
       PROFILE_INPUT.summary, false, "job-candidate-profile",
     ])
+    const employmentInsert = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_candidate_employment"))
+    expect(employmentInsert?.[0]).toContain("values(?,?,?,?,?,?,?::timestamptz,?::timestamptz,?,?)")
+    expect(employmentInsert?.[1]).toEqual([
+      expect.stringMatching(/^dajce_/), profileId, PERSON, 1,
+      PROFILE_INPUT.employment_history[0].employer_name,
+      PROFILE_INPUT.employment_history[0].position_title,
+      "2023-01-01T00:00:00.000Z", "2024-06-30T00:00:00.000Z",
+      PROFILE_INPUT.employment_history[0].description, 0,
+    ])
     const auditCall = db.execute.mock.calls.find(call => String(call[0]).includes("insert into da_job_board_audit_event"))
     const auditPayload = auditCall?.[1]?.[10]
     expect(auditPayload).toContain("version")
