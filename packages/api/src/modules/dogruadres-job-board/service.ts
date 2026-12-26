@@ -73,8 +73,12 @@ const identityRequired = () => new JobBoardError("REAL_PERSON_IDENTITY_REQUIRED"
 const profileRequired = () => new JobBoardError("PROFILE_INCOMPLETE")
 const phoneRequired = () => new JobBoardError("PHONE_REQUIRED")
 
-const asText = (value: unknown, max: number) =>
-  typeof value === "string" ? value.trim().slice(0, max) : ""
+const asText = (value: unknown, max: number) => {
+  if (typeof value !== "string") return ""
+  const normalized = value.trim()
+  // Reject overlong values instead of silently truncating persisted content.
+  return normalized.length <= max ? normalized : ""
+}
 const dateValue = (value: string) => value + "T00:00:00.000Z"
 const validDateOnly = (value: string) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
@@ -449,6 +453,8 @@ export default class JobBoardModuleService extends MedusaService({
     const parsed = input.employment_history.map((item,index) => {
       const employer = asText(item.employer_name,160)
       const position = asText(item.position_title,160)
+      if (item.description != null &&
+          (typeof item.description !== "string" || item.description.trim().length > 1000)) throw invalid()
       const description = item.description == null ? null : asText(item.description,1000)
       const start = item.start_date
       const end = item.end_date
