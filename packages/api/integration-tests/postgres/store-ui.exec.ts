@@ -516,7 +516,7 @@ export default async function({container}:any){
       crt, host, browsers, assertWcag22AxeInChrome, otp, reg, member, u,
       memberEmail, memberPassword, secondaryMfa, secondaryEnrolledCounter,
       betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
-      sales, certificate,
+      certificate,
     }
     Object.assign(q1q2Ctx, await runQ1PersonMobileAndStoreDraftSuite(q1q2Ctx))
     Object.assign(q1q2Ctx, await runQ1StaffProvisionAndPausedStoreSuite(q1q2Ctx))
@@ -524,7 +524,11 @@ export default async function({container}:any){
     Object.assign(q1q2Ctx, await runQ2BuyerPurchaseRegionsAndPricelistSuite(q1q2Ctx))
     const {
       ownerStoreId, scopedCatalog, reviewer, alphaMember, products, binding, cookie,
-      gammaSellerId, zeroOrderGroupId, secondGammaOwnerId, region,
+      gammaSellerId, zeroOrderGroupId, region,
+      catalogUrl, cartStoreIds, offerRows, readNativeCart, buyerCart, get,
+      secondOwnerStoreId, attributed, b22Profile, b22PublishableKey, betaScopeUrl,
+      claimCart, cmd, customerContext, hookProbeCart, hookProbeOffer, redisEnv,
+      redisKey, variant,
     } = q1q2Ctx
 
     // B22 follow is a Buyer Organization-owned relationship (not a Person
