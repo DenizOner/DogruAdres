@@ -224,13 +224,17 @@ export async function verifyB20CompanyLauncher(input:{
       const before=owner.companyLauncherPosts
       const buyerStatus=await owner.callFunction(
         "async function(org){const r=await fetch('/organization/buyer-context?organization_id='+encodeURIComponent(org));return r.status}",org)
+      const jobStatus=await owner.callFunction(
+        "async function(org){const r=await fetch('/organization/jobs?organization_id='+encodeURIComponent(org));return r.status}",org)
       assert.ok([200,403].includes(buyerStatus),"Real Buyer permission must be a definite allow/deny")
+      assert.ok([200,403].includes(jobStatus),"Real Job Board permission must be a definite allow/deny")
       if(role==="owner")assert.equal(buyerStatus,200,"Protected Owner has the approved Buyer action")
+      if(role==="owner")assert.equal(jobStatus,200,"Protected Owner has the approved Job Board actions")
       for(const id of ids){
         const target=targetIds[id]
         assert.ok(target,"Approved launcher ID needs a concrete target")
         const selector="#company-launcher-list > li[data-company-app="+id+"] button[data-company-action=open]"
-        const allowed=!(id==="buyer"&&buyerStatus===403)&&!(id==="store-applications"&&role==="admin")
+        const allowed=!(id==="buyer"&&buyerStatus===403)&&!(id==="store-applications"&&role==="admin")&&!(id==="job-board"&&jobStatus===403)
         const state=await owner.callFunction(
           "function(id){const t=document.getElementById(id);return {exists:!!t,hidden:t?.hidden===true}}",target)
         assert.equal(state.exists,true,"Target must be in the actual Organization document")
