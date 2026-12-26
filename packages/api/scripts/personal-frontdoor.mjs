@@ -47,6 +47,8 @@ export function allowedPublicRequest(method,path){
     '/personal/lock':['GET','POST','PUT','DELETE'],
     '/personal/challenge':['POST'], '/personal/register':['POST'], '/personal/organizations':['GET'],
     '/personal/profile':['GET','POST'],
+    '/personal/jobs':['GET'],
+    '/personal/job-profile':['GET','POST'],
     '/personal/account-deletion':['GET','POST'], '/personal/email-change':['POST'],     '/personal/exceptional-recovery':['POST'], '/personal/appearance':['GET','POST'],
     '/personal/notification-preferences':['GET','POST'],
     '/personal/organization-applications':['GET','POST'],
@@ -56,6 +58,7 @@ export function allowedPublicRequest(method,path){
     '/personal/launcher':['GET','POST'],
   }
   if(personal[path]?.includes(method))return true
+  if(/^\/personal\/jobs\/dajob_[A-Za-z0-9_-]{1,80}$/.test(path) && ['GET','POST'].includes(method))return true
   // #482 Aşama 1–2: Organization-scoped routes; extended per phase of the routing refactor.
   const organization={
     '/organization':['GET'],
@@ -69,6 +72,7 @@ export function allowedPublicRequest(method,path){
     '/organization/permission-groups':['GET','POST'],
     '/organization/owner-removals':['GET','POST'],
     '/organization/hr':['GET','POST'],
+    '/organization/jobs':['GET','POST'],
     '/organization/invitations':['GET','POST'],
     '/organization/launcher':['GET','POST'],
     '/organization/audit-timeline':['GET'],
@@ -119,6 +123,7 @@ export function allowedPublicRequest(method,path){
     '/platform/store-application-policy':['GET','POST'],
     '/platform/organization-applications':['GET','POST'],
     '/platform/catalog-merges':['GET','POST'],
+    '/platform/jobs':['GET','POST'],
   }
   if(platform[path]?.includes(method))return true
   if(/^\/organization\/contacts\/dacnt_[A-Za-z0-9_-]{1,80}$/.test(path) && ['GET','POST','DELETE'].includes(method))return true

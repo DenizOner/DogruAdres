@@ -279,7 +279,43 @@ const hrSchema = z.object({
   occurred_at: timestamp,
 }).strict()
 
-const schema = z.union([foundationSchema, vehicleSchema, rehberSchema, inventorySchema, quoteSchema, catalogMergeSchema, hrSchema])
+export const JOB_BOARD_AUDIT_SOURCE = "dogruadres-job-board" as const
+
+const jobBoardSchema = z.object({
+  version: z.literal(1),
+  source_module: z.literal(JOB_BOARD_AUDIT_SOURCE),
+  source_event_id: reference,
+  organization_id: reference,
+  actor: z.object({
+    person_id: reference,
+    type: z.enum(["user","member","customer"]),
+    id: reference,
+    role_context: z.enum(["owner","admin","member","candidate","platform_staff"]),
+  }).strict(),
+  action: z.enum([
+    "job.listing_created","job.listing_updated","job.listing_submitted","job.listing_closed",
+    "job.listing_approve","job.listing_reject","job.listing_suspend","job.listing_remove",
+    "job.candidate_profile_updated","job.application_submitted","job.application_reviewing",
+    "job.application_accepted","job.application_rejected",
+  ]),
+  resource: z.enum(["listing","candidate-profile","application"]),
+  target_id: reference,
+  occurred_at: timestamp,
+}).strict().refine(value =>
+  value.action === "job.candidate_profile_updated"
+    ? value.resource === "candidate-profile" && value.organization_id === "personal" && value.actor.role_context === "candidate"
+    : value.action.startsWith("job.application_")
+      ? value.resource === "application" &&
+        (value.action === "job.application_submitted"
+          ? value.actor.role_context === "candidate"
+          : ["owner","admin","member"].includes(value.actor.role_context))
+      : value.resource === "listing" &&
+        (["job.listing_approve","job.listing_reject","job.listing_suspend","job.listing_remove"].includes(value.action)
+          ? value.actor.role_context === "platform_staff"
+          : ["owner","admin","member"].includes(value.actor.role_context))
+)
+
+const schema = z.union([foundationSchema, vehicleSchema, rehberSchema, inventorySchema, quoteSchema, catalogMergeSchema, hrSchema, jobBoardSchema])
 
 export type AuditIndexEnvelopeV1 = z.infer<typeof schema>
 export function validateAuditIndexEnvelope(value: unknown): AuditIndexEnvelopeV1 {
@@ -340,6 +376,25 @@ export function projectRehberAuditEvent(value: unknown): AuditIndexEnvelopeV1 {
     source_module: REHBER_AUDIT_SOURCE,
     source_event_id: source.id,
     organization_id: source.organization_id,
+    actor: { person_id: source.actor_person_id, type: source.actor_type, id: source.actor_id, role_context: source.role_context },
+    action: source.action,
+    resource: source.resource,
+    target_id: source.target_id,
+    occurred_at: occurredAt instanceof Date ? occurredAt.toISOString() : occurredAt,
+  })
+}
+
+export function projectJobBoardAuditEvent(value: unknown): AuditIndexEnvelopeV1 {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_JOB_BOARD_AUDIT_SOURCE")
+  const source = value as Record<string, unknown>
+  if (source.module !== JOB_BOARD_AUDIT_SOURCE || source.deleted_at != null) throw new Error("INVALID_JOB_BOARD_AUDIT_SOURCE")
+  const occurredAt = source.occurred_at
+  if (occurredAt instanceof Date && !Number.isFinite(occurredAt.getTime())) throw new Error("INVALID_JOB_BOARD_AUDIT_SOURCE")
+  return validateAuditIndexEnvelope({
+    version: 1,
+    source_module: JOB_BOARD_AUDIT_SOURCE,
+    source_event_id: source.id,
+    organization_id: typeof source.organization_id === "string" ? source.organization_id : "personal",
     actor: { person_id: source.actor_person_id, type: source.actor_type, id: source.actor_id, role_context: source.role_context },
     action: source.action,
     resource: source.resource,

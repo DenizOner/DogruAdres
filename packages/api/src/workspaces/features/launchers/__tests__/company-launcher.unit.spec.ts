@@ -1,5 +1,6 @@
 import { GET, POST } from "../../../../api/organization/launcher/route"
 import { scriptLaunchers } from "../script"
+import { scriptInvitations } from "../../invitations/script"
 import { runInNewContext } from "node:vm"
 import { access, csrf, enabled, sessionToken } from "../../../../infrastructure/http/security"
 import { CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject, companyLauncherValidate } from "../../../../modules/dogruadres-access/launchers/company-launcher"
@@ -36,6 +37,13 @@ describe("B20 company launcher current Person x Organization HTTP contract", () 
     service.personalSaveCompanyLauncher.mockResolvedValue({...entry,version:2})
   })
 
+  it("exposes the Job Board target only when the server-derived permission projection includes it",()=>{
+    expect(companyLauncherAvailable("member")).not.toContain("job-board")
+    expect(companyLauncherAvailable("member",true)).toContain("job-board")
+    expect(scriptInvitations).toContain("'job-board':{label:'İş ilanları',target:'job-organization-panel'}")
+    expect(scriptLaunchers).toContain("if(id==='job-board')")
+    expect(scriptLaunchers).toContain("loadOrganizationJobs(org,orgRequest)")
+  })
   it("rejects a forged Organization selector or Seller selector without touching persistence",async()=>{
     const invalid = request({organization:"../../foreign"})
     const res=response()
@@ -102,7 +110,7 @@ describe("B20 company launcher current Person x Organization HTTP contract", () 
     expect(res.json).toHaveBeenCalledWith({message:"Invalid preference"})
   })
 
-  it.each([["owner",8],["member",6]] as const)("round trips real %s projection and live-role validator (%i apps)",async(role,count)=>{
+  it.each([["owner",9],["member",6]] as const)("round trips real %s projection and live-role validator (%i apps)",async(role,count)=>{
     const allowed=companyLauncherAvailable(role)
     expect(allowed).toHaveLength(count)
     service.personalCompanyLauncher.mockResolvedValue({organization_id:org,...companyLauncherProject(null,allowed)})

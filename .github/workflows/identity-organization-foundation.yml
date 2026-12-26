@@ -1181,6 +1181,9 @@ jobs:
           # leave ledger and org isolation on real PG16 with DB exclusion
           # constraints (see test header for the doubled CRUD seam boundary).
           bun integration-tests/postgres/hr-module.pg16.test.ts
+          # DA-JOB: isolated module schema, candidate proof gate, tenant scope,
+          # audit outbox and central Audit Index projection on real PostgreSQL 16.
+          bun integration-tests/postgres/job-board.pg16.test.ts
           # #779 G03: Organization official company profile (Owner gate,
           # audit+outbox atomicity, missing-field reporting) on real PG16.
           bun integration-tests/postgres/organization-profile.pg16.test.ts

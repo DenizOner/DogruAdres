@@ -194,7 +194,11 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   function setText(id,v){const n=el(id);if(n)n.textContent=v;}
   function concealPrivateView(preserveUnopenedClosingLink=false){
     setHidden('workspace',true);clearIdleTimer();
-    clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);if(typeof clearCompanyQuotes==='function')clearCompanyQuotes();setHidden('company-quotes-panel',true);
+    clearNotifications();
+    if(typeof clearCandidateJobs==='function')clearCandidateJobs();
+    if(typeof clearOrganizationJobs==='function')clearOrganizationJobs();
+    if(typeof clearPlatformJobModeration==='function')clearPlatformJobModeration();
+    if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);if(typeof clearCompanyQuotes==='function')clearCompanyQuotes();setHidden('company-quotes-panel',true);
     viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;mfaFlowActive=false;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
     if(typeof clearSmtp==='function')clearSmtp();
     if(typeof clearNameTransfer==='function')clearNameTransfer();
@@ -203,7 +207,11 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink(preserveUnopenedClosingLink);
     if(typeof clearInvitationForm==='function')clearInvitationForm();
     currentPersonId='';
-    if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearAccountDeletions==='function')clearAccountDeletions();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();setHidden('workspace',true);setHidden('session-lock',true);setHidden('invitation-section',true);setHidden('mfa-enrollment',true);setHidden('challenge',true);setHidden('audit-timeline-section',true);if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosings==='function')clearPlatformClosings();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();if(typeof clearPendingInvitations==='function')clearPendingInvitations();if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();
+    if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearAccountDeletions==='function')clearAccountDeletions();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();
+    if(typeof clearCandidateJobs==='function')clearCandidateJobs();
+    if(typeof clearOrganizationJobs==='function')clearOrganizationJobs();
+    if(typeof clearPlatformJobModeration==='function')clearPlatformJobModeration();
+    setHidden('workspace',true);setHidden('session-lock',true);setHidden('invitation-section',true);setHidden('mfa-enrollment',true);setHidden('challenge',true);setHidden('audit-timeline-section',true);if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosings==='function')clearPlatformClosings();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();if(typeof clearPendingInvitations==='function')clearPendingInvitations();if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();
     for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings','invite-result','invitation-result','mfa-info','smtp-status','smtp-test-result','mfa-enroll-secret','audit-timeline-entries','audit-timeline-status']){const n=el(id);if(n)n.replaceChildren();}
     if(el('workspace'))for(const form of el('workspace').querySelectorAll('form'))form.reset();
     // #761/GAP-FND-614-8: enrollment/challenge forms live outside #workspace;

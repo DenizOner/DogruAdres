@@ -9,6 +9,7 @@ const scoped = /^\/(personal|organization|platform)(?:\/|$)/
 // Declarations can precede a route; absent routes must remain denied.
 const domains = {
   '/organization/[slug]': '',
+  '/personal/jobs/[id]': 'dajob_',
   '/organization/contacts/[id]': 'dacnt_',
   '/organization/contacts/[id]/detail': 'dacnt_',
   '/organization/inventory/[id]/adjust': 'daii_',

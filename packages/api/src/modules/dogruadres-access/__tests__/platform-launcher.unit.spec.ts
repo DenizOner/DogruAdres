@@ -15,6 +15,7 @@ describe("Platform launcher domain contract", () => {
     "security.mfa.manage",
     "platform.smtp.manage",
     "store.application.policy.manage",
+    "job.moderate",
   ]
 
   it("exposes only functions mapped to active verified platform staff tasks", () => {
@@ -32,6 +33,7 @@ describe("Platform launcher domain contract", () => {
     expect(platformLauncherAvailable(["security.mfa.manage"])).toEqual(["platform-mfa", "session-policy"])
     expect(platformLauncherAvailable(["platform.smtp.manage"])).toEqual(["platform-smtp"])
     expect(platformLauncherAvailable(["store.application.policy.manage"])).toEqual(["store-policy"])
+    expect(platformLauncherAvailable(["job.moderate"])).toEqual(["job-moderation"])
 
     const full = platformLauncherAvailable(allTasks)
     expect(full).toEqual([
@@ -45,6 +47,7 @@ describe("Platform launcher domain contract", () => {
       "session-policy",
       "platform-smtp",
       "store-policy",
+      "job-moderation",
     ])
   })
 

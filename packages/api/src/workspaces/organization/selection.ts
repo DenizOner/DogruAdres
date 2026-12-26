@@ -8,6 +8,7 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
     applicationRole='';
     clearNotifications();
     clearCompanyLauncher();
+    if(typeof clearOrganizationJobs==='function')clearOrganizationJobs();
     if(typeof clearContacts==='function')clearContacts();
     if(typeof clearInventory==='function')clearInventory();
     if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();

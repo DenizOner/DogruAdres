@@ -90,6 +90,9 @@ describe("Platform admin launcher frontdoor UI contract", () => {
     expect(html).toContain("'session-policy':{label:'Oturum zaman aşımı politikası',target:'platform-session-policy-panel'}")
     expect(html).toContain("'platform-smtp':{label:'Platform SMTP ve bildirim ayarları',target:'smtp-platform'}")
     expect(html).toContain("'store-policy':{label:'Şirket mağaza başvuru hakkı yönetimi',target:'platform-store-policy-panel'}")
+    expect(html).toContain("'job-moderation':{label:'İş ilanları moderasyonu',target:'job-moderation-panel'}")
+    expect(html).toContain("if(id==='job-moderation')")
+    expect(html).toContain("loadPlatformJobModeration()")
 
     for (const targetId of [
       "organization-review-panel",
@@ -103,6 +106,7 @@ describe("Platform admin launcher frontdoor UI contract", () => {
       "platform-session-policy-panel",
       "smtp-platform",
       "platform-store-policy-panel",
+      "job-moderation-panel",
     ]) {
       expect(html).toContain(`id="${targetId}"`)
     }

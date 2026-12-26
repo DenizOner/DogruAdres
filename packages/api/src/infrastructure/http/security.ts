@@ -160,6 +160,9 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/personal/challenge" && req.method==="POST") ||
       (anonymous && path==="/personal/register" && req.method==="POST") ||
        (path==="/personal/profile" && ["GET","POST"].includes(req.method)) ||
+       (path==="/personal/jobs" && req.method==="GET") ||
+       (/^\/personal\/jobs\/dajob_[A-Za-z0-9_-]{1,80}$/.test(path) && ["GET","POST"].includes(req.method)) ||
+       (path==="/personal/job-profile" && ["GET","POST"].includes(req.method)) ||
        (path==="/personal/account-deletion" && ["GET","POST"].includes(req.method)) ||
        (path==="/personal/email-change" && req.method==="POST") ||
        (path==="/personal/exceptional-recovery" && req.method==="POST") ||
@@ -183,6 +186,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
        (path==="/organization/permission-groups" && ["GET","POST"].includes(req.method)) ||
        (path==="/organization/owner-removals" && ["GET","POST"].includes(req.method)) ||
        (path==="/organization/hr" && ["GET","POST"].includes(req.method)) ||
+       (path==="/organization/jobs" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/invitations" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/launcher" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/audit-timeline" && req.method==="GET") ||
@@ -229,6 +233,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/platform/store-application-policy" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/organization-applications" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/catalog-merges" && ["GET","POST"].includes(req.method)) ||
+      (path==="/platform/jobs" && ["GET","POST"].includes(req.method)) ||
       (/^\/platform\/catalog-merges\/dacpm_[A-Za-z0-9_-]{1,80}\/unmerge$/.test(path) && req.method==="POST") ||
       (path==="/personal/mfa" && ["GET","POST"].includes(req.method)) ||
       (path==="/personal/mfa/enroll" && ["GET","POST"].includes(req.method)) ||
