@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as planner from "./ci-impact-plan.mjs";
+import { classifyTypescriptEslintScope } from "./typescript-eslint-scope.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY, REUSABLE_JOB_KEYS,
   RULESET_REQUIRED_CONTEXTS, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
@@ -35,15 +36,241 @@ test("CI plan catalog contains the exact 11 producer and observable contexts", (
     "codecov/patch"]);
 });
 
-test("branch ruleset contract lists exactly its six merge-blocking contexts", () => {
+test("branch ruleset contract lists exactly its seven merge-blocking contexts", () => {
   assert.deepEqual(RULESET_REQUIRED_CONTEXTS, [
     "Foundation static checks",
+    "TypeScript & ESLint quality gate",
     "API backend build — test configuration",
     "B22 browser acceptance and document scanner — Chrome and ClamAV",
     "Analyze (javascript-typescript)",
     "Analyze (actions)",
     "PR Feedback Preflight — exact HEAD review, GAP & learning",
   ]);
+});
+
+test("TypeScript and ESLint gate is path-scoped and avoids setup for docs-only PRs", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/ci-workflow-and-secret-hygiene.yml", import.meta.url), "utf8");
+  assert.match(workflow, /pull_request:/);
+  assert.match(workflow, /push:\s*\n\s*branches:\s*\[main\]/);
+  assert.match(workflow, /name: TypeScript & ESLint quality gate/);
+  assert.match(workflow, /quality\/ci\/typescript-eslint-scope\.mjs/);
+  assert.match(workflow, /quality\/ci\/run-typescript-eslint-quality\.mjs/);
+  assert.match(workflow, /if: steps\.quality-scope\.outputs\.has_checks == 'true'/);
+  assert.match(workflow, /if: steps\.quality-scope\.outputs\.has_typechecks == 'true'/);
+  const runner = readFileSync(new URL("./run-typescript-eslint-quality.mjs", import.meta.url), "utf8");
+  assert.match(runner, /\["run", "check-types"\]/);
+  assert.match(runner, /\["x", "eslint", "--max-warnings", "0"/);
+  assert.match(runner, /full workspace ESLint — zero warnings/);
+  assert.match(runner, /"install", "--frozen-lockfile", "--filter", "\.\/"\]/);
+  assert.match(runner, /workspace\.name \+ "\.\.\."/);
+  for (const workspace of ["apps/admin/package.json", "apps/vendor/package.json", "apps/storefront/package.json", "packages/api/package.json"]) {
+    const manifest = JSON.parse(readFileSync(new URL("../../" + workspace, import.meta.url), "utf8"));
+    assert.ok(manifest.scripts["check-types"], workspace + " must expose check-types");
+    assert.ok(manifest.scripts.lint, workspace + " must expose lint");
+    assert.equal(typeof manifest.scripts.lint, "string", workspace + " must expose a lint task");
+  }
+  const apiLint = readFileSync(new URL("../../packages/api/eslint.config.mjs", import.meta.url), "utf8");
+  assert.match(apiLint, /typescript-eslint/);
+  const turbo = JSON.parse(readFileSync(new URL("../../turbo.json", import.meta.url), "utf8"));
+  assert.deepEqual(turbo.tasks.lint.dependsOn, [],
+    "manual root lint must not suppress independent workspace lint tasks");
+});
+
+test("Markdown-only changes skip TypeScript and ESLint entirely", () => {
+  const scope = classifyTypescriptEslintScope([
+    "README.md", "docs/architecture/overview.md", "quality/README.md",
+  ]);
+  assert.equal(scope.mode, "no-code");
+  assert.deepEqual(scope.packages, []);
+});
+
+test("one Admin source file runs Admin typecheck and lints only that changed file", () => {
+  const scope = classifyTypescriptEslintScope(["apps/admin/src/routes/example/page.tsx"]);
+  assert.equal(scope.mode, "impact-scoped");
+  assert.deepEqual(scope.packages.map((pkg) => pkg.key), ["admin"]);
+  assert.equal(scope.packages[0].typecheck, true);
+  assert.equal(scope.packages[0].lint, "changed");
+  assert.deepEqual(scope.packages[0].files, ["src/routes/example/page.tsx"]);
+});
+
+test("a check-types script-only manifest change checks only that workspace's TypeScript project", () => {
+  const scope = classifyTypescriptEslintScope(["apps/vendor/package.json"], {
+    manifestChanges: {
+      "apps/vendor/package.json": { nonScriptFieldsChanged: false, checkTypesChanged: true },
+    },
+  });
+  assert.equal(scope.packages.length, 1);
+  assert.equal(scope.packages[0].key, "vendor");
+  assert.equal(scope.packages[0].typecheck, true);
+  assert.equal(scope.packages[0].lint, "none");
+});
+
+test("workspace TypeScript config changes check only the owning workspace", () => {
+  const scope = classifyTypescriptEslintScope(["apps/admin/tsconfig.node.json"]);
+  assert.equal(scope.packages.length, 1);
+  assert.equal(scope.packages[0].key, "admin");
+  assert.equal(scope.packages[0].typecheck, true);
+  assert.equal(scope.packages[0].lint, "none");
+});
+
+test("repository TypeScript base config checks every project without running ESLint", () => {
+  const scope = classifyTypescriptEslintScope(["tsconfig.base.json"]);
+  assert.equal(scope.packages.length, 4);
+  assert.ok(scope.packages.every((pkg) => pkg.typecheck));
+  assert.ok(scope.packages.every((pkg) => pkg.lint === "none"));
+});
+
+test("workspace package metadata changes recheck every project but do not lint untouched files", () => {
+  const scope = classifyTypescriptEslintScope(["apps/vendor/package.json"], {
+    manifestChanges: {
+      "apps/vendor/package.json": { nonScriptFieldsChanged: true },
+    },
+  });
+  assert.equal(scope.mode, "impact-scoped");
+  assert.equal(scope.packages.length, 4);
+  assert.ok(scope.packages.every((pkg) => pkg.typecheck));
+  assert.ok(scope.packages.every((pkg) => pkg.lint === "none"));
+});
+
+test("workspace ESLint config changes lint only the changed config file", () => {
+  const scope = classifyTypescriptEslintScope(["apps/admin/eslint.config.js"]);
+  assert.equal(scope.packages.length, 1);
+  assert.equal(scope.packages[0].key, "admin");
+  assert.equal(scope.packages[0].typecheck, false);
+  assert.equal(scope.packages[0].lint, "changed");
+  assert.deepEqual(scope.packages[0].files, ["eslint.config.js"]);
+});
+
+test("the current PR scope runs all four new project checks but only Admin/API lint", () => {
+  const files = [
+    "apps/admin/eslint.config.js",
+    "apps/admin/package.json",
+    "apps/admin/src/routes/settings/mfa/page.tsx",
+    "apps/vendor/package.json",
+    "apps/storefront/package.json",
+    "packages/api/eslint.config.mjs",
+    "packages/api/package.json",
+    "quality/README.md",
+    "quality/ci/ci-impact-plan.test.mjs",
+    "turbo.json",
+  ];
+  const manifestChanges = Object.fromEntries(
+    ["apps/admin/package.json", "apps/vendor/package.json",
+      "apps/storefront/package.json", "packages/api/package.json"].map((path) => [
+      path, {
+        nonScriptFieldsChanged: false,
+        checkTypesChanged: true,
+        lintChanged: path === "packages/api/package.json",
+        lintScriptAdded: path === "packages/api/package.json",
+      },
+    ]),
+  );
+  const scope = classifyTypescriptEslintScope(files, { manifestChanges });
+  assert.deepEqual(scope.packages.map((pkg) => pkg.key), ["admin", "vendor", "storefront", "api"]);
+  assert.deepEqual(scope.packages.map((pkg) => pkg.typecheck), [true, true, true, true]);
+  assert.deepEqual(scope.packages.map((pkg) => pkg.lint), ["changed", "none", "none", "changed"]);
+  assert.deepEqual(scope.packages[0].files, [
+    "eslint.config.js",
+    "src/routes/settings/mfa/page.tsx",
+  ]);
+  assert.deepEqual(scope.packages[3].files, ["eslint.config.mjs"]);
+});
+
+test("changing an existing workspace lint script runs only that workspace's full lint", () => {
+  const scope = classifyTypescriptEslintScope(["apps/vendor/package.json"], {
+    manifestChanges: {
+      "apps/vendor/package.json": {
+        nonScriptFieldsChanged: false,
+        checkTypesChanged: false,
+        lintChanged: true,
+        lintScriptAdded: false,
+      },
+    },
+  });
+  assert.equal(scope.packages.length, 1);
+  assert.equal(scope.packages[0].key, "vendor");
+  assert.equal(scope.packages[0].typecheck, false);
+  assert.equal(scope.packages[0].lint, "full");
+});
+
+test("adding a lint script does not automatically lint untouched legacy files", () => {
+  const scope = classifyTypescriptEslintScope(["packages/api/package.json"], {
+    manifestChanges: {
+      "packages/api/package.json": {
+        nonScriptFieldsChanged: false,
+        checkTypesChanged: false,
+        lintChanged: true,
+        lintScriptAdded: true,
+      },
+    },
+  });
+  assert.equal(scope.packages.length, 0);
+});
+
+test("root lint-script changes run all workspace lint tasks", () => {
+  const scope = classifyTypescriptEslintScope(["package.json"], {
+    manifestChanges: {
+      "package.json": {
+        nonScriptFieldsChanged: false,
+        checkTypesChanged: false,
+        lintChanged: true,
+        lintScriptAdded: false,
+      },
+    },
+  });
+  assert.equal(scope.packages.length, 4);
+  assert.ok(scope.packages.every((pkg) => pkg.lint === "full"));
+});
+
+test("generated Mercur route type changes recheck every workspace consumer", () => {
+  const scope = classifyTypescriptEslintScope(["packages/api/.mercur/routes.d.ts"]);
+  assert.equal(scope.packages.length, 4);
+  assert.ok(scope.packages.every((pkg) => pkg.typecheck));
+  assert.ok(scope.packages.every((pkg) => pkg.lint === "none"));
+});
+
+test("workspace ESLint config is linted without scanning unrelated package source", () => {
+  const scope = classifyTypescriptEslintScope(["packages/api/eslint.config.mjs"]);
+  assert.deepEqual(scope.packages.map((pkg) => pkg.key), ["api"]);
+  assert.equal(scope.packages[0].lint, "changed");
+  assert.deepEqual(scope.packages[0].files, ["eslint.config.mjs"]);
+});
+
+test("root ESLint config changes run full lint across all workspaces", () => {
+  const scope = classifyTypescriptEslintScope(["eslint.config.mjs"]);
+  assert.equal(scope.packages.length, 4);
+  assert.ok(scope.packages.every((pkg) => pkg.lint === "full"));
+});
+
+test("dependency lockfile changes conservatively run all workspace checks", () => {
+  const scope = classifyTypescriptEslintScope(["bun.lock"]);
+  assert.equal(scope.mode, "full-fallback");
+  assert.equal(scope.packages.length, 4);
+  assert.ok(scope.packages.every((pkg) => pkg.typecheck && pkg.lint === "full"));
+});
+
+test("deleted source files still trigger TypeScript but are never passed to ESLint", () => {
+  const deletedFile = "apps/admin/src/routes/obsolete/page.tsx";
+  const scope = classifyTypescriptEslintScope([deletedFile], { deletedFiles: [deletedFile] });
+  assert.equal(scope.packages.length, 1);
+  assert.equal(scope.packages[0].key, "admin");
+  assert.equal(scope.packages[0].typecheck, true);
+  assert.equal(scope.packages[0].lint, "none");
+  assert.deepEqual(scope.packages[0].files, []);
+});
+
+test("deleting a workspace ESLint config falls back to that workspace's full lint", () => {
+  const path = "packages/api/eslint.config.mjs";
+  const scope = classifyTypescriptEslintScope([path], { deletedFiles: [path] });
+  assert.equal(scope.packages.length, 1);
+  assert.equal(scope.packages[0].key, "api");
+  assert.equal(scope.packages[0].lint, "full");
+});
+
+test("unknown changed inputs fail closed instead of silently skipping checks", () => {
+  const scope = classifyTypescriptEslintScope(["scripts/custom-build-input.cjs"]);
+  assert.equal(scope.mode, "full-fallback");
+  assert.equal(scope.packages.length, 4);
 });
 
 test("manifest + lockfile change runs dependency-sensitive jobs", () => {
