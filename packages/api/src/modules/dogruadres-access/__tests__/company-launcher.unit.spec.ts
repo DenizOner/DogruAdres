@@ -183,6 +183,7 @@ describe("Job Board Company launcher live permission projection", () => {
       },
       f.context,
     )
+    if (!saved) throw new Error("Expected an authorized Company launcher projection")
     expect(saved.available_ids).toEqual(allowed)
     expect(saved.app_ids).toEqual(allowed)
 
