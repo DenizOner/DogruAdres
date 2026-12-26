@@ -57,8 +57,6 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr, expectedTa
       !(learningVersion === 'NONE' || SHA64.test(learningVersion ?? ''))) {
     throw Error('Snapshot evidence metadata is incomplete or malformed; rerun snapshot')
   }
-  return true
-}
   if (!expectedTarget || typeof expectedTarget !== 'object' || Array.isArray(expectedTarget) ||
       (expectedTarget.head !== undefined && (!SHA40.test(expectedTarget.head ?? '') || snapshot.head !== expectedTarget.head)) ||
       (expectedTarget.base !== undefined && (!SHA40.test(expectedTarget.base ?? '') || snapshot.base !== expectedTarget.base)) ||
@@ -70,6 +68,8 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr, expectedTa
   if (expectedTarget.draft === true && !snapshot.failures.includes('PR-READY-04')) {
     throw Error('Draft snapshot is missing its PR-READY-04 readiness failure')
   }
+  return true
+}
 export function parseReviewGateDispatchEvent(event, context = {}) {
   const repository = context.repository
   const actor = context.actor
