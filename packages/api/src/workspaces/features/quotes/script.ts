@@ -320,7 +320,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     setQuoteFormState('company-quote-send-form',true);
     if(f.elements.recipient_name&&typeof f.elements.recipient_name.focus==='function')f.elements.recipient_name.focus();
   }
-  function renderQuoteRow(q,container,onRefresh,readOnly){
+  function renderQuoteRow(q,container,onRefresh,readOnly,permissions){
     const li=document.createElement('li');li.className='da-launcher-item';
     const meta=document.createElement('div');
     const title=document.createElement('strong');title.textContent=q.quote_number+' — '+q.title+' (v'+q.active_version+')';
@@ -467,7 +467,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(typeof editBtn.setAttribute==='function')editBtn.setAttribute('aria-label',q.quote_number+' teklifini düzenle ve yeni sürüm oluştur');
       editBtn.onclick=()=>openEditQuoteForm(q);
       acts.append(cloneBtn,editBtn);
-      if(effectiveStatus==='draft'){
+      if(effectiveStatus==='draft'&&permissions?.can_approve===true){
         const approveBtn=document.createElement('button');approveBtn.type='button';approveBtn.className='da-btn da-btn-sm da-btn-primary';approveBtn.textContent='Onayla';
         if(typeof approveBtn.setAttribute==='function')approveBtn.setAttribute('aria-label',q.quote_number+' teklifini onayla');
         approveBtn.onclick=async()=>{
@@ -604,7 +604,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       };
       if(list){
         list.replaceChildren();
-        for(const q of (data.quotes||[]))renderQuoteRow(q,list,refreshAll,false);
+        let quotePermissions=data.permissions||{can_approve:false};
+        for(const q of (data.quotes||[]))renderQuoteRow(q,list,refreshAll,false,quotePermissions);
         if(data.has_more){
           const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';
           moreBtn.textContent='Tümünü Göster ('+(data.total||0)+')';
@@ -623,7 +624,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
               while(nextCursor){
                 const page=await api('/organization/quotes?organization='+encodeURIComponent(orgId)+'&limit=100&cursor='+encodeURIComponent(nextCursor));
                 if(epoch!==quoteEpoch()||req!==quoteReq||orgReq!==quoteOrgReq()||orgId!==currentOrg)return;
-                for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshAll,false);
+                if(page.permissions&&typeof page.permissions.can_approve==='boolean')quotePermissions=page.permissions;
+                for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshAll,false,quotePermissions);
                 if(page.has_more&&!page.next_cursor)throw new Error('Teklif sayfalaması devam imlecini döndürmedi.');
                 nextCursor=page.next_cursor||null;
                 if(!page.has_more)break;
@@ -686,7 +688,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       };
       if(list){
         list.replaceChildren();
-        for(const q of (data.quotes||[]))renderQuoteRow(q,list,refreshVeh,ro);
+        let quotePermissions=data.permissions||{can_approve:false};
+        for(const q of (data.quotes||[]))renderQuoteRow(q,list,refreshVeh,ro,quotePermissions);
         if(data.has_more){
           const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';
           moreBtn.textContent='Tümünü Göster ('+(data.total||0)+')';
@@ -703,7 +706,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
               while(nextCursor){
                 const page=await api('/organization/quotes?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&limit=100&cursor='+encodeURIComponent(nextCursor));
                 if(epoch!==quoteEpoch()||req!==vehicleQuotesReq||orgReq!==quoteOrgReq()||org!==currentOrg||detailVehicleId!==vehicleId)return;
-                for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshVeh,ro);
+                if(page.permissions&&typeof page.permissions.can_approve==='boolean')quotePermissions=page.permissions;
+                for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshVeh,ro,quotePermissions);
                 if(page.has_more&&!page.next_cursor)throw new Error('Araç teklifleri sayfalaması devam imlecini döndürmedi.');
                 nextCursor=page.next_cursor||null;
                 if(!page.has_more)break;
