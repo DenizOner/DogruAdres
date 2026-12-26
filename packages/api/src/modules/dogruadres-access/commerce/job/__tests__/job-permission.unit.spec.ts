@@ -76,7 +76,8 @@ describe("Job Board single Organization authorization decision", () => {
   it("uses the central protected-Owner catalog and omits the internal proof flag", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue({ ...current, role: "owner", protected_owner: true })
     ;(isCurrentProtectedOwner as jest.Mock).mockResolvedValue(true)
-    const result = await authorizedJobOrganizationDecision({ execute: jest.fn() } as any, "token", "daorg_company", "job.listings.manage")
+    const db = { execute: jest.fn().mockResolvedValue([{ id: "daorg_company" }]) }
+    const result = await authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.listings.manage")
     expect(result).toEqual({
       person_id: current.person_id, organization_id: current.organization_id,
       actor_type: current.actor_type, actor_id: current.actor_id,
@@ -84,34 +85,49 @@ describe("Job Board single Organization authorization decision", () => {
     })
     expect(result).not.toHaveProperty("protected_owner")
     expect(isCurrentProtectedOwner).toHaveBeenCalledWith(expect.anything(), current.person_id, current.organization_id)
+    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("organization.provisioned"), ["daorg_company"])
+  })
+
+  it("does not grant even a protected Owner when canonical platform provisioning is absent", async () => {
+    ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue({ ...current, role: "owner", protected_owner: true })
+    const db = { execute: jest.fn().mockResolvedValue([]) }
+    await expect(authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.listings.manage"))
+      .resolves.toBeNull()
+    expect(isCurrentProtectedOwner).not.toHaveBeenCalled()
+    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("staff_grant_id"), ["daorg_company"])
   })
 
   it("does not grant an unprotected Owner through group or personal grants", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue({ ...current, role: "owner", protected_owner: false })
-    const db = { execute: jest.fn() }
+    const db = { execute: jest.fn().mockResolvedValue([{ id: "daorg_company" }]) }
     await expect(authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.listings.manage"))
       .resolves.toBeNull()
     expect(isCurrentProtectedOwner).not.toHaveBeenCalled()
-    expect(db.execute).not.toHaveBeenCalled()
+    expect(db.execute).toHaveBeenCalledTimes(1)
   })
 
   it("uses the normal group/personal evaluator for non-Owner memberships", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(current)
     const db = { execute: jest.fn()
+      .mockResolvedValueOnce([{ id: "daorg_company" }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ actions: ["job.applications.read", "job.applications.read", "hr.employees.read"] }]) }
     const result = await authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.applications.read")
     expect(result).toMatchObject({ membership_id: current.membership_id, role: "member" })
     expect(result).not.toHaveProperty("protected_owner")
-    expect(db.execute).toHaveBeenCalledTimes(2)
+    expect(db.execute).toHaveBeenCalledTimes(3)
     expect(isCurrentProtectedOwner).not.toHaveBeenCalled()
   })
 
   it("returns null when a non-Owner has no current Job Board permission", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(current)
-    const db = { execute: jest.fn().mockResolvedValue([]) }
+    const db = { execute: jest.fn()
+      .mockResolvedValueOnce([{ id: "daorg_company" }])
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([]) }
     await expect(authorizedJobOrganizationDecision(db as any, "token", "daorg_company", "job.applications.manage"))
       .resolves.toBeNull()
+    expect(db.execute).toHaveBeenCalledTimes(3)
   })
 })
 
@@ -126,6 +142,7 @@ describe("Job Board Access module service adapter", () => {
   it("passes the module transaction into the canonical Job Board decision", async () => {
     ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(adapterActor)
     const db = { execute: jest.fn()
+      .mockResolvedValueOnce([{ id: "daorg_company" }])
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ actions: ["job.applications.read"] }]) }
     const service: any = Object.create(DogruAdresAccessModuleService.prototype)
@@ -136,6 +153,6 @@ describe("Job Board Access module service adapter", () => {
       person_id:adapterActor.person_id,organization_id:"daorg_company",
       membership_id:adapterActor.membership_id,role:"member",
     })
-    expect(db.execute).toHaveBeenCalledTimes(2)
+    expect(db.execute).toHaveBeenCalledTimes(3)
   })
 })
