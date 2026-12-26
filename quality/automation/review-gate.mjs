@@ -941,22 +941,22 @@ export function prReady06Ok(s) {
   return true
 }
 
-export function evaluate(s, { requireLearning = true } = {}) {
+export function evaluate(s, { requireLearning = true, requireReview = true, requireGap = true } = {}) {
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
   fail(Array.isArray(s.threads) && s.threads.every(t => t.isResolved === true), 'PR-READY-01')
   fail(Array.isArray(s.reviews) && s.reviews.every(r => ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
-  const reports = reviewState(s)
-  fail(!!reports, 'PR-READY-03')
+  const reports = requireReview ? reviewState(s) : null
+  fail(!requireReview || !!reports, 'PR-READY-03')
   fail(s.draft === false, 'PR-READY-04')
   fail(s.mergeable === 'MERGEABLE', 'PR-READY-05')
   fail(prReady06Ok(s), 'PR-READY-06')
   // PR-READY-07 (Codex) intentionally removed: Codex is optional feedback.
   // Its comments, when present, are ordinary trusted/untrusted feedback in the
   // inventory below; absence or a usage-limit failure never blocks merge.
-  const lightweightDocs = isLowRiskDocumentationChange(s)
-  const gap = lightweightDocs ? null : gapState(s)
-  fail(lightweightDocs || !!gap, 'PR-GAP-01')
+  const lightweightDocs = requireGap && isLowRiskDocumentationChange(s)
+  const gap = !requireGap || lightweightDocs ? null : gapState(s)
+  fail(!requireGap || lightweightDocs || !!gap, 'PR-GAP-01')
   if (requireLearning && !lightweightDocs) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
@@ -1098,7 +1098,14 @@ export function evaluateStage(s, stage, assessment) {
   if (reconciliation) fail(awaiting > 0, 'PR-FEEDBACK-RECONCILIATION-EMPTY')
   const required = stage === 'pre-review' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-05', 'PR-READY-06'] :
     stage === 'pre-ready' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-03', 'PR-READY-05', 'PR-READY-06'] : null
-  for (const id of evaluate(s, { requireLearning: stage === 'check' }).failures) {
+  // Avoid evaluating downstream evidence before the stage that produces it.
+  // Feedback inventory above still covers every live record at every stage.
+  const stageEvidence = evaluate(s, {
+    requireLearning: stage === 'check',
+    requireReview: stage !== 'pre-review',
+    requireGap: stage === 'check'
+  })
+  for (const id of stageEvidence.failures) {
     if (required && !required.includes(id)) continue
     // Final GAP is the last pre-merge step (after CI settles); pre-ci must not demand it yet.
     if (stage === 'pre-ci' && id === 'PR-GAP-01') continue
@@ -1120,7 +1127,7 @@ export function makeRecord(s, input, phase) {
     throw Error('Analyzed evidence changed; refresh snapshot and repeat learning analysis')
   if (phase === 'final') {
     // Final learning precedes GAP; the independent GAP report binds the exact checkpoint digest.
-    const failures = evaluate(s, { requireLearning: false }).failures.filter(id => id !== 'PR-GAP-01')
+    const failures = evaluate(s, { requireLearning: false, requireGap: false }).failures
     if (failures.length || !ciSettled(s.ci)) throw Error('Final checkpoint requires completed review gates (except final GAP) and settled CI')
   }
   if (phase === 'observation' && s.state !== 'MERGED') throw Error('Post-merge observation requires merged PR')
@@ -1500,7 +1507,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
     run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
     const after = load(pr)
     if (after.body !== body || evidenceVersion(after) !== value.evidenceVersion ||
-        (phase === 'final' && evaluate(after).failures.filter(id => id !== 'PR-GAP-01').length)) throw Error('Evidence changed during write')
+        (phase === 'final' && evaluate(after, { requireGap: false }).failures.length)) throw Error('Evidence changed during write')
     return 'updated'
   }
   return { load, record }
