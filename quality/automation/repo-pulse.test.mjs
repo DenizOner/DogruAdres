@@ -85,7 +85,7 @@ test("Foundation captures snapshot and feedback inventory with one paired live r
   assert.equal((block.match(/snapshot-pair/g) ?? []).length, 1);
   assert.ok(block.includes('test -s "$snapshot_path"'));
   assert.ok(block.includes('test -s "$feedback_path"'));
-});;
+});
 
 test("fingerprint hashes only meaningfully visible report", () => {
   const a = renderPulse(state());
