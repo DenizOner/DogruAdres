@@ -230,8 +230,25 @@ export async function verifyVehicleAndQuoteE2E(
     Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Detay').click();
   })()`)
   await browser.wait("!document.getElementById('company-vehicle-detail-card').hidden && !document.getElementById('company-vehicle-contact-link-form').hidden")
+  const vehicleContactPicker = await browser.eval(`(() => {
+    const select = document.getElementById('company-vehicle-contact-select');
+    return {
+      optionCount: select?.options.length ?? 0,
+      hasTarget: !!select && Array.from(select.options).some(option => option.value === ${JSON.stringify(contactId)}),
+    };
+  })()`)
+  assert.equal(
+    vehicleContactPicker.hasTarget,
+    true,
+    "Vehicle contact selector must include Rehber contacts from every active cursor page; picker=" +
+      JSON.stringify(vehicleContactPicker)
+  )
   await browser.eval(`(() => {
-    document.getElementById('company-vehicle-contact-select').value = ${JSON.stringify(contactId)};
+    const select = document.getElementById('company-vehicle-contact-select');
+    if (!select || !Array.from(select.options).some(option => option.value === ${JSON.stringify(contactId)})) {
+      throw new Error('Vehicle contact selector is missing the target Rehber card');
+    }
+    select.value = ${JSON.stringify(contactId)};
   })()`)
   await browser.click("#company-vehicle-contact-link-form button[type='submit']")
   await browser.wait("document.getElementById('company-vehicle-contacts-list').textContent.includes('Ahmet Filo E2E')")
