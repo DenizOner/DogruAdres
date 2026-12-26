@@ -1,5 +1,5 @@
 import Service from "../service"
-import { projectFoundationAuditEvent } from "../envelope"
+import { projectFoundationAuditEvent, projectJobBoardAuditEvent } from "../envelope"
 import type { Context } from "@medusajs/framework/types"
 
 // Method doubles prove control flow/context only; SQL uniqueness, transaction
@@ -70,5 +70,77 @@ describe("Audit Index internal service persistence foundation", () => {
     expect(await absent.service.inspectFoundationAuditEvent(source(), absent.context)).toBe("missing")
     expect(await present.service.inspectFoundationAuditEvent(source(), present.context)).toBe("matching")
     expect(present.create).not.toHaveBeenCalled()
+  })
+
+
+  it("requires an Index-owned transaction before inspecting or persisting a Job Board envelope", async () => {
+    const service = Object.create(Service.prototype) as any
+    const jobBoardEvent = {
+      id: "dajbe_missing_transaction",
+      module: "dogruadres-job-board",
+      organization_id: "daorg_example",
+      actor_person_id: "daprs_example",
+      actor_type: "user",
+      actor_id: "user_example",
+      role_context: "owner",
+      action: "listing.created",
+      resource: "job_listing",
+      target_id: "dajob_example",
+      occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+      deleted_at: null,
+      changed_fields: {},
+    }
+    const envelope = projectJobBoardAuditEvent(jobBoardEvent)
+
+    // Call the undecorated persistence boundaries directly. The public service
+    // decorators intentionally require a live Medusa container and inject the
+    // Index-owned transaction before entering these methods.
+    await expect(service.inspectEnvelope_(envelope, {}))
+      .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
+    await expect(service.inspectEnvelope_(envelope, undefined))
+      .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
+    await expect(service.indexEnvelope_(envelope, {}))
+      .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
+    await expect(service.indexEnvelope_(envelope, undefined))
+      .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
+  })
+
+  it("inspects and indexes Job Board audit events through their dedicated source adapters", async () => {
+    const jobBoardEvent = {
+      id: "dajbe_example",
+      module: "dogruadres-job-board",
+      organization_id: "daorg_example",
+      actor_person_id: "daprs_example",
+      actor_type: "user",
+      actor_id: "user_example",
+      role_context: "owner",
+      action: "listing.created",
+      resource: "job_listing",
+      target_id: "dajob_example",
+      occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+      deleted_at: null,
+    }
+
+    const inspect = fixture()
+    expect(await inspect.service.inspectJobBoardAuditEvent(jobBoardEvent, inspect.context)).toBe("missing")
+    expect(inspect.list).toHaveBeenCalledWith(
+      { source_module: "dogruadres-job-board", source_event_id: "dajbe_example" },
+      { withDeleted: true },
+      inspect.context,
+    )
+    expect(inspect.create).not.toHaveBeenCalled()
+
+    const index = fixture()
+    const result = await index.service.indexJobBoardAuditEvent(jobBoardEvent, index.context)
+    expect(result.created).toBe(true)
+    expect(index.create.mock.calls[0][0][0]).toMatchObject({
+      source_module: "dogruadres-job-board",
+      source_event_id: "dajbe_example",
+      organization_id: "daorg_example",
+      action: "listing.created",
+      resource: "job_listing",
+      target_id: "dajob_example",
+    })
+    expect(index.create.mock.calls[0][1]).toBe(index.context)
   })
 })

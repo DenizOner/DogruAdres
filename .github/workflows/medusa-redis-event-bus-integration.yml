@@ -82,7 +82,7 @@ jobs:
             +xadd +xtrim \
             +lpush +rpush +rpoplpush +brpoplpush +blpop +lrem +llen +lrange \
             +sadd +srem +smembers +scard \
-            +zadd +zrem +zcard +zpopmin +zrange +zrangebyscore +zrevrange +zrevrangebyscore \
+            +zadd +zrem +zcard +zpopmin +bzpopmin +zrange +zrangebyscore +zrevrange +zrevrangebyscore \
             +zremrangebyrank +zremrangebyscore +zscore \
             +set +get +del +expire +pexpire +pttl +ttl +time +select +quit \
             ~RedisEventBusService:events-queue:* ~staging:*

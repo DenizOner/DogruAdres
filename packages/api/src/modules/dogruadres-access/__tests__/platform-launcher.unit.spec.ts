@@ -5,6 +5,7 @@ import {
   platformLauncherProject,
   platformLauncherValidate,
 } from "../launchers/platform-launcher"
+import { PLATFORM_STAFF_TASKS } from "../platform/staff-grants"
 
 describe("Platform launcher domain contract", () => {
   const allTasks = [
@@ -15,6 +16,9 @@ describe("Platform launcher domain contract", () => {
     "security.mfa.manage",
     "platform.smtp.manage",
     "store.application.policy.manage",
+    "organization.provision",
+    "catalog.merge",
+    "job.moderate",
   ]
 
   it("exposes only functions mapped to active verified platform staff tasks", () => {
@@ -32,10 +36,13 @@ describe("Platform launcher domain contract", () => {
     expect(platformLauncherAvailable(["security.mfa.manage"])).toEqual(["platform-mfa", "session-policy"])
     expect(platformLauncherAvailable(["platform.smtp.manage"])).toEqual(["platform-smtp"])
     expect(platformLauncherAvailable(["store.application.policy.manage"])).toEqual(["store-policy"])
+    expect(platformLauncherAvailable(["job.moderate"])).toEqual(["job-moderation"])
+    expect(PLATFORM_STAFF_TASKS).toContain("job.moderate")
 
     const full = platformLauncherAvailable(allTasks)
     expect(full).toEqual([
       "organization-review",
+      "organization-provision",
       "store-approvals",
       "store-renames",
       "store-name-transfers",
@@ -45,6 +52,8 @@ describe("Platform launcher domain contract", () => {
       "session-policy",
       "platform-smtp",
       "store-policy",
+      "catalog-merges",
+      "job-moderation",
     ])
   })
 
@@ -88,6 +97,9 @@ describe("Platform launcher domain contract", () => {
         "store-closings",
         "store-closing-reviews",
         "store-policy",
+        "organization-provision",
+        "catalog-merges",
+        "job-moderation",
       ],
       collapsed_ids: ["store-closings", "store-policy"],
       version: 2,

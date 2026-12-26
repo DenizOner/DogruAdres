@@ -37,6 +37,7 @@ export const PLATFORM_STAFF_TASKS = [
   "platform.account.suspend",
   "store.application.policy.manage",
   "catalog.merge",
+  "job.moderate",
 ] as const
 export type PlatformStaffTask = (typeof PLATFORM_STAFF_TASKS)[number]
 

@@ -116,8 +116,8 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
       <p id="hr-detail-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem;margin-top:.5rem"></p>
     </div>
     <section id="hr-permission-groups" style="margin-top:1rem;border-top:1px solid var(--da-line-light);padding-top:.75rem">
-      <h4 style="margin:0 0 .5rem;font-size:.875rem;font-weight:700;color:var(--da-ink)">Yetki grupları (yalnız Owner yönetir)</h4>
-      <p style="margin:0 0 .5rem;font-size:.8125rem;color:var(--da-ink-muted)">Grup üyeliği ve kişisel izin istisnaları kullanıcının etkin yetkisini belirler. İK Yönetici gibi adlar gizli rol değildir; normal yapılandırılabilir gruplardır. Yeni grup yetkisiz başlar; yetkiler açıkça seçilir.</p>
+      <h4 style="margin:0 0 .5rem;font-size:.875rem;font-weight:700;color:var(--da-ink)">Şirket yetki grupları (yalnız Owner yönetir)</h4>
+      <p style="margin:0 0 .5rem;font-size:.8125rem;color:var(--da-ink-muted)">Grup üyeliği ve kişisel izin istisnaları kullanıcının etkin yetkisini belirler. İK veya İş İlanları gibi adlar gizli rol değildir; normal yapılandırılabilir gruplardır. Yeni grup yetkisiz başlar; yetkiler açıkça seçilir.</p>
       <div id="hr-groups-list"></div>
       <fieldset id="hr-groups-fieldset" style="border:0;padding:0;margin:0">
       <form id="hr-group-create-form" style="margin-top:.75rem">
@@ -125,7 +125,7 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
           <label>Grup adı<input id="hr-group-name" name="name" maxlength="120" required autocomplete="off"></label>
           <button type="submit">Grup oluştur</button>
         </div>
-        <p style="margin:.5rem 0 .25rem;font-size:.8125rem;color:var(--da-ink-muted)">İK yetkileri (yalnızca işaretledikleriniz verilir; hiçbiri zorunlu değildir):</p>
+        <p style="margin:.5rem 0 .25rem;font-size:.8125rem;color:var(--da-ink-muted)">Şirket yetkileri (İK ve İş İlanları; yalnızca seçtikleriniz verilir):</p>
         <div id="hr-group-create-actions" style="display:flex;flex-wrap:wrap;gap:.5rem"></div>
         <p id="hr-group-create-preview" style="margin:.25rem 0 0;font-size:.8125rem;color:var(--da-ink-muted)">Seçili yetki yok — grup yetkisiz oluşturulacak.</p>
       </form>
@@ -135,7 +135,7 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
           <label>Yeni ad<input id="hr-group-edit-name" name="name" maxlength="120" autocomplete="off"></label>
           <button type="submit">Grubu kaydet</button>
         </div>
-        <p style="margin:.5rem 0 .25rem;font-size:.8125rem;color:var(--da-ink-muted)">İK yetkileri:</p>
+        <p style="margin:.5rem 0 .25rem;font-size:.8125rem;color:var(--da-ink-muted)">Şirket yetkileri:</p>
         <div id="hr-group-edit-actions" style="display:flex;flex-wrap:wrap;gap:.5rem"></div>
         <p id="hr-group-edit-preview" style="margin:.25rem 0 0;font-size:.8125rem;color:var(--da-ink-muted)"></p>
       </form>
