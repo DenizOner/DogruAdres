@@ -103,14 +103,16 @@ export async function verifyB20CompanyLauncher(input:{
       if(body)req.write(body)
       req.end()
     })
-  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
-  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
-  const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
+  // This legacy B22 Gamma fixture has no canonical platform-provisioning proof.
+  // Protected Owner alone must not expose the Job Board launcher.
+  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
+  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
+  const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   try{
     const xGamma=await get(owner,organizationId)
     const xSecond=await get(owner,secondOrg.id)
     const yGamma=await get(other,organizationId)
-    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline"&&id!=="job-board")
+    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline")
     assert.equal(ordinaryDefaults.length,6)
     const nonOwner=await get(owner,ordinaryOrg.id)
     assert.equal(nonOwner.status,200)
@@ -205,8 +207,8 @@ export async function verifyB20CompanyLauncher(input:{
     }
     const tabTo=async(selector:string)=>{
       await owner.eval("document.querySelector('#select-org button').focus()")
-      // Nine Owner cards each have four collapsed-state tab stops, including the position picker.
-      for(let n=0;n<9*4+3;n++){
+      // Eight currently authorized Owner cards each have four collapsed-state tab stops, including the position picker.
+      for(let n=0;n<8*4+3;n++){
         await key("Tab","Tab",9)
         if(await owner.eval("document.activeElement?.matches("+
           JSON.stringify(selector)+")===true"))return
@@ -229,7 +231,12 @@ export async function verifyB20CompanyLauncher(input:{
       assert.ok([200,403].includes(buyerStatus),"Real Buyer permission must be a definite allow/deny")
       assert.ok([200,403].includes(jobStatus),"Real Job Board permission must be a definite allow/deny")
       if(role==="owner")assert.equal(buyerStatus,200,"Protected Owner has the approved Buyer action")
-      if(role==="owner")assert.equal(jobStatus,200,"Protected Owner has the approved Job Board actions")
+      if(role==="owner")assert.equal(jobStatus,403,"Protected Owner without canonical provisioning must not gain Job Board access")
+      if(jobStatus===403){
+        const launcher=await get(owner,org)
+        assert.equal(launcher.status,200)
+        assert.equal(launcher.body.available_ids.includes("job-board"),false,"Unprovisioned Organization must not expose Job Board launcher")
+      }
       for(const id of ids){
         const target=targetIds[id]
         assert.ok(target,"Approved launcher ID needs a concrete target")
@@ -359,13 +366,13 @@ export async function verifyB20CompanyLauncher(input:{
     assert.equal(await owner.callFunction("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization/'+(d.slug||org)&&d.id===org&&location.search===''}catch{return false}}",organizationId),true,"Canonical slug URL for the selected Organization")
     assert.equal(await owner.eval("!!document.getElementById('personal-entry')"),false)
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
-      "document.querySelectorAll('#company-launcher-list > li').length===9")
+      "document.querySelectorAll('#company-launcher-list > li').length===8")
     const accessible=await owner.eval("(()=>{const list=document.getElementById('company-launcher-list');"+
       "const p=document.getElementById('company-launcher-status');"+
       "return {list:!!list,role:p.getAttribute('role'),"+
       "handles:list.querySelectorAll('button[data-company-action=move][aria-pressed=false][aria-describedby=company-launcher-move-help]').length,"+
       "separate:list.querySelectorAll('button[data-company-action=up],button[data-company-action=down]').length}})()")
-    assert.deepEqual(accessible,{list:true,role:"status",handles:9,separate:0})
+    assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
     assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),9)
     await verifyOpenTargets(organizationId,defaults,"owner")
     assert.equal((await get(owner,organizationId)).body.version,0,"All nine target activations are read-only")
