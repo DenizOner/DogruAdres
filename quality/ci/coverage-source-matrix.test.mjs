@@ -392,6 +392,7 @@ test("Job Board SQL service and exact feature migrations require the named PG16 
   const migrations = [
     "packages/api/src/modules/dogruadres-job-board/migrations/Migration20261225180000.ts",
     "packages/api/src/modules/dogruadres-job-board/migrations/Migration20261225200000.ts",
+    "packages/api/src/modules/dogruadres-job-board/migrations/Migration20261226130000.ts",
     "packages/api/src/modules/dogruadres-access/migrations/Migration20261225190000.ts",
     "packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts",
   ]
@@ -414,11 +415,13 @@ test("Job Board PG16 evidence is exact-test and exact-workflow bound", () => {
     const testSource = [
       'import { Migration20261225180000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225180000"',
       'import { Migration20261225200000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225200000"',
+      'import { Migration20261226130000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261226130000"',
       'import { Migration20261225190000 } from "../../src/modules/dogruadres-access/migrations/Migration20261225190000"',
       'import { Migration20261225210000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261225210000"',
       "await migrate(db, Migration20261225180000)",
       "await migrate(db, Migration20261225190000)",
       "await migrate(db, Migration20261225200000)",
+      "await migrate(db, Migration20261226130000)",
       "await migrate(db, Migration20261225210000)",
       "await service.createListing",
       "await service.submitListing",
@@ -438,6 +441,7 @@ test("Job Board PG16 evidence is exact-test and exact-workflow bound", () => {
       "await service.acknowledgeJobBoardAudit",
       "Owner permission migration updates only live protected Owner groups",
       "Audit Index accepts Job Board source and rejects an unknown source",
+      "an Organization reads the profile version captured at submission after the Person updates their current profile",
     ].join("\n")
     writeFileSync(join(root, testFile), testSource)
     writeFileSync(join(root, workflowFile), [
