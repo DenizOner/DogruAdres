@@ -155,7 +155,12 @@ export async function verifyNativePasswordResetHttp(container: MedusaContainer, 
       expiresIn: "900s",
       jwtOptions: { jwtid: expiredRow.jti },
     })
-    const expired = await update(expiredBearer, "ExpiredA9!" + randomBytes(20).toString("hex"))
+    // Keep this test password deterministic and policy-compliant. A random
+    // hexadecimal suffix can contain a four-character repetition run, which
+    // the ingress password policy correctly rejects with 400 BEFORE Medusa
+    // evaluates the expired reset token. That would make this 401 assertion
+    // nondeterministic and would not exercise the token-expiry branch.
+    const expired = await update(expiredBearer, "ExpiredA9!abcdef1234567890")
     assert.equal(expired.status, 401, "Signed but expired native token row must be rejected")
     assert.ok(await validPassword(newPassword), "Expired bearer changed the password")
     assert.equal(Number((await pg("auth_identity").count("*").first())!.count), identitiesBefore, "Password recovery created extra identity records")

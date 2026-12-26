@@ -116,6 +116,9 @@ export const updateQuoteSchema = z
     title: z.string().trim().min(1).max(160).optional(),
     items: z.array(quoteItemInputSchema).min(1).max(100).optional(),
     validity_business_days: z.number().int().min(1).max(365).optional(),
+    // Explicitly renew from today even when the selected business-day count
+    // is unchanged. Omission preserves the stored valid_until timestamp.
+    renew_validity: z.boolean().optional(),
     draft_watermark_enabled: z.boolean().optional(),
     watermark_text: z.string().trim().min(1).max(24).optional(),
     recipient_name: z.string().trim().max(120).nullable().optional(),
