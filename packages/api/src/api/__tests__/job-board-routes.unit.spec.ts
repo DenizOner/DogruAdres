@@ -179,6 +179,14 @@ describe("Organization Job Board HTTP routes", () => {
     expectStatus(res, 403)
     expect(svc.organizationApplications).not.toHaveBeenCalled()
 
+    // An application-manager grant alone cannot disclose the listing index.
+    port.personalAuthorizedJobDecision.mockReset()
+      .mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(DECISION)
+    res = response()
+    await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
+    expectStatus(res, 403)
+    expect(svc.organizationListings).not.toHaveBeenCalled()
+
     // A listing-only member must not be told that they can read applications.
     port.personalAuthorizedJobDecision.mockReset()
       .mockResolvedValueOnce(DECISION)
