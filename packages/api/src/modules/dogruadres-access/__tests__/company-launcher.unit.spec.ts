@@ -448,6 +448,6 @@ describe("Company launcher persisted version boundary", () => {
       app_ids: JSON.stringify(["buyer"]),
       collapsed_ids: JSON.stringify({ buyer: true }),
       version: 2,
-    }).collapsed_ids).toEqual([])
+    }, allowed).collapsed_ids).toEqual([])
   })
 })
