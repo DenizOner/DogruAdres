@@ -97,7 +97,11 @@ describe("Audit Index internal service persistence foundation", () => {
     // Index-owned transaction before entering these methods.
     await expect(service.inspectEnvelope_(envelope, {}))
       .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
+    await expect(service.inspectEnvelope_(envelope, undefined))
+      .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
     await expect(service.indexEnvelope_(envelope, {}))
+      .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
+    await expect(service.indexEnvelope_(envelope, undefined))
       .rejects.toThrow("AUDIT_INDEX_TRANSACTION_REQUIRED")
   })
 

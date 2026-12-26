@@ -55,10 +55,10 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
     return this.inspectEnvelope_(projectHrAuditEvent(sourceEvent), sharedContext)
   }
 
-  @InjectTransactionManager() async inspectJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context) { return this.inspectEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
+  @InjectTransactionManager() async inspectJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext?: Context) { return this.inspectEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
 
-  private async inspectEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext: Context) {
-    const transaction = sharedContext.transactionManager as LockManager | undefined
+  private async inspectEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext?: Context) {
+    const transaction = sharedContext?.transactionManager as LockManager | undefined
     if (!transaction) throw new Error("AUDIT_INDEX_TRANSACTION_REQUIRED")
     await transaction.execute("SELECT pg_advisory_xact_lock(hashtext('dogruadres-audit-index'), hashtext(?))", [JSON.stringify([envelope.source_module, envelope.source_event_id])])
     const rows = await this.listAuditIndexEntries({ source_module: envelope.source_module, source_event_id: envelope.source_event_id }, { withDeleted: true }, sharedContext)
@@ -104,10 +104,10 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
     return this.indexEnvelope_(projectHrAuditEvent(sourceEvent), sharedContext)
   }
 
-  @InjectTransactionManager() async indexJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context) { return this.indexEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
+  @InjectTransactionManager() async indexJobBoardAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext?: Context) { return this.indexEnvelope_(projectJobBoardAuditEvent(sourceEvent), sharedContext) }
 
-  private async indexEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext: Context) {
-    const transaction = sharedContext.transactionManager as LockManager | undefined
+  private async indexEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext?: Context) {
+    const transaction = sharedContext?.transactionManager as LockManager | undefined
     if (!transaction) throw new Error("AUDIT_INDEX_TRANSACTION_REQUIRED")
     // Index-owned manager only. Never forward a source module EntityManager.
     // Serialize retries for the same identity, then re-read persisted projection.

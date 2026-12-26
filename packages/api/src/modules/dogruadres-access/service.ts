@@ -400,7 +400,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   async personalListRehberPermissions( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.rehberPermissionOperations_(context).personalListRehberPermissions(token, organizationId, context) }
   @InjectTransactionManager()
   async personalAuthorizedRehberDecision( token:string,organizationId:string,action:"contacts.read"|"contacts.manage"|"contacts.create"|"contacts.update"|"contacts.archive"|"contacts.delete"|"contacts.merge"|"contacts.identity.link"|"contacts.sensitive.read"|"contacts.sensitive.manage"|"contacts.import", @MedusaContext() context:Context={} ) { return authorizedRehberOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
-  @InjectTransactionManager() async personalAuthorizedJobDecision(token:string,organizationId:string,action:JobPermission,@MedusaContext() context:Context) { return authorizedJobOrganizationDecision(securitySql(context.transactionManager),token,organizationId,action) }
+  @InjectTransactionManager() async personalAuthorizedJobDecision(token:string,organizationId:string,action:JobPermission,@MedusaContext() context?:Context) { return authorizedJobOrganizationDecision(securitySql(context?.transactionManager),token,organizationId,action) }
   @InjectTransactionManager()
   async personalAuthorizedHrDecision( token:string,organizationId:string,action:HrPermission, @MedusaContext() context:Context={} ) { return authorizedHrOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
   @InjectTransactionManager()
