@@ -179,6 +179,24 @@ describe("Organization Job Board HTTP routes", () => {
     expectStatus(res, 200)
     expect(res.json).toHaveBeenCalledWith({ applications: [], can_manage_applications: true })
     expect(svc.organizationApplications).toHaveBeenCalledWith(expect.objectContaining({ role: "owner" }), ORG, LISTING)
+
+    // A listing-only member must not be told that they can read applications.
+    port.personalAuthorizedJobDecision.mockReset()
+      .mockResolvedValueOnce(DECISION)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+    res = response()
+    await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
+    expectStatus(res, 200)
+    expect(res.json).toHaveBeenCalledWith({
+      listings: [], can_manage_listings: true, can_read_applications: false, can_manage_applications: false,
+    })
+
+    // An application view requires either the read or manage capability.
+    port.personalAuthorizedJobDecision.mockReset().mockResolvedValue(null)
+    res = response()
+    await getOrganizationJobs(request(svc, { query: { organization_id: ORG, view: "applications", listing_id: LISTING } }), res)
+    expectStatus(res, 403)
   })
 
   it("denies missing grants and maps typed, identity and unexpected service errors", async () => {
@@ -262,6 +280,13 @@ describe("Organization Job Board HTTP routes", () => {
     res = response()
     await postOrganizationJobs(request(svc, { body: { action: "create_listing", organization_id: ORG, ...LISTING_INPUT } }), res)
     expectStatus(res, 403)
+
+    for (const code of ["CONFLICT", "PHONE_REQUIRED", "ACCESS_DENIED"]) {
+      svc.createListing.mockRejectedValueOnce(new JobBoardError(code))
+      res = response()
+      await postOrganizationJobs(request(svc, { body: { action: "create_listing", organization_id: ORG, ...LISTING_INPUT } }), res)
+      expect([403, 409]).toContain(res.status.mock.calls[0][0])
+    }
 
     svc.createListing.mockRejectedValueOnce(new Error("unexpected"))
     res = response()
@@ -353,6 +378,10 @@ describe("Personal candidate Job Board routes", () => {
     expectStatus(res, 200)
     expect(svc.fullListing).toHaveBeenCalledWith(SESSION.person_id, LISTING)
 
+    res = response()
+    await getPersonalJob(request(svc, { query: null }), res)
+    expectStatus(res, 200)
+
     svc.fullListing.mockRejectedValueOnce(new JobBoardError("REAL_PERSON_IDENTITY_REQUIRED"))
     res = response()
     await getPersonalJob(request(svc), res)
@@ -383,6 +412,10 @@ describe("Personal candidate Job Board routes", () => {
 
     res = response()
     await postPersonalJob(request(svc, { body: { not_allowed: true } }), res)
+    expectStatus(res, 400)
+
+    res = response()
+    await postPersonalJob(request(svc, { query: { extra: "no" }, body: {} }), res)
     expectStatus(res, 400)
 
     configureAccess({ session: null })
@@ -435,6 +468,10 @@ describe("Personal candidate profile routes", () => {
     await getPersonalProfile(request(svc), res)
     expectStatus(res, 200)
     expect(svc.candidateProfile).toHaveBeenCalledWith(SESSION.person_id)
+
+    res = response()
+    await getPersonalProfile(request(svc, { query: null }), res)
+    expectStatus(res, 200)
   })
 
   it("maps profile-read typed and unexpected service errors", async () => {
@@ -481,6 +518,10 @@ describe("Personal candidate profile routes", () => {
     expectStatus(res, 200)
     expect(svc.saveCandidateProfile).toHaveBeenCalledWith(SESSION.person_id, expect.objectContaining({ personId: SESSION.person_id }), PROFILE_INPUT)
 
+    res = response()
+    await postPersonalProfile(request(svc, { query: null, body: PROFILE_INPUT }), res)
+    expectStatus(res, 200)
+
     for (const [code, expected] of [["INVALID_INPUT", 400], ["CONFLICT", 409], ["PROFILE_INCOMPLETE", 409], ["ACCESS_DENIED", 403], ["UNKNOWN", 503]] as const) {
       svc.saveCandidateProfile.mockRejectedValueOnce(code === "UNKNOWN" ? new Error("unknown") : new JobBoardError(code))
       res = response()
@@ -516,6 +557,9 @@ describe("Platform Job Board moderation routes", () => {
     const port = configureAccess()
     res = response()
     await getPlatformJobs(request(svc), res)
+    expectStatus(res, 200)
+    res = response()
+    await getPlatformJobs(request(svc, { query: null }), res)
     expectStatus(res, 200)
     expect(port.personalStaff).toHaveBeenCalledWith("session-token", "job.moderate", "platform")
     expect(port.personalSession).toHaveBeenCalledWith("session-token")
