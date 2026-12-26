@@ -4,6 +4,7 @@ import { ProductListingSkeleton } from "@/components/organisms/ProductListingSke
 import { SearchProductsListing, ProductListing } from "@/components/sections"
 import { getCollectionByHandle } from "@/lib/data/collections"
 import { listRegions } from "@/lib/data/regions"
+import { APPROVED_SITE_NAME } from "@/lib/helpers/brand-metadata"
 import {
   buildHreflangAlternates,
   getStorefrontLocales,
@@ -45,9 +46,7 @@ export async function generateMetadata({
   })
 
   const title = collection.title
-  const description = `${collection.title} - ${
-    process.env.NEXT_PUBLIC_SITE_NAME || "Storefront"
-  }`
+  const description = `${collection.title} - ${APPROVED_SITE_NAME}`
 
   return {
     title,
@@ -58,10 +57,10 @@ export async function generateMetadata({
       languages,
     },
     openGraph: {
-      title: `${title} | ${process.env.NEXT_PUBLIC_SITE_NAME || "Storefront"}`,
+      title: `${title} | ${APPROVED_SITE_NAME}`,
       description,
       url: canonical,
-      siteName: process.env.NEXT_PUBLIC_SITE_NAME || "Storefront",
+      siteName: APPROVED_SITE_NAME,
       type: "website",
     },
   }

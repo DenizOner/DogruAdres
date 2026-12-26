@@ -6,17 +6,19 @@ import { Toaster } from '@medusajs/ui';
 
 import { HtmlLangSetter } from '@/components/atoms/HtmlLangSetter/HtmlLangSetter';
 import { retrieveCart } from '@/lib/data/cart';
+import {
+  APPROVED_SITE_DESCRIPTION,
+  APPROVED_SITE_NAME
+} from '@/lib/helpers/brand-metadata';
 
 import { Providers } from './providers';
 
 export const metadata: Metadata = {
   title: {
-    template: `%s | ${process.env.NEXT_PUBLIC_SITE_NAME || 'DoğruAdres'}`,
-    default: process.env.NEXT_PUBLIC_SITE_NAME || 'DoğruAdres'
+    template: `%s | ${APPROVED_SITE_NAME}`,
+    default: APPROVED_SITE_NAME
   },
-  description:
-    process.env.NEXT_PUBLIC_SITE_DESCRIPTION ||
-    'Otomotiv sektöründeki profesyonel işletmeler için kapalı AI4B ticaret, tedarik ve bütünleşik çözüm platformu.',
+  description: APPROVED_SITE_DESCRIPTION,
   metadataBase: new URL(process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000')
 };
 
