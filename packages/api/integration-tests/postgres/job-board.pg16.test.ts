@@ -21,6 +21,7 @@ import { Migration20261225180000 } from "../../src/modules/dogruadres-job-board/
 import { Migration20261225200000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225200000"
 import { Migration20261225190000 } from "../../src/modules/dogruadres-access/migrations/Migration20261225190000"
 import { Migration20261225210000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261225210000"
+import { Migration20261226130000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261226130000"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -207,6 +208,7 @@ async function main() {
     await migrate(db, Migration20261225190000)
     await migrate(db, Migration20261225200000)
     await migrate(db, Migration20261225210000)
+    await migrate(db, Migration20261226130000)
 
     await check("Owner permission migration updates only live protected Owner groups", async () => {
       const rows = await db.unsafe("select id,actions,version from da_organization_permission_group order by id")
@@ -261,18 +263,22 @@ async function main() {
 
     await check("real migrations create independent Job Board and audit/outbox tables", async () => {
       const rows = await db.unsafe(
-        "select to_regclass('da_job_listing') as listing,to_regclass('da_job_candidate_profile') as profile,to_regclass('da_job_application') as application,to_regclass('da_job_board_audit_event') as audit,to_regclass('da_job_board_audit_outbox') as outbox",
+        "select to_regclass('da_job_listing') as listing,to_regclass('da_job_candidate_profile') as profile,to_regclass('da_job_candidate_profile_version') as profile_version,to_regclass('da_job_application') as application,to_regclass('da_job_board_audit_event') as audit,to_regclass('da_job_board_audit_outbox') as outbox",
       )
       assert.equal(rows.length, 1)
-      for (const key of ["listing","profile","application","audit","outbox"]) assert.ok(rows[0][key], key+" table exists")
+      for (const key of ["listing","profile","profile_version","application","audit","outbox"]) assert.ok(rows[0][key], key+" table exists")
       // Referential constraints must protect the ownership and tenant boundary
       // even if a future handler accidentally omits its application-level guard.
       const requiredConstraints = [
         "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_updated_by_person_fk",
         "da_job_listing_moderated_by_person_fk","da_job_listing_id_org_unique",
         "da_job_candidate_profile_person_fk","da_job_candidate_profile_id_person_unique",
-        "da_job_candidate_employment_profile_person_fk","da_job_real_person_proof_person_fk",
+        "da_job_candidate_employment_profile_person_fk","da_job_candidate_employment_profile_version_positive",
+        "da_job_candidate_profile_version_profile_person_fk","da_job_candidate_profile_version_positive",
+        "da_job_candidate_profile_version_identity","da_job_candidate_employment_profile_version_fk",
+        "da_job_real_person_proof_person_fk",
         "da_job_application_listing_org_fk","da_job_application_org_fk","da_job_application_person_fk",
+        "da_job_application_profile_version_fk",
         "da_job_board_audit_event_actor_person_fk",
       ]
       // Bun.SQL binds scalar parameters natively; do not pass a JavaScript
@@ -432,6 +438,7 @@ async function main() {
       await rejectsJob(service.fullListing(CANDIDATE,listingId,ctx),"REAL_PERSON_IDENTITY_REQUIRED")
     })
 
+    let candidateProfileId = ""
     await check("candidate saves a Person-owned profile and structured employment history", async () => {
       const saved = await service.saveCandidateProfile(CANDIDATE,candidate,{
         summary:"Otomotiv yedek parça satış deneyimi.",
@@ -447,6 +454,7 @@ async function main() {
       },ctx)
       assert.equal(saved.profile_completed,true)
       assert.equal(saved.version,1)
+      candidateProfileId = saved.id
       const profile = await service.candidateProfile(CANDIDATE,ctx)
       assert.equal(profile.profile.summary,"Otomotiv yedek parça satış deneyimi.")
       assert.equal(profile.employment_history.length,1)
@@ -502,10 +510,11 @@ async function main() {
       assert.equal(submitted.status,"submitted")
       await rejectsJob(service.apply(CANDIDATE,candidate,listingId,ctx),"CONFLICT")
       const rows = await db.unsafe(
-        "select count(*)::int as n,min(profile_version_at_submission)::int as profile_version from da_job_application where listing_id=$1 and person_id=$2",
+        "select count(*)::int as n,min(candidate_profile_id) as candidate_profile_id,min(profile_version_at_submission)::int as profile_version from da_job_application where listing_id=$1 and person_id=$2",
         [listingId,CANDIDATE],
       )
       assert.equal(rows[0].n,1)
+      assert.equal(rows[0].candidate_profile_id,candidateProfileId)
       assert.equal(rows[0].profile_version,1)
     })
 
@@ -524,6 +533,37 @@ async function main() {
         service.organizationApplications({...owner,organizationId:FOREIGN_ORG},FOREIGN_ORG,listingId,ctx),
         "ACCESS_DENIED",
       )
+    })
+
+    await check("an Organization reads the profile version captured at submission after the Person updates their current profile", async () => {
+      const updated = await service.saveCandidateProfile(CANDIDATE,candidate,{
+        summary:"Güncellenmiş aday özeti; yalnız yeni başvurulara uygulanır.",
+        no_prior_experience:false,
+        expected_version:1,
+        employment_history:[{
+          employer_name:"Yeni İşveren",
+          position_title:"Kıdemli Satış Uzmanı",
+          start_date:"2024-07-01",
+          end_date:null,
+          description:"Güncel iş deneyimi.",
+        }],
+      },ctx)
+      assert.equal(updated.version,2)
+
+      const current = await service.candidateProfile(CANDIDATE,ctx)
+      assert.equal(current.profile.version,2)
+      assert.equal(current.profile.summary,"Güncellenmiş aday özeti; yalnız yeni başvurulara uygulanır.")
+      assert.equal(current.employment_history.length,1)
+      assert.equal(current.employment_history[0].employer_name,"Yeni İşveren")
+
+      const applicationView = await service.organizationApplications(owner,ORG,listingId,ctx)
+      assert.equal(applicationView.length,1)
+      assert.equal(applicationView[0].profile_version,1)
+      assert.equal(applicationView[0].candidate_summary,"Otomotiv yedek parça satış deneyimi.")
+      const submittedHistory = typeof applicationView[0].employment_history==="string"
+        ? JSON.parse(applicationView[0].employment_history) : applicationView[0].employment_history
+      assert.equal(submittedHistory.length,1)
+      assert.equal(submittedHistory[0].employer_name,"PG16 Otomotiv")
     })
 
     await check("application status uses optimistic version and audited transitions", async () => {
