@@ -1494,12 +1494,15 @@ export function client(run = gh, runBuffer = ghBuffer) {
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
       inline, submitted, reactions, ci, body: p.body, author: p.author?.login, createdAt: p.createdAt, prFiles, mainDeltaFiles }
   }
-  function load(pr) {
+  function load(pr, { includeCi = true } = {}) {
     // CI is intentionally excluded from stableReadFingerprint(): it can settle
-    // while feedback is captured. Read the source inventory first, then fetch
-    // full CI evidence only for the second (returned) snapshot. This preserves
-    // drift detection without repeating discarded CI/artifact/proof lookups.
-    const first = read(pr, { includeCi: false }), second = read(pr)
+    // while feedback is captured. Read source/feedback first, then fetch CI
+    // only when this stage consumes it or a trusted GAP receipt needs its live
+    // CI fingerprint to be classified as adverse/current evidence.
+    const first = read(pr, { includeCi: false })
+    const hasTrustedGapReceipt = [first.comments, first.inline, first.submitted]
+      .some(records => records.some(comment => trusted(comment) && gapLike(comment)))
+    const second = read(pr, { includeCi: includeCi || hasTrustedGapReceipt })
     if (stableReadFingerprint(first) !== stableReadFingerprint(second))
       throw Error('PR evidence changed during check; retry from a fresh read')
     return second
@@ -1547,7 +1550,9 @@ function main() {
     console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
     return
   }
-  const s = c.load(pr)
+  const needsFullCi = ['snapshot', 'snapshot-pair', 'check', 'validate-gap-report', 'validate-learning'].includes(command) ||
+    (command === 'validate-assessment' && phase === 'check')
+  const s = c.load(pr, { includeCi: needsFullCi })
   if (command === 'validate-review-report') {
     const result = validateReviewReportBody(s, readFileSync(phase, 'utf8'))
     if (!result.valid) throw Error(result.errors.join(', '))
