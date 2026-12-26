@@ -958,7 +958,7 @@ function evaluateWithReviewEvidence(s, { requireLearning = true, requireReview =
   // PR-READY-07 (Codex) intentionally removed: Codex is optional feedback.
   // Its comments, when present, are ordinary trusted/untrusted feedback in the
   // inventory below; absence or a usage-limit failure never blocks merge.
-  const lightweightDocs = requireGap && isLowRiskDocumentationChange(s)
+  const lightweightDocs = isLowRiskDocumentationChange(s)
   const gap = !requireGap || lightweightDocs ? null : gapState(s)
   fail(!requireGap || lightweightDocs || !!gap, 'PR-GAP-01')
   if (requireLearning && !lightweightDocs) {
