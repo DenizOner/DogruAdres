@@ -117,7 +117,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     // Run scriptVehicles in the prepared context
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptVehicles}\nthis.__test = { loadCompanyVehicles, clearCompanyVehicles, openVehicleDetail, renderCompanyVehicles, vehicleItems: () => vehicleItems };`,
+      `${scriptVehicles}\nthis.__test = { loadCompanyVehicles, clearCompanyVehicles, openVehicleDetail, openVehicleForm, renderCompanyVehicles, syncVehicleCapabilityUi, vehicleItems: () => vehicleItems };`,
       vmCtx
     )
 
@@ -147,6 +147,38 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     vmCtx.__test.openVehicleDetail(vehiclesByOrg.daorg_1[0])
     expect(getEl("company-vehicle-detail-edit").hidden).toBe(false)
     expect(getEl("company-vehicle-detail-delete").hidden).toBe(false)
+
+    // Refresh immediately removes stale mutation capabilities while its
+    // response is pending, including the open detail card and list actions.
+    let resolveFirstRefresh: ((value: any) => void) | undefined
+    context.api = async () => await new Promise((resolve) => { resolveFirstRefresh = resolve })
+    const firstRefresh = vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "member")
+    expect(getEl("company-vehicles-create-open").hidden).toBe(true)
+    expect(getEl("company-vehicle-detail-edit").hidden).toBe(true)
+    expect(getEl("company-vehicle-detail-delete").hidden).toBe(true)
+    expect(getEl("company-vehicles-list").children[0].children[1].children).toHaveLength(1)
+    resolveFirstRefresh!({
+      vehicles: vehiclesByOrg.daorg_1,
+      permissions: { vehicle_create: true, vehicle_update: true, vehicle_delete: true },
+    })
+    await firstRefresh
+    expect(getEl("company-vehicle-detail-edit").hidden).toBe(false)
+    expect(getEl("company-vehicle-detail-delete").hidden).toBe(false)
+
+    // A form already open during permission refresh cannot submit with stale
+    // authority; a denied projection keeps the submit button disabled.
+    vmCtx.__test.openVehicleForm(vehiclesByOrg.daorg_1[0])
+    expect(getEl("company-vehicle-submit").disabled).toBe(false)
+    let resolveSecondRefresh: ((value: any) => void) | undefined
+    context.api = async () => await new Promise((resolve) => { resolveSecondRefresh = resolve })
+    const secondRefresh = vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "member")
+    expect(getEl("company-vehicle-submit").disabled).toBe(true)
+    resolveSecondRefresh!({
+      vehicles: vehiclesByOrg.daorg_1,
+      permissions: { vehicle_create: true, vehicle_update: false, vehicle_delete: false },
+    })
+    await secondRefresh
+    expect(getEl("company-vehicle-submit").disabled).toBe(true)
 
     // Switching org clears previous vehicle list and detail card immediately
     vmCtx.__test.clearCompanyVehicles()
