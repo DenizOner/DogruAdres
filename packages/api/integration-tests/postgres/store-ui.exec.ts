@@ -52,6 +52,7 @@ import {otp,until} from "./managed-chrome-browser"
 import {projectFoundationAuditEvent} from "../../src/modules/dogruadres-audit-index/envelope"
 import {platformApprovedSellerIds} from "../../src/modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
 import {IdentityAccessDenied} from "../../src/modules/dogruadres-access/sessions/identity-session"
+import {isStrongPassword} from "../../src/infrastructure/http/password-policy"
 import taxCertificateInventory, {inspectTaxCertificateSnapshot} from "../../src/scripts/tax-certificate-inventory"
 
 
@@ -8265,7 +8266,13 @@ export default async function({container}:any){
     const signupChrome=new B06Chrome(host,"B");browsers.push(signupChrome)
     await signupChrome.start(crt)
     const signupEmail="b22-signup-"+randomBytes(10).toString("hex")+"@example.invalid"
-    const signupPassword="Task-Strong-"+randomBytes(18).toString("hex")
+    const signupPassword="Task-Strong-9f4c2a7e6b1d8c3a"
+    // Random hexadecimal passwords can occasionally contain four identical
+    // characters in a row and then fail the canonical policy. Keep email
+    // identity random, but make password fixtures deterministic and policy-valid.
+    assert.equal(isStrongPassword(signupPassword),true)
+    assert.equal(isStrongPassword("Task-Strong-7c2e5b9d4a8f1c6e"),true)
+    assert.equal(isStrongPassword("Task-Strong-3d8a6f1c9e4b2a7d"),true)
     const signupPhone="+905551234569"
     const beforePeople=Number((await q("select count(*)::int n from da_person"))[0].n)
     const badSignup=await signupChrome.eval(`(async()=>{
@@ -8693,7 +8700,7 @@ export default async function({container}:any){
     const foreignDraftChrome=new B06Chrome(host,"B");browsers.push(foreignDraftChrome)
     await foreignDraftChrome.start(crt)
     const foreignEmail="b22-foreign-draft-"+randomBytes(10).toString("hex")+"@example.invalid"
-    const foreignPassword="Task-Strong-"+randomBytes(18).toString("hex")
+    const foreignPassword="Task-Strong-7c2e5b9d4a8f1c6e"
     await foreignDraftChrome.click("#register-details summary")
     await foreignDraftChrome.input("#register input[name=first_name]","Synthetic")
     await foreignDraftChrome.input("#register input[name=last_name]","Other")
@@ -9342,7 +9349,7 @@ export default async function({container}:any){
     const reviewChrome=new B06Chrome(host,"B");browsers.push(reviewChrome)
     await reviewChrome.start(crt)
     const reviewEmail="b22-review-"+randomBytes(10).toString("hex")+"@example.invalid"
-    const reviewPassword="Task-Strong-"+randomBytes(18).toString("hex")
+    const reviewPassword="Task-Strong-3d8a6f1c9e4b2a7d"
     await reviewChrome.click("#register-details summary")
     await reviewChrome.input("#register input[name=first_name]","Synthetic")
     await reviewChrome.input("#register input[name=last_name]","Reviewer")
