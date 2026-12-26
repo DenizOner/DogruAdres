@@ -10,11 +10,23 @@ jest.mock("@medusajs/framework/utils", () => {
   }
 })
 
+jest.mock("../../dogruadres-access/sessions/identity-session", () => {
+  const actual = jest.requireActual("../../dogruadres-access/sessions/identity-session")
+  return { ...actual, securitySql: jest.fn() }
+})
+jest.mock("../../dogruadres-access/commerce/job/job-permission", () => {
+  const actual = jest.requireActual("../../dogruadres-access/commerce/job/job-permission")
+  return { ...actual, authorizedJobOrganizationDecision: jest.fn() }
+})
+
 import JobBoardModuleService, {
   JobBoardError,
   isValidJobDateOnly,
   validateJobListingInput,
 } from "../service"
+import DogruAdresAccessModuleService from "../../dogruadres-access/service"
+import { securitySql } from "../../dogruadres-access/sessions/identity-session"
+import { authorizedJobOrganizationDecision } from "../../dogruadres-access/commerce/job/job-permission"
 
 const ORG = "daorg_unit"
 const PERSON = "daprs_unit"
@@ -63,6 +75,10 @@ function makeDb(responses: unknown[][] = []) {
         deleted_at: null,
         changed_fields: JSON.parse(String(values[10] ?? "{}")),
       }]
+    }
+    if (sql.includes("insert into da_job_board_audit_outbox") && next.length > 0) {
+      const values = params ?? []
+      return [{ ...(next[0] as Record<string, unknown>), source_audit_event_id: values[1] }]
     }
     return next
   })
@@ -297,5 +313,34 @@ describe("Job Board durable audit outbox API", () => {
     const instance = service()
     await deniedCode(instance.createListing(OWNER, ORG, LISTING_INPUT, context(makeDb([[{ id: ORG, role: "owner" }], [], []]))), "AUDIT_SOURCE_CARDINALITY")
     await deniedCode(instance.createListing(OWNER, ORG, LISTING_INPUT, context(makeDb([[{ id: ORG, role: "owner" }], [], [{ id: "event" }], []]))), "AUDIT_OUTBOX_CARDINALITY")
+  })
+})
+
+
+describe("Access service Job Board authorization adapter", () => {
+  it("creates the transaction-scoped SQL adapter and delegates the fresh permission decision", async () => {
+    const service = Object.create(DogruAdresAccessModuleService.prototype) as any
+    const manager = { execute: jest.fn().mockResolvedValue([]) }
+    const sql = { execute: jest.fn().mockResolvedValue([]) }
+    const expected = { organization_id: ORG, person_id: PERSON, role: "owner", membership_id: "damem_unit" }
+
+    ;(securitySql as jest.Mock).mockReturnValue(sql)
+    ;(authorizedJobOrganizationDecision as jest.Mock).mockResolvedValue(expected)
+
+    const result = await service.personalAuthorizedJobDecision(
+      "session-token",
+      ORG,
+      "job.listings.manage",
+      { transactionManager: manager },
+    )
+
+    expect(result).toBe(expected)
+    expect(securitySql).toHaveBeenCalledWith(manager)
+    expect(authorizedJobOrganizationDecision).toHaveBeenCalledWith(
+      sql,
+      "session-token",
+      ORG,
+      "job.listings.manage",
+    )
   })
 })
