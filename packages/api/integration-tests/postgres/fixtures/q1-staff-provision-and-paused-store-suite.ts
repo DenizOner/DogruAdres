@@ -28,6 +28,7 @@ export async function runQ1StaffProvisionAndPausedStoreSuite(input: Record<strin
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
     sameRequest, groupInput, groupChange, companyRight, choice, candidate,
+      draftUrl, get, grantId, member, olderPending, projectFoundationAuditEvent, reg, replaceStoreDraftText, storeDraftId, u, verifyReasonedStoreRejectionDuringPause,
   } = input
     // CR-01: a real strongly authenticated Staff browser provisions a new
     // Organization using the installed personal HTTP route and native Medusa

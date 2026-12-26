@@ -22,6 +22,7 @@ export async function runApplicantDraftAndTaxCertificateSuite(input: Record<stri
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
     sameRequest, groupInput, groupChange, companyRight, choice, candidate, reviewer,
+      b22PublishableKey, browsers, finalizeVerifiedRegistrationFixture, inspectTaxCertificateSnapshot, member, nativeCustomer, otp, pg, runAuthorizedForeignHistoricalOrderCheck, taxCertificateInventory, taxDir,
   } = input
   const { signupChrome, signupEmail, signupPhone, registered, signupPerson, primaryCustomerProof, primaryCustomerToken } = input
 

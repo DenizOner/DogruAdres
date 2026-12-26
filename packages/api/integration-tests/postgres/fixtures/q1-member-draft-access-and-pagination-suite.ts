@@ -28,6 +28,7 @@ export async function runQ1MemberDraftAccessAndPaginationSuite(input: Record<str
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
     sameRequest, groupInput, groupChange, companyRight, choice, candidate,
+      temporaryNotificationCoOwner, verifyMembershipNonDisclosure,
   } = input
     // P2 regression: 101 real synthetic active Members in one disposable
     // Organization. Owner must page every Member without leaking other

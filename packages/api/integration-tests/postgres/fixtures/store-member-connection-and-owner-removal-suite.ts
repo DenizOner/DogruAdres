@@ -20,6 +20,7 @@ export async function runStoreMemberConnectionAndOwnerRemovalSuite(input: Record
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
     sameRequest, groupInput, groupChange, companyRight, choice, candidate, reviewer,
+      bNativeMember, container, currentOwnerCookieForLock, gammaOwnerMembership, get, grantId, member, otp, runCoownerClosingNoticeSuite, selected, sellerGamma, u, unapprovedStore, verifyOwnerSubmittedMemberDraft, verifyVehicleAndQuoteE2E,
   } = input
     // B22 PG16 negative race: the native INSERT is held while a current
     // protected Owner revokes a different ordinary Member's products.edit.

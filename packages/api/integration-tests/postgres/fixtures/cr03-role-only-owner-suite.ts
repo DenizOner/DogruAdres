@@ -20,6 +20,7 @@ export async function runCr03RoleOnlyOwnerSuite(input: Record<string, any>): Pro
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
     sameRequest, groupInput, groupChange, companyRight, choice, candidate, reviewer,
+      container, get, largeMemberOrg, verifyNativeOrganizationReadPolicy, verifyOwnerAuditTimelinePolicy, verifyOwnerMembershipManagePolicy,
   } = input
     // CR-03: An active role-only "owner" without protected_owner cannot
     // change permissions or Store policy. Only task-owned PG16 rows are

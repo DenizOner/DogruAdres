@@ -28,6 +28,7 @@ export async function runQ2CrossOrgCommercialAndRecoverySuite(input: Record<stri
     memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
     secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
     sameRequest, groupInput, groupChange, companyRight, choice, candidate,
+      b22Profile, buyerCart, cartService, claimCart, customerCart, get, market, member, nativeCustomer, nativePort, offerRows, query, readNativeCart, secondApplicationId, secondOwnerStoreId, secondaryVariant, selected, sellerGamma, submit, temp, u, variant, verifyConcurrentOwnerStoreRenameRequests, verifyOwnerRenameTargetRefresh, verifyOwnerStoreRenameRequest, verifyOwnerWithdrawPendingStoreRename, verifyPlatformStoreRenameApproval, verifyRealNextStorefrontRenameUrls, verifyStaffReopensSuspendedStore, verifySuspendedStoreRenameBeforeReopen,
   } = input
     // B22 cross-Organization commercial scope: independent seller companies
     // Alpha and Gamma, third independent legal Buyer Beta. Person A is a
