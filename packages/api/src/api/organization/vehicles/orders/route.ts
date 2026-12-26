@@ -33,8 +33,9 @@ const unassignBodySchema = z
   })
   .strict()
 
-// Keep the selector and authoritative POST validator on one interpretation.
-const CANCELLED_ORDER_STATUSES: ReadonlySet<string> = new Set(["canceled", "cancelled"])
+// Keep the selector and authoritative POST validator aligned with the Buyer order-history policy:
+// only Orders backed by a completed Cart and in completed/pending state are eligible.
+const ASSIGNABLE_ORDER_STATUSES: ReadonlySet<string> = new Set(["completed", "pending"])
 
 function normalizeOrderStatus(value: unknown): string | null {
   if (typeof value !== "string") return null
@@ -210,8 +211,8 @@ async function verifyCompletedOrderLineItem(
   if (!orderStatus) {
     return { ok: false, status: 409, message: "Order status is unavailable for vehicle assignment" }
   }
-  if (CANCELLED_ORDER_STATUSES.has(orderStatus)) {
-    return { ok: false, status: 409, message: "Cancelled orders cannot be assigned to a vehicle" }
+  if (!ASSIGNABLE_ORDER_STATUSES.has(orderStatus)) {
+    return { ok: false, status: 409, message: "Only completed or pending orders can be assigned to a vehicle" }
   }
   if (!item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
     return { ok: false, status: 404, message: "Order line item not found" }
@@ -390,7 +391,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
             }
             for (const ord of og.orders) {
               const ordSt = normalizeOrderStatus(ord?.status)
-              if (!ord?.id || !linkedOrderIds.has(ord.id) || !ordSt || CANCELLED_ORDER_STATUSES.has(ordSt)) continue
+              if (!ord?.id || !linkedOrderIds.has(ord.id) || !ordSt || !ASSIGNABLE_ORDER_STATUSES.has(ordSt)) continue
               for (const item of ord.items || []) {
                 if (!item?.id || !Number.isSafeInteger(item.quantity) || item.quantity < 1) continue
                 const assigned = assignedByItem.get(item.id) || 0
