@@ -458,7 +458,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
           }
         }
         if (path.startsWith("/organization/contacts")) {
-          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }] }
+          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }], page: { limit: 100, has_more: false, next_cursor: null } }
         }
         if (path.startsWith("/organization/vehicles/orders")) {
           return {
@@ -736,7 +736,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
       organizationRequest: 1,
       api: async (path: string) => {
         if (path.startsWith("/organization/vehicles/contacts")) {
-          return { contacts: [] }
+          return { contacts: [], permissions: { contacts_update: true } }
         }
         if (path.startsWith("/organization/vehicles/orders")) {
           return { assignments: [], available_items: [] }
@@ -765,10 +765,11 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
 
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptVehicles}\nthis.__test = { openVehicleDetail };`,
+      `${scriptVehicles}\nthis.__test = { openVehicleDetail, setVehicleUpdate: () => { vehicleCanUpdate = true } };`,
       vmCtx
     )
 
+    vmCtx.__test.setVehicleUpdate()
     vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
     await new Promise((resolve) => setTimeout(resolve, 0))
 
