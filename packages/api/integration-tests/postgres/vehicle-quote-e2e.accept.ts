@@ -173,7 +173,7 @@ export async function verifyVehicleAndQuoteE2E(
   for (let pageIndex = 0; pageIndex < 5; pageIndex++) {
     const found = await browser.eval("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
     if (found) break
-    await browser.wait("document.querySelector('#company-contacts-list .da-contacts-more')")
+    await browser.wait("!!document.querySelector('#company-contacts-list .da-contacts-more')")
     await browser.click("#company-contacts-list .da-contacts-more")
   }
   await browser.wait("document.getElementById('company-contacts-list').textContent.includes('Ahmet Filo E2E')")
