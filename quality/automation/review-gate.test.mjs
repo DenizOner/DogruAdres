@@ -2527,13 +2527,23 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     feedbackVersion: 'b'.repeat(64), items: [] }
   assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
   const workflow = readFileSync(new URL('../../.github/workflows/identity-organization-foundation.yml', import.meta.url), 'utf8')
-  assert.ok(workflow.includes('--argjson pr "$PR_NUMBER"'),
-    'Foundation snapshot validation must bind the PR number to its dispatch event')
-  assert.ok(workflow.includes('$snapshot.pr == $pr and $inventory.pr == $pr') &&
-    workflow.includes('$snapshot.head == $head and $inventory.head == $head') &&
-    workflow.includes('$snapshot.base == $base and $inventory.base == $base'),
-    'Foundation paired snapshot validation must bind both records to the exact PR, HEAD and base')
+  assert.ok(workflow.includes('validateSnapshotPair(pair.snapshot, pair.inventory, Number(process.env.PR_NUMBER)'))
+  assert.ok(workflow.includes('head: process.env.EXPECTED_HEAD'))
+  assert.ok(workflow.includes('base: process.env.EXPECTED_BASE'))
+  assert.ok(workflow.includes("draft: process.env.IS_DRAFT === 'true'"))
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
+  assert.equal(validateSnapshotPair(snapshot, inventory, 839, { head, base, draft: false }), true)
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { head: '0'.repeat(40) }))
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { base: '0'.repeat(40) }))
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { draft: true }))
+
+  // Low-risk documentation drafts legitimately omit the per-PR GAP; their
+  // readiness snapshot must still expose the draft-not-ready failure.
+  const draftSnapshot = { ...snapshot, draft: true, failures: ['PR-READY-04'] }
+  const draftInventory = { ...inventory, draft: true }
+  assert.equal(validateSnapshotPair(draftSnapshot, draftInventory, 839, { head, base, draft: true }), true)
+  assert.throws(() => validateSnapshotPair({ ...draftSnapshot, failures: [] }, draftInventory, 839,
+    { head, base, draft: true }), /PR-READY-04/)
 
   for (const invalid of [
     { snapshot: { ...snapshot, pr: 840 } },
