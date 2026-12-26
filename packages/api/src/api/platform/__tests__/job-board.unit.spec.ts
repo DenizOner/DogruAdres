@@ -1,4 +1,5 @@
 import { GET, POST } from "../jobs/route"
+import { JobBoardError } from "../../../modules/dogruadres-job-board/service"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 
 jest.mock("../../../infrastructure/http/security",()=>({
@@ -87,4 +88,120 @@ describe("Platform Job Board moderation API",()=>{
     )
     expect(valid.status).toHaveBeenCalledWith(200)
   })
+
+  it("fails closed when disabled and rejects query contamination", async () => {
+    ;(enabled as jest.Mock).mockReturnValue(false)
+    const disabledGet = response()
+    await GET(request(), disabledGet)
+    expect(disabledGet.status).toHaveBeenCalledWith(503)
+    const disabledPost = response()
+    await POST(request({}, {
+      action: "approve", listing_id: listing, expected_version: 1,
+    }), disabledPost)
+    expect(disabledPost.status).toHaveBeenCalledWith(503)
+
+    ;(enabled as jest.Mock).mockReturnValue(true)
+    const invalidGet = response()
+    await GET(request({ unexpected: "1" }), invalidGet)
+    expect(invalidGet.status).toHaveBeenCalledWith(400)
+
+    const invalidPostQuery = response()
+    await POST(request({ unexpected: "1" }, {
+      action: "approve", listing_id: listing, expected_version: 1,
+    }), invalidPostQuery)
+    expect(invalidPostQuery.status).toHaveBeenCalledWith(400)
+    expect(accessService.personalStaff).not.toHaveBeenCalled()
+  })
+
+  it("requires a current supported personal session after the moderator task", async () => {
+    accessService.personalStaff.mockResolvedValue({ person_id: "daprs_moderator" })
+    for (const session of [
+      null,
+      { person_id: "daprs_moderator", actor_type: "administrator", actor_id: "admin_1" },
+      { person_id: "daprs_moderator", actor_type: "user", actor_id: "" },
+      { actor_type: "user", actor_id: "user_1" },
+    ]) {
+      accessService.personalSession.mockResolvedValue(session)
+      const res = response()
+      await GET(request(), res)
+      expect(res.status).toHaveBeenCalledWith(403)
+    }
+    expect(moduleService.moderationQueue).not.toHaveBeenCalled()
+  })
+
+  it("returns 503 when moderation queue infrastructure fails", async () => {
+    accessService.personalStaff.mockResolvedValue({ person_id: "daprs_moderator" })
+    moduleService.moderationQueue.mockRejectedValueOnce(new Error("database unavailable"))
+    const res = response()
+    await GET(request(), res)
+    expect(res.status).toHaveBeenCalledWith(503)
+  })
+
+  it("handles CSRF exceptions and malformed moderation bodies before privilege lookup", async () => {
+    accessService.personalStaff.mockResolvedValue({ person_id: "daprs_moderator" })
+    ;(csrf as jest.Mock).mockRejectedValueOnce(new Error("CSRF secret missing"))
+    const csrfFailure = response()
+    await POST(request(), csrfFailure)
+    expect(csrfFailure.status).toHaveBeenCalledWith(403)
+    expect(accessService.personalStaff).not.toHaveBeenCalled()
+
+    ;(csrf as jest.Mock).mockResolvedValue(true)
+    for (const body of [
+      { action: "approve", listing_id: "invalid", expected_version: 1 },
+      { action: "approve", listing_id: listing, expected_version: 0 },
+      { action: "approve", listing_id: listing, expected_version: 1, unexpected: true },
+      { action: "reject", listing_id: listing, expected_version: 1, reason: "x".repeat(501) },
+      { action: "remove", listing_id: listing, expected_version: 1, reason: "short" },
+    ]) {
+      const res = response()
+      await POST(request({}, body), res)
+      expect(res.status).toHaveBeenCalledWith(400)
+    }
+    expect(accessService.personalStaff).not.toHaveBeenCalled()
+    expect(moduleService.moderateListing).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ["INVALID_INPUT", 400],
+    ["NOT_FOUND", 404],
+    ["CONFLICT", 409],
+    ["ACCESS_DENIED", 403],
+    ["REAL_PERSON_IDENTITY_REQUIRED", 503],
+    ["UNEXPECTED_DATABASE_FAILURE", 503],
+  ])("maps moderation service error %s to HTTP %i", async (code, expectedStatus) => {
+    accessService.personalStaff.mockResolvedValue({ person_id: "daprs_moderator" })
+    moduleService.moderateListing.mockRejectedValueOnce(new JobBoardError(code))
+    const res = response()
+    await POST(request({}, {
+      action: "approve", listing_id: listing, expected_version: 1,
+    }), res)
+    expect(res.status).toHaveBeenCalledWith(expectedStatus)
+  })
+
+  it("passes the exact decision reason and optimistic version for reject, suspend and remove", async () => {
+    accessService.personalStaff.mockResolvedValue({ person_id: "daprs_moderator" })
+    for (const action of ["reject", "suspend", "remove"] as const) {
+      const res = response()
+      const reason = "Platform denetim kararı için gerekçe."
+      await POST(request({}, {
+        action, listing_id: listing, expected_version: 7, reason,
+      }), res)
+      expect(moduleService.moderateListing).toHaveBeenCalledWith(
+        expect.objectContaining({ personId: "daprs_moderator", role: "platform_staff" }),
+        listing, action, 7, reason,
+      )
+      expect(res.status).toHaveBeenCalledWith(200)
+    }
+  })
+
+  it("returns a controlled 503 when moderator identity infrastructure throws", async () => {
+    accessService.personalStaff.mockRejectedValueOnce(new Error("session service unavailable"))
+    const res = response()
+    await POST(request({}, {
+      action: "approve", listing_id: listing, expected_version: 1,
+    }), res)
+    expect(res.status).toHaveBeenCalledWith(503)
+    expect(moduleService.moderateListing).not.toHaveBeenCalled()
+  })
+
 })
