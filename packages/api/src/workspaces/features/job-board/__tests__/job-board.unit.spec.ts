@@ -27,7 +27,6 @@ import {
   htmlJobBoardOrganization as composedJobBoardOrganization,
   htmlJobBoardPlatform as composedJobBoardPlatform,
 } from "../../../shared/composition/html"
-import { scriptJobBoard } from "../script"
 import JobBoardModule, { DOGRUADRES_JOB_BOARD_MODULE } from "../../../../modules/dogruadres-job-board"
 import { JobBoardAuditOutbox } from "../../../../modules/dogruadres-job-board/models/job-board-audit-outbox"
 
