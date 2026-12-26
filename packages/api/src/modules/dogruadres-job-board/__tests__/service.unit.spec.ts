@@ -101,6 +101,14 @@ function deniedCode(promise: Promise<unknown>, code: string) {
 }
 
 describe("Job Board input and date validation", () => {
+  it("constructs a stable typed domain error without leaking internal details", () => {
+    const error = new JobBoardError("INVALID_INPUT")
+    expect(error).toBeInstanceOf(Error)
+    expect(error.name).toBe("JobBoardError")
+    expect(error.message).toBe("INVALID_INPUT")
+    expect(error.code).toBe("INVALID_INPUT")
+  })
+
   it("normalizes a valid listing and rejects missing/oversized or unknown fields", () => {
     expect(validateJobListingInput({ ...LISTING_INPUT, title: "  Uzman  " }).title).toBe("Uzman")
     expect(() => validateJobListingInput({ ...LISTING_INPUT, summary: " " })).toThrow("INVALID_INPUT")
@@ -193,9 +201,11 @@ describe("Job Board transaction and organization boundaries", () => {
     expect(await instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(db)))
       .toMatchObject({ status: "published", version: 3 })
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "reject", 2, "no", context(makeDb([]))), "INVALID_INPUT")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "suspend", 2, "x".repeat(501), context(makeDb([]))), "INVALID_INPUT")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[]]))), "NOT_FOUND")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 3, null, context(makeDb([[{ organization_id: ORG, status: "pending_review", version: 2 }]]))), "CONFLICT")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[{ organization_id: ORG, status: "published", version: 2 }]]))), "CONFLICT")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "suspend", 2, "Yetkili karar gerekçesi.", context(makeDb([[{ organization_id: ORG, status: "pending_review", version: 2 }]]))), "CONFLICT")
   })
 })
 
@@ -277,6 +287,33 @@ describe("Job Board candidate profile and applications", () => {
     expect(db.execute.mock.calls.some(call => String(call[0]).includes("update da_job_candidate_employment set deleted_at"))).toBe(false)
   })
 
+  it("maps a concurrent first-profile unique-index race to an optimistic conflict", async () => {
+    const instance = service()
+    const uniqueError = Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" })
+    const raceDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }]) // live Person
+        .mockResolvedValueOnce([]) // no profile yet
+        .mockRejectedValueOnce(uniqueError), // competing first writer wins
+    }
+    await deniedCode(
+      instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, { transactionManager: raceDb }),
+      "CONFLICT",
+    )
+    expect(raceDb.execute).toHaveBeenCalledTimes(3)
+
+    const unrelatedError = new Error("synthetic database connection failure")
+    const failedDb = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }])
+        .mockResolvedValueOnce([])
+        .mockRejectedValueOnce(unrelatedError),
+    }
+    await expect(
+      instance.saveCandidateProfile(PERSON, CANDIDATE, PROFILE_INPUT, { transactionManager: failedDb }),
+    ).rejects.toBe(unrelatedError)
+  })
+
   it("rejects incomplete, contradictory, invalid-date and stale profile input", async () => {
     const instance = service()
     await deniedCode(instance.saveCandidateProfile(PERSON, CANDIDATE, { ...PROFILE_INPUT, expected_version: 1 }, context(makeDb([[{ id: PERSON }], []]))), "CONFLICT")
@@ -301,6 +338,34 @@ describe("Job Board candidate profile and applications", () => {
     await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], []]))), "REAL_PERSON_IDENTITY_REQUIRED")
     await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], [{ id: "proof" }], [{ mobile_phone: null }]]))), "PHONE_REQUIRED")
     await deniedCode(instance.apply(PERSON, CANDIDATE, LISTING, context(makeDb([[{ id: PERSON }], [{ id: "proof" }], [{ mobile_phone: "+905555123456" }], []]))), "PROFILE_INCOMPLETE")
+  })
+
+  it("maps duplicate application inserts to a conflict without hiding unrelated failures", async () => {
+    const instance = service()
+    const beforeInsert = () => ({
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ id: PERSON }]) // candidate Person
+        .mockResolvedValueOnce([{ id: "proof" }]) // real-person proof adapter boundary
+        .mockResolvedValueOnce([{ mobile_phone: "+905555123456" }]) // syntactically valid Person phone
+        .mockResolvedValueOnce([{ id: "profile", version: 1, no_prior_experience: true }])
+        .mockResolvedValueOnce([]) // no employment history is valid for no-prior-experience
+        .mockResolvedValueOnce([{ id: LISTING, organization_id: ORG }]), // published listing
+    })
+    const uniqueError = Object.assign(new Error("duplicate key value violates unique constraint"), { code: "23505" })
+    const duplicateDb = beforeInsert()
+    duplicateDb.execute.mockRejectedValueOnce(uniqueError)
+    await deniedCode(
+      instance.apply(PERSON, CANDIDATE, LISTING, { transactionManager: duplicateDb }),
+      "CONFLICT",
+    )
+    expect(duplicateDb.execute).toHaveBeenCalledTimes(7)
+
+    const unrelatedError = new Error("synthetic application database failure")
+    const failedDb = beforeInsert()
+    failedDb.execute.mockRejectedValueOnce(unrelatedError)
+    await expect(
+      instance.apply(PERSON, CANDIDATE, LISTING, { transactionManager: failedDb }),
+    ).rejects.toBe(unrelatedError)
   })
 
   it("limits applicants to the posting Organization and applies optimistic application transitions", async () => {
