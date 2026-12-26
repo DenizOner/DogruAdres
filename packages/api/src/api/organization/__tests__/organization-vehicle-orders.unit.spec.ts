@@ -277,6 +277,37 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(res.statusCode).toBe(403)
   })
 
+  it("POST rejects a non-catalog Organization role before resolving Buyer or order data", async () => {
+    const personalEffectivePermission = jest.fn()
+    const resolve = jest.fn()
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, membership_id: "damem_vehicle_test", role: "guest" }],
+      }),
+      personalEffectivePermission,
+    })
+    const req: any = {
+      body: {
+        organization_id: orgId,
+        vehicle_id: vehicleId,
+        order_group_id: orderGroupId,
+        order_id: orderId,
+        order_item_id: orderItemId,
+        quantity: 1,
+      },
+      scope: { resolve },
+    }
+    const res = makeRes()
+    await POST(req, res)
+
+    expect(res.statusCode).toBe(403)
+    expect(personalEffectivePermission).not.toHaveBeenCalled()
+    expect(resolve).not.toHaveBeenCalled()
+  })
+
   it("POST rejects denied or unavailable vehicle.update before reading Buyer/order details", async () => {
     for (const decision of [false, new Error("permission store unavailable")]) {
       const personalBuyerOrganization = jest.fn()
@@ -558,7 +589,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         }],
       }] }
     })
-    vehicleUpdatePermission.mockRejectedValueOnce(new Error("permission store unavailable"))
+    // Let the preflight pass so the one-shot failure is exercised at the post-lock Policy A check.\n    vehicleUpdatePermission.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("permission store unavailable"))
     const permissionUnavailableRes = makeRes()
     await POST(req, permissionUnavailableRes)
     expect(permissionUnavailableRes.statusCode).toBe(403)
@@ -1083,7 +1114,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const vehicleSvc = {
       listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
     }
-    const groupsPage = Array.from({ length: 50 }, (_, i) => ({ id: `group_${i}` }))
+    const groupsPage = Array.from({ length: 50 }, (_, i) => ({ id: `group_${i}`, cart_id: `cart_${i}`, customer_id: "cus_01" }))
     const sellerSvc = {
       listOrderGroups: jest.fn(async (_filter: any, config: { skip: number }) =>
         config.skip === 5000 ? [{ id: "group_beyond_limit" }] : groupsPage
