@@ -45,7 +45,7 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
   let HowItWorksSection: React.ComponentType
   let TrustAndFaqSection: React.ComponentType
   let Footer: React.ComponentType
-  let generateMetadata: (args: { params: Promise<{ locale: string }> }) => Promise<any>
+  let generateMetadata: typeof import("../../../../app/[locale]/(main)/page").generateMetadata
   let Home: (args: { params: Promise<{ locale: string }> }) => Promise<React.ReactElement>
 
   beforeAll(async () => {
