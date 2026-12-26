@@ -22,9 +22,9 @@ const BASE = OWNER.filter(id => id !== "memberships" && id !== "audit-timeline")
 export function companyLauncherAvailable(role: string, hasJobBoardPermission = false): CompanyLauncherId[] {
   // The current, unrevoked protected-Owner role is established from Foundation membership and ACL proof.
   const available = [...(role === "owner" ? OWNER : BASE)]
-  return role === "owner"
-    ? available
-    : available.filter(id => id !== "job-board" || hasJobBoardPermission)
+  // A protected Owner is not automatically allowed to use Job Board in
+  // an Organization that lacks canonical platform provisioning evidence.
+  return available.filter(id => id !== "job-board" || hasJobBoardPermission)
 }
 const parse = (input: unknown): unknown[] => {
   if (Array.isArray(input)) return input
