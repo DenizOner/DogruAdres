@@ -1,5 +1,12 @@
 import { htmlJobBoardPersonal, htmlJobBoardOrganization, htmlJobBoardPlatform } from "../html"
 import {
+  personalConsoleScripts,
+  organizationConsoleScripts,
+  platformConsoleScripts,
+  consoleScripts,
+} from "../../../shared/composition/scripts"
+import { scriptJobBoard } from "../script"
+import {
   personalConsoleHtml,
   organizationConsoleHtml,
   platformConsoleHtml,
@@ -37,6 +44,13 @@ describe("Job Board workspace composition", () => {
     expect(htmlJobBoardPersonal).toContain('id="personal-job-search-form"')
     expect(htmlJobBoardOrganization).toContain('id="company-job-board-panel"')
     expect(htmlJobBoardPlatform).toContain('id="platform-job-board-panel"')
+  })
+
+  it("includes the Job Board browser runtime in each shared workspace script bundle", () => {
+    expect(personalConsoleScripts).toContain(scriptJobBoard)
+    expect(organizationConsoleScripts).toContain(scriptJobBoard)
+    expect(platformConsoleScripts).toContain(scriptJobBoard)
+    expect(consoleScripts).toContain(scriptJobBoard)
   })
 
   it("composes and re-exports the three Job Board surfaces in their respective workspace documents", () => {
