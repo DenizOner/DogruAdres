@@ -2370,7 +2370,4 @@ export async function runApplicantDraftAndTaxCertificateSuite(input: Record<stri
         await new Promise<void>(resolve=>visitorFrontdoor.once("exit",()=>resolve()))
       if(originalPublicOrigin===undefined)delete process.env.DOGRUADRES_PUBLIC_ORIGIN
       else process.env.DOGRUADRES_PUBLIC_ORIGIN=originalPublicOrigin
-    }
-
-    process.stdout.write("NOT TESTED B22 Chrome: buyer checkout, independent acceptance and atomic cross-module revocation\n")
-}
+    }}

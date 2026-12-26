@@ -90,6 +90,6 @@ test("source inventory preserves PASS, OBSERVED and NOT TESTED as distinct state
     manifest.entries.filter(entry => entry.markerKind === kind).length,
   ]))
   assert.deepEqual(counts, { PASS: 199, OBSERVED: 5, NOT_TESTED: 3, FAIL: 0 })
-  assert.equal(manifest.sourceFiles.length, 17)
+  assert.equal(manifest.sourceFiles.length, 27)
   assert.equal(manifest.entries.length, 207)
 })

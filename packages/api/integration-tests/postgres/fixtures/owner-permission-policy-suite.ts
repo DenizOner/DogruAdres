@@ -179,9 +179,7 @@ export async function runOwnerPermissionPolicySuite(
       beforeDenied.memberships,
       "Protected Owner state must not be changed by permission-policy tests",
     )
-    process.stdout.write(
-      "PASS B22 Owner member-permission policy: protected Owner grant/list 200 despite legacy setting; revoke 200 with audit/outbox\n",
-    )
+    process.stdout.write("PASS B22 Owner member-permission policy: protected Owner grant/list 200 despite legacy setting; revoke 200 with audit/outbox\n")
   } finally {
     if (previousPermissionPolicy === undefined)
       delete process.env.DOGRUADRES_OWNER_ROLE_ACTIONS
