@@ -2,6 +2,7 @@ import { Migration20261225180000 } from "../migrations/Migration20261225180000"
 import { Migration20261225200000 } from "../migrations/Migration20261225200000"
 import { Migration20261225190000 } from "../../dogruadres-access/migrations/Migration20261225190000"
 import { Migration20261225210000 } from "../../dogruadres-audit-index/migrations/Migration20261225210000"
+import { Migration20261226130000 } from "../migrations/Migration20261226130000"
 
 type MigrationConstructor = new (driver: any, config: any) => {
   addSql(statement: string): void
@@ -76,10 +77,30 @@ describe("Job Board production migrations", () => {
     expect(sql).toContain("'dogruadres-hr'")
   })
 
-  it("refuses destructive rollback for personal records, append-only audit and permission evidence", async () => {
+  it("creates immutable candidate profile versions and pins existing applications to their exact profile", async () => {
+    const statements = await collectSql(Migration20261226130000)
+    expect(statements).toHaveLength(16)
+    const sql = statements.join("\n")
+    expect(sql).toContain("DA-JOB profile history cannot be reconstructed safely")
+    expect(sql).toContain('create table if not exists "da_job_candidate_profile_version"')
+    expect(sql).toContain('insert into "da_job_candidate_profile_version"')
+    expect(sql).toContain('add column "profile_version" integer')
+    expect(sql).toContain("set profile_version=p.version")
+    expect(sql).toContain('alter column "profile_version" set not null')
+    expect(sql).toContain("da_job_candidate_employment_profile_version_fk")
+    expect(sql).toContain("IDX_da_job_candidate_employment_profile_version_live")
+    expect(sql).toContain("IDX_da_job_candidate_profile_version_person")
+    expect(sql).toContain('add column "candidate_profile_id" text')
+    expect(sql).toContain("set candidate_profile_id=p.id")
+    expect(sql).toContain("da_job_application_profile_version_fk")
+    expect(sql).toContain("IDX_da_job_application_profile_version")
+  })
+
+  it("refuses destructive rollback for personal records and append-only evidence", async () => {
     await expect(makeMigration(Migration20261225180000).down()).rejects.toThrow("#589")
     await expect(makeMigration(Migration20261225200000).down()).rejects.toThrow("append-only")
     await expect(makeMigration(Migration20261225190000).down()).rejects.toThrow("lossless rollback")
     await expect(makeMigration(Migration20261225210000).down()).rejects.toThrow("preservation plan")
+    await expect(makeMigration(Migration20261226130000).down()).rejects.toThrow("#589")
   })
 })
