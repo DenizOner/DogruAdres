@@ -1,5 +1,5 @@
 import { authorizedJobOrganizationDecision, effectiveJobAllowed, hasCanonicalJobBoardProvisioning, isJobPermission } from "../job-permission"
-import { IdentityAccessDenied, isCurrentProtectedOwner } from "../../../sessions/identity-session"
+import { IdentityAccessDenied, isCurrentProtectedOwner, type SecuritySql } from "../../../sessions/identity-session"
 import { verifiedActiveHrMembership } from "../../hr/hr-permission"
 import DogruAdresAccessModuleService from "../../../service"
 
@@ -164,7 +164,7 @@ describe("Canonical Job Board Organization provisioning proof", () => {
 
   it("accepts exactly one active Organization with the complete canonical Staff provisioning evidence", async () => {
     const db = { execute: jest.fn().mockResolvedValue([{ id: organizationId }]) }
-    await expect(hasCanonicalJobBoardProvisioning(db as any, organizationId)).resolves.toBe(true)
+    await expect(hasCanonicalJobBoardProvisioning(db as unknown as SecuritySql, organizationId)).resolves.toBe(true)
 
     expect(db.execute).toHaveBeenCalledTimes(1)
     const [sql, parameters] = db.execute.mock.calls[0]
@@ -192,7 +192,7 @@ describe("Canonical Job Board Organization provisioning proof", () => {
     ["ambiguous duplicate Organization rows", [{ id: organizationId }, { id: organizationId }]],
   ])("rejects %s", async (_label, rows) => {
     const db = { execute: jest.fn().mockResolvedValue(rows) }
-    await expect(hasCanonicalJobBoardProvisioning(db as any, organizationId)).resolves.toBe(false)
+    await expect(hasCanonicalJobBoardProvisioning(db as unknown as SecuritySql, organizationId)).resolves.toBe(false)
     expect(db.execute).toHaveBeenCalledWith(expect.any(String), [organizationId])
   })
 })
@@ -243,6 +243,6 @@ describe("Job Board legacy Admin authorization", () => {
       .mockResolvedValueOnce([{ actions: ["job.applications.read"] }]) }
     await expect(authorizedJobOrganizationDecision(
       grantedDb as any, "token", "daorg_company", "job.applications.read",
-    )).resolves.toMatchObject({ role: "admin", membership_id: current.membership_id })
+    )).resolves.toMatchObject({ role: "admin", membership_id: "daomem_actor" })
   })
 })
