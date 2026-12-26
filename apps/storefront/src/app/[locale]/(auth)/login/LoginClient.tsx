@@ -1,8 +1,7 @@
 "use client"
 
 import React, { useEffect, useState } from "react"
-import Link from "next/link"
-import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
+import Link from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 type AuthStage = "credentials" | "challenge" | "enrollment"
 
@@ -406,7 +405,7 @@ export function LoginClient() {
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
           <Link
-            href="/"
+            href=""
             className="inline-flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e66c2]"
             aria-label="DoğruAdres Ana Sayfa"
           >
@@ -516,12 +515,12 @@ export function LoginClient() {
                   >
                     Parola
                   </label>
-                  <LocalizedClientLink
+                  <Link
                     href="/forgot-password"
                     className="text-xs font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1"
                   >
                     Parolamı Unuttum
-                  </LocalizedClientLink>
+                  </Link>
                 </div>
                 <div className="relative">
                   <input

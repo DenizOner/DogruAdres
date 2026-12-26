@@ -5,6 +5,7 @@ import { revalidateTag } from 'next/cache';
 import { redirect } from 'next/navigation';
 
 import { sdk } from '../client';
+import { sendResetPasswordEmail as sendResetPasswordEmailAction } from './customer-password-reset';
 
 type CustomerActionResult = { success: boolean; error: string | null };
 import {
@@ -248,6 +249,12 @@ export const updateCustomerAddress = async (formData: FormData): Promise<Custome
     });
 };
 
+ // Keep the existing customer data API stable while the public reset action
+ // lives in its isolated server-action module.
+ export const sendResetPasswordEmail = async (email: string) => {
+   return sendResetPasswordEmailAction(email);
+ };
+
 export const updateCustomerPassword = async (password: string, token: string): Promise<CustomerActionResult> => {
   // Canonical password policy (DA-FOUNDATION-COMPLETE-02 §2.1) is
   // enforced server-side by the project-layer gate in front of the
@@ -319,20 +326,3 @@ export const updateCustomerPassword = async (password: string, token: string): P
   return { success: true, error: null };
 };
 
-export const sendResetPasswordEmail = async (email: string) => {
-  const res = await (sdk.auth.$actorType.$authProvider.resetPassword
-    .mutate({
-      $actorType: 'customer',
-      $authProvider: 'emailpass',
-      identifier: email
-    } as never) as unknown as Promise<unknown>)
-    .then(() => {
-      return { success: true, error: null };
-    })
-    .catch(() => {
-      // The public reset request must not expose provider errors, accounts or internal detail.
-      return { success: false, error: 'Password reset is temporarily unavailable. Please try again.' };
-    });
-
-  return res;
-};
