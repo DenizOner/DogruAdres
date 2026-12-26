@@ -1012,8 +1012,11 @@ describe("RehberModuleService", () => {
     // connection explicitly when the generated module service has no local
     // __pg_connection__/baseRepository executor to fall back to.
     const requestRaw = jest.fn(async () => ({ rows: [{ id: "request-scope" }] }))
+    // listContactsPage forwards its request-scoped connection through the
+    // helper's module-connection seam when its generated service has no local
+    // PostgreSQL connection.
     expect(await resolveRehberPageExecutor_(
-      { rehberPageConnection: { raw: requestRaw } }, undefined, undefined
+      {}, { raw: requestRaw }, undefined
     ).execute("select 2-request", [])).toEqual([{ id: "request-scope" }])
     expect(requestRaw).toHaveBeenCalledWith("select 2-request", [])
 
