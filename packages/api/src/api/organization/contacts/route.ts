@@ -4,7 +4,7 @@ import { access, csrf, enabled, sessionToken } from "../../../infrastructure/htt
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
-import type { RehberAuthorizationAdapter } from "../../../modules/dogruadres-rehber/service"
+import type { RehberAuthorizationAdapter, RehberMutationContext } from "../../../modules/dogruadres-rehber/service"
 import { CONTACT_OPERATION_ACTIONS, mapRehberUniqueViolation } from "../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../modules/dogruadres-rehber/validation"
 import { contactsRateAllow } from "./rate-limit"
@@ -216,7 +216,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // baseRepository_ on the generated service object. Resolve the request's
   // already-registered PostgreSQL connection explicitly so keyset paging
   // uses the same real DB connection as the surrounding Organization routes.
-  let pageContext: any
+  let pageContext: RehberMutationContext | undefined
   try {
     const pgConnection = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
     if (pgConnection && typeof pgConnection.raw === "function") {
