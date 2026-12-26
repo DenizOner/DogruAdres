@@ -1,3 +1,4 @@
+import type { Context } from "@medusajs/framework/types"
 import {
   CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject,
   companyLauncherValidate,
