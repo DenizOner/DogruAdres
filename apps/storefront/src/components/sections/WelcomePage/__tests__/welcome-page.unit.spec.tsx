@@ -1,6 +1,8 @@
 import { describe, it, expect, mock, beforeAll } from "bun:test"
 import React from "react"
 
+let activeLocale = "tr"
+
 mock.module("next/image", () => ({
   default: ({ src, alt, ...props }: Record<string, unknown>) =>
     React.createElement("img", { src: String(src), alt: String(alt), ...props }),
@@ -111,8 +113,9 @@ mock.module("next/link", () => ({
 
 mock.module("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {} }),
-  usePathname: () => "/tr",
-  useParams: () => ({ locale: "tr" }),
+  usePathname: () => `/${activeLocale}`,
+  useParams: () => ({ locale: activeLocale }),
+  useSearchParams: () => ({ get: () => "synthetic-verification-token" }),
   redirect: () => {},
   notFound: () => {
     throw new Error("NEXT_NOT_FOUND")
@@ -175,8 +178,8 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
 
       expect(html).toContain('data-testid="welcome-hero-login-cta"')
       expect(html).toContain('data-testid="welcome-hero-register-cta"')
-      expect(html).toContain('href="/login"')
-      expect(html).toContain('href="/register"')
+      expect(html).toContain('href="/tr/login"')
+      expect(html).toContain('href="/tr/register"')
 
       expect(html).toContain("Tamamen Kapalı AI4B")
       expect(html).toContain("Doğrulanmış İşletmeler")
@@ -283,8 +286,8 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
       expect(html).toContain("Gizlilik ve KVKK Politikası")
       expect(html).toContain("Çerez Politikası")
       expect(html).toContain("© 2026 DoğruAdres. Tüm hakları saklıdır.")
-      expect(html).toContain('href="/login"')
-      expect(html).toContain('href="/register"')
+      expect(html).toContain('href="/tr/login"')
+      expect(html).toContain('href="/tr/register"')
       expect(html).toContain('href="/tr/forgot-password"')
       expect(html).not.toContain('reset-password')
       expect(html).not.toContain("Fleek")
@@ -321,7 +324,7 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
       expect(html).toContain('minLength="8"')
       expect(html).toContain('data-testid="password-strength-label"')
       expect(html).toContain('data-testid="register-to-login-link"')
-      expect(html).toContain('href="/login"')
+      expect(html).toContain('href="/tr/login"')
       expect(html).not.toContain('data-testid="login-form"')
     })
   })

@@ -50,13 +50,20 @@ class WelcomeWcagChromiumTest(unittest.TestCase):
             )
             self.page.on("pageerror", lambda err: self.errors.append(str(err)))
             self.page.route("**/*", lambda route: route.abort())
-            self.page.set_content(
-                '<!doctype html><html lang="tr" dir="ltr">'
-                '<head><meta name="viewport" content="width=device-width, initial-scale=1">'
-                '<style>*{box-sizing:border-box}body{margin:0}</style>'
-                '</head>'
-                '<body><div id="welcome-test-root"></div></body></html>'
+            self.page.route(
+                "https://store.example.invalid/**",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="text/html",
+                    body=(
+                        '<!doctype html><html lang="tr" dir="ltr">'
+                        '<head><meta name="viewport" content="width=device-width, initial-scale=1">'
+                        '<style>*{box-sizing:border-box}body{margin:0}</style></head>'
+                        '<body><div id="welcome-test-root"></div></body></html>'
+                    ),
+                ),
             )
+            self.page.goto("https://store.example.invalid/tr")
             self.page.add_script_tag(path=str(self.bundle))
             self.page.locator('[data-testid="welcome-hero"]').wait_for(timeout=5000)
         except Exception as error:
@@ -135,5 +142,85 @@ class WelcomeWcagChromiumTest(unittest.TestCase):
         self.assertNotIn("Fleek", text)
         self.assertNotIn("yakında", text)
         self.assertNotIn("fail-closed", text)
-        self.assertGreaterEqual(self.page.locator('a[href="/login"]').count(), 2)
-        self.assertGreaterEqual(self.page.locator('a[href="/register"]').count(), 2)
+        for path, locale in [("/tr", "tr"), ("/en", "en"), ("/ar", "ar")]:
+            self.page.evaluate("(value) => window.__daRenderWelcome(value)", path)
+            self.page.wait_for_function(
+                "(locale) => document.querySelector('[data-testid=\"welcome-hero-login-cta\"]')?.getAttribute('href') === '/' + locale + '/login'",
+                arg=locale,
+            )
+            self.assertEqual(
+                self.page.locator('[data-testid="welcome-hero-login-cta"]').get_attribute("href"),
+                f"/{locale}/login",
+            )
+            self.assertEqual(
+                self.page.locator('[data-testid="welcome-hero-register-cta"]').get_attribute("href"),
+                f"/{locale}/register",
+            )
+            self.assertEqual(self.page.locator(f'footer a[href="/{locale}/login"]').count(), 1)
+            self.assertEqual(self.page.locator(f'footer a[href="/{locale}/register"]').count(), 1)
+
+
+    def test_auth_components_preserve_locale_links_in_chromium(self):
+        # These are the actual production React components mounted in Chromium.
+        # Network boundaries are stubbed; no live authentication, registration,
+        # Person session, MFA, or email delivery is claimed by this test.
+        self.page.evaluate(
+            "(args) => window.__daRenderAuth(args.path, args.view)",
+            {"path": "/en/login", "view": "login"},
+        )
+        self.page.locator('[data-testid="login-form"]').wait_for(timeout=5000)
+        self.assertEqual(
+            self.page.locator('[aria-label="DoğruAdres Ana Sayfa"]').get_attribute("href"),
+            "/en",
+        )
+        self.assertEqual(
+            self.page.locator('a[href="/en/register"]').get_attribute("href"),
+            "/en/register",
+        )
+        self.assertEqual(self.page.locator('a[href="/register"]').count(), 0)
+
+        self.page.evaluate(
+            "(args) => window.__daRenderAuth(args.path, args.view)",
+            {"path": "/ar/register", "view": "register"},
+        )
+        self.page.locator('[data-testid="register-form"]').wait_for(timeout=5000)
+        self.assertEqual(
+            self.page.locator('[aria-label="DoğruAdres Ana Sayfa"]').get_attribute("href"),
+            "/ar",
+        )
+        self.assertEqual(
+            self.page.locator('[data-testid="register-to-login-link"]').get_attribute("href"),
+            "/ar/login",
+        )
+        self.assertEqual(self.page.locator('a[href="/login"]').count(), 0)
+
+        self.page.evaluate(
+            "(args) => window.__daRenderAuth(args.path, args.view)",
+            {"path": "/tr/forgot-password", "view": "forgot"},
+        )
+        self.page.locator('[data-testid="forgot-password-form"]').wait_for(timeout=5000)
+        self.assertEqual(
+            self.page.locator('[aria-label="DoğruAdres Ana Sayfa"]').get_attribute("href"),
+            "/tr",
+        )
+        self.assertEqual(
+            self.page.locator('[data-testid="forgot-password-back-to-login-link"]').get_attribute("href"),
+            "/tr/login",
+        )
+
+        self.page.evaluate(
+            "(args) => window.__daRenderAuth(args.path, args.view)",
+            {"path": "/en/auth/verify-email", "view": "verify"},
+        )
+        self.page.locator("#btn-confirm-email").wait_for(timeout=5000)
+        self.page.locator("#btn-confirm-email").click()
+        self.page.locator("#btn-goto-login").wait_for(timeout=5000)
+        self.assertEqual(
+            self.page.locator("#btn-goto-login").get_attribute("href"),
+            "/en/login",
+        )
+        self.assertEqual(
+            self.page.locator("header a").first.get_attribute("href"),
+            "/en",
+        )
+        self.assertEqual(self.page.locator('a[href="/login"]').count(), 0)
