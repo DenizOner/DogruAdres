@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -127,6 +127,16 @@ test('canonical snapshot exposes the same feedbackVersion as its paired feedback
   assert.equal(payload.reviewFingerprint, reviewDiffFingerprint(s))
 })
 
+test('paired snapshot captures snapshot and feedback inventory from the same state', () => {
+  const s = snapshot()
+  const pair = snapshotEvidencePair(s)
+  assert.equal(pair.snapshot.feedbackVersion, pair.inventory.feedbackVersion)
+  assert.equal(pair.snapshot.pr, pair.inventory.pr)
+  assert.equal(pair.snapshot.head, pair.inventory.head)
+  assert.equal(pair.snapshot.base, pair.inventory.base)
+  assert.deepEqual(pair.snapshot.ci, s.ci)
+  assert.deepEqual(pair.inventory, feedbackInventory(s))
+})
 test('all gates pass; no material learning and no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
 
 test('material learning requires an observation-to-prevention chain', () => {
@@ -679,6 +689,18 @@ function fixture(options = {}) {
       learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion })
   } }
 }
+test('CLI adapter fetches full CI evidence only on the returned stable read', () => {
+  const f = fixture()
+  const loaded = f.c.load(1)
+  assert.ok(loaded.ci, 'the returned snapshot must retain full CI evidence')
+  assert.equal(f.calls.filter(args => args[0] === 'pr').length, 2,
+    'source evidence is still read twice to detect concurrent feedback drift')
+  const paths = f.calls.map(args => String(args.at(-1)))
+  for (const path of ['/check-runs?', '/actions/runs?', '/statuses?', '/rulesets', '/actions/artifacts?name=']) {
+    assert.equal(paths.filter(value => value.includes(path)).length, 1,
+      path + ' must be fetched only once, after source drift verification begins')
+  }
+})
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
   const f = fixture(); f.restamp()
   assert.equal(f.c.load(1).comments.length,2)
