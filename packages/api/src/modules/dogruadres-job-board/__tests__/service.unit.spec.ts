@@ -507,15 +507,15 @@ describe("Job Board lifecycle and failure-path contracts", () => {
       "CONFLICT",
     )
     await deniedCode(
-      instance.submitListing(OWNER, ORG, "invalid", 1, context(makeDb([[{ id: ORG, role: "owner" }]))),
+      instance.submitListing(OWNER, ORG, "invalid", 1, context(makeDb([[{ id: ORG, role: "owner" }]]))),
       "INVALID_INPUT",
     )
     await deniedCode(
-      instance.closeListing(OWNER, ORG, "invalid", 1, context(makeDb([[{ id: ORG, role: "owner" }]))),
+      instance.closeListing(OWNER, ORG, "invalid", 1, context(makeDb([[{ id: ORG, role: "owner" }]]))),
       "INVALID_INPUT",
     )
     await deniedCode(
-      instance.closeListing(OWNER, ORG, LISTING, 0, context(makeDb([[{ id: ORG, role: "owner" }]))),
+      instance.closeListing(OWNER, ORG, LISTING, 0, context(makeDb([[{ id: ORG, role: "owner" }]]))),
       "INVALID_INPUT",
     )
   })
@@ -669,11 +669,11 @@ describe("Job Board lifecycle and failure-path contracts", () => {
   it("covers Organization application status validation and persistence conflicts", async () => {
     const instance = service()
     await deniedCode(
-      instance.organizationApplications(OWNER, ORG, "invalid", context(makeDb([[{ id: ORG, role: "owner" }]))),
+      instance.organizationApplications(OWNER, ORG, "invalid", context(makeDb([[{ id: ORG, role: "owner" }]]))),
       "INVALID_INPUT",
     )
     await deniedCode(
-      instance.updateApplicationStatus(OWNER, ORG, "invalid", 1, "reviewing", context(makeDb([[{ id: ORG, role: "owner" }]))),
+      instance.updateApplicationStatus(OWNER, ORG, "invalid", 1, "reviewing", context(makeDb([[{ id: ORG, role: "owner" }]]))),
       "INVALID_INPUT",
     )
     await deniedCode(
@@ -714,7 +714,7 @@ describe("Job Board lifecycle and failure-path contracts", () => {
       { id: "outbox-5", attempt_count: 5, previous_attempt: 5 },
     ]])))
     expect(fifthClaim).toMatchObject({ attempt: 5, reconcileOnly: true })
-    expect(await instance.readClaimedJobBoardAudit(staleClaim, context(makeDb([[{ id: null, deleted_at: null }]))))
+    expect(await instance.readClaimedJobBoardAudit(staleClaim, context(makeDb([[{ id: null, deleted_at: null }]]))))
       .toEqual({ state: "invalid" })
 
     expect(await instance.acknowledgeJobBoardAudit(staleClaim, context(makeDb([])))).toBe(false)
