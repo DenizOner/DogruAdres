@@ -352,11 +352,15 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
           absolute: "DoğruAdres | Kurumsal Otomotiv AI4B Platformu",
         })
         expect(overridden.description).toContain("Doğru müşteriye")
-        expect(overridden.openGraph.siteName).toBe("DoğruAdres")
-        expect(overridden.openGraph.title).toBe(
+        expect(overridden.openGraph?.siteName).toBe("DoğruAdres")
+        expect(overridden.openGraph?.title).toBe(
           "DoğruAdres | Kurumsal Otomotiv AI4B Platformu",
         )
-        expect(overridden.openGraph.images[0]).toEqual(
+        const overriddenImages = overridden.openGraph?.images
+        const overriddenPrimaryImage = Array.isArray(overriddenImages)
+          ? overriddenImages[0]
+          : overriddenImages
+        expect(overriddenPrimaryImage).toEqual(
           expect.objectContaining({
             url: "https://store.example.invalid/Logo.svg",
             width: 188,
@@ -364,8 +368,12 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
             alt: "DoğruAdres Kurumsal Logo",
           }),
         )
-        expect(overridden.twitter.card).toBe("summary")
-        expect(overridden.twitter.images).toEqual([
+        const twitterMetadata = overridden.twitter as unknown as
+          | { card?: string; images?: string[] }
+          | null
+          | undefined
+        expect(twitterMetadata?.card).toBe("summary")
+        expect(twitterMetadata?.images).toEqual([
           "https://store.example.invalid/Logo.svg",
         ])
 
@@ -374,9 +382,14 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
         const withoutOverrides = await generateMetadata({
           params: Promise.resolve({ locale: "ar" }),
         })
-        expect(withoutOverrides.openGraph.siteName).toBe("DoğruAdres")
-        expect(withoutOverrides.openGraph.images[0].width).toBe(188)
-        expect(withoutOverrides.openGraph.images[0].height).toBe(40)
+        expect(withoutOverrides.openGraph?.siteName).toBe("DoğruAdres")
+        const withoutOverridesImages = withoutOverrides.openGraph?.images
+        const withoutOverridesPrimaryImage = Array.isArray(withoutOverridesImages)
+          ? withoutOverridesImages[0]
+          : withoutOverridesImages
+        expect(withoutOverridesPrimaryImage).toEqual(
+          expect.objectContaining({ width: 188, height: 40 }),
+        )
       } finally {
         if (originalBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL
         else process.env.NEXT_PUBLIC_BASE_URL = originalBase
@@ -454,13 +467,13 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
         })
 
         expect(listingMetadata.description).toBe("Browse all products on DoğruAdres")
-        expect(listingMetadata.openGraph.siteName).toBe("DoğruAdres")
-        expect(listingMetadata.alternates.canonical).toBe(
+        expect(listingMetadata.openGraph?.siteName).toBe("DoğruAdres")
+        expect(listingMetadata.alternates?.canonical).toBe(
           "https://store.example.invalid/tr/categories",
         )
         expect(detailMetadata.description).toBe("Approved Parts Category - DoğruAdres")
-        expect(detailMetadata.openGraph.siteName).toBe("DoğruAdres")
-        expect(detailMetadata.alternates.canonical).toBe(
+        expect(detailMetadata.openGraph?.siteName).toBe("DoğruAdres")
+        expect(detailMetadata.alternates?.canonical).toBe(
           "https://store.example.invalid/ar/categories/approved-parts",
         )
       } finally {
@@ -485,13 +498,13 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
         })
 
         expect(collectionMetadata.description).toBe("Approved Collection - DoğruAdres")
-        expect(collectionMetadata.openGraph.siteName).toBe("DoğruAdres")
-        expect(collectionMetadata.alternates.canonical).toBe(
+        expect(collectionMetadata.openGraph?.siteName).toBe("DoğruAdres")
+        expect(collectionMetadata.alternates?.canonical).toBe(
           "https://store.example.invalid/en/collections/approved-collection",
         )
         expect(sellerMetadata.description).toBe("Approved Seller - DoğruAdres")
-        expect(sellerMetadata.openGraph.siteName).toBe("DoğruAdres")
-        expect(sellerMetadata.alternates.canonical).toBe(
+        expect(sellerMetadata.openGraph?.siteName).toBe("DoğruAdres")
+        expect(sellerMetadata.alternates?.canonical).toBe(
           "https://store.example.invalid/tr/sellers/approved-seller",
         )
       } finally {
@@ -530,12 +543,12 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
         const categoryMetadata = await seo.generateCategoryMetadata(category)
 
         expect(productMetadata.description).toBe("Approved Product - DoğruAdres")
-        expect(productMetadata.openGraph.siteName).toBe("DoğruAdres")
-        expect(productMetadata.alternates.canonical).toBe(
+        expect(productMetadata.openGraph?.siteName).toBe("DoğruAdres")
+        expect(productMetadata.alternates?.canonical).toBe(
           "https://store.example.invalid/tr/products/approved-product",
         )
         expect(categoryMetadata.description).toBe("Approved Parts Category - DoğruAdres")
-        expect(categoryMetadata.openGraph.siteName).toBe("DoğruAdres")
+        expect(categoryMetadata.openGraph?.siteName).toBe("DoğruAdres")
       } finally {
         if (originalBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL
         else process.env.NEXT_PUBLIC_BASE_URL = originalBase
