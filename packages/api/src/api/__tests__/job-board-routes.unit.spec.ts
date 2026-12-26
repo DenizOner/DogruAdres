@@ -430,156 +430,44 @@ describe("Personal candidate Job Board routes", () => {
     expectStatus(res, 503)
   })
 
-  it("validates application writes, enforces identity gates and maps duplicate/profile/phone failures", async () => {
+  it("fails closed for direct application writes until real-person proof and retention policy are integrated", async () => {
     const svc = serviceDouble()
-    ;(enabled as jest.Mock).mockReturnValue(false)
-    let res = response()
+    const port = configureAccess()
+    const res = response()
     await postPersonalJob(request(svc, { body: {} }), res)
     expectStatus(res, 503)
-
-    ;(enabled as jest.Mock).mockReturnValue(true)
-    ;(csrf as jest.Mock).mockResolvedValue(false)
-    await postPersonalJob(request(svc), res)
-    expectStatus(res, 403)
-
-    ;(csrf as jest.Mock).mockRejectedValueOnce(new Error("CSRF token inspection failed"))
-    res = response()
-    await postPersonalJob(request(svc, { body: {} }), res)
-    expectStatus(res, 403)
-
-    ;(csrf as jest.Mock).mockResolvedValue(true)
-    res = response()
-    await postPersonalJob(request(svc, { params: { id: "invalid" }, body: {} }), res)
-    expectStatus(res, 400)
-
-    res = response()
-    await postPersonalJob(request(svc, { body: { not_allowed: true } }), res)
-    expectStatus(res, 400)
-
-    res = response()
-    await postPersonalJob(request(svc, { query: { extra: "no" }, body: {} }), res)
-    expectStatus(res, 400)
-
-    configureAccess({ session: null })
-    res = response()
-    await postPersonalJob(request(svc, { body: {} }), res)
-    expectStatus(res, 403)
-
-    configureAccess()
-    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(true)
-    res = response()
-    await postPersonalJob(request(svc, { query: null }), res)
-    expectStatus(res, 201)
-    expect(svc.apply).toHaveBeenCalledWith(SESSION.person_id, expect.objectContaining({ personId: SESSION.person_id }), LISTING)
-
-    for (const code of ["INVALID_INPUT", "NOT_FOUND", "REAL_PERSON_IDENTITY_REQUIRED", "PHONE_REQUIRED", "PROFILE_INCOMPLETE", "CONFLICT", "ACCESS_DENIED", "UNKNOWN"]) {
-      svc.apply.mockRejectedValueOnce(code === "UNKNOWN" ? new Error("unknown") : new JobBoardError(code))
-      res = response()
-      await postPersonalJob(request(svc, { body: {} }), res)
-      expect([400, 404, 403, 409, 503]).toContain(res.status.mock.calls[0][0])
-    }
-
-    svc.apply.mockRejectedValueOnce(new JobBoardError("UNRECOGNIZED_CODE"))
-    res = response()
-    await postPersonalJob(request(svc, { body: {} }), res)
-    expectStatus(res, 503)
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      code: "JOB_APPLICATION_RETENTION_POLICY_REQUIRED",
+    }))
+    expect(port.personalSession).not.toHaveBeenCalled()
+    expect(csrf).not.toHaveBeenCalled()
+    expect(svc.apply).not.toHaveBeenCalled()
   })
 })
 
 describe("Personal candidate profile routes", () => {
-  it("reads profiles only in an enabled, query-free, email-verified session", async () => {
+  it("keeps candidate profile reads and writes closed until the central retention policy is integrated", async () => {
     const svc = serviceDouble()
-    ;(enabled as jest.Mock).mockReturnValue(false)
+    const port = configureAccess()
+
     let res = response()
     await getPersonalProfile(request(svc), res)
     expectStatus(res, 503)
-
-    ;(enabled as jest.Mock).mockReturnValue(true)
-    res = response()
-    await getPersonalProfile(request(svc, { query: { anything: "no" } }), res)
-    expectStatus(res, 400)
-
-    configureAccess({ session: null })
-    res = response()
-    await getPersonalProfile(request(svc), res)
-    expectStatus(res, 403)
-
-    configureAccess()
-    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(false)
-    res = response()
-    await getPersonalProfile(request(svc), res)
-    expectStatus(res, 403)
-
-    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(true)
-    res = response()
-    await getPersonalProfile(request(svc), res)
-    expectStatus(res, 200)
-    expect(svc.candidateProfile).toHaveBeenCalledWith(SESSION.person_id)
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      code: "JOB_CANDIDATE_RETENTION_POLICY_REQUIRED",
+    }))
 
     res = response()
-    await getPersonalProfile(request(svc, { query: null }), res)
-    expectStatus(res, 200)
-  })
-
-  it("maps profile-read typed and unexpected service errors", async () => {
-    const svc = serviceDouble()
-    for (const [code, expected] of [["INVALID_INPUT", 400], ["CONFLICT", 409], ["PROFILE_INCOMPLETE", 409], ["ACCESS_DENIED", 403], ["UNKNOWN", 503]] as const) {
-      svc.candidateProfile.mockRejectedValueOnce(code === "UNKNOWN" ? new Error("unknown") : new JobBoardError(code))
-      const res = response()
-      await getPersonalProfile(request(svc), res)
-      expectStatus(res, expected)
-    }
-
-    svc.candidateProfile.mockRejectedValueOnce(new JobBoardError("UNRECOGNIZED_CODE"))
-    const res = response()
-    await getPersonalProfile(request(svc), res)
-    expectStatus(res, 503)
-  })
-
-  it("validates profile writes and maps the session and service outcomes", async () => {
-    const svc = serviceDouble()
-    ;(enabled as jest.Mock).mockReturnValue(false)
-    let res = response()
     await postPersonalProfile(request(svc, { body: PROFILE_INPUT }), res)
     expectStatus(res, 503)
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      code: "JOB_CANDIDATE_RETENTION_POLICY_REQUIRED",
+    }))
 
-    ;(enabled as jest.Mock).mockReturnValue(true)
-    ;(csrf as jest.Mock).mockResolvedValue(false)
-    res = response()
-    await postPersonalProfile(request(svc, { body: PROFILE_INPUT }), res)
-    expectStatus(res, 403)
-
-    ;(csrf as jest.Mock).mockResolvedValue(true)
-    res = response()
-    await postPersonalProfile(request(svc, { query: { x: "1" }, body: PROFILE_INPUT }), res)
-    expectStatus(res, 400)
-
-    res = response()
-    await postPersonalProfile(request(svc, { body: { ...PROFILE_INPUT, employment_history: [{ ...PROFILE_INPUT.employment_history[0], start_date: "2026-2-31" }] } }), res)
-    expectStatus(res, 400)
-
-    configureAccess({ session: null })
-    res = response()
-    await postPersonalProfile(request(svc, { body: PROFILE_INPUT }), res)
-    expectStatus(res, 403)
-
-    configureAccess()
-    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(true)
-    res = response()
-    await postPersonalProfile(request(svc, { body: PROFILE_INPUT }), res)
-    expectStatus(res, 200)
-    expect(svc.saveCandidateProfile).toHaveBeenCalledWith(SESSION.person_id, expect.objectContaining({ personId: SESSION.person_id }), PROFILE_INPUT)
-
-    res = response()
-    await postPersonalProfile(request(svc, { query: null, body: PROFILE_INPUT }), res)
-    expectStatus(res, 200)
-
-    for (const [code, expected] of [["INVALID_INPUT", 400], ["CONFLICT", 409], ["PROFILE_INCOMPLETE", 409], ["ACCESS_DENIED", 403], ["UNKNOWN", 503]] as const) {
-      svc.saveCandidateProfile.mockRejectedValueOnce(code === "UNKNOWN" ? new Error("unknown") : new JobBoardError(code))
-      res = response()
-      await postPersonalProfile(request(svc, { body: PROFILE_INPUT }), res)
-      expectStatus(res, expected)
-    }
+    expect(port.personalSession).not.toHaveBeenCalled()
+    expect(csrf).not.toHaveBeenCalled()
+    expect(svc.candidateProfile).not.toHaveBeenCalled()
+    expect(svc.saveCandidateProfile).not.toHaveBeenCalled()
   })
 })
 
