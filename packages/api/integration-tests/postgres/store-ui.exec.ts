@@ -511,11 +511,21 @@ export default async function({container}:any){
       await verifyAdminSmtp(browser,other,container,A.person,B.person,q,smtpGuard!)
       return
     }
-    const q1q2Ctx = { browser, reviewer, q, until, foundation, container, organizations, alphaMember, ownerStoreId, A, B, rand, native, primary, memberships, stores, products, crt, host, binding, cookie, betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter, memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId, secondGammaOwnerId, sales, region, certificate, applicationName, applicationId, sameRequest, groupInput, groupChange, companyRight, choice, candidate }
-    await runQ1PersonMobileAndStoreDraftSuite(q1q2Ctx)
-    await runQ1StaffProvisionAndPausedStoreSuite(q1q2Ctx)
-    await runQ1MemberDraftAccessAndPaginationSuite(q1q2Ctx)
-    await runQ2BuyerPurchaseRegionsAndPricelistSuite(q1q2Ctx)
+    const q1q2Ctx: Record<string, any> = {
+      browser, q, until, foundation, container, organizations, A, B, rand, native, primary,
+      crt, host, browsers, assertWcag22AxeInChrome, otp, reg, member, u,
+      memberEmail, memberPassword, secondaryMfa, secondaryEnrolledCounter,
+      betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
+      sales, certificate,
+    }
+    Object.assign(q1q2Ctx, await runQ1PersonMobileAndStoreDraftSuite(q1q2Ctx))
+    Object.assign(q1q2Ctx, await runQ1StaffProvisionAndPausedStoreSuite(q1q2Ctx))
+    Object.assign(q1q2Ctx, await runQ1MemberDraftAccessAndPaginationSuite(q1q2Ctx))
+    Object.assign(q1q2Ctx, await runQ2BuyerPurchaseRegionsAndPricelistSuite(q1q2Ctx))
+    const {
+      ownerStoreId, scopedCatalog, reviewer, alphaMember, products, binding, cookie,
+      gammaSellerId, zeroOrderGroupId, secondGammaOwnerId, region,
+    } = q1q2Ctx
 
     // B22 follow is a Buyer Organization-owned relationship (not a Person
     // wishlist, native Customer permission, group price or checkout grant).
