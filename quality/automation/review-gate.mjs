@@ -1468,7 +1468,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
       const mergeSha = fetchMergeSha()
       const planDoc = fetchPlan(mergeSha)
       const requiredStatusChecks = fetchRequiredContexts()
-      const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
+      ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
         requiredContexts: requiredStatusChecks?.contexts ?? null,
         requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
         checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
