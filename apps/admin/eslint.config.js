@@ -23,4 +23,13 @@ export default defineConfig([
       },
     },
   },
+  {
+    // Medusa's file-based router consumes the named `config` export as route
+    // metadata. Apply this override after the Vite preset so the framework
+    // metadata export is exempt without disabling component refresh checks.
+    files: ['src/routes/**/*.{ts,tsx}'],
+    rules: {
+      'react-refresh/only-export-components': ['error', { allowExportNames: ['config'] }],
+    },
+  },
 ])
