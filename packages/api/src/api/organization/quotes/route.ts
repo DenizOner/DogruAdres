@@ -6,6 +6,7 @@ import type QuoteModuleService from "../../../modules/dogruadres-quote/service"
 import {
   quoteHasUnknownLegacyTarget_,
   trustedQuoteTarget_,
+  decodeQuoteCursor,
   type QuoteAuthorizationAdapter,
 } from "../../../modules/dogruadres-quote/service"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
@@ -55,11 +56,11 @@ function buildPolicyAAdapter(
     const actorId = orgDecision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("QUOTE_ACCESS_DENIED")
     if (!["owner", "admin", "member"].includes(activeOrg.role)) throw new Error("QUOTE_ACCESS_DENIED")
-    // Destructive settings/deletion actions require an explicit KM-02/KM-03
-    // group or personal grant. quote.approve intentionally follows the central
-    // MEMBER_BASELINE policy and still retains the service-level four-eyes rule.
+    // Approval is deliberately separate from quote.update (#779). Non-Owners
+    // must hold the current audited KM-02/KM-03 quote.approve grant; delete and
+    // settings retain their own distinct permissions. The service repeats this gate.
     if (
-      (operation === "delete" || operation === "settings") &&
+      (operation === "delete" || operation === "settings" || operation === "approve") &&
       activeOrg.role !== "owner"
     ) {
       const membershipId = (activeOrg as any).membership_id ?? (activeOrg as any).id
@@ -68,7 +69,7 @@ function buildPolicyAAdapter(
         granted = typeof membershipId === "string" &&
           await accessSvc.personalEffectivePermission(
             membershipId,
-            operation === "delete" ? "quote.delete" : "quote.settings",
+            operation === "delete" ? "quote.delete" : operation === "settings" ? "quote.settings" : "quote.approve",
           )
       } catch {
         granted = false
@@ -264,12 +265,38 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     return res.status(403).json({ message: "Yetkisiz erişim" })
   }
 
+  // The UI may only offer approval to an active protected Owner or a
+  // non-Owner whose current audited group/personal quote.approve grant
+  // is effective. Mutation routes still re-check the permission at write time.
+  let canApprove = activeOrg.role === "owner"
+  if (!canApprove) {
+    const membershipId = (activeOrg as any).membership_id
+    try {
+      canApprove = typeof membershipId === "string" &&
+        await accessSvc.personalEffectivePermission(membershipId, "quote.approve")
+    } catch {
+      canApprove = false
+    }
+  }
+
   const quoteSvc = req.scope.resolve(DOGRUADRES_QUOTE_MODULE) as QuoteModuleService
   const limitRaw = req.query?.limit !== undefined ? Number(req.query.limit) : 100
   const offsetRaw = req.query?.offset !== undefined ? Number(req.query.offset) : 0
+  const cursorRaw = req.query?.cursor
   if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100 || !Number.isInteger(offsetRaw) || offsetRaw < 0) {
     return res.status(400).json({ message: "Geçersiz sayfalama parametresi" })
   }
+  if (cursorRaw !== undefined && (typeof cursorRaw !== "string" || cursorRaw.length > 512)) {
+    return res.status(400).json({ message: "Geçersiz teklif listesi imleci" })
+  }
+  try {
+    decodeQuoteCursor(cursorRaw)
+  } catch {
+    return res.status(400).json({ message: "Geçersiz teklif listesi imleci" })
+  }
+  // New clients without an explicit offset use stable keyset pagination.
+  // Supplying offset keeps the previous API contract available.
+  const useCursor = cursorRaw !== undefined || req.query?.offset === undefined
   let contactId: string | null = null
   // #779 G02: recipient_contact_id query name is kept for compatibility
   // but now selects by commercial TARGET; target_contact_id is the
@@ -280,8 +307,35 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     if (!/^[A-Za-z0-9_-]{4,128}$/.test(v)) return res.status(400).json({ message: "Geçerli rehber kişi kimliği gerekli" })
     contactId = v
   }
-  const [page, settings, names, companySnapshot] = await Promise.all([
-    quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw, targetContactId: contactId }),
+  // Initialize explicitly so the coverage report can attribute this
+  // runtime binding; a type-only declaration emits no JavaScript statement.
+  let page: Awaited<ReturnType<QuoteModuleService["listLiveQuotes"]>> = undefined as unknown as Awaited<ReturnType<QuoteModuleService["listLiveQuotes"]>>
+  try {
+    // The module service has no guaranteed request-scoped PostgreSQL handle.
+    // Pass the same Medusa connection used by this route's other SQL reads so
+    // keyset pagination works in the real HTTP/Chrome runtime, not only tests.
+    const pageConnection = useCursor
+      ? req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> }
+      : undefined
+    page = await quoteSvc.listLiveQuotes(
+      activeOrg.id,
+      vehicleId,
+      useCursor
+        ? { limit: limitRaw, cursor: (cursorRaw as string | undefined) ?? null, useCursor: true, targetContactId: contactId }
+        : { limit: limitRaw, offset: offsetRaw, targetContactId: contactId },
+      pageConnection
+    )
+  } catch (err: any) {
+    const message = String(err?.message ?? "")
+    if (message === "QUOTE_CURSOR_INVALID") {
+      return res.status(400).json({ message: "Geçersiz teklif listesi imleci" })
+    }
+    if (message === "QUOTE_HISTORY_PG_UNAVAILABLE" || message === "QUOTE_CURSOR_ROW_INVALID") {
+      return res.status(503).json({ message: "Teklif listesi sayfalama hizmeti kullanılamıyor" })
+    }
+    throw err
+  }
+  const [settings, names, companySnapshot] = await Promise.all([
     quoteSvc.getOrgSettings(activeOrg.id),
     resolveDisplayNames(req, orgParam),
     resolveCompanySnapshot(req, orgParam),
@@ -333,15 +387,23 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   return res.status(200).json({
     organization_id: activeOrg.id,
     role: activeOrg.role,
+    permissions: { can_approve: canApprove },
     settings,
     company_profile: companyProfile,
-    quotes: page.quotes.map((q: any) => ({ ...sanitizeQuoteForClient(q, names), sends: sendsByQuote[String(q.id)] ?? [] })),
+    quotes: page.quotes.map((q: any) => ({
+      ...sanitizeQuoteForClient(q, names),
+      sends: sendsByQuote[String(q.id)] ?? [],
+      // The four-eyes UI hint is derived without returning the creator's Person ID.
+      can_approve: canApprove && typeof orgDecision?.person_id === "string" &&
+        q.created_by_person_id !== orgDecision.person_id,
+    })),
     quote_sends: sendsByQuote,
     quote_sends_page: sendsPages,
     total: page.total,
     limit: page.limit,
     offset: page.offset,
     has_more: page.has_more,
+    next_cursor: page.next_cursor ?? null,
   })
 }
 

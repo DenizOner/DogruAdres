@@ -102,18 +102,68 @@ export function decodeRehberCursor(raw: unknown): RehberCursorKey | null {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("bad cursor")
     if (Object.keys(item).sort().join(",") !== "id,t" || typeof item.t !== "string" || typeof item.id !== "string") throw new Error("bad cursor")
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(item.id) || !Number.isFinite(Date.parse(item.t))) throw new Error("bad cursor")
-    return { t: new Date(item.t).toISOString(), id: item.id }
+    // Preserve PostgreSQL microseconds: converting through Date would truncate
+    // the cursor timestamp and can repeat/skip contacts sharing one millisecond.
+    return { t: item.t, id: item.id }
   } catch {
     throw new Error("REHBER_CURSOR_INVALID")
   }
 }
+ 
+/**
+ * Resolve a query executor for the Rehber's exact keyset projection. Keep the
+ * same ordering used by module services: transaction -> module connection ->
+ * MikroORM connection. The injected seam is reserved for deterministic tests.
+ */
+export function resolveRehberPageExecutor_(
+  sharedContext: any,
+  moduleConnection: { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined,
+  baseRepository: any,
+  injected?: (sql: string, params: unknown[]) => Promise<any>,
+) {
+  type Executor = { execute: (sql: string, params: unknown[]) => Promise<any> }
+  if (injected) return { execute: injected } as Executor
+  const tm = sharedContext?.transactionManager as Executor | undefined
+  if (tm && typeof tm.execute === "function") {
+    return { execute: (sql: string, params: unknown[]) => tm.execute(sql, params) } as Executor
+  }
+  if (moduleConnection && typeof moduleConnection.raw === "function") {
+    return {
+      execute: async (sql: string, params: unknown[]) => {
+        const result = await moduleConnection.raw!(sql, params)
+        return result?.rows ?? result
+      },
+    } as Executor
+  }
+  const em = baseRepository?.__em__ as any
+  const conn = typeof em?.getConnection === "function" ? em.getConnection() : undefined
+  if (conn && typeof conn.execute === "function") {
+    return { execute: (sql: string, params: unknown[]) => conn.execute(sql, params) } as Executor
+  }
+  const repoConn = baseRepository?.getConnection?.() as any
+  if (repoConn && typeof repoConn.execute === "function") {
+    return { execute: (sql: string, params: unknown[]) => repoConn.execute(sql, params) } as Executor
+  }
+  return {
+    execute: async () => {
+      throw new Error("REHBER_CURSOR_PG_UNAVAILABLE")
+    },
+  } as Executor
+}
+
 
 /** Escape LIKE/ILIKE wildcards so user search text cannot widen the match. */
 export function escapeRehberLike(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")
 }
 
-export type RehberMutationContext = Context
+export type RehberPageConnection = {
+  raw?: (sql: string, params: unknown[]) => Promise<any>
+}
+export type RehberMutationContext = Context & {
+  /** Request-scoped Medusa PostgreSQL connection for route-level keyset reads. */
+  rehberPageConnection?: RehberPageConnection
+}
 
 const RehberBaseService = MedusaService({
   OrgContact,
@@ -1215,27 +1265,22 @@ export default class RehberModuleService extends RehberBaseService {
   async listContactsPage(
     organizationId: string,
     options: { cursor?: string | null; limit?: number; q?: string | null; contact_type?: string; status?: string } = {},
-    @MedusaContext() sharedContext: Context = {}
+    @MedusaContext() sharedContext: RehberMutationContext | undefined
   ) {
+    // The context decorator may supply its own object before JavaScript
+    // parameter defaults run. Normalize explicitly so both decorated runtime
+    // calls and direct service tests share one stable context value.
+    sharedContext ??= {}
     const limit = clampRehberPageLimit(options.limit)
     const cursor = decodeRehberCursor(options.cursor)
     const qRaw = typeof options.q === "string" ? options.q.trim() : ""
     if (qRaw.length > 100) throw new RehberInputError("Arama metni çok uzun")
-    const filters: Record<string, any> = { organization_id: organizationId, deleted_at: null }
-    if (options.contact_type) filters.contact_type = options.contact_type
-    if (options.status) filters.status = options.status
-    const ands: Record<string, any>[] = []
-    if (cursor) {
-      ands.push({
-        $or: [
-          { created_at: { $gt: new Date(cursor.t) } },
-          { created_at: new Date(cursor.t), id: { $gt: cursor.id } },
-        ],
-      })
-    }
+
+    // Relationship/channel searches are resolved to a bounded contact-ID set;
+    // the card page itself is fetched with exact PostgreSQL keyset precision.
+    const matchedIds = new Set<string>()
+    const pattern = qRaw ? "%" + escapeRehberLike(qRaw) + "%" : null
     if (qRaw) {
-      const pattern = `%${escapeRehberLike(qRaw)}%`
-      const matchedIds = new Set<string>()
       const rels = await this.listOrgContactRelationships(
         {
           organization_id: organizationId,
@@ -1256,34 +1301,109 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
       for (const c of chans as any[]) matchedIds.add(String(c.contact_id))
-      const searchOr: Record<string, any>[] = [
-        { display_name: { $ilike: pattern } },
-        { legal_name: { $ilike: pattern } },
-        { company_alias: { $ilike: pattern } },
-        { business_email: { $ilike: pattern } },
-        { business_phone: { $ilike: pattern } },
-      ]
-      if (matchedIds.size > 0) searchOr.push({ id: { $in: [...matchedIds] } })
-      ands.push({ $or: searchOr })
     }
-    if (ands.length === 1) Object.assign(filters, ands[0])
-    else if (ands.length > 1) filters.$and = ands
 
-    const rows = await this.listOrgContacts(
-      filters,
-      { take: limit + 1, order: { created_at: "ASC", id: "ASC" } },
-      sharedContext
+    const where = [
+      'c."organization_id" = ?',
+      'c."deleted_at" IS NULL',
+      ' (?::timestamptz IS NULL OR (c."created_at", c."id") > (?::timestamptz, ?::text))',
+      ' (?::text IS NULL OR c."contact_type" = ?::text)',
+      ' (?::text IS NULL OR c."status" = ?::text)',
+    ]
+    const params: unknown[] = [
+      organizationId,
+      cursor?.t ?? null,
+      cursor?.t ?? null,
+      cursor?.id ?? null,
+      options.contact_type ?? null,
+      options.contact_type ?? null,
+      options.status ?? null,
+      options.status ?? null,
+    ]
+    if (qRaw && pattern !== null) {
+      const search = [
+        'c."display_name" ILIKE ?::text',
+        'c."legal_name" ILIKE ?::text',
+        'c."company_alias" ILIKE ?::text',
+        'c."business_email" ILIKE ?::text',
+        'c."business_phone" ILIKE ?::text',
+      ]
+      params.push(pattern, pattern, pattern, pattern, pattern)
+      const ids = [...matchedIds]
+      if (ids.length > 0) {
+        search.push('c."id" IN (' + ids.map(() => "?::text").join(",") + ")")
+        params.push(...ids)
+      }
+      where.push(" (" + search.join(" OR ") + ")")
+    }
+
+    const query = [
+      `SELECT c."id", to_char(c."created_at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursor_created_at"`,
+      'FROM "da_org_contact" c',
+      "WHERE " + where.join(" AND "),
+      'ORDER BY c."created_at" ASC, c."id" ASC',
+      "LIMIT ?",
+    ].join(" ")
+    params.push(limit + 1)
+
+    const executor = resolveRehberPageExecutor_(
+      sharedContext,
+      sharedContext.rehberPageConnection ?? (this as any).__pg_connection__,
+      (this as any).baseRepository_,
+      (this as any).rehberPageExecute_,
     )
-    const fetched: any[] = (Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || [])
-      .filter((r: any) => r && !r.deleted_at)
-    const contacts = fetched.slice(0, limit)
-    const hasMore = fetched.length > limit
+    const rawResult: any = await executor.execute(query, params)
+    const rawRows: any[] = Array.isArray(rawResult?.rows)
+      ? rawResult.rows
+      : Array.isArray(rawResult?.[0])
+        ? rawResult[0]
+        : Array.isArray(rawResult)
+          ? rawResult
+          : []
+    const liveRows = rawRows.filter((row: any) => row && typeof row.id === "string")
+    const hasMore = liveRows.length > limit
+    const pageKeys = liveRows.slice(0, limit)
+
+    // Fetch canonical model rows through Medusa's generated service, then
+    // restore the exact order from the raw SQL page. Cursor text remains
+    // separate from Date-valued model fields so microseconds are not lost.
+    const pageIds = pageKeys.map((row: any) => String(row.id))
+    let contacts: any[] = []
+    if (pageIds.length > 0) {
+      const contactFilter: Record<string, any> = {
+        organization_id: organizationId,
+        deleted_at: null,
+        id: { $in: pageIds },
+      }
+      if (options.contact_type) contactFilter.contact_type = options.contact_type
+      if (options.status) contactFilter.status = options.status
+      const contactResult: any = await this.listOrgContacts(
+        contactFilter,
+        { take: pageIds.length },
+        sharedContext
+      )
+      const modelRows: any[] = (Array.isArray(contactResult?.[0]) ? contactResult[0] : contactResult) || []
+      const byId = new Map(modelRows.filter((row: any) => row && !row.deleted_at).map((row: any) => [String(row.id), row]))
+      contacts = pageIds.map((id) => byId.get(id)).filter(Boolean)
+    }
+
+    const last = pageKeys[pageKeys.length - 1]
+    const lastTime = last?._cursor_created_at
+    if (hasMore && (
+      typeof lastTime !== "string" ||
+      !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$/.test(lastTime) ||
+      !Number.isFinite(Date.parse(lastTime)) ||
+      !last?.id
+    )) {
+      throw new Error("REHBER_CURSOR_ROW_INVALID")
+    }
+
     // S6b/A5: bounded relationship-state projection for the page so UIs
     // derive depart/badge from real relationships, not legacy columns.
     if (contacts.length > 0) {
-      const pageIds = contacts.map((c: any) => String(c.id))
+      const contactsPageIds = contacts.map((c: any) => String(c.id))
       const rels = await this.listOrgContactRelationships(
-        { organization_id: organizationId, deleted_at: null, contact_id: { $in: pageIds } },
+        { organization_id: organizationId, deleted_at: null, contact_id: { $in: contactsPageIds } },
         { take: 500 },
         sharedContext
       )
@@ -1300,12 +1420,11 @@ export default class RehberModuleService extends RehberBaseService {
         c.employee_relationship_ended = list.some((r: any) => r.relationship_type === "employee" && r.ends_at)
       }
     }
-    const last = contacts[contacts.length - 1]
-    const lastTime = last?.created_at instanceof Date ? last.created_at.toISOString() : String(last?.created_at ?? "")
+
     return {
       contacts,
       has_more: hasMore,
-      next_cursor: hasMore && last ? encodeRehberCursor({ t: lastTime, id: String(last.id) }) : null,
+      next_cursor: hasMore && last ? encodeRehberCursor({ t: String(lastTime), id: String(last.id) }) : null,
       limit,
     }
   }
