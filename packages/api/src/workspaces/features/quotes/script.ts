@@ -467,7 +467,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(typeof editBtn.setAttribute==='function')editBtn.setAttribute('aria-label',q.quote_number+' teklifini düzenle ve yeni sürüm oluştur');
       editBtn.onclick=()=>openEditQuoteForm(q);
       acts.append(cloneBtn,editBtn);
-      if(effectiveStatus==='draft'&&permissions?.can_approve===true){
+      if(effectiveStatus==='draft'&&permissions?.can_approve===true&&q.can_approve===true){
         const approveBtn=document.createElement('button');approveBtn.type='button';approveBtn.className='da-btn da-btn-sm da-btn-primary';approveBtn.textContent='Onayla';
         if(typeof approveBtn.setAttribute==='function')approveBtn.setAttribute('aria-label',q.quote_number+' teklifini onayla');
         approveBtn.onclick=async()=>{
