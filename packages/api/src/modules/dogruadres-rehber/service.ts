@@ -1265,8 +1265,12 @@ export default class RehberModuleService extends RehberBaseService {
   async listContactsPage(
     organizationId: string,
     options: { cursor?: string | null; limit?: number; q?: string | null; contact_type?: string; status?: string } = {},
-    @MedusaContext() sharedContext: RehberMutationContext = {}
+    @MedusaContext() sharedContext: RehberMutationContext | undefined
   ) {
+    // The context decorator may supply its own object before JavaScript
+    // parameter defaults run. Normalize explicitly so both decorated runtime
+    // calls and direct service tests share one stable context value.
+    sharedContext ??= {}
     const limit = clampRehberPageLimit(options.limit)
     const cursor = decodeRehberCursor(options.cursor)
     const qRaw = typeof options.q === "string" ? options.q.trim() : ""
