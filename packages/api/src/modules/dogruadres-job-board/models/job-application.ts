@@ -1,7 +1,7 @@
 import { model } from "@medusajs/framework/utils"
 export const JobApplication = model.define("da_job_application", {
   id: model.id({prefix:"dajapp"}).primaryKey(),
-  listing_id:model.text(), organization_id:model.text(), person_id:model.text(),
+  listing_id:model.text(), organization_id:model.text(), person_id:model.text(), candidate_profile_id:model.text(),
   status:model.enum(["submitted","reviewing","accepted","rejected","withdrawn"]).default("submitted"),
   submitted_at:model.dateTime(), profile_version_at_submission:model.number(), version:model.number().default(1),
   retention_class:model.text().default("job-applications"),
