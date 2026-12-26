@@ -1752,11 +1752,11 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       let permissionCalls = 0
       const accessService = {
         personalOrganizations: async () => ({
+          person_id: "p_quote_01",
           organizations: [{
             id: "daorg_01",
             role,
             membership_id: "mem_quote_01",
-            person_id: "p_quote_01",
             protected_owner: role === "owner",
           }],
         }),
