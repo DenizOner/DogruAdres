@@ -852,6 +852,18 @@ jobs:
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "DogruAdres coverage candidate reports: $count"
+      # The security and Company-launcher focused suites intentionally run in
+      # separate Bun processes: the latter mocks Job Board authorization.
+      # Their LCOV files can therefore contain low-hit incidental records for
+      # the other suite's source. Keep each focused report scoped to its owning
+      # source, but only after proving that source is fully line-covered.
+      # The complete API unit-all report remains uploaded unchanged, and the
+      # coverage-completeness guard still evaluates every changed source.
+      - name: Normalize focused LCOV source ownership
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.docs_classify.outputs.application_tests == 'true' }}
+        run: |
+          node --test quality/ci/normalize-focused-lcov.test.mjs
+          node quality/ci/normalize-focused-lcov.mjs
       # Short-lived diagnostic copy of the exact normalized LCOV payload.
       # This is non-gating and contains coverage paths/counts, not source code.
       - name: Preserve normalized LCOV diagnostics (5 days)
