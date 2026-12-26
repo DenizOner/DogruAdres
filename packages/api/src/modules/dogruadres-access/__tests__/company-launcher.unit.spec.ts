@@ -412,3 +412,42 @@ describe("Job Board Company launcher live permission projection", () => {
     )).rejects.toBeInstanceOf(CompanyLauncherConflict)
   })
 })
+
+
+
+describe("Company launcher persisted version boundary", () => {
+  const allowed = companyLauncherAvailable("owner")
+
+  it.each([
+    ["fractional", 1.5],
+    ["negative", -1],
+    ["above PostgreSQL integer range", 2147483647],
+    ["not a safe integer", Number.MAX_SAFE_INTEGER + 1],
+    ["not numeric", Number.NaN],
+  ])("rejects a %s persisted version before projecting stored preferences", (_label, version) => {
+    expect(() => companyLauncherProject({
+      app_ids: ["organization"],
+      collapsed_ids: [],
+      version,
+    }, allowed)).toThrow(CompanyLauncherInvalid)
+  })
+
+  it("treats malformed collapsed JSON and non-array JSON as no collapsed preferences", () => {
+    expect(companyLauncherProject({
+      app_ids: JSON.stringify(["buyer"]),
+      collapsed_ids: "{broken-json",
+      version: 2,
+    }, allowed)).toEqual({
+      app_ids: ["buyer", ...allowed.filter(id => id !== "buyer")],
+      collapsed_ids: [],
+      available_ids: allowed,
+      version: 2,
+    })
+
+    expect(companyLauncherProject({
+      app_ids: JSON.stringify(["buyer"]),
+      collapsed_ids: JSON.stringify({ buyer: true }),
+      version: 2,
+    }).collapsed_ids).toEqual([])
+  })
+})
