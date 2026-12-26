@@ -1,5 +1,31 @@
 // Kişisel konsol istemci betiği: launchers.ts
 export const scriptLaunchers: string = `  let companyMove=null;
+  async function openCompanyLauncherTarget(id,meta,link,data,scope){
+    const live=()=>companyLauncherData===data&&
+      companyLauncherRequest===scope.request&&
+      organizationRequest===scope.organizationRequest&&
+      viewEpoch===scope.epoch&&currentPersonId===scope.person&&
+      currentOrg===scope.org&&!!scope.person&&!!scope.org&&
+      !companyLauncherBusy&&!document.hidden&&
+      !el('workspace').hidden&&!el('company-launcher-panel').hidden;
+    if(!live()||link.hidden||link.disabled||!link.isConnected)return;
+    if(id==='job-board'){
+      await loadJobBoardOrganization(scope.org,scope.organizationRequest);
+      if(!live()||link.hidden||link.disabled||!link.isConnected)return;
+    }
+    const target=document.getElementById(meta.target);
+    if(!target||target.hidden||target.closest('[hidden]')||
+       target.classList.contains('da-collapsed-section')){
+      // The Job Board loader writes its own permission/availability status.
+      if(id!=='job-board')el('company-launcher-status').textContent=
+        'Bu işlem şu anda kullanılamıyor. Güncel yetkinizi ve sayfayı yenileyin.';
+      return;
+    }
+    target.setAttribute('tabindex','-1');
+    if(typeof target.scrollIntoView==='function')target.scrollIntoView({block:'start'});
+    if(typeof target.focus==='function')target.focus();
+  }
+
   function clearCompanyLauncher(){
     cancelCompanyMove();
     ++companyLauncherRequest;companyLauncherData=null;companyLauncherBusy=false;
@@ -12,7 +38,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
     return data && data.organization_id===org &&
       Number.isSafeInteger(data.version) && data.version>=0 &&
       Array.isArray(data.available_ids) && data.available_ids.length>=1 &&
-      data.available_ids.length<=8 &&
+      data.available_ids.length<=9 &&
       Array.isArray(data.app_ids) &&
       data.app_ids.length===data.available_ids.length &&
       Array.isArray(data.collapsed_ids) &&
@@ -274,6 +300,10 @@ export const scriptLaunchers: string = `  let companyMove=null;
     list.replaceChildren();
     const data=companyLauncherData;
     if(!data)return;
+    const launcherScope={
+      request:companyLauncherRequest,organizationRequest,epoch:viewEpoch,
+      person:currentPersonId,org:currentOrg,
+    };
     el('company-launcher-reset').disabled=companyLauncherBusy;
     for(let idx=0;idx<data.app_ids.length;idx++){
       const id=data.app_ids[idx],meta=companyLauncherTargets[id];
@@ -324,19 +354,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
       link.type='button';link.dataset.companyAction='open';
       link.textContent=meta.label+' bölümüne git';
       link.hidden=hidden;link.disabled=companyLauncherBusy;
-      link.onclick=()=>{
-        if(companyLauncherData!==data||companyLauncherBusy||!currentPersonId||!currentOrg||
-           document.hidden||el('workspace').hidden||el('company-launcher-panel').hidden||link.hidden||link.disabled)return;
-        const target=document.getElementById(meta.target);
-        if(!target||target.hidden||target.closest('[hidden]')||target.classList.contains('da-collapsed-section')){
-          el('company-launcher-status').textContent=
-            'Bu işlem şu anda kullanılamıyor. Güncel yetkinizi ve sayfayı yenileyin.';
-          return;
-        }
-        target.setAttribute('tabindex','-1');
-        if(typeof target.scrollIntoView==='function')target.scrollIntoView({block:'start'});
-        if(typeof target.focus==='function')target.focus();
-      };
+      link.onclick=()=>void openCompanyLauncherTarget(id,meta,link,data,launcherScope);
       card.append(link);
       list.append(card);
     }
@@ -375,6 +393,33 @@ export const scriptLaunchers: string = `  let companyMove=null;
     'catalog-merges':{label:'Kanonik ürün eşleme',target:'catalog-merges-panel',href:'/dashboard/catalog-merges'},
     'job-moderation':{label:'İş ilanları moderasyonu',target:'platform-job-board-panel'}
   };
+  async function openPlatformLauncherTarget(id,meta,link,live,data){
+    if(!live()||link.disabled||link.hidden||!data.available_ids.includes(id))return;
+    if(id==='store-name-transfers'&&!await openNameTransfer())return;
+    if(!live())return;
+    if(id==='job-moderation'){
+      await loadPlatformJobBoard();
+      if(!live())return;
+    }
+    if(meta.href){
+      window.location.assign(meta.href);
+      return;
+    }
+    if(id==='store-policy'&&el('platform-store-policy-panel')?.hidden){
+      el('platform-store-policy-open')?.click();
+    }
+    const target=document.getElementById(meta.target);
+    if(!target||target.hidden){
+      // The moderation loader already explains access failures in its own panel.
+      if(id!=='job-moderation')el('platform-launcher-status').textContent=
+        'Bu işlem şu anda kullanılamıyor. Güncel yetkinizi ve sayfayı yenileyin.';
+      return;
+    }
+    target.setAttribute('tabindex','-1');
+    if(typeof target.scrollIntoView==='function')target.scrollIntoView({block:'start'});
+    if(typeof target.focus==='function')target.focus();
+  }
+
   function clearPlatformLauncher(){
     if(typeof clearNameTransfer==='function')clearNameTransfer();
     ++platformLauncherRequest;platformLauncherData=null;platformLauncherBusy=false;platformLauncherPending=false;
@@ -389,7 +434,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
     return data &&
       Number.isSafeInteger(data.version) && data.version>=0 &&
       Array.isArray(data.available_ids) && data.available_ids.length>=1 &&
-      data.available_ids.length<=12 &&
+      data.available_ids.length<=13 &&
       Array.isArray(data.app_ids) &&
       data.app_ids.length===data.available_ids.length &&
       Array.isArray(data.collapsed_ids) &&
@@ -565,27 +610,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
       link.type='button';link.dataset.platformAction='open';
       link.textContent=meta.label+' bölümüne git';
       link.hidden=hidden;link.disabled=platformLauncherBusy;
-      link.onclick=async()=>{
-        if(!live()||link.disabled||link.hidden||!data.available_ids.includes(id))return;
-        if(id==='store-name-transfers'&&!await openNameTransfer())return;
-        if(!live())return;
-        if(meta.href){
-          window.location.assign(meta.href);
-          return;
-        }
-        if(id==='store-policy'&&el('platform-store-policy-panel')?.hidden){
-          el('platform-store-policy-open')?.click();
-        }
-        const target=document.getElementById(meta.target);
-        if(!target||target.hidden){
-          el('platform-launcher-status').textContent=
-            'Bu işlem şu anda kullanılamıyor. Güncel yetkinizi ve sayfayı yenileyin.';
-          return;
-        }
-        target.setAttribute('tabindex','-1');
-        if(typeof target.scrollIntoView==='function')target.scrollIntoView({block:'start'});
-        if(typeof target.focus==='function')target.focus();
-      };
+      link.onclick=()=>void openPlatformLauncherTarget(id,meta,link,live,data);
       card.append(link);
       card.ondragstart=event=>{
         if(!live()||!event.dataTransfer){event.preventDefault();return}

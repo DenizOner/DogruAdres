@@ -6,7 +6,7 @@
 // Canonical superset for route parsing; live role validation still limits writes.
 export const ALL_COMPANY_LAUNCHER_IDS = [
   "organization", "vehicles", "memberships", "store-applications",
-  "org-stores", "product-drafts", "buyer", "audit-timeline",
+  "org-stores", "product-drafts", "buyer", "audit-timeline", "job-board",
 ] as const
 export type CompanyLauncherId = typeof ALL_COMPANY_LAUNCHER_IDS[number]
 
@@ -19,10 +19,15 @@ export class CompanyLauncherConflict extends Error {
 
 const OWNER = ALL_COMPANY_LAUNCHER_IDS
 const BASE = OWNER.filter(id => id !== "memberships" && id !== "audit-timeline")
-export function companyLauncherAvailable(role: string): CompanyLauncherId[] {
+export function companyLauncherAvailable(role: string, hasJobBoardPermission = false): CompanyLauncherId[] {
   // The current, unrevoked protected-Owner role has already been established
   // using Foundation membership and protected-owner ACL, not caller input.
-  return [...(role === "owner" ? OWNER : BASE)]
+  // Other members see Job Board navigation only after the server calculates
+  // a live listing-management or application read/manage permission.
+  const available = [...(role === "owner" ? OWNER : BASE)]
+  return role === "owner"
+    ? available
+    : available.filter(id => id !== "job-board" || hasJobBoardPermission)
 }
 const parse = (input: unknown): unknown[] => {
   if (Array.isArray(input)) return input
