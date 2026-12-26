@@ -51,7 +51,10 @@ export const htmlJobBoardOrganization: string = `  <section id="company-job-boar
     </div>
     <div id="company-job-listings" class="da-list-container"></div>
     <section id="company-job-applications" class="da-card da-card-inset" hidden aria-labelledby="company-job-applications-title">
-      <h3 id="company-job-applications-title" class="da-card-header-title">İlana gelen başvurular</h3>
+      <div class="da-card-header">
+        <h3 id="company-job-applications-title" class="da-card-header-title">İlana gelen başvurular</h3>
+        <button type="button" id="company-job-applications-all" class="da-btn da-btn-sm" hidden>Tüm başvurular</button>
+      </div>
       <p id="company-job-applications-status" role="status" aria-live="polite" class="da-status-text"></p>
       <div id="company-job-applications-list"></div>
     </section>
