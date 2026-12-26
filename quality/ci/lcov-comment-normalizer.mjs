@@ -3,20 +3,23 @@
 // Executable DA counters and every FN/BRDA/summary record are retained unchanged.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs"
 import { createRequire } from "node:module"
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, isAbsolute, join, relative, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 const require = createRequire(import.meta.url)
 const ts = require("typescript")
 const REPO_ROOT = process.cwd()
 const SUPPORTED_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"])
-const TRIVIA_NAMES = new Set([
-  "WhitespaceTrivia",
-  "NewLineTrivia",
-  "SingleLineCommentTrivia",
-  "MultiLineCommentTrivia",
-  "ShebangTrivia",
-  "ConflictMarkerTrivia",
-  "NonTextFileMarkerTrivia",
+// Enum reverse-mapping uses aliases such as FirstTriviaToken for
+// SingleLineCommentTrivia, so compare numeric kinds rather than display names.
+const TRIVIA_KINDS = new Set([
+  ts.SyntaxKind.SingleLineCommentTrivia,
+  ts.SyntaxKind.MultiLineCommentTrivia,
+  ts.SyntaxKind.NewLineTrivia,
+  ts.SyntaxKind.WhitespaceTrivia,
+  ts.SyntaxKind.ShebangTrivia,
+  ts.SyntaxKind.ConflictMarkerTrivia,
+  ts.SyntaxKind.NonTextFileMarkerTrivia,
 ])
 
 function lineAt(content, offset) {
@@ -38,10 +41,9 @@ export function getCommentOnlyLines(content, filePath = "source.ts") {
   const linesWithCodeTokens = new Set()
   let token = scanner.scan()
   while (token !== ts.SyntaxKind.EndOfFileToken) {
-    const tokenName = ts.SyntaxKind[token]
     const start = scanner.getTokenPos()
     const end = scanner.getTextPos()
-    if (!TRIVIA_NAMES.has(tokenName)) {
+    if (!TRIVIA_KINDS.has(token)) {
       const firstLine = lineAt(content, start)
       const lastLine = lineAt(content, Math.max(start, end - 1))
       for (let line = firstLine; line <= lastLine; line++) {
@@ -181,7 +183,7 @@ function main() {
   )
 }
 
-if (process.argv[1] && import.meta.url === new URL("file://" + resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     main()
   } catch (error) {
