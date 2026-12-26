@@ -1502,7 +1502,12 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (s.author !== api('user').login) throw Error('Only the accountable PR author may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
     if (body === s.body) return 'unchanged'
-    if (stableReadFingerprint(s) !== stableReadFingerprint(load(pr))) throw Error('PR changed before write')
+    // The pre-write comparison uses the same source-only fingerprint as load();
+    // fetching CI/artifacts again cannot affect this decision because CI is
+    // deliberately excluded from stableReadFingerprint(). The post-write load
+    // still rechecks the full evidence and exact checkpoint binding.
+    const beforeWrite = read(pr, { includeCi: false })
+    if (stableReadFingerprint(s) !== stableReadFingerprint(beforeWrite)) throw Error('PR changed before write')
     // One PR-body slot prevents duplicate creation. Single writer remains mandatory; PATCH is not CAS.
     run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
     const after = load(pr)
