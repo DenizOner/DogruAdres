@@ -1,6 +1,6 @@
 import type {MedusaRequest,MedusaResponse} from "@medusajs/framework/http"
 import {z} from "@medusajs/framework/zod"
-import {access,csrf,enabled,sessionToken} from "../../../../infrastructure/http/security"
+import {access,enabled,sessionToken} from "../../../../infrastructure/http/security"
 import {verifiedEmailForActorContext} from "../../../../modules/dogruadres-access/authorization/actor-email"
 import {DOGRUADRES_JOB_BOARD_MODULE} from "../../../../modules/dogruadres-job-board"
 import JobBoardModuleService,{JobBoardError} from "../../../../modules/dogruadres-job-board/service"
