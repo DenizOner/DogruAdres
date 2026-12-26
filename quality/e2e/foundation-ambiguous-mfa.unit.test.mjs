@@ -27,7 +27,7 @@ test('api-client classifies every Job Board mutation endpoint as a write', () =>
   assert.match(apiClient, /path==='\/personal\/job-profile'/);
   assert.match(apiClient, /path==='\/organization\/jobs'/);
   assert.match(apiClient, /path==='\/platform\/jobs'/);
-  assert.match(apiClient, /personal\\\/jobs\\\/dajob_/);
+  assert.ok(apiClient.includes('dajob_[A-Za-z0-9_-]{1,80}$/.test(path)'));
   assert.match(apiClient, /jobBoardWrite\|\|mfaWrite/);
 });
 
