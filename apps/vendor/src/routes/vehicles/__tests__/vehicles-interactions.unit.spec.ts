@@ -1,4 +1,9 @@
 import { describe, it, expect } from "bun:test"
+import { VehicleModals } from "../VehicleModals"
+import { VehiclesTable } from "../VehiclesTable"
+import { VehiclesHeader } from "../VehiclesHeader"
+import React from "react"
+import type { TFunction } from "i18next"
 import {
   type VehicleItem,
   type OrgInfo,
@@ -231,4 +236,145 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     expect(canDeleteVehicle(false)).toBe(false)
     expect(canDeleteVehicle(true)).toBe(true)
   })
+
+  describe("Vendor vehicle capability projections", () => {
+    // Keep translations deterministic so assertions can target their keys.
+    const t = ((key: string) => key) as unknown as TFunction
+    const noop = () => undefined
+    const org: OrgInfo = {
+      id: "daorg_01TEST0000000000000000000",
+      name: "Test organization",
+      role: "member",
+      status: "active",
+    }
+    const vehicle = mockVehicles[0]
+
+    // Walk the React element tree without mounting a browser DOM.
+    function collectElements(node: React.ReactNode): React.ReactElement[] {
+      if (Array.isArray(node)) {
+        return node.flatMap((child) => collectElements(child))
+      }
+      if (!React.isValidElement(node)) return []
+      const element = node as React.ReactElement<{ children?: React.ReactNode }>
+      return [element, ...collectElements(element.props.children)]
+    }
+
+    // Extract visible text from nested React children for focused assertions.
+    function childText(node: React.ReactNode): string {
+      if (node === null || node === undefined || typeof node === "boolean") return ""
+      if (typeof node === "string" || typeof node === "number") return String(node)
+      if (Array.isArray(node)) return node.map((child) => childText(child)).join("")
+      if (!React.isValidElement(node)) return ""
+      const element = node as React.ReactElement<{ children?: React.ReactNode }>
+      return childText(element.props.children)
+    }
+
+    it("disables create until vehicle.create is projected by the server", () => {
+      const props: any = {
+        t,
+        organizations: [org],
+        activeOrg: org,
+        setActiveOrg: noop,
+        roleText: "Member",
+        statusMessage: "",
+        errorMessage: "",
+        searchQuery: "",
+        setSearchQuery: noop,
+        loadingVehicles: false,
+        canCreate: false,
+        openCreateModal: noop,
+      }
+      let button = collectElements(VehiclesHeader(props)).find(
+        (element) => element.props?.id === "add-vehicle-btn",
+      )
+      expect(button?.props.disabled).toBe(true)
+
+      props.canCreate = true
+      button = collectElements(VehiclesHeader(props)).find(
+        (element) => element.props?.id === "add-vehicle-btn",
+      )
+      expect(button?.props.disabled).toBe(false)
+    })
+
+    it("renders edit/delete actions only according to projected capabilities", () => {
+      const props: any = {
+        t,
+        loadingOrgs: false,
+        loadingVehicles: false,
+        vehicles: [vehicle],
+        filteredVehicles: [vehicle],
+        searchQuery: "",
+        canUpdate: false,
+        canDelete: false,
+        openDetailModal: noop,
+        openEditModal: noop,
+        openDeleteModal: noop,
+      }
+      let elements = collectElements(VehiclesTable(props))
+      expect(
+        elements.some((element) => element.props?.["aria-label"] === "vehicles.editAriaLabel"),
+      ).toBe(false)
+      const deleteButton = elements.find(
+        (element) => element.props?.["aria-label"] === "vehicles.deleteDisabledTitle",
+      )
+      expect(deleteButton?.props.disabled).toBe(true)
+
+      props.canUpdate = true
+      props.canDelete = true
+      elements = collectElements(VehiclesTable(props))
+      expect(
+        elements.some((element) => element.props?.["aria-label"] === "vehicles.editAriaLabel"),
+      ).toBe(true)
+      expect(
+        elements.some((element) => element.props?.["aria-label"] === "vehicles.deleteAriaLabel"),
+      ).toBe(true)
+    })
+
+    it("hides detail-card mutation controls when update/delete capability is absent", () => {
+      const props: any = {
+        t,
+        modalMode: "detail",
+        selectedVehicle: vehicle,
+        canUpdate: false,
+        canDelete: false,
+        formValues: { plate: "", vin: "", label: "", make: "", model: "", model_year: "" },
+        setFormValues: noop,
+        formErrors: {},
+        setFormErrors: noop,
+        submitting: false,
+        errorMessage: "",
+        modalRef: React.createRef<HTMLDivElement>(),
+        firstInputRef: React.createRef<HTMLInputElement>(),
+        vinInputRef: React.createRef<HTMLInputElement>(),
+        makeInputRef: React.createRef<HTMLInputElement>(),
+        modelInputRef: React.createRef<HTMLInputElement>(),
+        yearInputRef: React.createRef<HTMLInputElement>(),
+        labelInputRef: React.createRef<HTMLInputElement>(),
+        cancelDeleteRef: React.createRef<HTMLButtonElement>(),
+        closeModal: noop,
+        openEditModal: noop,
+        openDeleteModal: noop,
+        handleSubmitForm: noop,
+        handleDeleteConfirm: noop,
+      }
+      let elements = collectElements(VehicleModals(props))
+      expect(
+        elements.some((element) => childText(element.props?.children).includes("vehicles.editBtn")),
+      ).toBe(false)
+      expect(
+        elements.some((element) => childText(element.props?.children).includes("vehicles.deleteBtn")),
+      ).toBe(false)
+
+      props.canUpdate = true
+      props.canDelete = true
+      elements = collectElements(VehicleModals(props))
+      expect(
+        elements.some((element) => childText(element.props?.children).includes("vehicles.editBtn")),
+      ).toBe(true)
+      expect(
+        elements.some((element) => childText(element.props?.children).includes("vehicles.deleteBtn")),
+      ).toBe(true)
+    })
+  })
+
 })

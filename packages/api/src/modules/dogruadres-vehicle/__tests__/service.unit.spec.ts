@@ -498,10 +498,14 @@ describe("Closed Vehicle mutation foundation", () => {
     const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
     Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davassign_existing", vehicle_id: "daveh_one", quantity: 1, order_item_id: "oi_1" }]) })
     await f.service.assignOrderItemToVehicle(orderInput({ quantity: 3 }), undefined, f.context)
-    expect(f.updateVehicleOrderAssignments).toHaveBeenCalledWith(expect.objectContaining({
-      id: "davassign_existing", quantity: 3, item_title_snapshot: "Item", order_display_id_snapshot: 7,
-      order_status_snapshot: "pending", unit_price_snapshot_try: "100.00", notes: null,
-    }), expect.anything())
+    expect(f.updateVehicleOrderAssignments).toHaveBeenCalledWith({
+      id: "davassign_existing", quantity: 3, notes: null,
+    }, expect.anything())
+    const updatePayload = f.updateVehicleOrderAssignments.mock.calls[0][0]
+    expect(updatePayload).not.toHaveProperty("item_title_snapshot")
+    expect(updatePayload).not.toHaveProperty("order_display_id_snapshot")
+    expect(updatePayload).not.toHaveProperty("order_status_snapshot")
+    expect(updatePayload).not.toHaveProperty("unit_price_snapshot_try")
     const f2 = fixture(); f2.service.authorizeMutation_ = jest.fn(async () => f2.actor)
     Object.defineProperty(f2.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [
       { id: "same", vehicle_id: "daveh_one", quantity: 1 }, { id: "other", vehicle_id: "daveh_other", quantity: 5 },

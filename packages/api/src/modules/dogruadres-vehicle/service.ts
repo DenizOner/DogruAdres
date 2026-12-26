@@ -405,12 +405,11 @@ export default class VehicleModuleService extends VehicleBaseService {
     const existing = liveForItem.filter((row: any) => row.vehicle_id === input.vehicleId)
     const assignment = existing.length === 1
       ? await this.updateVehicleOrderAssignments({
+          // Snapshot fields describe original assignment-time purchase
+          // evidence. Quantity updates must not rewrite the historical title,
+          // status, order display number, or purchase unit price.
           id: existing[0].id,
           quantity: input.quantity,
-          item_title_snapshot: input.itemTitleSnapshot,
-          order_display_id_snapshot: input.orderDisplayIdSnapshot,
-          order_status_snapshot: input.orderStatusSnapshot,
-          unit_price_snapshot_try: input.unitPriceSnapshotTry,
           notes: input.notes,
         }, sharedContext)
       : await this.createVehicleOrderAssignments({

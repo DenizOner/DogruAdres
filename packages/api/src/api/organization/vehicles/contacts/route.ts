@@ -30,13 +30,32 @@ function buildPolicyAAdapter(
   orgParam: string
 ): VehicleAuthorizationAdapter {
   return async (_operation, orgId) => {
-    let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedRehberDecision>>
-    try {
-      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update")
-    } catch {
+    const [decision, vehicleDecision] = await Promise.all([
+      accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update"),
+      accessSvc.personalOrganizations(token, orgParam),
+    ]).catch(() => {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    })
+    const activeOrg = vehicleDecision?.organizations?.[0]
+    if (!decision || !vehicleDecision || !vehicleDecision.organizations ||
+        vehicleDecision.organizations.length !== 1 ||
+        decision.organization_id !== orgId ||
+        !activeOrg || activeOrg.id !== orgId ||
+        decision.person_id !== vehicleDecision.person_id ||
+        decision.actor_type !== vehicleDecision.actor_type ||
+        decision.actor_id !== vehicleDecision.actor_id ||
+        decision.role !== activeOrg.role) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    if (!decision || decision.organization_id !== orgId) throw new Error("VEHICLE_ACCESS_DENIED")
+    const membershipId = (activeOrg as any).membership_id
+    if (typeof membershipId !== "string") throw new Error("VEHICLE_ACCESS_DENIED")
+    let vehicleUpdateAllowed = false
+    try {
+      vehicleUpdateAllowed = await accessSvc.personalEffectivePermission(membershipId, "vehicle.update")
+    } catch {
+      vehicleUpdateAllowed = false
+    }
+    if (!vehicleUpdateAllowed) throw new Error("VEHICLE_ACCESS_DENIED")
     const actorType = decision.actor_type ?? ""
     const actorId = decision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
@@ -69,7 +88,42 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
   }
+  const vehicleDecision = await svc.personalOrganizations(token, orgParam).catch(() => null)
+  if (!vehicleDecision) return res.status(403).json({ message: "Access denied" })
+  const vehicleOrg = vehicleDecision.organizations?.[0]
+  const membershipId = (vehicleOrg as any)?.membership_id
+  if (!vehicleDecision || !vehicleDecision.organizations ||
+      vehicleDecision.organizations.length !== 1 ||
+      !vehicleOrg || vehicleOrg.id !== orgParam ||
+      vehicleDecision.person_id !== rehberDecision.person_id ||
+      vehicleDecision.actor_type !== rehberDecision.actor_type ||
+      vehicleDecision.actor_id !== rehberDecision.actor_id ||
+      vehicleOrg.role !== rehberDecision.role ||
+      typeof membershipId !== "string") {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  try {
+    if (!(await svc.personalEffectivePermission(membershipId, "vehicle.read"))) {
+      return res.status(403).json({ message: "Access denied" })
+    }
+  } catch {
+    return res.status(403).json({ message: "Access denied" })
+  }
   const activeOrg = { id: rehberDecision.organization_id }
+  let canUpdateContacts = false
+  try {
+    const updateDecision = await svc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update")
+    canUpdateContacts = Boolean(
+      updateDecision &&
+      updateDecision.organization_id === activeOrg.id &&
+      updateDecision.person_id === rehberDecision.person_id &&
+      updateDecision.actor_type === rehberDecision.actor_type &&
+      updateDecision.actor_id === rehberDecision.actor_id &&
+      updateDecision.role === rehberDecision.role
+    )
+  } catch {
+    canUpdateContacts = false
+  }
 
   const includeHistory = req.query.include_history === "true"
   const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
@@ -115,7 +169,12 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     }
   })
 
-  return res.status(200).json({ organization_id: activeOrg.id, vehicle_id: vehicleParam, contacts })
+  return res.status(200).json({
+    organization_id: activeOrg.id,
+    vehicle_id: vehicleParam,
+    contacts,
+    permissions: { contacts_update: canUpdateContacts },
+  })
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {

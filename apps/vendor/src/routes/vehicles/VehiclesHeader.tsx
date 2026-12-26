@@ -15,6 +15,7 @@ interface VehiclesHeaderProps {
   searchQuery: string
   setSearchQuery: (value: string) => void
   loadingVehicles: boolean
+  canCreate: boolean
   openCreateModal: (e: React.MouseEvent<HTMLElement>) => void
 }
 
@@ -29,6 +30,7 @@ export function VehiclesHeader({
   searchQuery,
   setSearchQuery,
   loadingVehicles,
+  canCreate,
   openCreateModal,
 }: VehiclesHeaderProps) {
   return (
@@ -125,7 +127,7 @@ export function VehiclesHeader({
           id="add-vehicle-btn"
           variant="primary"
           onClick={(e) => openCreateModal(e)}
-          disabled={!activeOrg || loadingVehicles}
+          disabled={!activeOrg || loadingVehicles || !canCreate}
           className="flex items-center gap-2 min-h-[44px]"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />

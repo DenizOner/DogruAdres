@@ -48,6 +48,8 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     let currentOrg = "daorg_1"
     let organizationRequest = 1
     const apiCalls: Array<{ path: string; method?: string }> = []
+    let createAllowed = false
+    let updateAllowed = false
     let deleteAllowed = false
     const vehiclesByOrg: Record<string, any[]> = {
       daorg_1: [
@@ -92,7 +94,14 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
         apiCalls.push({ path, method: opts?.method })
         if (path.startsWith("/organization/vehicles?organization=")) {
           const orgId = decodeURIComponent(path.split("=")[1])
-          return { vehicles: vehiclesByOrg[orgId] || [], permissions: { vehicle_delete: deleteAllowed } }
+          return {
+            vehicles: vehiclesByOrg[orgId] || [],
+            permissions: {
+              vehicle_create: createAllowed,
+              vehicle_update: updateAllowed,
+              vehicle_delete: deleteAllowed,
+            },
+          }
         }
         return {}
       },
@@ -108,7 +117,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     // Run scriptVehicles in the prepared context
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptVehicles}\nthis.__test = { loadCompanyVehicles, clearCompanyVehicles, openVehicleDetail, renderCompanyVehicles, vehicleItems: () => vehicleItems };`,
+      `${scriptVehicles}\nthis.__test = { loadCompanyVehicles, clearCompanyVehicles, openVehicleDetail, openVehicleForm, renderCompanyVehicles, syncVehicleCapabilityUi, vehicleItems: () => vehicleItems };`,
       vmCtx
     )
 
@@ -130,11 +139,46 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicle-detail-card").hidden).toBe(false)
     expect(getEl("company-vehicle-detail-delete").hidden).toBe(true)
 
-    // A Member with an effective group permission receives the archive affordance.
+    // Server capability projections independently drive create, edit and archive.
+    createAllowed = true
+    updateAllowed = true
     deleteAllowed = true
     await vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "member")
     vmCtx.__test.openVehicleDetail(vehiclesByOrg.daorg_1[0])
+    expect(getEl("company-vehicle-detail-edit").hidden).toBe(false)
     expect(getEl("company-vehicle-detail-delete").hidden).toBe(false)
+
+    // Refresh immediately removes stale mutation capabilities while its
+    // response is pending, including the open detail card and list actions.
+    let resolveFirstRefresh: ((value: any) => void) | undefined
+    context.api = async () => await new Promise((resolve) => { resolveFirstRefresh = resolve })
+    const firstRefresh = vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "member")
+    expect(getEl("company-vehicles-create-open").hidden).toBe(true)
+    expect(getEl("company-vehicle-detail-edit").hidden).toBe(true)
+    expect(getEl("company-vehicle-detail-delete").hidden).toBe(true)
+    expect(getEl("company-vehicles-list").children[0].children[0].children[1].children).toHaveLength(1)
+    resolveFirstRefresh!({
+      vehicles: vehiclesByOrg.daorg_1,
+      permissions: { vehicle_create: true, vehicle_update: true, vehicle_delete: true },
+    })
+    await firstRefresh
+    expect(getEl("company-vehicle-detail-edit").hidden).toBe(false)
+    expect(getEl("company-vehicle-detail-delete").hidden).toBe(false)
+
+    // A form already open during permission refresh cannot submit with stale
+    // authority; a denied projection keeps the submit button disabled.
+    vmCtx.__test.openVehicleForm(vehiclesByOrg.daorg_1[0])
+    expect(getEl("company-vehicle-submit").disabled).toBe(false)
+    let resolveSecondRefresh: ((value: any) => void) | undefined
+    context.api = async () => await new Promise((resolve) => { resolveSecondRefresh = resolve })
+    const secondRefresh = vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "member")
+    expect(getEl("company-vehicle-submit").disabled).toBe(true)
+    resolveSecondRefresh!({
+      vehicles: vehiclesByOrg.daorg_1,
+      permissions: { vehicle_create: true, vehicle_update: false, vehicle_delete: false },
+    })
+    await secondRefresh
+    expect(getEl("company-vehicle-submit").disabled).toBe(true)
 
     // Switching org clears previous vehicle list and detail card immediately
     vmCtx.__test.clearCompanyVehicles()
@@ -154,6 +198,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicle-detail-card").hidden).toBe(true)
     expect(getEl("company-vehicle-form").hidden).toBe(true)
     expect(getEl("company-vehicles-status").textContent).toBe("Bu kuruluşun araçlarını görme yetkiniz yok.")
+    expect(getEl("company-vehicles-list").children).toHaveLength(0)
   })
 
   it("handles HTTP 204 empty-body DELETE via api() and guards form submission races (#631 F-01/F-02)", async () => {
@@ -218,9 +263,11 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
 
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptApiClient}\n${scriptVehicles}\nthis.__test = { archiveCompanyVehicle, openVehicleForm, setSubmitting: (v) => { vehicleSubmitting = v } };`,
+      `${scriptApiClient}\n${scriptVehicles}\nthis.__test = { archiveCompanyVehicle, openVehicleForm, setSubmitting: (v) => { vehicleSubmitting = v }, setPermissions: (v) => { vehicleCanCreate = v.create === true; vehicleCanUpdate = v.update === true; vehicleCanDelete = v.delete === true; } };`,
       vmCtx
     )
+
+    vmCtx.__test.setPermissions({ create: true, update: true, delete: true })
 
     // F-01: 204 No Content empty body must NOT throw JSON SyntaxError
     await vmCtx.__test.archiveCompanyVehicle({ id: "daveh_1", plate: "34 ABC 123" })
@@ -358,6 +405,135 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(scriptLifecycle).toContain("clearCompanyVehicles()")
   })
 
+  it("F25: keeps contact and order history readable but gates every write control by its own permission", async () => {
+    const elements = new Map<string, any>()
+    const makeEl = (id = "") => ({
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      children: [] as any[],
+      style: {},
+      onclick: null as any,
+      onchange: null as any,
+      onsubmit: null as any,
+      replaceChildren(...args: any[]) { this.children = args },
+      append(...args: any[]) { this.children.push(...args) },
+      reset() { this.value = "" },
+      focus() {},
+      setAttribute() {},
+      querySelectorAll() { return [] },
+      querySelector() { return null },
+    })
+    const getEl = (id: string) => {
+      if (!elements.has(id)) elements.set(id, makeEl(id))
+      return elements.get(id)
+    }
+
+    let contactsUpdateAllowed = false
+    let availabilityUnavailable = false
+    const context: Record<string, any> = {
+      el: getEl,
+      document: {
+        hidden: false,
+        getElementById: getEl,
+        createElement: (tag: string) => makeEl(tag),
+      },
+      currentOrg: "daorg_1",
+      viewEpoch: 1,
+      organizationRequest: 1,
+      api: async (path: string) => {
+        if (path.startsWith("/organization/vehicles/contacts")) {
+          return {
+            contacts: [{
+              link_id: "davcl_1",
+              vehicle_id: "daveh_1",
+              contact_id: "dacnt_1",
+              role_label: "driver",
+              unlinked_at: null,
+              contact: { display_name: "Ali Kaya", contact_type: "person", status: "active" },
+            }],
+            permissions: { contacts_update: contactsUpdateAllowed },
+          }
+        }
+        if (path.startsWith("/organization/contacts")) {
+          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }] }
+        }
+        if (path.startsWith("/organization/vehicles/orders")) {
+          return {
+            assignments: [{
+              id: "davoa_1",
+              order_item_id: "oi_1",
+              order_id: "order_1",
+              item_title_snapshot: "Balata",
+              quantity: 1,
+              unassigned_at: null,
+            }],
+            available_items: availabilityUnavailable ? [] : [{
+              order_group_id: "og_1",
+              order_id: "order_1",
+              order_item_id: "oi_1",
+              item_title: "Balata",
+              order_display_id: 42,
+              remaining_quantity: 1,
+              total_quantity: 1,
+            }],
+            available_items_unavailable: availabilityUnavailable,
+          }
+        }
+        return {}
+      },
+    }
+    const vmCtx = vm.createContext(context)
+    vm.runInContext(
+      `${scriptVehicles}\nthis.__test = {
+        setVehicleUpdate: (allowed) => {
+          vehicleCanUpdate = allowed
+          detailVehicleId = "daveh_1"
+          detailVehicleArchived = false
+        },
+        loadVehicleContacts,
+        loadVehicleOrders,
+      };`,
+      vmCtx,
+    )
+
+    // Read permissions alone retain the history but expose no mutation controls.
+    vmCtx.__test.setVehicleUpdate(false)
+    await vmCtx.__test.loadVehicleContacts("daveh_1")
+    await vmCtx.__test.loadVehicleOrders("daveh_1")
+    expect(getEl("company-vehicle-contacts-list").children[0].children).toHaveLength(1)
+    expect(getEl("company-vehicle-contact-link-form").hidden).toBe(true)
+    expect(getEl("company-vehicle-contact-link-form").disabled).toBe(true)
+    expect(getEl("company-vehicle-orders-list").children[0].children).toHaveLength(1)
+    expect(getEl("company-vehicle-order-assign-form").hidden).toBe(true)
+    expect(getEl("company-vehicle-order-assign-form").disabled).toBe(true)
+
+    // An unavailable order source must not be presented as a verified empty list.
+    availabilityUnavailable = true
+    await vmCtx.__test.loadVehicleOrders("daveh_1")
+    expect(getEl("company-vehicle-order-item-select").children[0].textContent).toBe("Sipariş kalemleri okunamadı; yeniden deneyin")
+    expect(getEl("company-vehicle-orders-status").textContent).toContain("Sipariş kalemleri okunamadı")
+    availabilityUnavailable = false
+
+    // Vehicle.update alone does not authorize Rehber contact changes.
+    vmCtx.__test.setVehicleUpdate(true)
+    contactsUpdateAllowed = false
+    await vmCtx.__test.loadVehicleContacts("daveh_1")
+    expect(getEl("company-vehicle-contacts-list").children[0].children).toHaveLength(1)
+    expect(getEl("company-vehicle-contact-link-form").hidden).toBe(true)
+
+    // Both Vehicle.update and the actor-matched contacts.update projection are required.
+    contactsUpdateAllowed = true
+    await vmCtx.__test.loadVehicleContacts("daveh_1")
+    expect(getEl("company-vehicle-contacts-list").children[0].children).toHaveLength(2)
+    expect(getEl("company-vehicle-contact-link-form").hidden).toBe(false)
+    await vmCtx.__test.loadVehicleOrders("daveh_1")
+    expect(getEl("company-vehicle-orders-list").children[0].children).toHaveLength(2)
+    expect(getEl("company-vehicle-order-assign-form").hidden).toBe(false)
+  })
+
   it("F23/F24: separates Rehber GET failure from empty result, discards stale same-vehicle reopen, clears handlers, and preserves uncertain mutation message", async () => {
     const elements = new Map<string, any>()
     const makeEl = (id = "") => ({
@@ -444,13 +620,21 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
 
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptVehicles}\nthis.__test = { openVehicleDetail, closeVehicleDetail };`,
+      `${scriptVehicles}\nthis.__test = {
+        openVehicleDetail,
+        closeVehicleDetail,
+        setVehiclePermissions: () => { vehicleCanUpdate = true },
+      };`,
       vmCtx
     )
 
+    // Simulate an actor who has Vehicle.update and contacts.update; the API
+    // explicitly projects the Rehber permission in each successful GET response.
+    vmCtx.__test.setVehiclePermissions()
+
     // A. Rehber GET 403 error must NOT be treated as empty contacts; form stays disabled & error is shown
     vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
-    pendingLinksResolvers.shift()!({ contacts: [] })
+    pendingLinksResolvers.shift()!({ contacts: [], permissions: { contacts_update: true } })
     await new Promise((r) => setTimeout(r, 0))
     expect(getEl("company-vehicle-contact-link-form").disabled).toBe(true)
     expect(getEl("company-vehicle-contacts-status").textContent).toBe("Rehber erişim reddedildi")
@@ -461,11 +645,14 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     const staleResolver = pendingLinksResolvers.shift()!
     vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
     const freshResolver = pendingLinksResolvers.shift()!
-    staleResolver({ contacts: [{ link_id: "stale", contact_id: "dacnt_stale", role_label: "driver", contact: { display_name: "Eski Kişi", status: "active" } }] })
+    staleResolver({
+      contacts: [{ link_id: "stale", contact_id: "dacnt_stale", role_label: "driver", contact: { display_name: "Eski Kişi", status: "active" } }],
+      permissions: { contacts_update: true },
+    })
     await new Promise((r) => setTimeout(r, 0))
     expect(getEl("company-vehicle-contacts-list").children).toHaveLength(0)
 
-    freshResolver({ contacts: [] })
+    freshResolver({ contacts: [], permissions: { contacts_update: true } })
     await new Promise((r) => setTimeout(r, 0))
     expect(getEl("company-vehicle-contact-link-form").disabled).toBe(false)
 

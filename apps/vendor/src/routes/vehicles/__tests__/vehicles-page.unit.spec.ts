@@ -496,6 +496,7 @@ describe("VehiclesPage component authorization and organization races", () => {
     const organizationA: OrgInfo = { id: "daorg_component_a", name: "Company A", role: "member", status: "active" }
     const organizationB: OrgInfo = { id: "daorg_component_b", name: "Company B", role: "member", status: "active" }
     const organizationC: OrgInfo = { id: "daorg_component_c", name: "Company C", role: "admin", status: "active" }
+    const organizationD: OrgInfo = { id: "daorg_component_d", name: "Company D", role: "member", status: "active" }
     const vehicle: VehicleItem = {
       id: "daveh_component_1",
       organization_id: organizationA.id,
@@ -520,10 +521,13 @@ describe("VehiclesPage component authorization and organization races", () => {
         }
         if (url.startsWith("/organization/vehicles?")) {
           if (url.includes(organizationA.id)) {
-            return vehiclePageResponse(200, { vehicles: [vehicle], permissions: { vehicle_delete: true } }) as Response
+            return vehiclePageResponse(200, { vehicles: [vehicle], permissions: { vehicle_create: true, vehicle_update: true, vehicle_delete: true } }) as Response
           }
           if (url.includes(organizationB.id)) {
             return vehiclePageResponse(401, {}) as Response
+          }
+          if (url.includes(organizationD.id)) {
+            return vehiclePageResponse(403, {}) as Response
           }
           throw new Error("simulated vehicle API connection failure")
         }
@@ -540,22 +544,47 @@ describe("VehiclesPage component authorization and organization races", () => {
       const loadOrganizationA = vehiclePageHooks.effects[2]
       loadOrganizationA?.()
       await flushVehiclePagePromises()
-      expect(vehiclePageHooks.states[5]).toBe(true)
+      expect(vehiclePageHooks.states[7]).toBe(true)
+
+      // Create and edit entry points must honor the current server capabilities.
+      let headerForCapabilities = findVehiclePageElement(tree, VehiclePageHeaderStub)
+      expect(headerForCapabilities).not.toBeNull()
+      vehiclePageHooks.states[5] = false
+      tree = renderVehiclePage()
+      headerForCapabilities = findVehiclePageElement(tree, VehiclePageHeaderStub)
+      headerForCapabilities!.props.openCreateModal({ currentTarget: {} })
+      expect(vehiclePageHooks.states[9]).toBe("none")
+      vehiclePageHooks.states[5] = true
+      vehiclePageHooks.states[6] = false
+      tree = renderVehiclePage()
+      headerForCapabilities = findVehiclePageElement(tree, VehiclePageHeaderStub)
+      headerForCapabilities!.props.openCreateModal({ currentTarget: {} })
+      expect(vehiclePageHooks.states[9]).toBe("create")
+      vehiclePageHooks.states[9] = "detail"
+      const modalForCapabilities = findVehiclePageElement(tree, VehiclePageModalsStub)
+      modalForCapabilities!.props.openEditModal(vehicle, { currentTarget: {} })
+      expect(vehiclePageHooks.states[9]).toBe("detail")
+      vehiclePageHooks.states[6] = true
+      tree = renderVehiclePage()
+      const modalForAllowedEdit = findVehiclePageElement(tree, VehiclePageModalsStub)
+      modalForAllowedEdit!.props.openEditModal(vehicle, { currentTarget: {} })
+      expect(vehiclePageHooks.states[9]).toBe("edit")
+      vehiclePageHooks.states[9] = "none"
 
       // Switching organization synchronously clears prior data and permission.
       let header = findVehiclePageElement(tree, VehiclePageHeaderStub)
       expect(header).not.toBeNull()
       header!.props.setActiveOrg(organizationB)
       expect(vehiclePageHooks.states[4]).toEqual([])
-      expect(vehiclePageHooks.states[5]).toBe(false)
-      expect(vehiclePageHooks.states[7]).toBe("none")
-      expect(vehiclePageHooks.states[8]).toBeNull()
+      expect(vehiclePageHooks.states[7]).toBe(false)
+      expect(vehiclePageHooks.states[9]).toBe("none")
+      expect(vehiclePageHooks.states[10]).toBeNull()
 
       // A 401 from the next organization also fails closed.
       tree = renderVehiclePage()
       vehiclePageHooks.effects[2]?.()
       await flushVehiclePagePromises()
-      expect(vehiclePageHooks.states[5]).toBe(false)
+      expect(vehiclePageHooks.states[7]).toBe(false)
 
       // A network failure on another organization clears the capability as well.
       header = findVehiclePageElement(tree, VehiclePageHeaderStub)
@@ -563,8 +592,19 @@ describe("VehiclesPage component authorization and organization races", () => {
       tree = renderVehiclePage()
       vehiclePageHooks.effects[2]?.()
       await flushVehiclePagePromises()
+      expect(vehiclePageHooks.states[7]).toBe(false)
+      expect(vehiclePageHooks.states[15]).toBe("vehicles.errorVehicleConnection")
+
+      // A 403 also clears all permission projections and closes any open modal.
+      header = findVehiclePageElement(tree, VehiclePageHeaderStub)
+      header!.props.setActiveOrg(organizationD)
+      tree = renderVehiclePage()
+      vehiclePageHooks.effects[2]?.()
+      await flushVehiclePagePromises()
       expect(vehiclePageHooks.states[5]).toBe(false)
-      expect(vehiclePageHooks.states[13]).toBe("vehicles.errorVehicleConnection")
+      expect(vehiclePageHooks.states[6]).toBe(false)
+      expect(vehiclePageHooks.states[7]).toBe(false)
+      expect(vehiclePageHooks.states[15]).toBe("vehicles.errorForbidden")
 
       // Re-initialize with a healthy active organization, but defer CSRF so an
       // organization switch can happen between token acquisition and the write.
@@ -582,7 +622,7 @@ describe("VehiclesPage component authorization and organization races", () => {
         }
         if (url.startsWith("/organization/vehicles?")) {
           if (method !== "GET") mutationCalls.push(method)
-          return vehiclePageResponse(200, { vehicles: [vehicle], permissions: { vehicle_delete: true } }) as Response
+          return vehiclePageResponse(200, { vehicles: [vehicle], permissions: { vehicle_create: true, vehicle_update: true, vehicle_delete: true } }) as Response
         }
         return vehiclePageResponse(200, {}) as Response
       }) as typeof fetch
@@ -597,8 +637,8 @@ describe("VehiclesPage component authorization and organization races", () => {
       await flushVehiclePagePromises()
 
       // Set valid form data and start a create while CSRF is pending.
-      vehiclePageHooks.states[7] = "create"
-      vehiclePageHooks.states[9] = {
+      vehiclePageHooks.states[9] = "create"
+      vehiclePageHooks.states[11] = {
         plate: "34 ABC 123",
         vin: "",
         label: "",
@@ -625,9 +665,9 @@ describe("VehiclesPage component authorization and organization races", () => {
       tree = renderVehiclePage()
       vehiclePageHooks.effects[2]?.()
       await flushVehiclePagePromises()
-      vehiclePageHooks.states[7] = "delete"
-      vehiclePageHooks.states[8] = vehicle
-      vehiclePageHooks.states[15] = ""
+      vehiclePageHooks.states[9] = "delete"
+      vehiclePageHooks.states[10] = vehicle
+      vehiclePageHooks.states[17] = ""
 
       tree = renderVehiclePage()
       const modalForDelete = findVehiclePageElement(tree, VehiclePageModalsStub)

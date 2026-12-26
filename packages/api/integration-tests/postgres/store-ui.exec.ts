@@ -19,6 +19,7 @@ import {spawn,spawnSync} from "node:child_process"
 import {Client} from "@medusajs/framework/pg"
 import {createPersonalHttpApp} from "../../src/scripts/personal-http-runtime"
 import {ingressConfig} from "../../src/infrastructure/config/ingress-config"
+import {evaluatePasswordPolicy} from "../../src/infrastructure/http/password-policy"
 import {requireOrganizationAccess} from "../../src/infrastructure/http/authorization"
 import {completeCartWithSplitOrdersWorkflow,approveSellerWorkflow,suspendSellerWorkflow,unsuspendSellerWorkflow,createProductsWorkflow,createOffersWorkflow,createSellerCustomerGroupsWorkflow,createSellerPriceListsWorkflow,linkSellerRegionsWorkflow} from "@mercurjs/core/workflows"
 import {createShippingProfilesWorkflow,addToCartWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createRegionsWorkflow,updateRegionsWorkflow,createPaymentCollectionForCartWorkflow,createPaymentSessionsWorkflow,capturePaymentWorkflow} from "@medusajs/medusa/core-flows"
@@ -8265,7 +8266,18 @@ export default async function({container}:any){
     const signupChrome=new B06Chrome(host,"B");browsers.push(signupChrome)
     await signupChrome.start(crt)
     const signupEmail="b22-signup-"+randomBytes(10).toString("hex")+"@example.invalid"
-    const signupPassword="Task-Strong-"+randomBytes(18).toString("hex")
+    // Random hexadecimal suffixes can rarely contain a four-character run,
+    // which the canonical password policy rejects. Generate a candidate and
+    // validate it with the production policy before using it in this journey.
+    let signupPassword=""
+    for(let attempt=0;attempt<8;attempt++){
+      const candidate="Task-Strong-"+randomBytes(18).toString("hex")
+      if(evaluatePasswordPolicy(candidate).valid){
+        signupPassword=candidate
+        break
+      }
+    }
+    assert.ok(signupPassword,"B22 must generate a password accepted by the canonical policy")
     const signupPhone="+905551234569"
     const beforePeople=Number((await q("select count(*)::int n from da_person"))[0].n)
     const badSignup=await signupChrome.eval(`(async()=>{

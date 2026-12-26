@@ -81,6 +81,9 @@ async function run() {
         contacts: orgId === "daorg_alpha"
           ? [{ link_id: "davcl_1", contact_id: "dacnt_1", role_label: "driver", contact: { id: "dacnt_1", display_name: "Ali Kaya", status: "active" }, unlinked_at: null }]
           : [],
+        // Alpha is a protected Owner fixture; mirror the server-owned
+        // contacts.update capability used by the real Rehber GET endpoint.
+        permissions: { contacts_update: orgId === "daorg_alpha" },
       }))
       return
     }
@@ -188,12 +191,17 @@ async function run() {
         const out = incDel && orgId === "daorg_alpha"
           ? [...list, { id: "daveh_arch_1", organization_id: orgId, plate: "35 ARCH 99", plate_key: "35ARCH99", make: "Ford", model: "Transit", deleted_at: "2026-12-04T10:00:00.000Z" }]
           : list
-        // The vehicle console now consumes the server-owned Policy A
-        // capability projection rather than inferring delete rights from
-        // the role label. Alpha models an Owner grant; Beta models a Member
-        // without a vehicle.delete grant.
+        // The vehicle console consumes the server-owned Policy A capability
+        // projection. A plain Member keeps the baseline read/create/update
+        // rights; vehicle.delete remains non-delegable without an explicit grant.
+        // Alpha models a protected Owner; Beta models a plain Member.
         res.end(JSON.stringify({
-          permissions: { vehicle_delete: orgId === "daorg_alpha" },
+          permissions: {
+            vehicle_read: true,
+            vehicle_create: true,
+            vehicle_update: true,
+            vehicle_delete: orgId === "daorg_alpha",
+          },
           vehicles: out,
         }))
         return
@@ -429,6 +437,9 @@ async function run() {
       const betaBtn = [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Beta Lojistik'));
       betaBtn.click();
       await waitFor(() => document.getElementById('company-vehicles-list').textContent.includes('Henüz kayıtlı şirket aracı yok'), 'Org switch cleared vehicles');
+      if (document.getElementById('company-vehicles-create-open').hidden) {
+        throw new Error('Beta Member must retain the baseline vehicle.create capability');
+      }
       const checkedEmpty = await runAxe('empty-org-state');
 
       return {

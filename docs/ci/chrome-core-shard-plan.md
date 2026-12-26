@@ -54,7 +54,6 @@ The remaining inline sections of `store-ui.exec.ts` still share live in-memory b
 - **Runtime wiring:** `store-ui.exec.ts` validates `process.env.CHROME_CORE_SHARD` at startup via `resolveChromeCoreShard(...)` and returns cleanly (running full `finally` cleanup) right after the midpoint marker when `CHROME_CORE_SHARD=q1-q2`.
 - **Workflow input:** `.github/workflows/identity-organization-foundation.yml` includes `b22-ui` in `workflow_dispatch.inputs.scope` and exposes an optional `chrome_core_shard` choice (`all | q1-q2 | q3-q4`, default `all`), passing `CHROME_CORE_SHARD: ${{ inputs.chrome_core_shard || 'all' }}` only to the Chrome Core step (`if: github.event_name != 'workflow_dispatch' || inputs.scope == 'b22-ui'`). `foundation-medusa-cli.pg16.test.ts` checks the midpoint marker and returns cleanly when `CHROME_CORE_SHARD=q1-q2`. Automatic PR runs stay on `all` so existing `b22-core-provenance` and `b22-browser-acceptance` contracts remain intact with zero regression.
 - **Contract tests:** `quality/ci/chrome-core-shard.test.mjs` (`3/3 PASS`).
-- **Live `q1-q2` proof:** `workflow_dispatch` Run `51860298463` on `main` (`scope=b22-ui`, `chrome_core_shard=q1-q2`) completed green in **`13m 17s`** (vs ~22–24 min full run), executing `NSS/certutil`, `ClamAV DB`, `ClamAV probe`, and `B22 real Chrome after signed R1 activation on separate disposable database` cleanly through the midpoint marker.
 
 ## Contract Files to Update per Extracted Shard
 

@@ -501,6 +501,7 @@ export class PermissionGroupOperations {
     )
     if (membership.length !== 1 || membership[0].status !== "active") return false
     const m = membership[0]
+    if (!["owner", "admin", "member"].includes(m.role)) return false // Unknown roles cannot receive group-delegated access.
     if (m.role === "owner" && m.protected_owner === true) {
       return organizationActionAllowed("owner", action, true, false)
     }
@@ -509,6 +510,8 @@ export class PermissionGroupOperations {
        where membership_id = ? and action = ? and deleted_at is null`,
       [membershipId, action],
     )
+    if (personal.length > 1) return false // Duplicate active rows fail closed.
+    if (personal.length === 1 && !["allow", "deny", "inherit"].includes(personal[0].mode)) return false // Unknown modes fail closed.
     const mode = (personal.length === 1 ? personal[0].mode : null) as PersonalPermissionMode | null
     const groups = await db.execute(
       `select g.actions from da_organization_permission_group_member gm
@@ -527,7 +530,12 @@ export class PermissionGroupOperations {
         }
       }
     }
-    return effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
+    if (mode === "deny") return false
+    const groupOrPersonalAllowed = effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
+    if (groupOrPersonalAllowed) return true
+    if (mode === "allow") return false
+    const baselineAllowed = organizationActionAllowed(m.role, action, false, false) // Final Member/Admin role-policy fallback.
+    return baselineAllowed
   }
 
   /** HR-REM-03 (#253): per-action effective-permission breakdown for ONE
