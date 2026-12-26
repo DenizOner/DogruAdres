@@ -40,7 +40,8 @@ describe("Job Board workspace composition", () => {
 
   it("provides separate candidate, company and platform surfaces", () => {
     expect(htmlJobBoardPersonal).toContain('id="personal-job-board-panel"')
-    expect(htmlJobBoardPersonal).toContain('id="personal-job-profile-form"')
+    expect(htmlJobBoardPersonal).not.toContain('id="personal-job-profile-form"')
+    expect(htmlJobBoardPersonal).toContain("merkezi kişisel veri saklama/silme politikası (#589)")
     expect(htmlJobBoardPersonal).toContain('id="personal-job-search-form"')
     expect(htmlJobBoardOrganization).toContain('id="company-job-board-panel"')
     expect(htmlJobBoardPlatform).toContain('id="platform-job-board-panel"')
@@ -101,10 +102,13 @@ describe("Job Board workspace composition", () => {
     expect(scriptJobBoard).toContain("Yayımlanmış ilandaki değişiklik kaydedildi ve yeniden platform incelemesine alındı.")
   })
 
-  it("preserves unsaved work-history rows when toggling no prior experience", () => {
-    expect(scriptJobBoard).toContain("rows.hidden=event.target.checked;")
-    expect(scriptJobBoard).not.toContain("if(event.target.checked)rows.replaceChildren()")
-    expect(scriptJobBoard).toContain("const employment_history=form.elements.no_prior_experience.checked?[]:rows.map(row=>")
+  it("keeps candidate profile reads and writes unavailable until the central retention policy is active", () => {
+    expect(htmlJobBoardPersonal).toContain("Aday profili ve iş geçmişi")
+    expect(htmlJobBoardPersonal).toContain("kişisel veri saklamıyoruz")
+    expect(htmlJobBoardPersonal).not.toContain('id="personal-job-profile-form"')
+    expect(scriptJobBoard).not.toContain("loadPersonalJobProfile")
+    expect(scriptJobBoard).not.toContain("savePersonalJobProfile")
+    expect(scriptJobBoard).not.toContain("'/personal/job-profile'")
   })
 
   it("exposes a platform moderation action through the authorized launcher", () => {
