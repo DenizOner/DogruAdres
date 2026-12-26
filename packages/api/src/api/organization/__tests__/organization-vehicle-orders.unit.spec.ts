@@ -177,6 +177,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         if (entity === "order_cart") return {
           data: [
             { cart_id: "cart_01", order_id: orderId },
+            { cart_id: "cart_01", order_id: "order_pending" },
+            { cart_id: "cart_01", order_id: "order_archived" },
             { cart_id: "cart_01", order_id: "order_missing_status" },
             { cart_id: "cart_01", order_id: "order_blank_status" },
             { cart_id: "cart_01", order_id: "order_cancelled_whitespace" },
@@ -197,6 +199,8 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
                   status: "completed",
                   items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
                 },
+                { id: "order_pending", display_id: 43, status: "pending", items: [{ id: "ordli_pending", title: "Bekleyen sipariş", quantity: 2 }] },
+                { id: "order_archived", display_id: 44, status: "archived", items: [{ id: "ordli_archived", title: "Arşivlenmiş sipariş", quantity: 1 }] },
                 { id: "order_missing_status", status: undefined, items: [{ id: "ordli_missing", title: "Eksik durum", quantity: 1 }] },
                 { id: "order_blank_status", status: "   ", items: [{ id: "ordli_blank", title: "Boş durum", quantity: 1 }] },
                 { id: "order_cancelled_whitespace", status: " CANCELLED ", items: [{ id: "ordli_cancelled", title: "İptal", quantity: 1 }] },
@@ -223,8 +227,9 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const res = makeRes()
     await GET(req, res)
     expect(res.statusCode).toBe(200)
-    expect(res.body.available_items).toHaveLength(1)
-    expect(res.body.available_items.map((item: any) => item.order_item_id)).toEqual([orderItemId])
+    expect(res.body.available_items).toHaveLength(2)
+    expect(res.body.available_items.map((item: any) => item.order_item_id)).toEqual([orderItemId, "ordli_pending"])
+    expect(res.body.available_items[1].order_id).toBe("order_pending")
     expect(res.body.available_items[0]).toEqual(
       expect.objectContaining({
         order_group_id: orderGroupId,
