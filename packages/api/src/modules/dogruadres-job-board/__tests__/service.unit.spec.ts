@@ -202,6 +202,7 @@ describe("Job Board transaction and organization boundaries", () => {
       .toMatchObject({ status: "published", version: 3 })
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "reject", 2, "no", context(makeDb([]))), "INVALID_INPUT")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "suspend", 2, "x".repeat(501), context(makeDb([]))), "INVALID_INPUT")
+    await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 0, null, context(makeDb([]))), "ACCESS_DENIED")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[]]))), "NOT_FOUND")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 3, null, context(makeDb([[{ organization_id: ORG, status: "pending_review", version: 2 }]]))), "CONFLICT")
     await deniedCode(instance.moderateListing(MODERATOR, LISTING, "approve", 2, null, context(makeDb([[{ organization_id: ORG, status: "published", version: 2 }]]))), "CONFLICT")
