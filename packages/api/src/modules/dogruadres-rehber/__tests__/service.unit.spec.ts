@@ -1008,6 +1008,15 @@ describe("RehberModuleService", () => {
     expect(await resolveRehberPageExecutor_({}, { raw }, undefined).execute("select 2", [])).toEqual([{ id: "raw" }])
     expect(raw).toHaveBeenCalledWith("select 2", [])
 
+    // The real Organization contacts route supplies its request-scoped PG
+    // connection explicitly when the generated module service has no local
+    // __pg_connection__/baseRepository executor to fall back to.
+    const requestRaw = jest.fn(async () => ({ rows: [{ id: "request-scope" }] }))
+    expect(await resolveRehberPageExecutor_(
+      { rehberPageConnection: { raw: requestRaw } }, undefined, undefined
+    ).execute("select 2-request", [])).toEqual([{ id: "request-scope" }])
+    expect(requestRaw).toHaveBeenCalledWith("select 2-request", [])
+
     // Some supported connection adapters return a row array directly instead
     // of wrapping it in { rows }. Cover the fallback side of rows ?? result.
     const rawDirect = jest.fn(async () => [{ id: "raw-direct" }])

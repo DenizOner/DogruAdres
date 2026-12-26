@@ -212,6 +212,20 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
+  // Some Medusa module-service instances do not expose __pg_connection__ or
+  // baseRepository_ on the generated service object. Resolve the request's
+  // already-registered PostgreSQL connection explicitly so keyset paging
+  // uses the same real DB connection as the surrounding Organization routes.
+  let pageContext: { rehberPageConnection?: { raw?: (sql: string, params: unknown[]) => Promise<any> } } | undefined
+  try {
+    const pgConnection = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+    if (pgConnection && typeof pgConnection.raw === "function") {
+      pageContext = { rehberPageConnection: pgConnection }
+    }
+  } catch {
+    // Preserve the service's own transaction/repository fallback. If no
+    // executor exists there either, listContactsPage fails closed with 503.
+  }
   let page: Awaited<ReturnType<RehberModuleService["listContactsPage"]>>
   try {
     page = await rehberService.listContactsPage(rehberDecision.organization_id, {
@@ -220,7 +234,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       limit: limitValue,
       cursor: (cursorParam as string | undefined) ?? null,
       q: (qParam as string | undefined) ?? null,
-    })
+    }, pageContext)
   } catch (error: any) {
     if (error?.message === "REHBER_CURSOR_INVALID") {
       return res.status(400).json({ message: "Invalid cursor" })

@@ -134,16 +134,29 @@ describe("/organization/contacts routes", () => {
       },
     ])
 
+    const pgConnection = { raw: jest.fn(async () => ({ rows: [] })) }
+    const listContactsPage = jest.fn(async () => ({
+      contacts: await listLiveContacts(), has_more: false, next_cursor: null, limit: 50,
+    }))
     const res = makeRes()
     await GET(
       {
         query: { organization_id: "daorg_1" },
-        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listContactsPage: async () => ({ contacts: await listLiveContacts(), has_more: false, next_cursor: null, limit: 50 }) } : null) },
+        scope: {
+          resolve: (k: string) => k === DOGRUADRES_REHBER_MODULE
+            ? { listContactsPage }
+            : k === "__pg_connection__" ? pgConnection : null,
+        },
       } as any,
       res
     )
 
     expect(res._status).toBe(200)
+    expect(listContactsPage).toHaveBeenCalledWith(
+      "daorg_1",
+      expect.objectContaining({ limit: undefined, cursor: null, q: null }),
+      { rehberPageConnection: pgConnection },
+    )
     expect(res._body.contacts).toHaveLength(1)
     expect(res._body.contacts[0].display_name).toBe("Yedek Parça A.Ş.")
   })

@@ -157,7 +157,13 @@ export function escapeRehberLike(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")
 }
 
-export type RehberMutationContext = Context
+export type RehberPageConnection = {
+  raw?: (sql: string, params: unknown[]) => Promise<any>
+}
+export type RehberMutationContext = Context & {
+  /** Request-scoped Medusa PostgreSQL connection for route-level keyset reads. */
+  rehberPageConnection?: RehberPageConnection
+}
 
 const RehberBaseService = MedusaService({
   OrgContact,
@@ -1338,7 +1344,7 @@ export default class RehberModuleService extends RehberBaseService {
 
     const executor = resolveRehberPageExecutor_(
       sharedContext,
-      (this as any).__pg_connection__,
+      sharedContext.rehberPageConnection ?? (this as any).__pg_connection__,
       (this as any).baseRepository_,
       (this as any).rehberPageExecute_,
     )

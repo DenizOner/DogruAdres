@@ -126,12 +126,18 @@ export async function verifyVehicleAndQuoteE2E(
     const body = await response.json().catch(() => ({}));
     return {
       status: response.status,
+      message: typeof body.message === "string" ? body.message : null,
       count: Array.isArray(body.contacts) ? body.contacts.length : 0,
       hasMore: body.page?.has_more === true,
       hasCursor: typeof body.page?.next_cursor === 'string' && body.page.next_cursor.length > 0,
     };
   })()`)
-  assert.equal(firstContactPage.status, 200, "Rehber first page must be readable over the real browser session")
+  assert.equal(
+    firstContactPage.status,
+    200,
+    "Rehber first page must be readable over the real browser session; response=" +
+      String(firstContactPage.message ?? "no error message")
+  )
   assert.equal(firstContactPage.count, 50, "Rehber first page must contain the requested 50 records")
   assert.equal(firstContactPage.hasMore, true, "The 105 seeded records must produce a next page")
   assert.equal(firstContactPage.hasCursor, true, "Rehber must provide an opaque cursor for the next page")
