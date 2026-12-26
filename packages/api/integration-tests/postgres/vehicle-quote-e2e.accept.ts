@@ -265,7 +265,71 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(unlinkedRows.length, 0, "Real PG16 must mark vehicle-contact link unlinked")
 
   // F01: Multi-item Quote creation from Vehicle Detail Card with custom validity & watermark override -> PG16
-  await browser.wait("!document.getElementById('company-vehicle-quote-create-form').hidden")
+  // Do not let a quote-list API failure collapse into an opaque 90s "B06 workspace" timeout.
+  // Wait for either a ready form or a terminal status, then preserve the UI state and
+  // probe the same read-only endpoint if the form never became visible.
+  let vehicleQuoteWaitError: string | null = null
+  try {
+    await browser.wait(
+      `(()=>{const form=document.getElementById('company-vehicle-quote-create-form');const status=document.getElementById('company-vehicle-quotes-status');return Boolean(form&&!form.hidden)||(Boolean(status)&&status.textContent.trim()!=='Araç teklifleri yükleniyor…');})()`,
+      "Vehicle quote list reaches a ready or error state"
+    )
+  } catch (error) {
+    vehicleQuoteWaitError = error instanceof Error ? error.message : String(error)
+  }
+  const vehicleQuoteUi = await browser.eval(`(async () => {
+    const form = document.getElementById('company-vehicle-quote-create-form');
+    const status = document.getElementById('company-vehicle-quotes-status');
+    const list = document.getElementById('company-vehicle-quotes-list');
+    const state = {
+      detailHidden: document.getElementById('company-vehicle-detail-card')?.hidden ?? null,
+      formExists: Boolean(form),
+      formHidden: form?.hidden ?? null,
+      formDisabled: form?.disabled ?? null,
+      status: status?.textContent ?? null,
+      listText: list?.textContent ?? null,
+    };
+    let directGet = null;
+    if (!form || form.hidden) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const response = await fetch(
+          '/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) +
+            '&vehicle_id=' + encodeURIComponent(${JSON.stringify(vehicleId)}),
+          { credentials: 'same-origin', signal: controller.signal }
+        );
+        let body = null;
+        try { body = await response.json(); } catch {}
+        directGet = {
+          httpStatus: response.status,
+          ok: response.ok,
+          message: typeof body?.message === 'string' ? body.message : null,
+          quoteCount: Array.isArray(body?.quotes) ? body.quotes.length : null,
+          hasSettings: Boolean(body?.settings),
+          responseKeys: body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).sort() : [],
+        };
+      } catch (error) {
+        directGet = {
+          errorName: error instanceof Error ? error.name : null,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+    return { ...state, directGet };
+  })()`);
+  assert.equal(
+    vehicleQuoteWaitError,
+    null,
+    "Vehicle quote list did not reach a ready or error state; ui=" + JSON.stringify(vehicleQuoteUi)
+  )
+  assert.equal(
+    vehicleQuoteUi.formHidden,
+    false,
+    "Vehicle quote creation form must be visible after quote-list load; ui=" + JSON.stringify(vehicleQuoteUi)
+  )
   await browser.click("#company-vehicle-quote-add-item")
   await browser.eval(`(() => {
     const f = document.getElementById('company-vehicle-quote-create-form');
