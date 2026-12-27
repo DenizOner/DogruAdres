@@ -4,9 +4,30 @@ import { mkdtempSync, existsSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawn } from "node:child_process"
-import { ManagedChrome, killProcessTree, readDevToolsActivePort } from "../chrome-cdp"
+import { ManagedChrome, killProcessTree, readDevToolsActivePort, toJavaScriptStringLiteral } from "../chrome-cdp"
 import { FailureCategory, TerminalTestError, Deadline } from "../timing"
 import { sanitizeDiagnosticRecord, formatSanitizedDiagnostic, classifyFailureCategory } from "../diagnostics"
+
+test("toJavaScriptStringLiteral: escapes source-breaking characters and preserves the original value", () => {
+  const values = [
+    "ordinary selector",
+    '</script><script>alert("injected")</script>',
+    'quotes: " and \\; slash: /; ampersand: &',
+    "line separators: \u2028\u2029",
+    "control characters: \0\n\r\t",
+  ]
+
+  for (const value of values) {
+    const literal = toJavaScriptStringLiteral(value)
+    assert.equal(JSON.parse(literal), value, "The escaped literal must preserve its input")
+    assert.equal(literal.includes("<"), false, "Less-than must be escaped")
+    assert.equal(literal.includes(">"), false, "Greater-than must be escaped")
+    assert.equal(literal.includes("&"), false, "Ampersand must be escaped")
+    assert.equal(literal.includes("/"), false, "Slash must be escaped")
+    assert.equal(literal.includes("\u2028"), false, "U+2028 must be escaped")
+    assert.equal(literal.includes("\u2029"), false, "U+2029 must be escaped")
+  }
+})
 
 test("readDevToolsActivePort: accepts only a complete valid Chrome port announcement", () => {
   const root = mkdtempSync(join(tmpdir(), "chrome-active-port-test-"))

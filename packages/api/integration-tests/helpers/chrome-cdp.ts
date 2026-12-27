@@ -14,6 +14,33 @@ import {
   until,
 } from "./timing"
 
+
+/**
+ * Serializes a string for safe embedding in JavaScript source sent to CDP.
+ *
+ * JSON.stringify protects quotes and control characters, but characters such as
+ * </script> and JavaScript line separators need additional encoding before the
+ * result is concatenated into Runtime.evaluate source text.
+ */
+export function toJavaScriptStringLiteral(value: string): string {
+  const serialized = JSON.stringify(value)
+  if (serialized === undefined) {
+    throw new TypeError("Unable to serialize JavaScript string literal")
+  }
+
+  return serialized.replace(/[<>&\/\u2028\u2029]/g, (character) => {
+    switch (character) {
+      case "<": return "\\u003C"
+      case ">": return "\\u003E"
+      case "&": return "\\u0026"
+      case "/": return "\\u002F"
+      case "\u2028": return "\\u2028"
+      case "\u2029": return "\\u2029"
+      default: return character
+    }
+  })
+}
+
 export function findChromeBinary(): string {
   for (const envVar of ["CHROME_BIN", "CHROME_PATH"]) {
     const val = process.env[envVar]

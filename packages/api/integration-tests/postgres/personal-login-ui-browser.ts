@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { findChromeBinary, getFreePort, until, killProcess } from "./native-verification-browser"
-import { removeDirWithRetry } from "../helpers/chrome-cdp"
+import { removeDirWithRetry, toJavaScriptStringLiteral } from "../helpers/chrome-cdp"
 import { classifyCdpExceptionDetails, FailureCategory, TerminalTestError, TestTimeoutError, TransientTestError } from "../helpers/timing"
 
 export async function verifyB04Ui(p: {
@@ -86,9 +86,9 @@ export async function verifyB04Ui(p: {
       if (r.exceptionDetails) throw classifyCdpExceptionDetails(r.exceptionDetails, "B04 wait")
       return r.result?.value === true && stepMs >= 0
     }, 20000, desc)
-    const visible = (id: string) => `!!document.getElementById(${JSON.stringify(id)})?.getClientRects().length`
+    const visible = (id: string) => `!!document.getElementById(${toJavaScriptStringLiteral(id)})?.getClientRects().length`
     const click = async (selector: string) => {
-      const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e) return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
+      const point = await evaluate(`(()=>{const e=document.querySelector(${toJavaScriptStringLiteral(selector)});if(!e) return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
       assert.ok(point, "Required visible UI control missing")
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
@@ -107,12 +107,12 @@ export async function verifyB04Ui(p: {
       // selectOrg (request guard) may skip setting the text. Concealment is the product contract.
       await wait(`!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&!document.querySelector('#memberships button,#memberships select')`, desc + " management panels concealed")
       // Prove the backend enforces the policy with a direct HTTP 403 probe.
-      const forbidden = await evaluate(`fetch('/organization/memberships?organization=' + ${JSON.stringify(orgId)}).then(r => r.status)`)
+      const forbidden = await evaluate(`fetch('/organization/memberships?organization=' + ${toJavaScriptStringLiteral(orgId)}).then(r => r.status)`)
       assert.equal(forbidden, 403, desc + " genuine HTTP403")
     }
     const memberConcealment = async () => {
       await managementConcealment(p.org2.id, "Member")
-      assert.equal(await evaluate(`['detail','memberships','audit-timeline-entries','invite-result'].some(id=>document.getElementById(id).textContent.includes(${JSON.stringify(p.org1.id)})||document.getElementById(id).textContent.includes(${JSON.stringify(p.org1.name)}))`), false, "Stale Org1 private data")
+      assert.equal(await evaluate(`['detail','memberships','audit-timeline-entries','invite-result'].some(id=>document.getElementById(id).textContent.includes(${toJavaScriptStringLiteral(p.org1.id)})||document.getElementById(id).textContent.includes(${toJavaScriptStringLiteral(p.org1.name)}))`), false, "Stale Org1 private data")
     }
     await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable")
     phase = "login"
@@ -121,7 +121,7 @@ export async function verifyB04Ui(p: {
     await input('#login input[name="email"]', p.email)
     await input('#login input[name="password"]', p.password)
     await click("#login button")
-    await wait(`location.pathname==='/personal'&&${visible('workspace')}&&document.getElementById('person').textContent===${JSON.stringify("Person: " + p.personId)}&&document.querySelectorAll('#organizations button').length===2`, "Person B workspace")
+    await wait(`location.pathname==='/personal'&&${visible('workspace')}&&document.getElementById('person').textContent===${toJavaScriptStringLiteral("Person: " + p.personId)}&&document.querySelectorAll('#organizations button').length===2`, "Person B workspace")
     await network("/personal/session", 200)
     observation("UI credential input and one submit; Person B identity; two authorized chooser entries")
     phase = "admin"
@@ -160,7 +160,7 @@ export async function verifyB04Ui(p: {
     await wait(`location.pathname.startsWith('/organization')&&document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "revoked scope private DOM removal")
     observation("Revoked Org1 reload returned 403 and removed previously displayed private detail/membership/management DOM")
     phase = "unaffected-member"
-    await wait(`document.querySelectorAll('#organizations button').length===1&&document.querySelector('#organizations button').textContent===${JSON.stringify(p.org2.name + " — member")}`, "chooser hides revoked Org1")
+    await wait(`document.querySelectorAll('#organizations button').length===1&&document.querySelector('#organizations button').textContent===${toJavaScriptStringLiteral(p.org2.name + " — member")}`, "chooser hides revoked Org1")
     await select(p.org2); await scoped(p.org2, "member"); await memberConcealment()
     observation("Reloaded chooser hides revoked Org1; Org2 Member access unchanged")
     phase = "suspended"

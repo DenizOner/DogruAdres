@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { findChromeBinary, getFreePort, until, killProcess } from "./native-verification-browser"
-import { removeDirWithRetry } from "../helpers/chrome-cdp"
+import { removeDirWithRetry, toJavaScriptStringLiteral } from "../helpers/chrome-cdp"
 import { classifyCdpExceptionDetails, FailureCategory, TerminalTestError } from "../helpers/timing"
 
 export async function verifyB05Ui(p: {
@@ -82,9 +82,9 @@ export async function verifyB05Ui(p: {
       if (r.exceptionDetails) throw classifyCdpExceptionDetails(r.exceptionDetails, "B05 wait")
       return r.result?.value === true
     }, 20000, desc)
-    const visible = (id: string) => `!!document.getElementById(${JSON.stringify(id)})?.getClientRects().length`
+    const visible = (id: string) => `!!document.getElementById(${toJavaScriptStringLiteral(id)})?.getClientRects().length`
     const click = async (selector: string) => {
-      const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
+      const point = await evaluate(`(()=>{const e=document.querySelector(${toJavaScriptStringLiteral(selector)});if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
       assert.ok(point, "Visible UI control missing")
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
@@ -101,7 +101,7 @@ export async function verifyB05Ui(p: {
       const index = labels.indexOf(label)
       assert.ok(index >= 0, "Chooser entry missing"); await click(`#organizations button:nth-child(${index + 1})`)
     }
-    const status = (text: string) => `document.getElementById('memberships-status').textContent===${JSON.stringify(text)}`
+    const status = (text: string) => `document.getElementById('memberships-status').textContent===${toJavaScriptStringLiteral(text)}`
     const ready = (n: number) => wait(`location.pathname.startsWith('/organization')&&${status('Üyelik listesi güncellendi.')}&&document.querySelectorAll('#memberships p').length===${n}&&document.getElementById('memberships').ariaBusy==='false'`, "B05 visible list")
     const arm = () => { assert.ok(!held && !holdNext, "Interception already armed"); holdNext = true }
     const paused = async () => { await until(async () => !!held, 20000, "B05 membership request pause"); return held }
@@ -112,7 +112,7 @@ export async function verifyB05Ui(p: {
     }
     const realList = async (n: number) => {
       await ready(n)
-      assert.equal(await evaluate(`(()=>{const d=JSON.parse(document.getElementById('detail').textContent);return d.id===${JSON.stringify(p.org1.id)}&&d.role===${JSON.stringify(p.actor.toLowerCase())}})()`), true, "Exact selected role/scope DOM")
+      assert.equal(await evaluate(`(()=>{const d=JSON.parse(document.getElementById('detail').textContent);return d.id===${toJavaScriptStringLiteral(p.org1.id)}&&d.role===${toJavaScriptStringLiteral(p.actor.toLowerCase())}})()`), true, "Exact selected role/scope DOM")
       const r = await until(async () => responses.find(r => r.phase === phase && r.response.status === 200 && finished.has(r.id)), 20000, "Genuine membership HTTP200")
       const raw = await send("Network.getResponseBody", { requestId: r.id })
       const data = JSON.parse(raw.base64Encoded ? Buffer.from(raw.body, "base64").toString() : raw.body)
@@ -141,9 +141,9 @@ export async function verifyB05Ui(p: {
         })()`)
         return !!(state && state.path === '/organization/' + (state.slug || org.id) && state.id === org.id && state.role === role.toLowerCase() && state.concealed)
       }, 20000, role + " scope DOM and concealed panels")
-      const forbidden = await evaluate(`fetch('/organization/memberships?organization=' + ${JSON.stringify(org.id)}).then(r => r.status)`)
+      const forbidden = await evaluate(`fetch('/organization/memberships?organization=' + ${toJavaScriptStringLiteral(org.id)}).then(r => r.status)`)
       assert.equal(forbidden, 403, role + " genuine HTTP403")
-      assert.equal(await evaluate(`document.getElementById('memberships').textContent.includes(${JSON.stringify(p.personId)})`), false)
+      assert.equal(await evaluate(`document.getElementById('memberships').textContent.includes(${toJavaScriptStringLiteral(p.personId)})`), false)
       evidence.http.push({ phase, evidence: "REAL BACKEND", method: "GET", scope: org === p.org1 ? "Org1" : "Org2", status: 403 })
     }
     await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable")
@@ -151,7 +151,7 @@ export async function verifyB05Ui(p: {
     await send("Fetch.enable", { patterns: [{ urlPattern: p.origin + "/organization/memberships*", requestStage: "Request" }] })
     await send("Page.navigate", { url: p.origin + "/personal" }); await wait(`location.pathname==='/personal'&&${visible("login")}`, "B05 personal login UI")
     await input('#login input[name="email"]', p.email); await input('#login input[name="password"]', p.password); await click("#login button")
-    await wait(`location.pathname==='/personal'&&${visible('workspace')}&&document.getElementById('person').textContent===${JSON.stringify('Person: ' + p.personId)}&&document.querySelectorAll('#organizations button').length===2`, "Exact isolated actor identity")
+    await wait(`location.pathname==='/personal'&&${visible('workspace')}&&document.getElementById('person').textContent===${toJavaScriptStringLiteral('Person: ' + p.personId)}&&document.querySelectorAll('#organizations button').length===2`, "Exact isolated actor identity")
     if (p.actor === "Admin") {
       phase = "admin-denied"; await select(p.org1); await denied(p.org1, "Admin")
       note("Org1 Admin meaningful denial, no membership/Owner controls or stale rows")
