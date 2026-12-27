@@ -60,10 +60,11 @@ test("normalizer removes DA records only for comment/blank lines and preserves e
     ].join("\n")
 
     const result = normalizeLcovContent(lcov, { repoRoot: dir })
-    assert.equal(result.removedRows, 5)
+    assert.equal(result.removedRows, 4)
     assert.match(result.content, /DA:5,0/)
     assert.match(result.content, /DA:6,2/)
     assert.match(result.content, /DA:8,0/)
+    assert.match(result.content, /DA:10,1/)
     assert.match(result.content, /BRDA:8,0,0,0/)
     assert.doesNotMatch(result.content, /DA:1,0|DA:2,1|DA:3,0|DA:4,0|DA:7,0/)
   } finally {
