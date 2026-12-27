@@ -26,7 +26,7 @@ export function otp(seed: string): string {
 
 type CdpRuntimeResult = {
   exceptionDetails?: { text?: string }
-  result?: { value?: unknown; objectId?: string }
+  result: { value?: unknown; objectId?: string }
 }
 type CdpDocumentResult = { root: { nodeId: number } }
 type CdpNodeResult = { nodeId?: number }
@@ -96,11 +96,14 @@ export class B19Chrome {
     assert.ok(this.http.some(r => r.path === '/personal' && r.status === 200 && r.trustedTls), `${this.label} B19_TRUSTED_HTTPS_REQUIRED`)
   }
 
-  send<T = unknown>(method: string, params: object = {}, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<T> {
+  // CDP response shapes vary by protocol method; existing browser acceptance consumers read the method-specific payload dynamically.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  send<T = any>(method: string, params: object = {}, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<T> {
     return this.managed.send<T>(method, params, timeoutOrDeadline, signal)
   }
 
-  async eval<T = unknown>(expr: string, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<T | undefined> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Browser-evaluated expressions return method-specific test fixture shapes.
+  async eval<T = any>(expr: string, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<T | undefined> {
     const r = await this.send<CdpRuntimeResult>('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
     assert.ok(!r.exceptionDetails, `${this.label} eval: ${r.exceptionDetails?.text}`)
     return r.result?.value as T | undefined
@@ -240,7 +243,8 @@ export class B19Chrome {
   }
 
   /** Call a JS function via CDP Runtime.callFunctionOn, passing arg as a CDP value (no string interpolation). */
-  async evalWithArg<T = unknown>(fn: string, arg: unknown): Promise<T | undefined> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Runtime.callFunctionOn returns the caller's browser-side function result.
+  async evalWithArg<T = any>(fn: string, arg: unknown): Promise<T | undefined> {
     const global = await this.send<CdpRuntimeResult>('Runtime.evaluate', { expression: 'window', returnByValue: false })
     const res = await this.send<CdpRuntimeResult>('Runtime.callFunctionOn', {
       objectId: global.result.objectId,
