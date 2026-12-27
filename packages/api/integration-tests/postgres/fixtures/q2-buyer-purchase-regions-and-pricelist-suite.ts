@@ -1149,5 +1149,5 @@ export async function runQ2BuyerPurchaseRegionsAndPricelistSuite(input: Record<s
       "Read-only Buyer catalogue cannot write canonical audit")
     process.stdout.write("PASS B22 Buyer catalogue: real Chrome HTTPS and PG16 two published Mercur Offers under approved Buyer Org, foreign and forged scopes 403/400, no private inventory leakage and no audit writes\n")
     process.stdout.write("PASS B22 native TRY Offer list price: two seller-scoped Medusa prices on a shared native variant, EUR-only excluded, browser reference display, no checkout\n")
-  return { buyerCart, cartStoreIds, catalogUrl, choice, claimCart, customerContext, groupChange, groupInput, offerRows, readNativeCart, region, regions, scopedCatalog, secondApplicationId, secondOwnerStoreId, secondaryVariant, variant, b22Profile, priceGroup }
+  return { buyerCart, cartStoreIds, catalogUrl, choice, claimCart, customerContext, groupChange, groupInput, offerRows, readNativeCart, region, regions, scopedCatalog, secondApplicationId, secondOwnerStoreId, secondaryVariant, variant, b22Profile, priceGroup, attributed }
 }

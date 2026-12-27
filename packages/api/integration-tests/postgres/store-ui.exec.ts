@@ -502,13 +502,9 @@ export default async function({container}:any){
     Object.assign(q1q2Ctx, await runQ2BuyerPurchaseRegionsAndPricelistSuite(q1q2Ctx))
     const {
       ownerStoreId, scopedCatalog, reviewer, alphaMember, products, binding, cookie,
-      gammaSellerId, zeroOrderGroupId, region,
-      catalogUrl, cartStoreIds, offerRows, readNativeCart, buyerCart, get,
-      secondOwnerStoreId, attributed, b22Profile, b22PublishableKey, betaScopeUrl,
-      claimCart, cmd, customerContext, hookProbeCart, hookProbeOffer, redisEnv,
-      redisKey, variant,
-      concurrentCart, betaSellerBlock, buyerGrant, applicationName, applicationId,
-      groupInput, groupChange, companyRight, choice, candidate,
+      region, catalogUrl, cartStoreIds, offerRows, readNativeCart, buyerCart, get,
+      secondOwnerStoreId, attributed, b22Profile, claimCart, customerContext, variant,
+      applicationName, applicationId, groupInput, groupChange, companyRight, choice, candidate,
     } = q1q2Ctx
 
     // B22 follow is a Buyer Organization-owned relationship (not a Person
@@ -1105,7 +1101,13 @@ export default async function({container}:any){
     assert.equal(unchangedCart[0].organization_id,organizations[0].id)
     assert.equal(unchangedCart[0].source_audit_event_id,attributed.source_audit_event_id)
 
-    await runQ2CrossOrgCommercialAndRecoverySuite({ ...q1q2Ctx, market, query, completedOrder })
+    const q2CrossOut = await runQ2CrossOrgCommercialAndRecoverySuite({ ...q1q2Ctx, market, query, completedOrder })
+    Object.assign(q1q2Ctx, q2CrossOut)
+    const {
+      gammaSellerId, zeroOrderGroupId, b22PublishableKey, betaScopeUrl, cmd,
+      hookProbeCart, hookProbeOffer, redisEnv, redisKey, concurrentCart,
+      betaSellerBlock, buyerGrant,
+    } = q2CrossOut
     if(chromeCoreShard==="q2"){
       process.stdout.write("\nPASS Chrome Core shard q2 complete\n")
       return
