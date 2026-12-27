@@ -405,8 +405,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   async personalListRehberPermissions( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.rehberPermissionOperations_(context).personalListRehberPermissions(token, organizationId, context) }
   @InjectTransactionManager()
   async personalAuthorizedRehberDecision( token:string,organizationId:string,action:"contacts.read"|"contacts.manage"|"contacts.create"|"contacts.update"|"contacts.archive"|"contacts.delete"|"contacts.merge"|"contacts.identity.link"|"contacts.sensitive.read"|"contacts.sensitive.manage"|"contacts.import", @MedusaContext() context:Context={} ) { return authorizedRehberOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
-  @InjectTransactionManager()
-  async personalLockJobAuthorizationScope(personId:string,organizationId:string,@MedusaContext() context:Context={}):Promise<boolean>{
+  @InjectTransactionManager() async personalLockJobAuthorizationScope(personId:string,organizationId:string,@MedusaContext() context:Context={}):Promise<boolean>{
     if(!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId)||!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))return false
     const db=securitySql(context.transactionManager)
     // Keep the Access lock order: Organization permission groups first, then
