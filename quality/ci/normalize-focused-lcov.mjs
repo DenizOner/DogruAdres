@@ -14,13 +14,19 @@ import { pathToFileURL } from "node:url"
  */
 export function normalizeFocusedLcovText(
   source,
-  { primarySource, incidentalSource },
+  { primarySource, incidentalSource, additionalIncidentalSources = [] },
 ) {
   if (typeof source !== "string" || !source.trim()) {
     throw new Error("LCOV report is empty")
   }
-  if (!primarySource || !incidentalSource || primarySource === incidentalSource) {
+  if (!primarySource || !incidentalSource || primarySource === incidentalSource ||
+      !Array.isArray(additionalIncidentalSources)) {
     throw new Error("LCOV primary and incidental source paths must be distinct")
+  }
+  const incidentalSources = [incidentalSource, ...additionalIncidentalSources]
+  if (incidentalSources.some((item) => typeof item !== "string" || !item.trim() ||
+      item === primarySource) || new Set(incidentalSources).size !== incidentalSources.length) {
+    throw new Error("LCOV incidental source paths must be non-empty, unique and distinct from the primary source")
   }
 
   const lines = source.replace(/\r\n/g, "\n").split("\n")
@@ -55,7 +61,13 @@ export function normalizeFocusedLcovText(
   }
 
   const primaryRecords = records.filter((record) => sourceFor(record) === primarySource)
-  const incidentalRecords = records.filter((record) => sourceFor(record) === incidentalSource)
+  const incidentalRecordsBySource = new Map(
+    incidentalSources.map((sourcePath) => [
+      sourcePath,
+      records.filter((record) => sourceFor(record) === sourcePath),
+    ]),
+  )
+  const incidentalRecords = [...incidentalRecordsBySource.values()].flat()
 
   if (primaryRecords.length !== 1) {
     throw new Error(
@@ -63,11 +75,14 @@ export function normalizeFocusedLcovText(
       "; found " + primaryRecords.length,
     )
   }
-  if (incidentalRecords.length !== 1) {
-    throw new Error(
-      "Expected exactly one incidental LCOV record for " + incidentalSource +
-      "; found " + incidentalRecords.length,
-    )
+  for (const sourcePath of incidentalSources) {
+    const sourceRecords = incidentalRecordsBySource.get(sourcePath)
+    if (sourceRecords.length !== 1) {
+      throw new Error(
+        "Expected exactly one incidental LCOV record for " + sourcePath +
+        "; found " + sourceRecords.length,
+      )
+    }
   }
 
   const lineHits = primaryRecords[0]
@@ -86,7 +101,8 @@ export function normalizeFocusedLcovText(
     )
   }
 
-  const retained = records.filter((record) => sourceFor(record) !== incidentalSource)
+  const incidentalSourceSet = new Set(incidentalSources)
+  const retained = records.filter((record) => !incidentalSourceSet.has(sourceFor(record)))
   const normalized = retained.map((record) => record.join("\n")).join("\n") + "\n"
 
   return {
@@ -95,12 +111,13 @@ export function normalizeFocusedLcovText(
     primaryLineCount: lineHits.length,
     primarySource,
     incidentalSource,
+    incidentalSources,
   }
 }
 
-function normalizeFocusedLcovReport(reportPath, primarySource, incidentalSource) {
+function normalizeFocusedLcovReport(reportPath, primarySource, incidentalSource, additionalIncidentalSources = []) {
   const original = readFileSync(reportPath, "utf8")
-  const result = normalizeFocusedLcovText(original, { primarySource, incidentalSource })
+  const result = normalizeFocusedLcovText(original, { primarySource, incidentalSource, additionalIncidentalSources })
   writeFileSync(reportPath, result.content, "utf8")
   return result
 }
@@ -111,6 +128,12 @@ function main() {
       path: "coverage/bun-api-security/lcov.info",
       primary: "packages/api/src/modules/dogruadres-access/commerce/job/job-permission.ts",
       incidental: "packages/api/src/modules/dogruadres-access/launchers/company-launcher.ts",
+      additionalIncidentalSources: [
+        // The focused Job Permission suite imports the Access module service
+        // through its module graph but does not own/test every service method.
+        // The full API suite owns this service's actual transaction-lock call.
+        "packages/api/src/modules/dogruadres-access/service.ts",
+      ],
     },
     {
       path: "coverage/bun-api-company-launcher/lcov.info",
@@ -120,12 +143,14 @@ function main() {
   ]
 
   for (const report of reports) {
-    const result = normalizeFocusedLcovReport(report.path, report.primary, report.incidental)
+    const result = normalizeFocusedLcovReport(
+      report.path, report.primary, report.incidental, report.additionalIncidentalSources ?? [],
+    )
     console.log(
       "LCOV normalized: " + report.path +
       "; retained " + result.primarySource +
       " (" + result.primaryLineCount + " measured lines, all hit)" +
-      "; removed one incidental dependency record for " + result.incidentalSource,
+      "; removed " + result.removedRecords + " explicitly incidental dependency record(s)",
     )
   }
 }

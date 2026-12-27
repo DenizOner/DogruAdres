@@ -39,6 +39,54 @@ describe("focused LCOV source ownership normalization", () => {
     assert.equal(result.content, [primary, unrelated].join("\n") + "\n")
   })
 
+  it("removes multiple explicitly incidental dependencies while preserving the owned source", () => {
+    const service = "packages/api/src/modules/dogruadres-access/service.ts"
+    const primary = record(PRIMARY, ["DA:10,2", "DA:11,1"])
+    const incidental = record(INCIDENTAL, ["DA:20,0"])
+    const incidentalService = record(service, ["DA:413,0"])
+    const unrelated = record(UNRELATED, ["DA:30,4"])
+
+    const result = normalizeFocusedLcovText(
+      [primary, incidental, incidentalService, unrelated].join("\n") + "\n",
+      {
+        primarySource: PRIMARY,
+        incidentalSource: INCIDENTAL,
+        additionalIncidentalSources: [service],
+      },
+    )
+
+    assert.equal(result.removedRecords, 2)
+    assert.deepEqual(result.incidentalSources, [INCIDENTAL, service])
+    assert.ok(result.content.includes(primary))
+    assert.ok(result.content.includes(unrelated))
+    assert.ok(!result.content.includes("SF:" + INCIDENTAL))
+    assert.ok(!result.content.includes("SF:" + service))
+  })
+
+  it("fails closed when an additional incidental source is absent or duplicated", () => {
+    const service = "packages/api/src/modules/dogruadres-access/service.ts"
+    const primary = record(PRIMARY, ["DA:10,1"])
+    const incidental = record(INCIDENTAL, ["DA:20,1"])
+    const extra = record(service, ["DA:413,0"])
+
+    assert.throws(
+      () => normalizeFocusedLcovText([primary, incidental].join("\n") + "\n", {
+        primarySource: PRIMARY,
+        incidentalSource: INCIDENTAL,
+        additionalIncidentalSources: [service],
+      }),
+      /Expected exactly one incidental LCOV record.*service\.ts/,
+    )
+    assert.throws(
+      () => normalizeFocusedLcovText([primary, incidental, extra, extra].join("\n") + "\n", {
+        primarySource: PRIMARY,
+        incidentalSource: INCIDENTAL,
+        additionalIncidentalSources: [service],
+      }),
+      /Expected exactly one incidental LCOV record.*service\.ts/,
+    )
+  })
+
   it("fails closed if the owning focused suite has any uncovered measured line", () => {
     const primary = record(PRIMARY, ["DA:10,2", "DA:11,0"])
     const incidental = record(INCIDENTAL, ["DA:20,1"])
