@@ -1,4 +1,4 @@
-import dogruadresAuditRelayJob, { config, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch, runJobBoardAuditRelayBatch } from "../dogruadres-audit-relay"
+import dogruadresAuditRelayJob, { config, resolveAuditRelaySchedule, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch, runJobBoardAuditRelayBatch } from "../dogruadres-audit-relay"
 import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow, relayJobBoardAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
 
 jest.mock("../../workflows/dogruadres-audit-relay", () => ({
@@ -20,6 +20,36 @@ describe("dogruadres-audit-relay scheduled job", () => {
     expect(config.name).toBe("dogruadres-audit-relay")
     expect(config.schedule).toBe("* * * * *")
     expect(typeof dogruadresAuditRelayJob).toBe("function")
+  })
+
+  it("pauses cron only for the explicitly scoped isolated B22 audit CI fixture", () => {
+    const pullRequestEnv = {
+      CI: "true",
+      PG_MFA_TEST_SCOPE: "b22-audit",
+      GITHUB_EVENT_NAME: "pull_request",
+      B22_AUDIT_AUTO_SCOPE: "b22-audit",
+      DOGRUADRES_AUDIT_RELAY_TEST_PAUSE: "true",
+    }
+
+    expect(resolveAuditRelaySchedule(pullRequestEnv)).toBe("0 0 1 1 *")
+    expect(resolveAuditRelaySchedule({
+      ...pullRequestEnv,
+      GITHUB_EVENT_NAME: "workflow_dispatch",
+      B22_AUDIT_AUTO_SCOPE: undefined,
+      B22_AUDIT_DISPATCH_SCOPE: "b22-audit",
+    })).toBe("0 0 1 1 *")
+    expect(resolveAuditRelaySchedule({
+      ...pullRequestEnv,
+      DOGRUADRES_AUDIT_RELAY_TEST_PAUSE: "false",
+    })).toBe("* * * * *")
+    expect(resolveAuditRelaySchedule({
+      ...pullRequestEnv,
+      GITHUB_EVENT_NAME: "push",
+    })).toBe("* * * * *")
+    expect(resolveAuditRelaySchedule({
+      ...pullRequestEnv,
+      CI: "false",
+    })).toBe("* * * * *")
   })
 
   it("stops when relay is idle", async () => {

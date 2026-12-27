@@ -28,6 +28,7 @@ export default async function({ container }: any) {
     process.env.PG_MFA_TEST_SENTINEL === "mfa-pg16-disposable-ci-v1" &&
     process.env.PG_MFA_NATIVE_TEST_DATABASE === u.pathname.slice(1) &&
     process.env.DOGRUADRES_IDENTITY_ENABLED === "true" &&
+    process.env.DOGRUADRES_AUDIT_RELAY_TEST_PAUSE === "true" &&
     u.protocol === "postgres:" && u.hostname === "127.0.0.1" &&
     u.port === "5432" && u.username === "mfa_test" &&
     u.password === "ci-disposable-only-not-a-real-secret" &&

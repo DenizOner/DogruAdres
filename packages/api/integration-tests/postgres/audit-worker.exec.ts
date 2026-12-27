@@ -894,13 +894,17 @@ export async function realAuditRelayRecovery(
     // one-minute shared scheduler can claim at the exact expiry tick, which is
     // valid native recovery and must not make this test flaky. A worker started
     // now cannot steal the row early: claimAuditDelivery enforces lease expiry.
+    const workerEnv:NodeJS.ProcessEnv={
+      ...process.env,NODE_ENV:'test',MEDUSA_WORKER_MODE:'worker',
+      MEDUSA_DISABLE_TELEMETRY:'true',MEDUSA_FF_ANALYTICS:'false',
+      SMTP_ENABLED:'false',SMTP_PASSWORD:undefined,REDIS_URL:undefined,
+      STOREFRONT_REVALIDATE_URL:undefined,STOREFRONT_REVALIDATE_SECRET:undefined,
+    }
+    // Re-enable the real every-minute cron only in this final native worker.
+    delete workerEnv.DOGRUADRES_AUDIT_RELAY_TEST_PAUSE
     const worker=spawn('node',[require.resolve('@medusajs/cli/cli.js'),
       'start','--host','127.0.0.1','--port','19067'],{
-      cwd:process.cwd(),stdio:['ignore','pipe','pipe'],
-      env:{...process.env,NODE_ENV:'test',MEDUSA_WORKER_MODE:'worker',
-        MEDUSA_DISABLE_TELEMETRY:'true',MEDUSA_FF_ANALYTICS:'false',
-        SMTP_ENABLED:'false',SMTP_PASSWORD:undefined,REDIS_URL:undefined,
-        STOREFRONT_REVALIDATE_URL:undefined,STOREFRONT_REVALIDATE_SECRET:undefined},
+      cwd:process.cwd(),stdio:['ignore','pipe','pipe'],env:workerEnv,
     })
     // Never print native logs that might carry credentials or PII.
     let outputBytes=0
