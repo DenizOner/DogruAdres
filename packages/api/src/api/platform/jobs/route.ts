@@ -20,7 +20,7 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
 }
 export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
  res.setHeader("Cache-Control","no-store");if(!enabled())return res.status(503).json({message:"Unavailable"})
- let ok=false;try{ok=await csrf(req)}catch{};if(!ok)return res.status(403).json({message:"Access denied"})
+ let ok=false;try{ok=await csrf(req)}catch{ /* Missing or failing CSRF verification must fail closed below. */ };if(!ok)return res.status(403).json({message:"Access denied"})
  const p=form.safeParse(req.body);if(!p.success)return res.status(400).json({message:"Invalid input"})
  try{const a=await actor(req);if(!a)return res.status(403).json({message:"Access denied"});const svc=req.scope.resolve(DOGRUADRES_JOB_BOARD_MODULE) as JobBoardModuleService;return res.status(200).json(await svc.moderateListing(a,p.data.listing_id,p.data.action,p.data.expected_version,p.data.reason??null))}
  catch(e){const s=status(e);return res.status(s).json({message:s===403?"Access denied":s===409?"Conflict":s===400?"Invalid input":"Moderation unavailable"})}
