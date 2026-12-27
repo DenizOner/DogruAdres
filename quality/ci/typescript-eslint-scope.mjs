@@ -42,6 +42,13 @@ function isDocumentationOrCiOnly(path) {
     path === "turbo.json";
 }
 
+// These repository-level policy inputs are validated by their dedicated CI jobs,
+// but they are not TypeScript/JavaScript sources or ESLint configuration.
+// Keep them out of the TS/ESLint scope without treating them as documentation.
+function isNonTypescriptEslintInput(path) {
+  return path === "codecov.yml" || path === "infra/redis/users.acl.template";
+}
+
 function isStaticAsset(path) {
   return /\.(?:css|scss|sass|less|svg|png|jpe?g|gif|webp|ico|woff2?|ttf|map)$/i.test(path);
 }
@@ -105,7 +112,7 @@ export function classifyTypescriptEslintScope(
       for (const pkg of packageScopes.values()) pkg.typecheck = true;
       continue;
     }
-    if (isDocumentationOrCiOnly(path) || isStaticAsset(path) || GENERATED_PATH.test(path)) continue;
+    if (isDocumentationOrCiOnly(path) || isNonTypescriptEslintInput(path) || isStaticAsset(path) || GENERATED_PATH.test(path)) continue;
 
     // Root dependency/toolchain changes can affect every workspace.
     if (path === "bun.lock" || path === "bun.lockb" || path === "bunfig.toml") {
