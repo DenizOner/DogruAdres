@@ -47,11 +47,8 @@ const GRANT_RE = /^[A-Za-z0-9_-]{1,128}$/
 
 export class PlatformStaffOperations {
   constructor(
-    // Retained for constructor symmetry with sibling operation classes;
-    // all persistence here goes through raw SQL + the audit helper.
-    _svc: unknown,
     private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<Array<{ id: string }>>,
-  ) { void _svc }
+  ) {}
 
   private async requireGrantManager(db: SecuritySql, token: string) {
     const sessions = new IdentitySessions(db)
