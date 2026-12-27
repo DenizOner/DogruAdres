@@ -12,8 +12,7 @@ const PAUSED_AUDIT_RELAY_SCHEDULE = "0 0 1 1 *"
  * fixture; the final worker child removes the flag and runs the normal schedule.
  */
 export function resolveAuditRelaySchedule(env: Record<string, string | undefined>): string {
-  const authorizedB22AuditRun =
-    env.CI === "true" &&
+  const authorizedB22AuditRun = env.CI === "true" &&
     env.PG_MFA_TEST_SCOPE === "b22-audit" &&
     ((env.GITHUB_EVENT_NAME === "pull_request" &&
       env.B22_AUDIT_AUTO_SCOPE === "b22-audit") ||
