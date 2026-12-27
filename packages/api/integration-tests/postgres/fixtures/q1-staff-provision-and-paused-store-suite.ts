@@ -1079,5 +1079,5 @@ export async function runQ1StaffProvisionAndPausedStoreSuite(input: Record<strin
       await browser.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
       await browser.select(organizations[0].name,"owner")
     }
-  return {}
+  return { companyRight, created, provision }
 }

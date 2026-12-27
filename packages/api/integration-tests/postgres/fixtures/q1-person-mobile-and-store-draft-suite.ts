@@ -504,5 +504,5 @@ export async function runQ1PersonMobileAndStoreDraftSuite(input: Record<string, 
     const reviewer=new B06Chrome(host,"B");browsers.push(reviewer)
     await reviewer.start(crt)
     await reviewer.login(B.email,B.password,B.person)
-  return {}
+  return { applicationId, applicationName, binding, cookie, data, draft, draftUrl, get, grantId, linked, observed, products, replaceStoreDraftText, replay, reviewer, selected, storeDraftId, submit, verified }
 }

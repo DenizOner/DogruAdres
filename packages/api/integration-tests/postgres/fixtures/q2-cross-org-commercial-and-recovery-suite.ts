@@ -1166,5 +1166,5 @@ export async function runQ2CrossOrgCommercialAndRecoverySuite(input: Record<stri
       String(secondRedis.stdout??"").includes("B22_REDIS_NATIVE_LOCK_RECOVERED_AFTER_TTL"),
       "B22 native Redis must deny active key, then recover after expiry")
     process.stdout.write("\nPASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis\n")
-  return {}
+  return { betaScopeUrl, betaSellerBlock, cmd, concurrentCart, gammaSellerId, hookProbeCart, redisEnv, redisKey, zeroOrderGroupId }
 }
