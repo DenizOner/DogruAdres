@@ -91,7 +91,7 @@ module.exports = withMercur({
     mercur: { telemetry: false },
     databaseUrl: process.env.DATABASE_URL,
     redisUrl: process.env.REDIS_URL,
-    workerMode: (process.env.MEDUSA_WORKER_MODE as any) || "shared",
+    workerMode: process.env.MEDUSA_WORKER_MODE === "worker" ? "worker" : "shared",
     http: {
       storeCors: process.env.STORE_CORS!,
       adminCors: process.env.ADMIN_CORS!,
