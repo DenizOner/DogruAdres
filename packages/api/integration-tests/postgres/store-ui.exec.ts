@@ -486,7 +486,7 @@ export default async function({container}:any){
       return
     }
     const q1q2Ctx: Record<string, any> = {
-      browser, q, until, foundation, container, organizations, A, B, rand, native, primary,
+      browser, q, until, foundation, container, organizations, memberships, stores, A, B, rand, native, primary,
       crt, host, browsers, assertWcag22AxeInChrome, otp, reg, member, u,
       memberEmail, memberPassword, secondaryMfa, secondaryEnrolledCounter,
       betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
