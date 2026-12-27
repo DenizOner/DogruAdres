@@ -103,10 +103,10 @@ export class B19Chrome {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Browser-evaluated expressions return method-specific test fixture shapes.
-  async eval<T = any>(expr: string, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<T | undefined> {
+  async eval<T = any>(expr: string, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<T> {
     const r = await this.send<CdpRuntimeResult>('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
     assert.ok(!r.exceptionDetails, `${this.label} eval: ${r.exceptionDetails?.text}`)
-    return r.result?.value as T | undefined
+    return r.result.value as T
   }
 
   private async evalForWait(expr: string, timeoutOrDeadline: number | Deadline, signal?: AbortSignal): Promise<unknown> {
@@ -244,7 +244,7 @@ export class B19Chrome {
 
   /** Call a JS function via CDP Runtime.callFunctionOn, passing arg as a CDP value (no string interpolation). */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Runtime.callFunctionOn returns the caller's browser-side function result.
-  async evalWithArg<T = any>(fn: string, arg: unknown): Promise<T | undefined> {
+  async evalWithArg<T = any>(fn: string, arg: unknown): Promise<T> {
     const global = await this.send<CdpRuntimeResult>('Runtime.evaluate', { expression: 'window', returnByValue: false })
     const res = await this.send<CdpRuntimeResult>('Runtime.callFunctionOn', {
       objectId: global.result.objectId,
@@ -254,7 +254,7 @@ export class B19Chrome {
       awaitPromise: true,
     })
     if (res.exceptionDetails) throw Error(`${this.label} evalWithArg: ${res.exceptionDetails?.text}`)
-    return res.result?.value as T | undefined
+    return res.result.value as T
   }
   async input(sel: string, value: string): Promise<void> {
     await this.click(sel); await this.send('Input.insertText', { text: value })
