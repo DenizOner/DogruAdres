@@ -9,7 +9,22 @@ import { OrganizationMembershipOperations } from "../memberships/organization-me
 import { PlatformStaffOperations } from "../platform/staff-grants"
 
 function serviceFixture() {
-  return Object.create(AccessService.prototype) as AccessService
+  const service = Object.create(AccessService.prototype) as AccessService
+  // Medusa's InjectTransactionManager wrapper opens a transaction from the
+  // service's baseRepository_ when a caller relies on its default context.
+  // This small adapter models that public framework contract for unit tests.
+  const transactionManager = {
+    execute: jest.fn(),
+    flush: jest.fn(async () => undefined),
+  }
+  Object.defineProperty(service, "baseRepository_", {
+    configurable: true,
+    value: {
+      transaction: async <T,>(callback: (manager: typeof transactionManager) => Promise<T>) =>
+        callback(transactionManager),
+    },
+  })
+  return service
 }
 
 describe("DogruadresAccessModuleService operation adapters", () => {
