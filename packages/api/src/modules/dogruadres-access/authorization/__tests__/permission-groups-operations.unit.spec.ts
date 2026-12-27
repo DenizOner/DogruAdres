@@ -213,3 +213,162 @@ describe("Job Board effective permission projection", () => {
     expect(h.manager.execute).toHaveBeenCalledTimes(2)
   })
 })
+
+
+describe("single-action effective permission decision", () => {
+  const membershipId = "daomem_effective_decision_test"
+  const operations = new PermissionGroupOperations({}, async () => [])
+
+  function decisionDb(input: {
+    membership?: Array<Record<string, unknown>>
+    personal?: Array<Record<string, unknown>>
+    groups?: Array<Record<string, unknown>>
+  } = {}) {
+    const execute = jest.fn(async (sql: string) => {
+      if (sql.includes("select m.id, m.organization_id")) {
+        return input.membership ?? [{
+          id: membershipId, organization_id: ORG, role: "member",
+          protected_owner: false, status: "active",
+        }]
+      }
+      if (sql.includes("select mode from da_organization_personal_permission")) {
+        return input.personal ?? []
+      }
+      if (sql.includes("select g.actions from da_organization_permission_group_member")) {
+        return input.groups ?? []
+      }
+      throw new Error("Unexpected effective-permission SQL: " + sql)
+    })
+    return { execute }
+  }
+
+  it("uses the protected-Owner catalog and rejects an unprotected Owner before grant reads", async () => {
+    const protectedOwner = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "owner",
+        protected_owner: true, status: "active",
+      }],
+      personal: [{ mode: "deny" }],
+      groups: [{ actions: [] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      protectedOwner as any, membershipId, "job.applications.read",
+    )).resolves.toBe(true)
+    expect(protectedOwner.execute).toHaveBeenCalledTimes(1)
+
+    const roleOnlyOwner = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "owner",
+        protected_owner: false, status: "active",
+      }],
+    })
+    await expect(operations.personalEffectivePermission(
+      roleOnlyOwner as any, membershipId, "job.applications.read",
+    )).resolves.toBe(false)
+    expect(roleOnlyOwner.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it("rejects an unrecognized membership role before reading personal or group grants", async () => {
+    const db = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "guest",
+        protected_owner: false, status: "active",
+      }],
+      personal: [{ mode: "allow" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      db as any, membershipId, "quote.approve",
+    )).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it("fails closed on duplicate active personal rows without consulting groups", async () => {
+    const db = decisionDb({
+      personal: [{ mode: "deny" }, { mode: "allow" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      db as any, membershipId, "quote.approve",
+    )).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it("fails closed on a malformed personal mode without consulting groups", async () => {
+    const db = decisionDb({
+      personal: [{ mode: "corrupt" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      db as any, membershipId, "quote.approve",
+    )).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it("lets an explicit personal deny override a group grant", async () => {
+    const db = decisionDb({
+      personal: [{ mode: "deny" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      db as any, membershipId, "quote.approve",
+    )).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it("preserves the baseline fallback and grants a delegable action through an active group", async () => {
+    const baseline = decisionDb()
+    await expect(operations.personalEffectivePermission(
+      baseline as any, membershipId, "vehicle.create",
+    )).resolves.toBe(true)
+    expect(baseline.execute).toHaveBeenCalledTimes(3)
+
+    const groupGrant = decisionDb({
+      personal: [{ mode: "inherit" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      groupGrant as any, membershipId, "quote.approve",
+    )).resolves.toBe(true)
+    expect(groupGrant.execute).toHaveBeenCalledTimes(3)
+  })
+
+  it("allows an explicit personal grant only for a delegable action", async () => {
+    const allowed = decisionDb({ personal: [{ mode: "allow" }] })
+    await expect(operations.personalEffectivePermission(
+      allowed as any, membershipId, "quote.approve",
+    )).resolves.toBe(true)
+
+    const nonDelegable = decisionDb({
+      personal: [{ mode: "allow" }],
+      groups: [{ actions: ["vehicle.delete"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      nonDelegable as any, membershipId, "vehicle.delete",
+    )).resolves.toBe(false)
+    expect(nonDelegable.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it("treats legacy Admin as a Member only for baseline and explicit audited grants", async () => {
+    const adminBaseline = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "admin",
+        protected_owner: false, status: "active",
+      }],
+    })
+    await expect(operations.personalEffectivePermission(
+      adminBaseline as any, membershipId, "vehicle.read",
+    )).resolves.toBe(true)
+
+    const adminGrant = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "admin",
+        protected_owner: false, status: "active",
+      }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      adminGrant as any, membershipId, "quote.approve",
+    )).resolves.toBe(true)
+  })
+})

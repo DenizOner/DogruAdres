@@ -532,14 +532,49 @@ export default async function({container}:any){
         // This is the Index-backed path behind the Owner-authorized HTTP
         // timeline. The separate HTTP privacy test already checks denied roles.
         const auditIndex=container.resolve("dogruadresAuditIndex") as any
-        const timeline=await auditIndex.readOrganizationTimeline(policyOrg,100)
-        for(const event of policyEvents)
-          // readOrganizationTimeline is already SQL-filtered by policyOrg.
-          // The read DTO deliberately omits organization_id; do not expand
-          // private timeline fields merely to satisfy this acceptance test.
-          assert.ok(timeline.some((e:any)=>e.source_event_id===event.id &&
-            e.target_id===policyOrg && e.action===event.action),
-            "Company policy event must appear in the scoped Audit Index timeline")
+        // The Chrome journey writes well over one page of newer audit events.
+        // readOrganizationTimeline returns at most limit+1 rows; inspect
+        // successive keyset pages rather than incorrectly assuming every
+        // source event is among the latest 100 rows.
+        const expectedPolicyEventIds=new Set(policyEvents.map(event=>event.id))
+        const indexedPolicyEvents=new Map<string,any>()
+        let boundary:{occurred_at:string;id:string}|undefined
+        const visitedBoundaries=new Set<string>()
+        for(let pageNumber=0;pageNumber<100;pageNumber++){
+          const page=await auditIndex.readOrganizationTimeline(policyOrg,100,boundary)
+          assert.ok(Array.isArray(page),"Scoped Audit Index timeline must return an array")
+          assert.ok(page.length<=101,"Audit Index keyset read must respect limit+1")
+          const visible=page.slice(0,100)
+          for(const row of visible){
+            if(expectedPolicyEventIds.has(row.source_event_id))
+              indexedPolicyEvents.set(row.source_event_id,row)
+          }
+          if(indexedPolicyEvents.size===expectedPolicyEventIds.size)break
+          // One extra row proves another page exists. Advance from the final
+          // visible row, matching the service's (occurred_at DESC, id DESC)
+          // compound keyset predicate exactly.
+          if(page.length<=100)break
+          const last=visible[visible.length-1]
+          assert.ok(last,"A non-final Audit Index page must have a visible row")
+          const nextBoundary={
+            occurred_at:new Date(last.occurred_at).toISOString(),
+            id:last.id,
+          }
+          const boundaryKey=nextBoundary.occurred_at+"|"+nextBoundary.id
+          assert.equal(visitedBoundaries.has(boundaryKey),false,
+            "Audit Index pagination boundary must advance on every page")
+          visitedBoundaries.add(boundaryKey)
+          boundary=nextBoundary
+        }
+        for(const event of policyEvents){
+          const indexed=indexedPolicyEvents.get(event.id)
+          assert.ok(indexed,
+            "Company policy event must appear in the complete scoped Audit Index timeline")
+          // The timeline is already SQL-filtered by policyOrg. Its DTO omits
+          // organization_id; do not expose private fields just for this test.
+          assert.equal(indexed.target_id,policyOrg)
+          assert.equal(indexed.action,event.action)
+        }
         process.stdout.write("PASS B22 real audit relay: platform company policy disable/reopen delivered by native Medusa Access/Index, redacted envelopes, durable ACKs and scoped timeline\n")
         process.stdout.write("PASS B22 real audit relay: primary native Customer Staff HTTPS policy events delivered with Customer actor, redacted durable ACKs and scoped Owner timeline\n")
       }finally{
