@@ -9,13 +9,85 @@
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
 import { Client } from "@medusajs/framework/pg"
+import type { MedusaContainer } from "@medusajs/framework/types"
 import { deriveInvitationToken } from "../../src/modules/dogruadres-access/authorization/security"
 import { realAuditRelayRecovery } from "./audit-worker.exec"
 
 type Actor = { actor_type: "user"; actor_id: string }
 type TaskUser = { email: string; password: string; authIdentityId: string; actor: Actor }
 
-export default async function({ container }: any) {
+type NativeAuthFixtureService = {
+  register(provider: "emailpass", input: {
+    body: { email: string; password: string }
+  }): Promise<{ success: boolean; authIdentity?: { id: string } }>
+  updateAuthIdentities(input: {
+    id: string; app_metadata: { user_id: string }
+  }): Promise<unknown>
+  requestAuthVerification(input: {
+    auth_identity_id: string
+    entity_id: string
+    entity_type: "email"
+    code_provider: "token"
+  }): Promise<{ code: unknown }>
+  confirmAuthVerification(input: {
+    auth_identity_id: string
+    code: string
+    code_provider: "token"
+  }): Promise<unknown>
+}
+
+type NativeUserFixtureService = {
+  createUsers(input: { email: string }): Promise<{ id: string }>
+}
+
+type FoundationAuditFixtureService = {
+  provisionOrganization(input: {
+    name: string; provisioned_by: Actor; initial_owners: Actor[]
+  }): Promise<{ organization?: { id: string } }>
+  resolvePersonForActor(actor: Actor): Promise<{ id: string } | null>
+  getActiveMembership(personId: string, organizationId: string): Promise<{
+    id: string; protected_owner?: boolean
+  } | null>
+  createOrganizationInvitation(input: {
+    organization_id: string
+    actor_person_id: string
+    actor_type: Actor["actor_type"]
+    actor_id: string
+    email: string
+    role: "member"
+  }): Promise<{ id: string } | null>
+  revokeOrganizationInvitation(input: {
+    organization_id: string
+    invitation_id: string
+    actor_person_id: string
+    actor_type: Actor["actor_type"]
+    actor_id: string
+  }): Promise<unknown>
+  acceptOrganizationInvitation(input: {
+    token: string; email: string; email_verified: boolean; actor: Actor
+  }): Promise<{
+    membership?: { id: string }
+    invitation?: { status: string }
+  }>
+  changeMembership(input: {
+    organization_id: string
+    membership_id: string
+    actor_person_id: string
+    actor_type: Actor["actor_type"]
+    actor_id: string
+    status: "revoked"
+  }): Promise<unknown>
+}
+
+type EligibleAuditOutboxEvent = {
+  action: string
+  role_context: string
+  status: string
+  attempt_count: number | string
+  lease_token: string | null
+}
+
+export default async function({ container }: { container: MedusaContainer }) {
   const u = new URL(process.env.DATABASE_URL ?? "postgres://invalid/invalid")
   const auto = process.env.GITHUB_EVENT_NAME === "pull_request" &&
     process.env.B22_AUDIT_AUTO_SCOPE === "b22-audit"
@@ -44,9 +116,9 @@ export default async function({ container }: any) {
     assert.equal(current.db, process.env.PG_MFA_NATIVE_TEST_DATABASE)
     assert.match(String(current.version), /^16\d{4}$/)
 
-    const auth = container.resolve("auth") as any
-    const users = container.resolve("user") as any
-    const foundation = container.resolve("dogruadresAccess") as any
+    const auth = container.resolve("auth") as NativeAuthFixtureService
+    const users = container.resolve("user") as NativeUserFixtureService
+    const foundation = container.resolve("dogruadresAccess") as FoundationAuditFixtureService
     const suffix = randomBytes(8).toString("hex")
 
     const createTaskUser = async (label: string): Promise<TaskUser> => {
@@ -149,7 +221,8 @@ export default async function({ container }: any) {
     const memberPerson = await foundation.resolvePersonForActor(member.actor)
     assert.ok(memberPerson?.id)
     const memberMembership = await foundation.getActiveMembership(memberPerson.id, organizationId)
-    assert.equal(memberMembership?.id, accepted.membership.id)
+    assert.ok(memberMembership?.id)
+    assert.equal(memberMembership.id, accepted.membership.id)
 
     await foundation.changeMembership({
       organization_id: organizationId,
@@ -175,7 +248,7 @@ export default async function({ container }: any) {
         "organization.invitation_revoked",
         "organization.invitation_accepted",
       ]],
-    )
+    ) as EligibleAuditOutboxEvent[]
     const required = new Set([
       "organization.invitation_created",
       "organization.invitation_revoked",
@@ -183,11 +256,11 @@ export default async function({ container }: any) {
       "organization.membership_changed",
     ])
     for (const action of required) {
-      assert.ok(eligible.some((row: any) => row.action === action),
+      assert.ok(eligible.some((row: EligibleAuditOutboxEvent) => row.action === action),
         "Missing real API-created audit event: " + action)
     }
     assert.ok(eligible.length >= 4)
-    assert.ok(eligible.every((row: any) =>
+    assert.ok(eligible.every((row: EligibleAuditOutboxEvent) =>
       ["owner", "admin", "member"].includes(row.role_context) &&
       row.status === "pending" && Number(row.attempt_count) === 0 && row.lease_token === null),
       "Only genuine pending, unclaimed task events may seed recovery")
