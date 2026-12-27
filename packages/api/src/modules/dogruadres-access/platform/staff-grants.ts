@@ -51,22 +51,20 @@ const GRANT_MANAGE_TASK: PlatformStaffTask = "security.mfa.manage"
 const PERSON_RE = /^daprs_[A-Za-z0-9_-]+$/
 const GRANT_RE = /^[A-Za-z0-9_-]{1,128}$/
 
-type PlatformStaffAuditWriter = (
-  input: FoundationAuditInput[],
-  ctx: Context,
-) => Promise<Array<{ id: string }>>
-
 /** Reject missing runtime wiring before a staff-grant mutation can begin. */
-function requirePlatformStaffAuditWriter(writer: PlatformStaffAuditWriter): PlatformStaffAuditWriter {
+function requirePlatformStaffAuditWriter(writer: unknown) {
   if (typeof writer !== "function") {
     throw new TypeError("PlatformStaffOperations requires the canonical audit writer")
   }
-  return writer
+  return writer as (
+    input: FoundationAuditInput[],
+    ctx: Context,
+  ) => Promise<Array<{ id: string }>>
 }
 
 export class PlatformStaffOperations {
   constructor(
-    private persistAuditEventsWithOutbox: PlatformStaffAuditWriter,
+    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<Array<{ id: string }>>,
   ) {
     this.persistAuditEventsWithOutbox = requirePlatformStaffAuditWriter(this.persistAuditEventsWithOutbox)
   }
