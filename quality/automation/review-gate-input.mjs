@@ -6,7 +6,7 @@ const SHA40 = /^[a-f0-9]{40}$/
 const SHA64 = /^[a-f0-9]{64}$/
 const STAGES = new Set(['snapshot', 'pre-review', 'pre-ready', 'pre-ci', 'check'])
 
-export function validateSnapshotPair(snapshot, inventory, expectedPr) {
+export function validateSnapshotPair(snapshot, inventory, expectedPr, expectedTarget = {}) {
   if (!Number.isSafeInteger(expectedPr) || expectedPr < 1 ||
       !snapshot || typeof snapshot !== 'object' ||
       !inventory || typeof inventory !== 'object' ||
@@ -56,6 +56,17 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr) {
       !Array.isArray(snapshot.failures) ||
       !(learningVersion === 'NONE' || SHA64.test(learningVersion ?? ''))) {
     throw Error('Snapshot evidence metadata is incomplete or malformed; rerun snapshot')
+  }
+  if (!expectedTarget || typeof expectedTarget !== 'object' || Array.isArray(expectedTarget) ||
+      (expectedTarget.head !== undefined && (!SHA40.test(expectedTarget.head ?? '') || snapshot.head !== expectedTarget.head)) ||
+      (expectedTarget.base !== undefined && (!SHA40.test(expectedTarget.base ?? '') || snapshot.base !== expectedTarget.base)) ||
+      (expectedTarget.draft !== undefined && (typeof expectedTarget.draft !== 'boolean' || snapshot.draft !== expectedTarget.draft))) {
+    throw Error('Snapshot pair does not match the expected PR event HEAD/base/draft')
+  }
+  // Drafts must be marked not-ready. A GAP failure is not universal because
+  // the strictly scoped documentation-only path legitimately omits per-PR GAP.
+  if (expectedTarget.draft === true && !snapshot.failures.includes('PR-READY-04')) {
+    throw Error('Draft snapshot is missing its PR-READY-04 readiness failure')
   }
   return true
 }
