@@ -49,8 +49,8 @@ export class PlatformStaffOperations {
   constructor(
     // Retained for constructor symmetry with sibling operation classes;
     // all persistence here goes through raw SQL + the audit helper.
-    _svc: any,
-    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<any[]>,
+    _svc: unknown,
+    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<Array<{ id: string }>>,
   ) { void _svc }
 
   private async requireGrantManager(db: SecuritySql, token: string) {
@@ -134,7 +134,7 @@ export class PlatformStaffOperations {
       module: DOGRUADRES_AUDIT_MODULE,
       resource: "staff-grant",
       target_id: input.person_id,
-      previous_values: expiredSettled.length ? { settled_expired_grant_ids: expiredSettled.map((r: any) => r.id) } : undefined,
+      previous_values: expiredSettled.length ? { settled_expired_grant_ids: expiredSettled.map((r: { id: string }) => r.id) } : undefined,
       new_values: { person_id: input.person_id, task: input.task, resource: "platform", expires_at: expiresAt, reason: input.reason.trim() },
       occurred_at: new Date(),
     })
@@ -210,7 +210,7 @@ export class PlatformStaffOperations {
        limit 200`,
       [],
     )
-    return rows.map((r: any) => ({
+    return rows.map((r: Record<string, unknown>) => ({
       id: r.id,
       person_id: r.person_id,
       task: r.task,
