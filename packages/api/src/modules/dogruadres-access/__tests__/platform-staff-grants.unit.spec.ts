@@ -85,15 +85,21 @@ describe("PlatformStaffOperations (KM-16/KM-17)", () => {
       task: "job.moderate",
       revoked_at: null,
     })
-    expect(f.persistAudit).toHaveBeenCalledWith(
-      [expect.objectContaining({
-        action: "platform.staff_grant_assigned",
-        target_id: "daprs_target",
-        previous_values: undefined,
-        new_values: expect.objectContaining({ person_id: "daprs_target", task: "job.moderate", resource: "platform", expires_at: null, reason: "Job Board moderation" }),
-      })],
-      f.context,
-    )
+    expect(f.persistAudit).toHaveBeenCalledTimes(1)
+    const auditCall = f.persistAudit.mock.calls[0]
+    expect(auditCall).toBeDefined()
+    const auditEvent = auditCall?.[0][0]
+    expect(auditEvent?.action).toBe("platform.staff_grant_assigned")
+    expect(auditEvent?.target_id).toBe("daprs_target")
+    expect(auditEvent?.previous_values).toBeUndefined()
+    expect(auditEvent?.new_values).toMatchObject({
+      person_id: "daprs_target",
+      task: "job.moderate",
+      resource: "platform",
+      expires_at: null,
+      reason: "Job Board moderation",
+    })
+    expect(auditCall?.[1]).toBe(f.context)
   })
 
   it("fails closed when the grant insert does not return exactly one row", async () => {
