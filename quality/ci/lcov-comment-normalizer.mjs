@@ -74,12 +74,60 @@ function normalizeSourcePath(sf) {
   return { normalized, absolute }
 }
 
-// Remove only comment/blank DA records. Branch, function and summary records
-// are not modified; real zero-hit executable DA rows remain zero-hit.
+
+/**
+ * A standalone closing brace is a syntax delimiter, not an executable
+ * statement. Some source-map/LCOV combinations emit a zero-hit DA row for
+ * this line even when the enclosing function was executed. Do not suppress
+ * positive-hit rows, other punctuation, or brace lines containing code.
+ */
+export function getStandaloneClosingBraceLines(content, filePath = "source.ts") {
+  const extension = filePath.slice(filePath.lastIndexOf(".")).toLowerCase()
+  if (!SUPPORTED_EXTENSIONS.has(extension)) {
+    throw new Error("UNSUPPORTED_SOURCE_EXTENSION:" + filePath)
+  }
+  const languageVariant = [".tsx", ".jsx"].includes(extension)
+    ? ts.LanguageVariant.JSX
+    : ts.LanguageVariant.Standard
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, languageVariant, content)
+  const lineCount = content.split(/\\r\\n|\\r|\\n/).length
+  const tokensByLine = Array.from({ length: lineCount }, () => [])
+  let token = scanner.scan()
+  while (token !== ts.SyntaxKind.EndOfFileToken) {
+    const start = scanner.getTokenPos()
+    const end = scanner.getTextPos()
+    if (!TRIVIA_KINDS.has(token)) {
+      const firstLine = lineAt(content, start)
+      const lastLine = lineAt(content, Math.max(start, end - 1))
+      for (let line = firstLine; line <= lastLine; line++) {
+        // A multiline token (for example, a template literal) makes every
+        // covered line ineligible for the structural-only classification.
+        tokensByLine[line - 1].push(firstLine === lastLine ? token : null)
+      }
+    }
+    token = scanner.scan()
+  }
+  const structural = new Set()
+  for (let index = 0; index < tokensByLine.length; index++) {
+    const tokens = tokensByLine[index]
+    if (tokens.length === 1 && tokens[0] === ts.SyntaxKind.CloseBraceToken) {
+      structural.add(index + 1)
+    } else if (tokens.length === 2 &&
+      tokens[0] === ts.SyntaxKind.CloseBraceToken &&
+      tokens[1] === ts.SyntaxKind.SemicolonToken) {
+      structural.add(index + 1)
+    }
+  }
+  return structural
+}
+
+// Remove comment/blank rows and zero-hit rows for a standalone closing brace.
+// Other executable DA counters and every FN/BRDA/summary record are preserved.
 export function normalizeLcovContent(lcovText, options = {}) {
   const repoRoot = resolve(options.repoRoot ?? REPO_ROOT)
   const sourceCache = new Map()
   const commentLineCache = new Map()
+  const structuralClosingBraceLineCache = new Map()
   const output = []
   let currentSf = null
   let removedRows = 0
@@ -110,6 +158,7 @@ export function normalizeLcovContent(lcovText, options = {}) {
         const content = readFileSync(absolute, "utf8")
         sourceCache.set(currentSf, { repoPath, content })
         commentLineCache.set(currentSf, getCommentOnlyLines(content, repoPath))
+        structuralClosingBraceLineCache.set(currentSf, getStandaloneClosingBraceLines(content, repoPath))
       }
       output.push(line)
       continue
@@ -119,7 +168,9 @@ export function normalizeLcovContent(lcovText, options = {}) {
     if (da && currentSf !== null) {
       totalDaRows++
       const lineNumber = Number(da[1])
-      if (commentLineCache.get(currentSf)?.has(lineNumber)) {
+      const zeroHitStructuralBrace = Number(da[2]) === 0 &&
+        structuralClosingBraceLineCache.get(currentSf)?.has(lineNumber)
+      if (commentLineCache.get(currentSf)?.has(lineNumber) || zeroHitStructuralBrace) {
         removedRows++
         continue
       }
