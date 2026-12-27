@@ -1,9 +1,14 @@
 import assert from "node:assert/strict"
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8")
-const runner = read("./store-ui.exec.ts")
+const fixturesDir = new URL("./fixtures/", import.meta.url)
+const fixtureSources = readdirSync(fixturesDir)
+  .filter(name => name.endsWith(".ts"))
+  .sort()
+  .map(name => read("./fixtures/" + name))
+const runner = [read("./store-ui.exec.ts"), ...fixtureSources].join("\n")
 const journeys = read("./personal-journeys.accept.ts")
 const consumer = read("./foundation-medusa-cli.pg16.test.ts")
 
@@ -59,8 +64,8 @@ test("F17 mandatory records remain exact standalone lines without intervening lo
 
 test("B20 position proof is an exact allowlisted mandatory line, not a prefix allowance", () => {
   const producer = read("./company-launcher.accept.ts")
-  const declaration = /^        const companyPositionMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
-  const aggregate = /^        const companyLauncherMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
+  const declaration = /^ {8}const companyPositionMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
+  const aggregate = /^ {8}const companyLauncherMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
   assert.ok(declaration && aggregate, "Both B20 marker declarations are required")
   const marker = JSON.parse(declaration[1])
   const oldMarker = JSON.parse(aggregate[1])
@@ -98,7 +103,7 @@ test("B20 position proof is an exact allowlisted mandatory line, not a prefix al
 
 test("Vehicle/Quote E2E proof is an exact allowlisted mandatory line, not a prefix allowance", () => {
   const producer = read("./vehicle-quote-e2e.accept.ts")
-  const declaration = /^        const vehicleQuoteE2EMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
+  const declaration = /^ {8}const vehicleQuoteE2EMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
   assert.ok(declaration, "Vehicle/Quote E2E marker declaration is required")
   const marker = JSON.parse(declaration[1])
   const matching = messages(producer).filter(message => message.trim() === marker)

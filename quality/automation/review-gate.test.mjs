@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -127,6 +127,29 @@ test('canonical snapshot exposes the same feedbackVersion as its paired feedback
   assert.equal(payload.reviewFingerprint, reviewDiffFingerprint(s))
 })
 
+test('paired snapshot captures snapshot and feedback inventory from the same state', () => {
+  const s = snapshot()
+  const pair = snapshotEvidencePair(s)
+  assert.equal(pair.snapshot.feedbackVersion, pair.inventory.feedbackVersion)
+  assert.equal(pair.snapshot.pr, pair.inventory.pr)
+  assert.equal(pair.snapshot.head, pair.inventory.head)
+  assert.equal(pair.snapshot.base, pair.inventory.base)
+  assert.deepEqual(pair.snapshot.ci, s.ci)
+  assert.deepEqual(pair.inventory, feedbackInventory(s))
+})
+test('stage evaluation defers source-review and final GAP work until those stages', () => {
+  const s = good()
+  const preReview = evaluate(s, { requireLearning: false, requireReview: false, requireGap: false })
+  assert.equal(preReview.reports, null)
+  assert.equal(preReview.gapReports, null)
+  assert.ok(!preReview.failures.includes('PR-READY-03'))
+  assert.ok(!preReview.failures.includes('PR-GAP-01'))
+
+  const preMerge = evaluate(s, { requireLearning: false, requireReview: true, requireGap: false })
+  assert.ok(Array.isArray(preMerge.reports), 'the independent source review remains required after pre-review')
+  assert.equal(preMerge.gapReports, null, 'final GAP is not evaluated before the final check stage')
+  assert.deepEqual(evaluate(s).failures, [], 'the full merge evaluation still requires every gate')
+})
 test('all gates pass; no material learning and no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
 
 test('material learning requires an observation-to-prevention chain', () => {
@@ -627,6 +650,7 @@ function makeZip(name, text, method = 0) {
 }
 function fixture(options = {}) {
   let s = snapshot(), writes = 0, reads = 0
+  if (options.noGap) s.comments = [s.comments[0]]
   const calls = []
   const run = (args, payload) => {
     calls.push(args)
@@ -679,6 +703,77 @@ function fixture(options = {}) {
       learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion })
   } }
 }
+test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
+  const f = fixture({ noGap: true })
+  const loaded = f.c.load(1, { includeCi: false })
+  assert.equal(loaded.ci, null)
+  const inventory = feedbackInventory(loaded)
+  const assessment = {
+    pr: inventory.pr, head: inventory.head, base: inventory.base,
+    feedbackVersion: inventory.feedbackVersion, mode: 'normal',
+    dispositions: inventory.items.map(item => ({
+      key: item.key, status: 'informational', evidence: 'No actionable review finding exists in this item.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(loaded, 'pre-review', assessment).failures, [],
+    'the source-only pre-review gate must still evaluate its complete feedback inventory')
+  assert.deepEqual(evaluateStage(loaded, 'pre-ci', assessment).failures, [],
+    'pre-ci must verify source review and PR readiness without fetching CI results that it does not yet accept')
+  const readyState = { ...loaded, draft: true }
+  const readyInventory = feedbackInventory(readyState)
+  const readyAssessment = {
+    pr: readyInventory.pr, head: readyInventory.head, base: readyInventory.base,
+    feedbackVersion: readyInventory.feedbackVersion, mode: 'normal',
+    dispositions: readyInventory.items.map(item => ({
+      key: item.key, status: 'informational', evidence: 'No actionable review finding exists in this item.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(readyState, 'pre-ready', readyAssessment).failures, [],
+    'pre-ready must accept the exact current source review without fetching CI evidence')
+  const paths = f.calls.map(args => String(args.at(-1)))
+  for (const path of ['/check-runs?', '/actions/runs?', '/statuses?', '/rulesets', '/actions/artifacts?name=']) {
+    assert.equal(paths.some(value => value.includes(path)), false, path + ' must not be fetched for a source-only stage')
+  }
+  assert.equal(f.calls.filter(args => args[0] === 'pr').length, 2,
+    'the source/feedback drift check remains a two-read fail-closed comparison')
+})
+
+test('source-only preflight still loads CI when a trusted GAP receipt needs its current CI fingerprint', () => {
+  const f = fixture()
+  const loaded = f.c.load(1, { includeCi: false })
+  assert.ok(loaded.ci, 'trusted GAP freshness classification requires full CI evidence')
+  const paths = f.calls.map(args => String(args.at(-1)))
+  for (const path of ['/check-runs?', '/actions/runs?', '/statuses?', '/rulesets', '/actions/artifacts?name=']) {
+    const matches = paths.filter(value => path === '/rulesets' ? value.endsWith(path) : value.includes(path))
+    assert.equal(matches.length, 1, path + ' must be fetched once when trusted GAP evidence is present')
+  }
+})
+test('CLI adapter fetches full CI evidence only on the returned stable read', () => {
+  const f = fixture()
+  const loaded = f.c.load(1)
+  assert.ok(loaded.ci, 'the returned snapshot must retain full CI evidence')
+  assert.equal(f.calls.filter(args => args[0] === 'pr').length, 2,
+    'source evidence is still read twice to detect concurrent feedback drift')
+  const paths = f.calls.map(args => String(args.at(-1)))
+  for (const path of ['/check-runs?', '/actions/runs?', '/statuses?', '/rulesets', '/actions/artifacts?name=']) {
+    const matches = paths.filter(value => path === '/rulesets' ? value.endsWith(path) : value.includes(path))
+    assert.equal(matches.length, 1,
+      path + ' must be fetched only once, after source drift verification begins')
+  }
+})
+test('learning write source-only recheck does not re-fetch CI evidence', () => {
+  const f = fixture()
+  const initial = f.c.load(1)
+  const payload = analyzed(initial)
+  f.calls.length = 0
+  assert.equal(f.c.record(1, payload, 'final'), 'updated')
+  assert.equal(f.calls.filter(args => String(args.at(-1)).includes('/check-runs?')).length, 2,
+    'full CI evidence is fetched for initial and post-write snapshots only')
+  assert.equal(f.calls.filter(args => String(args.at(-1)).includes('/actions/runs?')).length, 2)
+  assert.equal(f.calls.filter(args => String(args.at(-1)).includes('/statuses?')).length, 2)
+  assert.equal(f.calls.filter(args => String(args.at(-1)).endsWith('/rulesets')).length, 2)
+  assert.equal(f.calls.filter(args => String(args.at(-1)).includes('/actions/artifacts?name=')).length, 2)
+})
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
   const f = fixture(); f.restamp()
   assert.equal(f.c.load(1).comments.length,2)
@@ -2478,11 +2573,23 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     feedbackVersion: 'b'.repeat(64), items: [] }
   assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
   const workflow = readFileSync(new URL('../../.github/workflows/identity-organization-foundation.yml', import.meta.url), 'utf8')
-  assert.ok(workflow.includes('--argjson pr "$PR_NUMBER"'),
-    'Foundation snapshot validation must bind the PR number to its dispatch event')
-  assert.ok(workflow.includes('.pr == $pr and .head == $head and .base == $base'),
-    'Foundation snapshot validation must reject a snapshot for another PR')
+  assert.ok(workflow.includes('validateSnapshotPair(pair.snapshot, pair.inventory, Number(process.env.PR_NUMBER)'))
+  assert.ok(workflow.includes('head: process.env.EXPECTED_HEAD'))
+  assert.ok(workflow.includes('base: process.env.EXPECTED_BASE'))
+  assert.ok(workflow.includes("draft: process.env.IS_DRAFT === 'true'"))
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
+  assert.equal(validateSnapshotPair(snapshot, inventory, 839, { head, base, draft: false }), true)
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { head: '0'.repeat(40) }))
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { base: '0'.repeat(40) }))
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { draft: true }))
+
+  // Low-risk documentation drafts legitimately omit the per-PR GAP; their
+  // readiness snapshot must still expose the draft-not-ready failure.
+  const draftSnapshot = { ...snapshot, draft: true, failures: ['PR-READY-04'] }
+  const draftInventory = { ...inventory, draft: true }
+  assert.equal(validateSnapshotPair(draftSnapshot, draftInventory, 839, { head, base, draft: true }), true)
+  assert.throws(() => validateSnapshotPair({ ...draftSnapshot, failures: [] }, draftInventory, 839,
+    { head, base, draft: true }), /PR-READY-04/)
 
   for (const invalid of [
     { snapshot: { ...snapshot, pr: 840 } },
@@ -2585,8 +2692,11 @@ test('snapshot workflow publishes only a validated pair and never exposes raw mi
   assert.doesNotMatch(workflow, /cat "\$SNAPSHOT_PATH" "\$INVENTORY_PATH"/,
     'a rejected pair must never be printed into the workflow summary')
   assert.match(workflow, /no snapshot pair was published/)
-  assert.match(workflow, /SNAPSHOT_ERROR_PATH/)
-  assert.match(workflow, /VALIDATION_ERROR_PATH/)
+  assert.match(workflow, /review-gate\.mjs snapshot-pair/)
+  assert.match(workflow, /validateSnapshotPair\(pair\.snapshot, pair\.inventory/)
+  assert.match(workflow, /PAIR_ERROR_PATH/)
+  assert.doesNotMatch(workflow, /review-gate\.mjs pre-resume/,
+    'the snapshot stage must not repeat the complete live inventory')
 
   const summaryAt = workflow.indexOf('name: Publish run summary and enforce gate result')
   assert.ok(summaryAt >= 0, 'final workflow status must be enforced')
@@ -2700,6 +2810,8 @@ test('strict low-risk documentation PRs reuse the scoped review instead of requi
   assert.equal(isLowRiskDocumentationChange(s), true)
   assert.deepEqual(evaluate(s).failures, [],
     'the scoped independent document review, normal readiness and applicable CI are still required')
+  assert.deepEqual(evaluate(s, { requireGap: false }).failures, [],
+    'deferring the GAP calculation must not remove the strict docs-only learning exception')
 
   for (const filename of [
     'AGENTS.md',

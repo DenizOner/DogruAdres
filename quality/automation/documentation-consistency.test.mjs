@@ -58,6 +58,60 @@ test('OSV per-advisory evaluation record for the current lockfile remains presen
     'quality/security/osv-evaluation.md must exist for the current lockfile')
 })
 
+test('PR review, GAP, and learning instructions share one paired evidence capture command', () => {
+  const review = read('.agents/skills/independent-pr-review/SKILL.md')
+  const gap = read('.agents/skills/task-completion-audit/SKILL.md')
+  const handoff = read('.agents/skills/github-task-handoff/SKILL.md')
+  assert.ok(review.includes('review-gate.mjs snapshot-pair <PR>'))
+  assert.ok(review.includes('`.inventory`'))
+  assert.ok(gap.includes('.snapshot.learningCheckpointVersion'))
+  assert.ok(gap.includes('review-gate.mjs snapshot-pair'))
+  assert.ok(handoff.includes('.snapshot.evidenceVersion'))
+  assert.ok(handoff.includes('.inventory'))
+  assert.ok(handoff.includes('do not repeat the same live evidence capture'))
+})
+
+test('planner and acceptance contract suites have one PR-time owner', () => {
+  const foundation = read('.github/workflows/identity-organization-foundation.yml')
+  const hygiene = read('.github/workflows/ci-workflow-and-secret-hygiene.yml')
+  const suites = 'quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs'
+  assert.ok(foundation.includes(suites),
+    'Foundation static must retain the canonical PR-time planner and acceptance tests')
+  const plannerStepAt = hygiene.indexOf('      - name: CI impact planner contract tests')
+  const plannerStepEnd = hygiene.indexOf('\n      - name:', plannerStepAt + 1)
+  const plannerStep = hygiene.slice(plannerStepAt, plannerStepEnd)
+  assert.match(plannerStep, /if: github\.event_name != 'pull_request'/,
+    'the duplicate planner suite must remain limited to manual/scheduled runs')
+  assert.ok(plannerStep.includes(suites))
+  const setupNodeAt = hygiene.indexOf('      - name: Setup Node for scheduled/manual planner contracts')
+  assert.ok(setupNodeAt >= 0)
+  assert.match(hygiene.slice(setupNodeAt, plannerStepAt), /if: github\.event_name != 'pull_request'/)
+})
+
+test('Foundation owns shared automation tests while Governance runs only the remaining PR suites', () => {
+  const foundation = read('.github/workflows/identity-organization-foundation.yml')
+  const governance = read('.github/workflows/governance-automation.yml')
+  const foundationStepAt = foundation.indexOf('name: Review and learning record unit contracts')
+  const foundationStepEnd = foundation.indexOf('\n      - name:', foundationStepAt + 1)
+  const foundationStep = foundation.slice(foundationStepAt, foundationStepEnd)
+  const shared = [
+    'quality/automation/review-gate.test.mjs',
+    'quality/automation/documentation-consistency.test.mjs',
+    'quality/automation/session-contract.test.mjs',
+    'quality/automation/task-completion-gate.test.mjs',
+    'quality/automation/repo-pulse.test.mjs',
+  ]
+  for (const path of shared) {
+    assert.ok(foundationStep.includes(path), 'Foundation must run ' + path + ' on every PR')
+    assert.ok(governance.includes(path), 'the broader Governance inventory must know about ' + path)
+  }
+  assert.ok(governance.includes('if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]'))
+  assert.ok(governance.includes('test_files+=("$path")'))
+  assert.ok(governance.includes('node --test "${test_files[@]}"'))
+  assert.ok(governance.includes('node --test quality/automation/*.test.mjs quality/governance/*.test.mjs'),
+    'manual/scheduled runs must retain the complete automation suite')
+})
+
 test('GAP skill documents the bound format', () => {
   const skill = read('.agents/skills/task-completion-audit/SKILL.md')
   assert.ok(skill.includes('TASK-GAP-AUDIT'))
