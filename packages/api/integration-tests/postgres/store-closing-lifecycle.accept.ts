@@ -511,14 +511,6 @@ export async function verifyOwnerClosingBrowser(input:{
         [boundaryDue])
       return time?.reached===true
     },90000,"real PostgreSQL Owner 30-day deadline crossing")
-    const expired=await browser.callFunction(
-      "async function(org,seller){const r=await fetch('/organization/store-owner-closing?'+new URLSearchParams({organization_id:org,seller_id:seller}),{cache:'no-store'});return {status:r.status,body:await r.json()}}",
-      organizations[0].id,secondOwnerStoreId)
-    assert.equal(expired.status,200)
-    assert.equal(expired.body.state,"closing")
-    assert.equal(expired.body.can_withdraw,false)
-    assert.equal(expired.body.remaining_seconds,0)
-    assert.equal(expired.body.permanent_finalization_enabled,false)
     // A native one-minute scheduler refreshes the canonical private
     // recipient audience. Require exactly the active protected Owners on
     // THIS audit source; the aggregate must not leak other Person details.
@@ -546,6 +538,14 @@ export async function verifyOwnerClosingBrowser(input:{
     assert.deepEqual(expiryRecipients.map((row:any)=>row.person_id),
       protectedOwners.map((row:any)=>row.person_id),
       "The native worker must create exactly one private receipt for each current protected Owner")
+    const expired=await browser.callFunction(
+      "async function(org,seller){const r=await fetch('/organization/store-owner-closing?'+new URLSearchParams({organization_id:org,seller_id:seller}),{cache:'no-store'});return {status:r.status,body:await r.json()}}",
+      organizations[0].id,secondOwnerStoreId)
+    assert.equal(expired.status,200)
+    assert.equal(expired.body.state,"closing")
+    assert.equal(expired.body.can_withdraw,false)
+    assert.equal(expired.body.remaining_seconds,0)
+    assert.equal(expired.body.permanent_finalization_enabled,false)
     assert.deepEqual(expired.body.notification_coverage,{
       protected_owners:2,personal_receipts:2,mailbox_delivery_verified:false
     },"Private in-account receipts do not claim SMTP or mailbox delivery")
