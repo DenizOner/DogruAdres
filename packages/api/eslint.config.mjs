@@ -36,6 +36,12 @@ export default defineConfig([
       "integration-tests/postgres/company-launcher.accept.ts",
       "integration-tests/postgres/fixtures/legacy-admin-grant-suite.ts",
       "integration-tests/postgres/job-board.pg16.test.ts",
+      // Native PG16/Chrome orchestration drivers use dynamic Medusa container,
+      // SQL, HTTP and CDP boundaries. Keep the exception confined to these
+      // integration harnesses; unit tests and production modules stay strict.
+      "integration-tests/postgres/audit-worker.exec.ts",
+      "integration-tests/postgres/native-verification-http.ts",
+      "integration-tests/postgres/store-closing-lifecycle.accept.ts",
     ],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
