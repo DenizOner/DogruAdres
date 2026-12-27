@@ -61,6 +61,60 @@ describe("PlatformStaffOperations (KM-16/KM-17)", () => {
     )
   })
 
+  it("assigns a new task grant without an expired-row audit note when no expired grant exists", async () => {
+    const f = fixture()
+    f.execute.mockImplementation(async (sql: string) => {
+      if (sql.includes("pg_advisory_xact_lock")) return []
+      if (sql.includes("select id from da_person where id = ?")) return [{ id: "daprs_target" }]
+      if (sql.includes("select id from da_platform_staff_grant")) return []
+      if (sql.includes("update da_platform_staff_grant set revoked_at = clock_timestamp()")) return []
+      if (sql.includes("insert into da_security_outbox")) return []
+      if (sql.includes("insert into da_platform_staff_grant")) return [{ id: "dastaff_new_grant" }]
+      return []
+    })
+
+    const result = await f.operations.personalAssignStaffGrant(
+      "synthetic-manager-token",
+      { person_id: "daprs_target", task: "job.moderate", reason: "Job Board moderation" },
+      f.context,
+    )
+
+    expect(result).toMatchObject({
+      id: "dastaff_new_grant",
+      person_id: "daprs_target",
+      task: "job.moderate",
+      revoked_at: null,
+    })
+    const [events] = f.persistAudit.mock.calls[0] as unknown as [FoundationAuditInput[], Context]
+    expect(events[0]).toMatchObject({
+      action: "platform.staff_grant_assigned",
+      target_id: "daprs_target",
+      previous_values: undefined,
+      new_values: { task: "job.moderate", resource: "platform" },
+    })
+  })
+
+  it("fails closed when the grant insert does not return exactly one row", async () => {
+    const f = fixture()
+    f.execute.mockImplementation(async (sql: string) => {
+      if (sql.includes("pg_advisory_xact_lock")) return []
+      if (sql.includes("select id from da_person where id = ?")) return [{ id: "daprs_target" }]
+      if (sql.includes("select id from da_platform_staff_grant")) return []
+      if (sql.includes("update da_platform_staff_grant set revoked_at = clock_timestamp()")) return []
+      if (sql.includes("insert into da_security_outbox")) return []
+      if (sql.includes("insert into da_platform_staff_grant")) return []
+      return []
+    })
+
+    await expect(f.operations.personalAssignStaffGrant(
+      "synthetic-manager-token",
+      { person_id: "daprs_target", task: "catalog.merge", reason: "Grant insert failure" },
+      f.context,
+    )).rejects.toThrow("Access denied")
+    expect(f.persistAudit).toHaveBeenCalledTimes(1)
+    expect(f.flush).toHaveBeenCalledTimes(1)
+  })
+
   it("maps grant rows to active, revoked and expired states and returns null for a non-manager", async () => {
     const f = fixture()
     f.execute.mockResolvedValue([
