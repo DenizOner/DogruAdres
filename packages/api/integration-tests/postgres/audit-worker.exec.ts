@@ -678,21 +678,33 @@ export async function realAuditRelayRecovery(
 
     // C: the dedicated child uses real Medusa and claim transaction, then
     // kills itself with SIGKILL. The parent never kills other CI processes.
-    await prioritize(eligible[2])
+    // The installed native cron continues running during the real 60s
+    // lease-expiry proof above. Re-select a currently pending event here;
+    // the original third row may already have been legitimately delivered.
+    const crashCandidates=await q(`select o.id,o.created_at,o.source_audit_event_id
+      from da_audit_outbox o join da_audit_event e on e.id=o.source_audit_event_id
+      where o.status='pending' and o.deleted_at is null and o.attempt_count=0
+        and o.lease_token is null and (o.next_attempt_at is null or o.next_attempt_at<=clock_timestamp())
+        and e.deleted_at is null and e.role_context in ('owner','admin','member')
+        and e.action=any($1::text[])
+      order by o.created_at,o.id limit 20`,[actions])
+    const crashRow=crashCandidates[0]
+    assert.ok(crashRow,'BLOCKED: no fresh pending supported event remains for native crash recovery')
+    await prioritize(crashRow)
     const killed=spawnSync('node',[require.resolve('@medusajs/cli/cli.js'),'exec',
       './integration-tests/postgres/audit-worker.exec.ts'],{
       cwd:process.cwd(),encoding:'utf8',timeout:100000,maxBuffer:1024*1024,
       env:{...process.env,B22_AUDIT_RECOVERY_CHILD:'claim-crash',
-        B22_AUDIT_RECOVERY_TARGET:eligible[2].id,MEDUSA_DISABLE_TELEMETRY:'true'},
+        B22_AUDIT_RECOVERY_TARGET:crashRow.id,MEDUSA_DISABLE_TELEMETRY:'true'},
     })
     assert.ok(killed.signal==='SIGKILL'||killed.status===137,
       'BLOCKED: dedicated worker did not end with SIGKILL')
-    const abandoned=await state(eligible[2].id)
+    const abandoned=await state(crashRow.id)
     assert.equal(abandoned.status,'pending')
     assert.equal(abandoned.attempt_count,1)
     assert.ok(typeof abandoned.lease_token==='string'&&abandoned.lease_token.length>10)
-    assert.equal(await indexCount(eligible[2].source_audit_event_id),0)
-    await awaitNaturalExpiry(eligible[2].id)
+    assert.equal(await indexCount(crashRow.source_audit_event_id),0)
+    await awaitNaturalExpiry(crashRow.id)
 
     // A/C: native Medusa job loader. No handler, direct batch or direct relay
     // invocation occurs during this interval; only normal cron can deliver.
@@ -714,7 +726,7 @@ export async function realAuditRelayRecovery(
       while(Date.now()<until){
         if(worker.exitCode!==null||worker.signalCode!==null)
           throw Error('BLOCKED: native worker exited before one-minute scheduled dispatch')
-        const persisted=await state(eligible[2].id)
+        const persisted=await state(crashRow.id)
         if(persisted.status==='delivered'){
           assert.equal(persisted.attempt_count,2)
           assert.equal(persisted.lease_token,null)
