@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { verifyOwnerMembershipManagePolicy, verifyOwnerAuditTimelinePolicy, verifyNativeOrganizationReadPolicy } from "../store-security-policies.accept"
 import assert from "node:assert/strict"
 import { randomBytes, createHash } from "node:crypto"
 

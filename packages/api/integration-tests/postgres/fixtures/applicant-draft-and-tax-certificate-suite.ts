@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import taxCertificateInventory, { inspectTaxCertificateSnapshot } from "../../../src/scripts/tax-certificate-inventory"
+import { runAuthorizedForeignHistoricalOrderCheck } from "./foreign-order-history-suite"
 import { spawn } from "node:child_process"
 import { createServer as plainServer } from "node:http"
 import assert from "node:assert/strict"

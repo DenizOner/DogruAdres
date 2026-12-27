@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { assertWcag22AxeInChrome } from "../wcag22-axe-chrome"
+import { runForeignHistoricalOrderCheck } from "./foreign-order-history-suite"
 import assert from "node:assert/strict"
 import { randomBytes, createHash } from "node:crypto"
 import { request as tlsRequest } from "node:https"
