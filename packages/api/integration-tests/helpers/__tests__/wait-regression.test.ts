@@ -10,12 +10,11 @@ test("B06Chrome.wait uses the extended default timeout with an immediately ready
   // Construct only the prototype: no Chrome process, profile directory or
   // network connection is created by this default-argument contract check.
   const chrome = Object.create(B06Chrome.prototype) as B06Chrome
-  ;(chrome as any).phase = "unit-contract"
   let probes = 0
-  ;(chrome as any).evalForWait = async () => {
+  Object.defineProperty(chrome, "evalForWait", { value: async () => {
     probes += 1
     return true
-  }
+  } })
 
   await chrome.wait("true")
   assert.equal(probes, 1)
@@ -75,7 +74,9 @@ test("F01: real Chrome Page.reload transient DOM absence recovers cleanly and re
   })
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const port = (server.address() as any).port
+  const address = server.address()
+  assert.ok(address && typeof address !== "string", "The local test server must expose a TCP address")
+  const port = address.port
   const chrome = new ManagedChrome({ profilePrefix: "da-b19-reload-" })
   try {
     await chrome.start({ cdpStartupTimeoutMs: 20000 })
@@ -135,7 +136,7 @@ test("F01: real Chrome Page.reload transient DOM absence recovers cleanly and re
     )
   } finally {
     await chrome.close()
-    ;(server as any).closeAllConnections?.()
+    server.closeAllConnections?.()
     server.close()
   }
 })
@@ -161,9 +162,11 @@ test("F01-R1/F05-R1: direct B19Chrome.wait() handles Page.reload transient DOM &
   })
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const port = (server.address() as any).port
+  const address = server.address()
+  assert.ok(address && typeof address !== "string", "The local test server must expose a TCP address")
+  const port = address.port
   const b19 = new B19Chrome("https://127.0.0.1:" + port, "F01-R1-direct")
-  const managed = (b19 as any).managed as ManagedChrome
+  const managed = (b19 as unknown as { managed: ManagedChrome }).managed
   try {
     await managed.start({ cdpStartupTimeoutMs: 20000 })
     await b19.send("Page.enable")
@@ -183,7 +186,7 @@ test("F01-R1/F05-R1: direct B19Chrome.wait() handles Page.reload transient DOM &
     assert.ok(Date.now() - start < 2000, "ReferenceError must fail fast well before 5s deadline")
   } finally {
     await b19.close()
-    ;(server as any).closeAllConnections?.()
+    server.closeAllConnections?.()
     server.close()
   }
 })
