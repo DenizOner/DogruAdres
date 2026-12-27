@@ -739,11 +739,14 @@ export function snapshotTarget(s) {
     draft: s.draft
   }
 }
-export function snapshotPayload(s) {
+export function snapshotPayload(s, inventory = feedbackInventory(s)) {
   // Keep one canonical live feedback version beside the evidence snapshot.
   // Foundation and owner-dispatched consumers pair this with pre-resume.json;
   // both must describe the same PR/HEAD/base and feedback inventory.
-  const inventory = feedbackInventory(s)
+  // Parse review reports once and reuse the exact result for gate status and
+  // diagnostics; a second parse over the same immutable snapshot adds no proof.
+  const reviewEvidence = reviewStateResult(s)
+  const evaluation = evaluateWithReviewEvidence(s, {}, reviewEvidence)
   return {
     pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
     main: s.main, behind: s.behind, state: s.state, mergeable: s.mergeable, draft: s.draft,
@@ -754,9 +757,19 @@ export function snapshotPayload(s) {
     ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
     reviewFingerprint: reviewDiffFingerprint(s),
     reviewDiffFileCount: s.prFiles.length,
-    reviewDiagnostics: reviewStateDiagnostics(s),
-    ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures
+    reviewDiagnostics: reviewEvidence.diagnostics,
+    ci: s.ci, reports: evaluation.reports, failures: evaluation.failures
   }
+}
+
+// Capture snapshot and feedback inventory from one immutable in-memory read.
+// Prefer this paired command over separate snapshot/pre-resume invocations.
+export function snapshotEvidencePair(s) {
+  const inventory = feedbackInventory(s)
+  const snapshot = snapshotPayload(s, inventory)
+  if (snapshot.feedbackVersion !== inventory.feedbackVersion)
+    throw Error('Snapshot and feedback inventory diverged')
+  return { snapshot, inventory }
 }
 function latestBy(items, key, when) {
   const result = new Map()
@@ -932,13 +945,13 @@ export function prReady06Ok(s) {
   return true
 }
 
-export function evaluate(s, { requireLearning = true } = {}) {
+function evaluateWithReviewEvidence(s, { requireLearning = true, requireReview = true, requireGap = true } = {}, reviewEvidence = null) {
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
   fail(Array.isArray(s.threads) && s.threads.every(t => t.isResolved === true), 'PR-READY-01')
   fail(Array.isArray(s.reviews) && s.reviews.every(r => ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
-  const reports = reviewState(s)
-  fail(!!reports, 'PR-READY-03')
+  const reports = requireReview ? (reviewEvidence ?? reviewStateResult(s)).versions : null
+  fail(!requireReview || !!reports, 'PR-READY-03')
   fail(s.draft === false, 'PR-READY-04')
   fail(s.mergeable === 'MERGEABLE', 'PR-READY-05')
   fail(prReady06Ok(s), 'PR-READY-06')
@@ -946,8 +959,8 @@ export function evaluate(s, { requireLearning = true } = {}) {
   // Its comments, when present, are ordinary trusted/untrusted feedback in the
   // inventory below; absence or a usage-limit failure never blocks merge.
   const lightweightDocs = isLowRiskDocumentationChange(s)
-  const gap = lightweightDocs ? null : gapState(s)
-  fail(lightweightDocs || !!gap, 'PR-GAP-01')
+  const gap = !requireGap || lightweightDocs ? null : gapState(s)
+  fail(!requireGap || lightweightDocs || !!gap, 'PR-GAP-01')
   if (requireLearning && !lightweightDocs) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
@@ -955,6 +968,9 @@ export function evaluate(s, { requireLearning = true } = {}) {
       v.evidenceVersion === evidenceVersion(s) && !!reports && ciSettled(s.ci), 'PR-READY-08')
   }
   return { failures, reports, gapReports: gap }
+}
+export function evaluate(s, options = {}) {
+  return evaluateWithReviewEvidence(s, options)
 }
 // Bind the Lead's semantic assessment to every observable feedback record, not just resolved threads.
 // Keep this distinct from the final learning fingerprint: CI progress alone is not new feedback.
@@ -1089,7 +1105,14 @@ export function evaluateStage(s, stage, assessment) {
   if (reconciliation) fail(awaiting > 0, 'PR-FEEDBACK-RECONCILIATION-EMPTY')
   const required = stage === 'pre-review' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-05', 'PR-READY-06'] :
     stage === 'pre-ready' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-03', 'PR-READY-05', 'PR-READY-06'] : null
-  for (const id of evaluate(s, { requireLearning: stage === 'check' }).failures) {
+  // Avoid evaluating downstream evidence before the stage that produces it.
+  // Feedback inventory above still covers every live record at every stage.
+  const stageEvidence = evaluate(s, {
+    requireLearning: stage === 'check',
+    requireReview: stage !== 'pre-review',
+    requireGap: stage === 'check'
+  })
+  for (const id of stageEvidence.failures) {
     if (required && !required.includes(id)) continue
     // Final GAP is the last pre-merge step (after CI settles); pre-ci must not demand it yet.
     if (stage === 'pre-ci' && id === 'PR-GAP-01') continue
@@ -1111,7 +1134,7 @@ export function makeRecord(s, input, phase) {
     throw Error('Analyzed evidence changed; refresh snapshot and repeat learning analysis')
   if (phase === 'final') {
     // Final learning precedes GAP; the independent GAP report binds the exact checkpoint digest.
-    const failures = evaluate(s, { requireLearning: false }).failures.filter(id => id !== 'PR-GAP-01')
+    const failures = evaluate(s, { requireLearning: false, requireGap: false }).failures
     if (failures.length || !ciSettled(s.ci)) throw Error('Final checkpoint requires completed review gates (except final GAP) and settled CI')
   }
   if (phase === 'observation' && s.state !== 'MERGED') throw Error('Post-merge observation requires merged PR')
@@ -1366,7 +1389,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (nodes.some(x => !nonempty(x.id))) throw Error('Missing node ID: ' + name)
     return unique(nodes, x => x.id, name + ' node')
   }
-  function read(pr) {
+  function read(pr, { includeCi = true } = {}) {
     const p = run(['pr', 'view', String(pr), '--repo', REPO, '--json',
       'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt'])
     if (!sha(p.headRefOid) || !sha(p.baseRefOid)) throw Error('Invalid PR revisions')
@@ -1404,73 +1427,82 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const threads = connection(pr, 'reviewThreads', 'id isResolved')
     const reviews = connection(pr, 'latestOpinionatedReviews', 'id state submittedAt')
     const prFiles = pages(root + '/pulls/' + pr + '/files?per_page=100')
-    const byId = (a,b) => a.id - b.id
-    const checks = pages(root + '/commits/' + p.headRefOid + '/check-runs?per_page=100&filter=all', 'check_runs')
-      .map(x => ({id:x.id, app:x.app?.id, appSlug:x.app?.slug ?? null, name:x.name, status:x.status, conclusion:x.conclusion,
-        started:x.started_at, completed:x.completed_at, headSha:x.head_sha ?? null,
-        externalId:x.external_id ?? null, checkSuiteId:x.check_suite?.id ?? null,
-        detailsUrl:x.details_url ?? null})).sort(byId)
-    const runs = pages(root + '/actions/runs?head_sha=' + p.headRefOid + '&event=pull_request&per_page=100', 'workflow_runs')
-      .map(x => ({id:x.id, workflow:x.workflow_id, workflowPath:x.path ?? null, workflowName:x.name ?? null,
-        event:x.event ?? null, headSha:x.head_sha ?? null, attempt:x.run_attempt, status:x.status,
-        conclusion:x.conclusion, updated:x.updated_at})).sort(byId)
-    const statuses = pages(root + '/commits/' + p.headRefOid + '/statuses?per_page=100')
-      .map(x => ({id:x.id,context:x.context,state:x.state,updated:x.updated_at,
-        creatorType:x.creator?.type ?? null, creatorLogin:x.creator?.login ?? null})).sort(byId)
-    if ([...checks,...runs,...statuses].some(x => !Number.isSafeInteger(x.id))) throw Error('Invalid CI metadata')
-    // Live required contexts from the active branch rulesets (never hardcoded).
-    function fetchRequiredContexts() {
-      try {
-        const sets = api(root + '/rulesets')
-        if (!Array.isArray(sets)) return null
-        const details = []
-        for (const set of sets) {
-          if (set.target !== 'branch') continue
-          details.push(api(root + '/rulesets/' + set.id))
-        }
-        return normalizeRequiredStatusChecks(details)
-      } catch { return null }
+    let ci = null
+    if (includeCi) {
+      const byId = (a,b) => a.id - b.id
+      const checks = pages(root + '/commits/' + p.headRefOid + '/check-runs?per_page=100&filter=all', 'check_runs')
+        .map(x => ({id:x.id, app:x.app?.id, appSlug:x.app?.slug ?? null, name:x.name, status:x.status, conclusion:x.conclusion,
+          started:x.started_at, completed:x.completed_at, headSha:x.head_sha ?? null,
+          externalId:x.external_id ?? null, checkSuiteId:x.check_suite?.id ?? null,
+          detailsUrl:x.details_url ?? null})).sort(byId)
+      const runs = pages(root + '/actions/runs?head_sha=' + p.headRefOid + '&event=pull_request&per_page=100', 'workflow_runs')
+        .map(x => ({id:x.id, workflow:x.workflow_id, workflowPath:x.path ?? null, workflowName:x.name ?? null,
+          event:x.event ?? null, headSha:x.head_sha ?? null, attempt:x.run_attempt, status:x.status,
+          conclusion:x.conclusion, updated:x.updated_at})).sort(byId)
+      const statuses = pages(root + '/commits/' + p.headRefOid + '/statuses?per_page=100')
+        .map(x => ({id:x.id,context:x.context,state:x.state,updated:x.updated_at,
+          creatorType:x.creator?.type ?? null, creatorLogin:x.creator?.login ?? null})).sort(byId)
+      if ([...checks,...runs,...statuses].some(x => !Number.isSafeInteger(x.id))) throw Error('Invalid CI metadata')
+      // Live required contexts from the active branch rulesets (never hardcoded).
+      function fetchRequiredContexts() {
+        try {
+          const sets = api(root + '/rulesets')
+          if (!Array.isArray(sets)) return null
+          const details = []
+          for (const set of sets) {
+            if (set.target !== 'branch') continue
+            details.push(api(root + '/rulesets/' + set.id))
+          }
+          return normalizeRequiredStatusChecks(details)
+        } catch { return null }
+      }
+      // Trusted planner artifact for this exact PR (ci-impact-plan-<merge sha>;
+      // the workflow names it by github.sha, i.e. the PR merge-tree commit).
+      function fetchMergeSha() {
+        try {
+          const detail = api(root + '/pulls/' + pr)
+          return sha(detail?.merge_commit_sha) ? detail.merge_commit_sha : null
+        } catch { return null }
+      }
+      function fetchPlan(mergeSha) {
+        if (!mergeSha) return null
+        try {
+          const name = 'ci-impact-plan-' + mergeSha
+          const list = api(root + '/actions/artifacts?name=' + name + '&per_page=100')
+          const artifacts = (Array.isArray(list?.artifacts) ? list.artifacts : [])
+            .filter(a => a.name === name && a.expired !== true && Number.isSafeInteger(a.id))
+            .sort((a, b) => b.id - a.id)
+          if (!artifacts.length) return null
+          const text = unzipEntryText(runBuffer(['api', root + '/actions/artifacts/' + artifacts[0].id + '/zip']), 'ci-impact-plan.json')
+          return text ? JSON.parse(text) : null
+        } catch { return null }
+      }
+      // Independent REUSED re-verification: every plan REUSED entry is checked
+      // against the real Actions run + attempt job list before GAP can settle.
+      const mergeSha = fetchMergeSha()
+      const planDoc = fetchPlan(mergeSha)
+      const requiredStatusChecks = fetchRequiredContexts()
+      ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
+        requiredContexts: requiredStatusChecks?.contexts ?? null,
+        requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
+        checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
+          sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
+  
     }
-    // Trusted planner artifact for this exact PR (ci-impact-plan-<merge sha>;
-    // the workflow names it by github.sha, i.e. the PR merge-tree commit).
-    function fetchMergeSha() {
-      try {
-        const detail = api(root + '/pulls/' + pr)
-        return sha(detail?.merge_commit_sha) ? detail.merge_commit_sha : null
-      } catch { return null }
-    }
-    function fetchPlan(mergeSha) {
-      if (!mergeSha) return null
-      try {
-        const name = 'ci-impact-plan-' + mergeSha
-        const list = api(root + '/actions/artifacts?name=' + name + '&per_page=100')
-        const artifacts = (Array.isArray(list?.artifacts) ? list.artifacts : [])
-          .filter(a => a.name === name && a.expired !== true && Number.isSafeInteger(a.id))
-          .sort((a, b) => b.id - a.id)
-        if (!artifacts.length) return null
-        const text = unzipEntryText(runBuffer(['api', root + '/actions/artifacts/' + artifacts[0].id + '/zip']), 'ci-impact-plan.json')
-        return text ? JSON.parse(text) : null
-      } catch { return null }
-    }
-    // Independent REUSED re-verification: every plan REUSED entry is checked
-    // against the real Actions run + attempt job list before GAP can settle.
-    const mergeSha = fetchMergeSha()
-    const planDoc = fetchPlan(mergeSha)
-    const requiredStatusChecks = fetchRequiredContexts()
-    const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
-      requiredContexts: requiredStatusChecks?.contexts ?? null,
-      requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
-      checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
-        sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
       inline, submitted, reactions, ci, body: p.body, author: p.author?.login, createdAt: p.createdAt, prFiles, mainDeltaFiles }
   }
-  function load(pr) {
-    const first = read(pr), second = read(pr)
-    // CI progress and its mutable Codecov summary are not reviewer feedback.
-    // Required check-run identities remain bound by ciEvidenceFingerprint.
+  function load(pr, { includeCi = true } = {}) {
+    // CI is intentionally excluded from stableReadFingerprint(): it can settle
+    // while feedback is captured. Read source/feedback first, then fetch CI
+    // only when this stage consumes it or a trusted GAP receipt needs its live
+    // CI fingerprint to be classified as adverse/current evidence.
+    const first = read(pr, { includeCi: false })
+    const hasTrustedGapReceipt = [first.comments, first.inline, first.submitted]
+      .some(records => records.some(comment => trusted(comment) && gapLike(comment)))
+    const second = read(pr, { includeCi: includeCi || hasTrustedGapReceipt })
     if (stableReadFingerprint(first) !== stableReadFingerprint(second))
       throw Error('PR evidence changed during check; retry from a fresh read')
     return second
@@ -1480,12 +1512,17 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (s.author !== api('user').login) throw Error('Only the accountable PR author may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
     if (body === s.body) return 'unchanged'
-    if (stableReadFingerprint(s) !== stableReadFingerprint(load(pr))) throw Error('PR changed before write')
+    // The pre-write comparison uses the same source-only fingerprint as load();
+    // fetching CI/artifacts again cannot affect this decision because CI is
+    // deliberately excluded from stableReadFingerprint(). The post-write load
+    // still rechecks the full evidence and exact checkpoint binding.
+    const beforeWrite = read(pr, { includeCi: false })
+    if (stableReadFingerprint(s) !== stableReadFingerprint(beforeWrite)) throw Error('PR changed before write')
     // One PR-body slot prevents duplicate creation. Single writer remains mandatory; PATCH is not CAS.
     run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
     const after = load(pr)
     if (after.body !== body || evidenceVersion(after) !== value.evidenceVersion ||
-        (phase === 'final' && evaluate(after).failures.filter(id => id !== 'PR-GAP-01').length)) throw Error('Evidence changed during write')
+        (phase === 'final' && evaluate(after, { requireGap: false }).failures.length)) throw Error('Evidence changed during write')
     return 'updated'
   }
   return { load, record }
@@ -1500,20 +1537,22 @@ function main() {
   const stages = ['pre-review', 'pre-ready', 'pre-ci', 'check']
   const reportValidators = ['validate-review-report', 'validate-gap-report', 'validate-learning']
   const validArgs = Number.isSafeInteger(pr) && pr > 0 && extra.length === 0 && (
-    (['snapshot', 'pre-resume'].includes(command) && !phase && !file) ||
+    (['snapshot', 'snapshot-pair', 'pre-resume'].includes(command) && !phase && !file) ||
     (stages.includes(command) && phase && !file) ||
     (command === 'validate-assessment' && stages.includes(phase) && file) ||
     (reportValidators.includes(command) && phase && !file) ||
     (command === 'record' && ['interim', 'final', 'observation'].includes(phase) && file)
   )
   if (!validArgs)
-    throw Error('Usage: review-gate.mjs snapshot <PR> | pre-resume <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | validate-assessment <PR> <stage> <assessment.json> | validate-review-report <PR> <report.txt> | validate-gap-report <PR> <report.txt> | validate-learning <PR> <learning.json> | record <PR> <interim|final|observation> <JSON file>')
+    throw Error('Usage: review-gate.mjs snapshot <PR> | snapshot-pair <PR> | pre-resume <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | validate-assessment <PR> <stage> <assessment.json> | validate-review-report <PR> <report.txt> | validate-gap-report <PR> <report.txt> | validate-learning <PR> <learning.json> | record <PR> <interim|final|observation> <JSON file>')
   const c = client()
   if (command === 'record') {
     console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
     return
   }
-  const s = c.load(pr)
+  const needsFullCi = ['snapshot', 'snapshot-pair', 'check', 'validate-gap-report', 'validate-learning'].includes(command) ||
+    (command === 'validate-assessment' && phase === 'check')
+  const s = c.load(pr, { includeCi: needsFullCi })
   if (command === 'validate-review-report') {
     const result = validateReviewReportBody(s, readFileSync(phase, 'utf8'))
     if (!result.valid) throw Error(result.errors.join(', '))
@@ -1547,6 +1586,10 @@ function main() {
   }
   if (command === 'snapshot') {
     console.log(JSON.stringify(snapshotPayload(s)))
+    return
+  }
+  if (command === 'snapshot-pair') {
+    console.log(JSON.stringify(snapshotEvidencePair(s)))
     return
   }
   if (command === 'pre-resume') {
