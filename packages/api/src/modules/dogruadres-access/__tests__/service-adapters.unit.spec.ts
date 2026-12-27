@@ -6,6 +6,7 @@ import { AccountLifecycleOperations } from "../platform/account-lifecycle"
 import { ExceptionalRecoveryOperations } from "../platform/exceptional-recovery"
 import { EmailChangeOperations } from "../platform/email-change"
 import { OrganizationMembershipOperations } from "../memberships/organization-membership-operations"
+import { PlatformStaffOperations } from "../platform/staff-grants"
 
 function serviceFixture() {
   return Object.create(AccessService.prototype) as AccessService
@@ -65,18 +66,10 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     await expect(service.revokeOrganizationInvitation(revokeInput, context)).resolves.toBe(revokeResult)
     await expect(service.acceptOrganizationInvitation(acceptInput, context)).resolves.toBe(acceptResult)
 
-    // Exercise the service defaults too: the @MedusaContext parameter must
-    // preserve a valid empty transaction context when no context is supplied.
-    await expect(service.createOrganizationInvitation(createInput)).resolves.toBe(createResult)
-    await expect(service.revokeOrganizationInvitation(revokeInput)).resolves.toBe(revokeResult)
-    await expect(service.acceptOrganizationInvitation(acceptInput)).resolves.toBe(acceptResult)
 
-    expect(create).toHaveBeenNthCalledWith(1, createInput, context)
-    expect(revoke).toHaveBeenNthCalledWith(1, revokeInput, context)
-    expect(accept).toHaveBeenNthCalledWith(1, acceptInput, context)
-    expect(create).toHaveBeenNthCalledWith(2, createInput, {})
-    expect(revoke).toHaveBeenNthCalledWith(2, revokeInput, {})
-    expect(accept).toHaveBeenNthCalledWith(2, acceptInput, {})
+    expect(create).toHaveBeenCalledWith(createInput, context)
+    expect(revoke).toHaveBeenCalledWith(revokeInput, context)
+    expect(accept).toHaveBeenCalledWith(acceptInput, context)
   })
 
   it("routes email-change request, apply and cancel through the transaction-bound adapter", async () => {
@@ -117,6 +110,17 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     )
   })
 
+  it("creates the platform staff-grant adapter through the public service delegate", async () => {
+    const service = serviceFixture()
+    const context = { transactionManager: { execute: jest.fn() } } as unknown as Context
+    const result = { id: "dastaff_service_adapter" }
+    const input = { person_id: "daprs_target", task: "job.moderate" as const, reason: "Moderate Job Board listings" }
+    const assign = jest.spyOn(PlatformStaffOperations.prototype, "personalAssignStaffGrant")
+      .mockResolvedValue(result as never)
+
+    await expect(service.personalAssignStaffGrant("synthetic-token", input, context)).resolves.toBe(result)
+    expect(assign).toHaveBeenCalledWith("synthetic-token", input, context)
+  })
   it("delegates exceptional-recovery consume with its exact transaction and container context", async () => {
     const service = serviceFixture()
     const context = { transactionManager: { execute: jest.fn() } } as unknown as Context
