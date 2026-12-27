@@ -13,6 +13,7 @@ interface VehicleModalsProps {
   t: TFunction
   modalMode: "none" | "detail" | "create" | "edit" | "delete"
   selectedVehicle: VehicleItem | null
+  canUpdate: boolean
   canDelete: boolean
   formValues: VehicleFormValues
   setFormValues: React.Dispatch<React.SetStateAction<VehicleFormValues>>
@@ -39,6 +40,7 @@ export function VehicleModals({
   t,
   modalMode,
   selectedVehicle,
+  canUpdate,
   canDelete,
   formValues,
   setFormValues,
@@ -136,6 +138,7 @@ export function VehicleModals({
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-3 border-t">
+              {canUpdate && (
               <Button
                 type="button"
                 variant="secondary"
@@ -144,6 +147,7 @@ export function VehicleModals({
               >
                 {t("vehicles.editBtn")}
               </Button>
+              )}
               {canDelete && (
                 <Button
                   type="button"

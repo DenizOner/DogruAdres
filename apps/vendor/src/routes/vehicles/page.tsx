@@ -15,6 +15,7 @@ import { VehiclesHeader } from "./VehiclesHeader"
 import { VehiclesTable } from "./VehiclesTable"
 import { VehicleModals } from "./VehicleModals"
 
+// eslint-disable-next-line react-refresh/only-export-components
 export const config = defineRouteConfig({
   label: "Müşteri Araçları",
   icon: TruckFast,
@@ -26,13 +27,17 @@ export type { VehicleItem, OrgInfo, VehicleFormValues }
 export default function VehiclesPage() {
   const { t } = useTranslation()
   const tRef = useRef(t)
-  tRef.current = t
+  useEffect(() => {
+    tRef.current = t
+  }, [t])
   const [loadingOrgs, setLoadingOrgs] = useState(true)
   const [loadingVehicles, setLoadingVehicles] = useState(false)
   const [organizations, setOrganizations] = useState<OrgInfo[]>([])
   const [activeOrg, setActiveOrg] = useState<OrgInfo | null>(null)
   const [vehicles, setVehicles] = useState<VehicleItem[]>([])
-  // Current permission projection for the selected Organization; never inferred from role labels.
+  // Permission projections are sourced from the server, never inferred from role labels.
+  const [canCreate, setCanCreate] = useState(false)
+  const [canUpdate, setCanUpdate] = useState(false)
   const [canDelete, setCanDelete] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
 
@@ -69,6 +74,7 @@ export default function VehiclesPage() {
   }, [])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchCsrfToken()
   }, [fetchCsrfToken])
 
@@ -124,6 +130,7 @@ export default function VehiclesPage() {
   }, [])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void fetchOrganizations()
   }, [fetchOrganizations])
 
@@ -141,6 +148,8 @@ export default function VehiclesPage() {
     setLoadingVehicles(true)
     setErrorMessage("")
     setVehicles([]) // Clear immediately to prevent cross-org vehicle display
+    setCanCreate(false)
+    setCanUpdate(false)
     setCanDelete(false)
 
     try {
@@ -161,6 +170,8 @@ export default function VehiclesPage() {
       if (res.status === 401) {
         setErrorMessage(tRef.current("vehicles.errorSessionExpired"))
         setVehicles([])
+        setCanCreate(false)
+        setCanUpdate(false)
         setCanDelete(false)
         setModalMode("none")
         setSelectedVehicle(null)
@@ -169,6 +180,9 @@ export default function VehiclesPage() {
       if (res.status === 403) {
         setErrorMessage(tRef.current("vehicles.errorForbidden"))
         setVehicles([])
+        setCanCreate(false)
+        setCanUpdate(false)
+        setCanDelete(false)
         setModalMode("none")
         setSelectedVehicle(null)
         return
@@ -180,12 +194,16 @@ export default function VehiclesPage() {
       const data = await res.json()
       if (activeOrgFetchRef.current === orgId) {
         setVehicles(Array.isArray(data.vehicles) ? data.vehicles : [])
+        setCanCreate(data?.permissions?.vehicle_create === true)
+        setCanUpdate(data?.permissions?.vehicle_update === true)
         setCanDelete(canDeleteVehicle(data?.permissions?.vehicle_delete))
       }
     } catch (err: unknown) {
       const error = err as { name?: string }
       if (error?.name === "AbortError") return // Intentional cancellation — not an error
       if (activeOrgFetchRef.current === orgId) {
+        setCanCreate(false)
+        setCanUpdate(false)
         setCanDelete(false)
         setErrorMessage(tRef.current("vehicles.errorVehicleConnection"))
       }
@@ -198,6 +216,7 @@ export default function VehiclesPage() {
 
   useEffect(() => {
     if (activeOrg) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       void fetchVehicles(activeOrg.id)
     }
   }, [activeOrg, fetchVehicles])
@@ -318,6 +337,7 @@ export default function VehiclesPage() {
   }
 
   const openCreateModal = (e: React.MouseEvent<HTMLElement>) => {
+    if (!canCreate || loadingVehicles) return
     triggerButtonRef.current = e.currentTarget
     setFormValues(initialFormValues)
     setFormErrors({})
@@ -326,6 +346,7 @@ export default function VehiclesPage() {
   }
 
   const openEditModal = (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => {
+    if (!canUpdate || loadingVehicles) return
     if (!modalRef.current?.contains(e.currentTarget)) {
       triggerButtonRef.current = e.currentTarget
     }
@@ -356,7 +377,7 @@ export default function VehiclesPage() {
   //   Routes through /organization/vehicles (organization-scoped session auth) — #482
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (submitting || !activeOrg) return
+    if (submitting || !activeOrg || (modalMode === "edit" ? !canUpdate : !canCreate)) return
     const targetOrgId = activeOrg.id
 
     const errors = validateVehicleForm(formValues, t)
@@ -471,7 +492,7 @@ export default function VehiclesPage() {
   // Handle Delete confirmation
   //   Routes through /organization/vehicles (organization-scoped session auth) — #482
   const handleDeleteConfirm = async () => {
-    if (submitting || !activeOrg || !selectedVehicle) return
+    if (submitting || !activeOrg || !selectedVehicle || !canDelete) return
     const targetOrgId = activeOrg.id
     setSubmitting(true)
     setModalErrorMessage("")
@@ -548,6 +569,8 @@ export default function VehiclesPage() {
       abortControllerRef.current = null
       activeOrgFetchRef.current = ""
       setVehicles([])
+      setCanCreate(false)
+      setCanUpdate(false)
       setCanDelete(false)
       setModalMode("none")
       setSelectedVehicle(null)
@@ -575,6 +598,7 @@ export default function VehiclesPage() {
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         loadingVehicles={loadingVehicles}
+        canCreate={canCreate}
         openCreateModal={openCreateModal}
       />
 
@@ -585,6 +609,7 @@ export default function VehiclesPage() {
         vehicles={vehicles}
         filteredVehicles={filteredVehicles}
         searchQuery={searchQuery}
+        canUpdate={canUpdate}
         canDelete={canDelete}
         openDetailModal={openDetailModal}
         openEditModal={openEditModal}
@@ -596,6 +621,7 @@ export default function VehiclesPage() {
         t={t}
         modalMode={modalMode}
         selectedVehicle={selectedVehicle}
+        canUpdate={canUpdate}
         canDelete={canDelete}
         formValues={formValues}
         setFormValues={setFormValues}
