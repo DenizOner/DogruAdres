@@ -10,7 +10,7 @@ const manager = {
 }
 
 function fixture() {
-  const execute = jest.fn(async (_sql: string, _parameters?: unknown[]) => [])
+  const execute = jest.fn(async (_sql: string, _parameters?: unknown[]): Promise<unknown[]> => [])
   const flush = jest.fn(async () => undefined)
   const context = { transactionManager: { execute, flush } } as unknown as Context
   const persistAudit = jest.fn(async (_events: FoundationAuditInput[], _ctx: Context) => [
@@ -28,7 +28,7 @@ describe("PlatformStaffOperations (KM-16/KM-17)", () => {
     const f = fixture()
     f.execute.mockImplementation(async (sql: string) => {
       if (sql.includes("pg_advisory_xact_lock")) return []
-      if (sql.includes("from da_person p")) return [{ id: "daprs_target" }]
+      if (sql.includes("from da_person where id = ?")) return [{ id: "daprs_target" }]
       if (sql.includes("select id from da_platform_staff_grant")) return []
       if (sql.includes("update da_platform_staff_grant set revoked_at = clock_timestamp()")) {
         return [{ id: "dastaff_expired" }]
