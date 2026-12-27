@@ -12,8 +12,24 @@ import { organizationConsoleScripts } from "../../src/workspaces/shared/composit
 import { ManagedChrome } from "../helpers/chrome-cdp"
 import { Deadline, until } from "../helpers/timing"
 
+type VehicleFixture = Record<string, unknown> & { id: string; organization_id: string; plate: string }
+type QuoteFixture = {
+  id: string
+  organization_id: string
+  vehicle_id?: string | null
+  title: string
+  status: string
+  created_by_person_id: string
+  approved_by_person_id: string | null
+  active_version: number
+  sent_at?: string
+  recipient_channel?: string
+  [key: string]: unknown
+}
+type MockQuoteGlobal = typeof globalThis & { __mockQuotes?: QuoteFixture[] }
+
 async function run() {
-  const vehiclesByOrg: Record<string, any[]> = {
+  const vehiclesByOrg: Record<string, VehicleFixture[]> = {
     daorg_alpha: [
       {
         id: "daveh_seed_1",
@@ -115,8 +131,9 @@ async function run() {
     }
     if (u.pathname === "/organization/quotes") {
       const orgId = u.searchParams.get("organization") || ""
-      if (!(globalThis as any).__mockQuotes) (globalThis as any).__mockQuotes = []
-      const qList: any[] = (globalThis as any).__mockQuotes
+      const quoteGlobal = globalThis as MockQuoteGlobal
+      quoteGlobal.__mockQuotes ??= []
+      const qList = quoteGlobal.__mockQuotes
       if (req.method === "GET") {
         const vid = u.searchParams.get("vehicle_id")
         const items = qList.filter((q) => q.organization_id === orgId && (!vid || q.vehicle_id === vid))
@@ -254,7 +271,9 @@ async function run() {
   })
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
-  const port = (server.address() as any).port
+  const address = server.address()
+  assert.ok(address && typeof address !== "string", "The local test server must expose a TCP address")
+  const port = address.port
   const baseUrl = `http://127.0.0.1:${port}/organization`
   const chrome = new ManagedChrome({ profilePrefix: "da-veh-cdp-" })
 
@@ -263,7 +282,7 @@ async function run() {
     const cdp = <T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutOrDeadline: number | Deadline = 20000, signal?: AbortSignal): Promise<T> =>
       chrome.send<T>(method, params, timeoutOrDeadline, signal)
 
-    const evalJs = async (expression: string, timeoutOrDeadline: number | Deadline = 20000, signal?: AbortSignal) => {
+    const evalJs = async <T = unknown>(expression: string, timeoutOrDeadline: number | Deadline = 20000, signal?: AbortSignal): Promise<T | undefined> => {
       const res = await cdp<{
         exceptionDetails?: unknown
         result?: { value?: unknown }
@@ -271,7 +290,7 @@ async function run() {
       if (res.exceptionDetails) {
         throw new Error(`Browser eval error: ${JSON.stringify(res.exceptionDetails)}`)
       }
-      return res.result?.value
+      return res.result?.value as T | undefined
     }
 
     await cdp("Page.enable")
@@ -325,9 +344,9 @@ async function run() {
     `
     assert.equal(vehiclePostRequests, 0, "No vehicle POST before negative scenario")
     const negativeDeadline = Deadline.fromTimeout(25000, "vehicle-browser-axe negative phase")
-    let negative: any
+    let negative: { checkedDetail: number; checkedFormErr: number } | undefined
     try {
-      negative = await evalJs(`(async () => {
+      negative = await evalJs<{ checkedDetail: number; checkedFormErr: number }>(`(async () => {
       ${axeSource};
       ${browserHelpers(Math.max(5000, negativeDeadline.remainingMs() - 1000))}
       // Auto-accept confirm dialogs for archive test
@@ -385,9 +404,9 @@ async function run() {
     assert.equal(vehiclePostRequests, 0, "VEH-02 invalid plate must send zero POST requests")
 
     const positiveDeadline = Deadline.fromTimeout(25000, "vehicle-browser-axe positive phase")
-    let result: any
+    let result: { checked: number; states: string[]; violations: unknown[] } | undefined
     try {
-      result = await evalJs(`(async () => {
+      result = await evalJs<{ checked: number; states: string[]; violations: unknown[] }>(`(async () => {
       ${browserHelpers(Math.max(5000, positiveDeadline.remainingMs() - 1000))}
       const plateInput = document.getElementById('company-vehicle-plate');
       // VEH-06: live preview + valid create
@@ -461,7 +480,7 @@ async function run() {
     console.log(`PASS vehicle-browser-axe.test.ts (axe_checked=${Math.max(negative.checkedDetail, negative.checkedFormErr, result.checked)}, violations=0, invalid_post=0, valid_post=1)`)
   } finally {
     await chrome.close()
-    ;(server as any).closeAllConnections?.()
+    server.closeAllConnections?.()
     server.close()
   }
 }
