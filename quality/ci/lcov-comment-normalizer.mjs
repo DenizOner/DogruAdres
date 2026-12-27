@@ -218,11 +218,11 @@ export function normalizeLcovContent(lcovText, options = {}) {
     return rows
   }
 
-  for (const line of lcovText.split(/\\r?\\n/)) {
+  for (const line of lcovText.split(/\r?\n/)) {
     if (line.startsWith("SF:")) {
       currentSf = line.slice(3).trim()
       if (!currentSf) throw new Error("EMPTY_SOURCE_PATH_IN_LCOV")
-      const normalized = currentSf.replace(/\\\\/g, "/").replace(/^(?:\\.\\/|\\/)+/, "")
+      const normalized = currentSf.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")
       const marker = "/DogruAdres/"
       const markerIndex = normalized.lastIndexOf(marker)
       const repoPath = markerIndex >= 0
@@ -253,7 +253,7 @@ export function normalizeLcovContent(lcovText, options = {}) {
     }
 
     if (currentSf !== null) {
-      const da = line.match(/^DA:(\\d+),(\\d+)(,.*)?$/)
+      const da = line.match(/^DA:(\d+),(\d+)(,.*)?$/)
       if (da) {
         totalDaRows++
         const lineNumber = Number(da[1])
@@ -313,7 +313,7 @@ export function normalizeLcovContent(lcovText, options = {}) {
   }
 
   return {
-    content: output.join("\\n").replace(/\\n*$/, "\\n"),
+    content: output.join("\n").replace(/\n*$/, "\n"),
     removedRows,
     totalDaRows,
     sourceFiles: sourceCache.size,
