@@ -82,12 +82,13 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
   assert.equal(firstNotice.body.state,"withdrawn",
     "Read the latest canonical withdrawal, not the older SMTP-accepted event")
   assert.equal(firstNotice.body.permanent_finalization_enabled,false)
-  const latestEvent=await q("select source_audit_event_id from da_store_owner_closing "+
+  const latestEventRows=await q("select source_audit_event_id from da_store_owner_closing "+
     "where seller_id=$1 and organization_id=$2 and state='withdrawn'",
     [ownerStoreId,orgA])
-  assert.equal(latestEvent.length,1)
+  assert.equal(latestEventRows.length,1)
+  const latestEventId=String(latestEventRows[0].source_audit_event_id)
   const receipts=await q("select person_id from da_notification_receipt "+
-    "where audit_event_id=$1 order by person_id",[latestEvent[0].source_audit_event_id])
+    "where audit_event_id=$1 order by person_id",[latestEventId])
   assert.deepEqual(receipts.map((r)=>r.person_id).sort(),
     [personA,personB].sort())
   // #275: use this already-disposable real Owner A/Owner B fixture for
@@ -100,7 +101,7 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
       selectedOrg) as Promise<NotificationBellResponse>
   const [ownReceipt]=await q("select id,read_at from da_notification_receipt "+
     "where person_id=$1 and audit_event_id=$2",
-    [personA,latestEvent[0].source_audit_event_id])
+    [personA,latestEventId]) as Array<{id:string;read_at:string|null}>
   assert.ok(ownReceipt,"Task-owned Owner A must have a genuine company receipt")
   const personalBell=await readBell(browser)
   const companyBell=await readBell(browser,orgA)
@@ -248,7 +249,7 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
     // do not infer SMTP acceptance from the earlier private GET 200.
     await verifyLinkedNativeMemberOwnerMail({
       reviewer,container,q,personA,personB,orgName,ownerStoreId,
-      latestEvent:latestEvent[0].source_audit_event_id,
+      latestEvent:latestEventId,
       emailB,privateClosing:()=>privateClosing(reviewer,orgA)
     })
     assert.deepEqual(await firstMailSnapshot(),firstSqlBefore,
@@ -377,10 +378,9 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
   )
   assert.ok(retiredFixtureProofs.length>=1,
     "B22 disposable Owner fixture must have its synthetic verified email proof")
-  const proofs=await nativeAuth.listAuthVerifications({
-    auth_identity_id:actor.auth_identity_id,entity_type:"email"
-  },{take:null})
-  assert.equal(proofs.some((x)=>x.verified_at&&!x.deleted_at),false)
+  const proofs=await q("select verified_at,deleted_at from auth_verification "+
+    "where auth_identity_id=$1 and entity_type='email'",[actor.auth_identity_id])
+  assert.equal(proofs.some((x)=>Boolean(x.verified_at)&&!x.deleted_at),false)
   const sockets=new Set<import("node:net").Socket>()
   const seen={recipients:[] as string[],ids:[] as string[],data:0,denied:0}
   const server=createServer(socket=>{
@@ -462,18 +462,19 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
       auth_identity_id:actor.auth_identity_id,entity_type:"email",
       entity_id:emailB,code_provider:"token"
     })
+    assert.ok(challenge.id)
+    assert.ok(typeof challenge.code==="string")
     proofId=challenge.id
     const result=await reviewer.callFunction(
       "async function(code){const r=await fetch('/auth/verify-email',{" +
       "method:'POST',headers:{'content-type':'application/json'},"+
       "body:JSON.stringify({token:code}),cache:'no-store'});"+
-      "return {http:r.status,body:await r.json()}}",challenge.code)
+      "return {http:r.status,body:await r.json()}}",challenge.code as string)
     assert.equal(result.http,200)
     assert.equal(result.body.status,"confirmed")
-    const fresh=await nativeAuth.listAuthVerifications({
-      auth_identity_id:actor.auth_identity_id,entity_type:"email"
-    },{take:null})
-    assert.equal(fresh.some((x)=>x.id===proofId&&x.verified_at&&!x.deleted_at),true)
+    const fresh=await q("select id,verified_at,deleted_at from auth_verification "+
+      "where auth_identity_id=$1 and id=$2",[actor.auth_identity_id,proofId])
+    assert.equal(fresh.some((x)=>x.id===proofId&&Boolean(x.verified_at)&&!x.deleted_at),true)
     const due=await q("update da_store_owner_closing_email "+
       "set next_attempt_at=clock_timestamp()-interval '1 second' "+
       "where audit_event_id=$1 and person_id=$2 and attempts=1 "+
@@ -574,7 +575,7 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
       }else{
         await q("update da_store_owner_closing_email set next_attempt_at=$3 "+
           "where audit_event_id=$1 and person_id=$2",
-          [latestEvent,personA,new Date(aBefore[0].next_attempt_at).toISOString()])
+          [latestEvent,personA,new Date(String(aBefore[0].next_attempt_at)).toISOString()])
       }
     }
     for(const sock of sockets)sock.destroy()
@@ -632,10 +633,12 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
   assert.equal(original.body.state,"withdrawn")
   assert.equal((await get(reviewer)).status,403,
     "Ordinary Member cannot inspect a protected Owner notice")
-  const start=await write("start",original.body.version)
+  const originalVersion=original.body.version
+  assert.ok(typeof originalVersion==="number"&&Number.isSafeInteger(originalVersion))
+  const start=await write("start",originalVersion)
   assert.equal(start.status,200)
   assert.equal(start.body.status,"closing")
-  assert.equal(start.body.version,original.body.version+1)
+  assert.equal(start.body.version,originalVersion+1)
   const source=await q("select source_audit_event_id from da_store_owner_closing "+
     "where seller_id=$1 and state='closing' and version=$2",[
       sellerId,start.body.version])
@@ -660,7 +663,8 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
     [organizationId,memberMembershipId])
   const [org]=await q("select name from da_organization "+
     "where id=$1 and status='active' and deleted_at is null",[organizationId])
-  assert.ok(typeof org?.name==="string"&&org.name.length>0)
+  const orgName=String(org?.name??"")
+  assert.ok(orgName.length>0)
   let withdrawn=false
   try{
     await browser.send("Page.bringToFront")
