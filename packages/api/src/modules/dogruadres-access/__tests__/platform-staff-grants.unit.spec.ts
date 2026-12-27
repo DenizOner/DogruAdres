@@ -10,10 +10,10 @@ const manager = {
 }
 
 function fixture() {
-  const execute = jest.fn(async (_sql: string, _parameters?: unknown[]): Promise<unknown[]> => [])
+  const execute = jest.fn(async (): Promise<unknown[]> => [])
   const flush = jest.fn(async () => undefined)
   const context = { transactionManager: { execute, flush } } as unknown as Context
-  const persistAudit = jest.fn(async (_events: FoundationAuditInput[], _ctx: Context) => [
+  const persistAudit = jest.fn(async () => [
     { id: "daaud_staff_grant_test" },
   ])
   const operations = new PlatformStaffOperations({}, persistAudit)
