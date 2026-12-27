@@ -77,7 +77,7 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
 export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
  res.setHeader("Cache-Control","no-store")
  if(!enabled())return res.status(503).json({message:"Unavailable"})
- let allowed=false;try{allowed=await csrf(req)}catch{}
+ let allowed=false;try{allowed=await csrf(req)}catch{ /* Missing or failing CSRF verification must fail closed below. */ }
  if(!allowed)return res.status(403).json({message:"Access denied"})
  const p=body.safeParse(req.body);if(!p.success)return res.status(400).json({message:"Invalid input"})
  try{
