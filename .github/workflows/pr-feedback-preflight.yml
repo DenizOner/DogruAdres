@@ -111,51 +111,48 @@ jobs:
           mkdir -p "$(dirname "$OUTPUT_PATH")"
           result=0
           if [[ "$STAGE" == "snapshot" ]]; then
+            PAIR_PATH="${{ runner.temp }}/pr-review-preflight/evidence-pair.json"
             SNAPSHOT_PATH="${{ runner.temp }}/pr-review-preflight/snapshot.json"
             INVENTORY_PATH="${{ runner.temp }}/pr-review-preflight/pre-resume.json"
-            SNAPSHOT_ERROR_PATH="${{ runner.temp }}/pr-review-preflight/snapshot-error.txt"
-            INVENTORY_ERROR_PATH="${{ runner.temp }}/pr-review-preflight/pre-resume-error.txt"
-            VALIDATION_ERROR_PATH="${{ runner.temp }}/pr-review-preflight/pair-validation-error.txt"
+            PAIR_ERROR_PATH="${{ runner.temp }}/pr-review-preflight/pair-error.txt"
             set +e
-            node quality/automation/review-gate.mjs snapshot "$PR_NUMBER" > "$SNAPSHOT_PATH" 2> "$SNAPSHOT_ERROR_PATH"
+            node quality/automation/review-gate.mjs snapshot-pair "$PR_NUMBER" > "$PAIR_PATH" 2> "$PAIR_ERROR_PATH"
             result=$?
             if [ "$result" -eq 0 ]; then
-              node quality/automation/review-gate.mjs pre-resume "$PR_NUMBER" > "$INVENTORY_PATH" 2> "$INVENTORY_ERROR_PATH"
-              result=$?
-            fi
-            if [ "$result" -eq 0 ]; then
-              node --input-type=module - "$SNAPSHOT_PATH" "$INVENTORY_PATH" > "$OUTPUT_PATH" 2> "$VALIDATION_ERROR_PATH" <<'NODE'
-          import { readFileSync } from 'node:fs'
+              node --input-type=module - "$PAIR_PATH" "$SNAPSHOT_PATH" "$INVENTORY_PATH" > "$OUTPUT_PATH" 2> "$PAIR_ERROR_PATH" <<'NODE'
+          import { readFileSync, writeFileSync } from 'node:fs'
           import { validateSnapshotPair } from './quality/automation/review-gate-input.mjs'
-          const snapshot = JSON.parse(readFileSync(process.argv[2], 'utf8'))
-          const inventory = JSON.parse(readFileSync(process.argv[3], 'utf8'))
-          validateSnapshotPair(snapshot, inventory, Number(process.env.PR_NUMBER))
+          const pair = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+          validateSnapshotPair(pair.snapshot, pair.inventory, Number(process.env.PR_NUMBER))
+          writeFileSync(process.argv[3], JSON.stringify(pair.snapshot) + '\n')
+          writeFileSync(process.argv[4], JSON.stringify(pair.inventory) + '\n')
           process.stdout.write(JSON.stringify({
             schema: 'PR-FEEDBACK-SNAPSHOT-v1',
-          pairValidated: true,
-            pr: inventory.pr,
-            head: snapshot.head,
-            base: snapshot.base,
-            main: snapshot.main,
-            draft: snapshot.draft,
-            feedbackVersion: inventory.feedbackVersion,
-            evidenceVersion: snapshot.evidenceVersion,
-            gapFeedbackVersion: snapshot.gapFeedbackVersion,
-            ciEvidenceFingerprint: snapshot.ciEvidenceFingerprint,
-            learningCheckpointVersion: snapshot.learningCheckpointVersion,
-            reviewFingerprint: snapshot.reviewFingerprint,
-            failures: snapshot.failures
+            pairValidated: true,
+            pr: pair.inventory.pr,
+            head: pair.snapshot.head,
+            base: pair.snapshot.base,
+            main: pair.snapshot.main,
+            draft: pair.snapshot.draft,
+            feedbackVersion: pair.inventory.feedbackVersion,
+            evidenceVersion: pair.snapshot.evidenceVersion,
+            gapFeedbackVersion: pair.snapshot.gapFeedbackVersion,
+            ciEvidenceFingerprint: pair.snapshot.ciEvidenceFingerprint,
+            learningCheckpointVersion: pair.snapshot.learningCheckpointVersion,
+            reviewFingerprint: pair.snapshot.reviewFingerprint,
+            failures: pair.snapshot.failures
           }, null, 2) + '\n')
           NODE
               result=$?
+              if [ "$result" -eq 0 ]; then
+                rm -f "$PAIR_PATH"
+              fi
             fi
             set -e
             if [ "$result" -ne 0 ]; then
               {
-                echo "Snapshot generation or pair validation failed; no snapshot pair was published."
-                for error_path in "$SNAPSHOT_ERROR_PATH" "$INVENTORY_ERROR_PATH" "$VALIDATION_ERROR_PATH"; do
-                  if [ -s "$error_path" ]; then cat "$error_path"; fi
-                done
+                echo "Paired snapshot generation or validation failed; no snapshot pair was published."
+                if [ -s "$PAIR_ERROR_PATH" ]; then cat "$PAIR_ERROR_PATH"; fi
               } > "$OUTPUT_PATH"
             fi
           else
