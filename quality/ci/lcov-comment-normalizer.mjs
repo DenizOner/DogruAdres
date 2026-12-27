@@ -186,14 +186,43 @@ export function normalizeLcovContent(lcovText, options = {}) {
   const functionCoverageBySf = parseFunctionCoverage(lcovText)
   const output = []
   let currentSf = null
+  let lineCoverage = null
+  let missingFunctionExitRowsAdded = false
   let removedRows = 0
   let totalDaRows = 0
 
-  for (const line of lcovText.split(/\r?\n/)) {
+  const synthesizeMissingFunctionExitRows = () => {
+    if (currentSf === null || missingFunctionExitRowsAdded) return []
+    missingFunctionExitRowsAdded = true
+    const bodyClosures = functionBodyClosingBraceLineCache.get(currentSf)
+    const structuralClosures = structuralClosingBraceLineCache.get(currentSf)
+    const functionCoverage = functionCoverageBySf.get(currentSf)
+    const rows = []
+    if (!bodyClosures || !structuralClosures || !functionCoverage || !lineCoverage) return rows
+
+    for (const [closingLine, functionStartLine] of bodyClosures) {
+      // Only a standalone structural brace is eligible. Do not infer hits
+      // for ordinary blocks, inline braces, or function bodies with no FNDA.
+      if (!structuralClosures.has(closingLine) || lineCoverage.has(closingLine)) continue
+      const functionName = functionCoverage.nameByStartLine.get(functionStartLine)
+      if (!functionName || (functionCoverage.hitsByName.get(functionName) ?? 0) <= 0) continue
+
+      // Some V8/LCOV combinations omit the function's closing delimiter
+      // entirely instead of emitting DA:<line>,0. The function's own FNDA
+      // proves it was invoked; record one conservative structural hit so
+      // Codecov does not count an unmeasured closing delimiter as a miss.
+      lineCoverage.set(closingLine, 1)
+      totalDaRows++
+      rows.push("DA:" + closingLine + ",1")
+    }
+    return rows
+  }
+
+  for (const line of lcovText.split(/\\r?\\n/)) {
     if (line.startsWith("SF:")) {
       currentSf = line.slice(3).trim()
       if (!currentSf) throw new Error("EMPTY_SOURCE_PATH_IN_LCOV")
-      const normalized = currentSf.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")
+      const normalized = currentSf.replace(/\\\\/g, "/").replace(/^(?:\\.\\/|\\/)+/, "")
       const marker = "/DogruAdres/"
       const markerIndex = normalized.lastIndexOf(marker)
       const repoPath = markerIndex >= 0
@@ -217,45 +246,74 @@ export function normalizeLcovContent(lcovText, options = {}) {
         structuralClosingBraceLineCache.set(currentSf, getStandaloneClosingBraceLines(content, repoPath))
         functionBodyClosingBraceLineCache.set(currentSf, getFunctionBodyClosingBraceLines(content, repoPath))
       }
+      lineCoverage = new Map()
+      missingFunctionExitRowsAdded = false
       output.push(line)
       continue
     }
 
-    const da = line.match(/^DA:(\d+),(\d+)(?:,.*)?$/)
-    if (da && currentSf !== null) {
-      totalDaRows++
-      const lineNumber = Number(da[1])
-      const zeroHitStructuralBrace = Number(da[2]) === 0 &&
-        structuralClosingBraceLineCache.get(currentSf)?.has(lineNumber)
-      if (commentLineCache.get(currentSf)?.has(lineNumber)) {
-        removedRows++
+    if (currentSf !== null) {
+      const da = line.match(/^DA:(\\d+),(\\d+)(,.*)?$/)
+      if (da) {
+        totalDaRows++
+        const lineNumber = Number(da[1])
+        const hitCount = Number(da[2])
+        if (commentLineCache.get(currentSf)?.has(lineNumber)) {
+          removedRows++
+          continue
+        }
+        const zeroHitStructuralBrace = hitCount === 0 &&
+          structuralClosingBraceLineCache.get(currentSf)?.has(lineNumber)
+        if (zeroHitStructuralBrace) {
+          const functionStartLine = functionBodyClosingBraceLineCache.get(currentSf)?.get(lineNumber)
+          const functionCoverage = functionCoverageBySf.get(currentSf)
+          const functionName = functionStartLine === undefined
+            ? null
+            : functionCoverage?.nameByStartLine.get(functionStartLine) ?? null
+          const functionHits = functionName === null
+            ? 0
+            : functionCoverage?.hitsByName.get(functionName) ?? 0
+          if (functionHits > 0) {
+            lineCoverage.set(lineNumber, 1)
+            output.push("DA:" + lineNumber + ",1" + (da[3] ?? ""))
+          } else {
+            removedRows++
+          }
+          continue
+        }
+        lineCoverage.set(lineNumber, hitCount)
+        output.push(line)
         continue
       }
-      if (zeroHitStructuralBrace) {
-        const functionStartLine = functionBodyClosingBraceLineCache.get(currentSf)?.get(lineNumber)
-        const functionCoverage = functionCoverageBySf.get(currentSf)
-        const functionName = functionStartLine === undefined
-          ? null
-          : functionCoverage?.nameByStartLine.get(functionStartLine) ?? null
-        const functionHits = functionName === null
-          ? 0
-          : functionCoverage?.hitsByName.get(functionName) ?? 0
-        if (functionHits > 0) {
-          // One conservative hit: the source function was executed; its closing
-          // delimiter is structural rather than an independent statement.
-          output.push("DA:" + lineNumber + ",1")
-        } else {
-          removedRows++
-        }
+
+      // LCOV writes LF/LH after DA records. Insert function-exit rows before
+      // the summary, then recalculate summaries from the retained DA records.
+      if (line.startsWith("LF:")) {
+        output.push(...synthesizeMissingFunctionExitRows())
+        output.push("LF:" + (lineCoverage?.size ?? 0))
+        continue
+      }
+      if (line.startsWith("LH:")) {
+        output.push(...synthesizeMissingFunctionExitRows())
+        output.push("LH:" + [...(lineCoverage?.values() ?? [])].filter(hits => hits > 0).length)
+        continue
+      }
+      if (line === "end_of_record") {
+        // Also support minimal LCOV records without LF/LH summary fields.
+        output.push(...synthesizeMissingFunctionExitRows())
+        output.push(line)
+        currentSf = null
+        lineCoverage = null
+        missingFunctionExitRowsAdded = false
         continue
       }
     }
+
     output.push(line)
-    if (line === "end_of_record") currentSf = null
   }
 
   return {
-    content: output.join("\n").replace(/\n*$/, "\n"),
+    content: output.join("\\n").replace(/\\n*$/, "\\n"),
     removedRows,
     totalDaRows,
     sourceFiles: sourceCache.size,

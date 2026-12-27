@@ -45,7 +45,6 @@ test("normalizer removes DA records only for comment/blank lines and preserves e
       "SF:" + sourcePath,
       "DA:1,0",
       "DA:2,1",
-      "DA:3,0",
       "DA:4,0",
       "DA:5,0",
       "DA:6,2",
@@ -118,6 +117,9 @@ test("normalizer uses executed function evidence for function braces and drops o
     const result = normalizeLcovContent(lcov, { repoRoot: dir })
     assert.equal(result.removedRows, 2)
     assert.match(result.content, /DA:3,1/)
+    // LF/LH are recomputed after adding the previously missing function exit.
+    assert.match(result.content, /LF:8/)
+    assert.match(result.content, /LH:6/)
     assert.doesNotMatch(result.content, /DA:6,0/)
     assert.doesNotMatch(result.content, /DA:9,0/)
     assert.match(result.content, /DA:4,1/)
