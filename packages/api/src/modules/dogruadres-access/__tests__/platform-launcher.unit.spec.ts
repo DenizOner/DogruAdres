@@ -1,5 +1,4 @@
 import {
-  PlatformLauncherConflict,
   PlatformLauncherInvalid,
   platformLauncherAvailable,
   platformLauncherProject,
