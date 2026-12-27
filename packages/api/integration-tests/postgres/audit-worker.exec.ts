@@ -200,20 +200,12 @@ export default async function({container}:any){
     const originals=await q("select id,created_at,status from da_audit_outbox where source_audit_event_id=any($1::text[])",
       [staffEvents.map(e=>e.id)])
     assert.equal(originals.length,2)
-    assert.ok(originals.every(e=>e.status==="pending"))
+    // The live Medusa scheduler may already have delivered these records.
+    // Both PENDING and DELIVERED are valid; durable Index/ACK is not optional.
+    await ensureNativeAuditEventsDelivered(staffEvents,"Staff provisioning")
     const crashedId=staffEvents[0].outbox_id
     try{
-      const due=await q("update da_audit_outbox set created_at=(select min(created_at) from da_audit_outbox)-interval '1 day'"+
-        " + case when id=$1 then interval '0 seconds' else interval '1 second' end"+
-        " where id in ($1,$2) and status='pending' returning id",
-        [crashedId,staffEvents[1].outbox_id])
-      assert.equal(due.length,2)
-      // Actual Medusa job module resolves real Access and Index services,
-      // backed by the same disposable native PostgreSQL database.
-      const batch=await runAuditRelayBatch(container,2)
-      assert.equal(batch.delivered,2)
-      assert.equal(batch.lastOutcome,"delivered")
-      for(const e of staffEvents){
+      for(const e of staffEvents){      for(const e of staffEvents){
         const rows=await q("select o.status,o.delivered_at,o.lease_token,o.attempt_count,"+
           " i.source_module,i.organization_id,i.action,i.resource,i.envelope"+
           " from da_audit_outbox o join da_audit_index_entry i on i.source_event_id=o.source_audit_event_id"+
@@ -231,13 +223,15 @@ export default async function({container}:any){
         assert.equal(envelope.actor.role_context,"platform_staff")
         assert.equal((await q("select count(*)::int n from da_audit_index_entry where source_event_id=$1",[e.id]))[0].n,1)
       }
-      assert.equal((await q("select attempt_count from da_audit_outbox where id=$1",[crashedId]))[0].attempt_count,1)
-      // Simulated lost ACK after a real Index commit: only outbox state is
-      // reset in the disposable DB. Native Index must not insert again.
+      const staffAttemptsBeforeReplay=Number((await q(
+        "select attempt_count from da_audit_outbox where id=$1",[crashedId]))[0].attempt_count)
+      // Simulate a lost ACK after Index committed. Reconciliation must find
+      // the existing Index row, ACK it and increment only the delivery attempt.
       assert.equal((await q("update da_audit_outbox set status='pending',delivered_at=null"+
-        " where id=$1 and status='delivered' and attempt_count=1 returning id",[crashedId])).length,1)
-      assert.equal((await runAuditRelayBatch(container,1)).delivered,1)
-      assert.equal((await q("select attempt_count from da_audit_outbox where id=$1",[crashedId]))[0].attempt_count,2)
+        " where id=$1 and status='delivered' and lease_token is null returning id",[crashedId])).length,1)
+      await ensureNativeAuditEventsDelivered([staffEvents[0]],"Staff lost-ACK replay")
+      assert.equal(Number((await q("select attempt_count from da_audit_outbox where id=$1",[crashedId]))[0].attempt_count),
+        staffAttemptsBeforeReplay+1)
       assert.equal((await q("select count(*)::int n from da_audit_index_entry where source_event_id=$1",[staffEvents[0].id]))[0].n,1)
       assert.equal((await q("select count(*)::int n from da_audit_event where id=any($1::text[])",[staffEvents.map(e=>e.id)]))[0].n,2)
       process.stdout.write("PASS B22 audit worker: real Medusa Access/Index job delivered canonical Staff events, ACK and single Index entry on lost-ACK replay; crash recovery NOT TESTED\n")
@@ -253,7 +247,7 @@ export default async function({container}:any){
         " where e.module='dogruadres-access' and e.resource='store-owner-pause'"+
         " and e.role_context='owner'"+
         " and e.action in ('organization.store_owner_paused','organization.store_owner_resumed')"+
-        " and o.status='pending' order by e.occurred_at,e.id")
+        " order by e.occurred_at,e.id")
       assert.equal(ownerPauseEvents.length,4,
         "Real Chrome pause/resume + concurrent pause/resume must create four valid sources")
       assert.deepEqual(ownerPauseEvents.map(e=>e.action).sort(),
@@ -261,16 +255,9 @@ export default async function({container}:any){
          "organization.store_owner_resumed","organization.store_owner_resumed"].sort())
       assert.equal(new Set(ownerPauseEvents.map(e=>e.target_id)).size,1)
       assert.ok(ownerPauseEvents.every(e=>e.organization_id===ownerPauseEvents[0].organization_id))
-      const ownerPauseOutboxIds=ownerPauseEvents.map(e=>e.outbox_id)
       try{
-        const shifted=await q(
-          "update da_audit_outbox set created_at=(select min(created_at) from da_audit_outbox)-interval '7 days'"+
-          " where id=any($1::text[]) and status='pending' and lease_token is null returning id",
-          [ownerPauseOutboxIds])
-        assert.equal(shifted.length,4)
-        const delivered=await runAuditRelayBatch(container,4)
-        assert.equal(delivered.delivered,4)
-        for(const e of ownerPauseEvents){
+        await ensureNativeAuditEventsDelivered(ownerPauseEvents,"Owner pause/resume")
+        for(const e of ownerPauseEvents){        for(const e of ownerPauseEvents){
           const [indexed]=await q(
             "select o.status,o.delivered_at,o.lease_token,o.attempt_count,"+
             " i.source_event_id,i.organization_id,i.target_id,i.action,i.resource,i.envelope"+
@@ -278,7 +265,7 @@ export default async function({container}:any){
             " on i.source_event_id=o.source_audit_event_id where o.id=$1",[e.outbox_id])
           assert.ok(indexed&&indexed.delivered_at&&indexed.lease_token===null)
           assert.equal(indexed.status,"delivered")
-          assert.equal(indexed.attempt_count,1)
+          assert.ok(Number(indexed.attempt_count)>=1)
           assert.equal(indexed.source_event_id,e.id)
           assert.equal(indexed.organization_id,e.organization_id)
           assert.equal(indexed.target_id,e.target_id)
@@ -299,14 +286,16 @@ export default async function({container}:any){
             [e.id]))[0].n,1)
         }
         const replayed=ownerPauseEvents[0]
+        const pauseAttemptsBeforeReplay=Number((await q(
+          "select attempt_count from da_audit_outbox where id=$1",[replayed.outbox_id]))[0].attempt_count)
         assert.equal((await q(
           "update da_audit_outbox set status='pending',delivered_at=null"+
-          " where id=$1 and status='delivered' and attempt_count=1 returning id",
+          " where id=$1 and status='delivered' and lease_token is null returning id",
           [replayed.outbox_id])).length,1)
-        assert.equal((await runAuditRelayBatch(container,1)).delivered,1,
+        await ensureNativeAuditEventsDelivered([replayed],"Owner pause/resume lost-ACK replay")
+        assert.equal(Number((await q("select attempt_count from da_audit_outbox where id=$1",
+          [replayed.outbox_id]))[0].attempt_count),pauseAttemptsBeforeReplay+1,
           "Reconciliation must ACK the existing Index record, not insert another")
-        assert.equal((await q("select attempt_count from da_audit_outbox where id=$1",
-          [replayed.outbox_id]))[0].attempt_count,2)
         assert.equal((await q(
           "select count(*)::int n from da_audit_index_entry where source_event_id=$1",
           [replayed.id]))[0].n,1)
@@ -329,7 +318,6 @@ export default async function({container}:any){
         " and e.new_values->>'fixture_source' is null"+
         " and e.role_context='owner' and e.action in"+
         " ('organization.store_owner_closing_started','organization.store_owner_closing_withdrawn')"+
-        " and o.status='pending' and o.lease_token is null"+
         " order by e.occurred_at,e.id")
       assert.equal(ownerClosingEvents.length,6,
         "Three real closing start/withdraw pairs including late Owner enrollment")
@@ -343,18 +331,9 @@ export default async function({container}:any){
       assert.equal(new Set(ownerClosingEvents.map(e=>e.target_id)).size,1)
       assert.equal(new Set(ownerClosingEvents.map(e=>e.organization_id)).size,1)
       assert.ok(ownerClosingEvents.every(e=>/^dasc_[a-f0-9]{32}$/.test(e.request_id)))
-      const closingOutboxIds=ownerClosingEvents.map(e=>e.outbox_id)
       try{
-        const shifted=await q(
-          "update da_audit_outbox set"+
-          " created_at=(select min(created_at) from da_audit_outbox)-interval '8 days'"+
-          " where id=any($1::text[]) and status='pending' and lease_token is null"+
-          " returning id",[closingOutboxIds])
-        assert.equal(shifted.length,6)
-        const delivered=await runAuditRelayBatch(container,6)
-        assert.equal(delivered.delivered,6,
-          "All 6 canonical closing events must reach the installed native Index")
-        for(const event of ownerClosingEvents){
+        await ensureNativeAuditEventsDelivered(ownerClosingEvents,"Owner closing/withdrawal")
+        for(const event of ownerClosingEvents){        for(const event of ownerClosingEvents){
           const rows=await q(
             "select o.status,o.delivered_at,o.attempt_count,o.lease_token,"+
             " i.source_module,i.source_event_id,i.organization_id,i.target_id,"+
@@ -366,7 +345,7 @@ export default async function({container}:any){
           const indexed=rows[0]
           assert.equal(indexed.status,"delivered")
           assert.ok(indexed.delivered_at)
-          assert.equal(indexed.attempt_count,1)
+          assert.ok(Number(indexed.attempt_count)>=1)
           assert.equal(indexed.lease_token,null)
           assert.equal(indexed.source_module,"dogruadres-access")
           assert.equal(indexed.source_event_id,event.id)
@@ -388,11 +367,16 @@ export default async function({container}:any){
             [event.id]))[0].n),1)
         }
         const replayed=ownerClosingEvents[0]
+        const closingAttemptsBeforeReplay=Number((await q(
+          "select attempt_count from da_audit_outbox where id=$1",[replayed.outbox_id]))[0].attempt_count)
         assert.equal((await q(
           "update da_audit_outbox set status='pending',delivered_at=null"+
-          " where id=$1 and status='delivered' and attempt_count=1 returning id",
+          " where id=$1 and status='delivered' and lease_token is null returning id",
           [replayed.outbox_id])).length,1)
-        assert.equal((await runAuditRelayBatch(container,1)).delivered,1)
+        await ensureNativeAuditEventsDelivered([replayed],"Owner closing lost-ACK replay")
+        assert.equal(Number((await q(
+          "select attempt_count from da_audit_outbox where id=$1",[replayed.outbox_id]))[0].attempt_count),
+          closingAttemptsBeforeReplay+1)
         assert.equal(Number((await q(
           "select count(*)::int n from da_audit_index_entry where source_event_id=$1",
           [replayed.id]))[0].n),1,
