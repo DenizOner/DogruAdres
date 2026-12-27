@@ -17,8 +17,8 @@ function persisted() {
 function fixture(existing: Record<string, unknown>[] = []) {
   const service = Object.create(Service.prototype) as Service
   const execute = jest.fn(async () => undefined)
-  const list = jest.fn(async (_filter: unknown, _config?: unknown, _context?: Context) => existing)
-  const create = jest.fn(async (rows: Record<string, unknown>[], _context?: Context) => rows.map(row => ({ ...row, id: "daidx_example" })))
+  const list = jest.fn(async (_filter: unknown, _config?: unknown, _context?: Context) => { void _filter; void _config; void _context; return existing })
+  const create = jest.fn(async (rows: Record<string, unknown>[], _context?: Context) => { void _context; return rows.map(row => ({ ...row, id: "daidx_example" })) })
   Object.assign(service, { listAuditIndexEntries: list, createAuditIndexEntries: create })
   const context = { transactionManager: { execute } } as unknown as Context
   return { service, execute, list, create, context }
