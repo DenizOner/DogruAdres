@@ -6,7 +6,7 @@ import { projectJobBoardAudit } from "./audit-envelope"
 import { JobApplication, JobBoardAuditEvent, JobBoardAuditOutbox, JobCandidateEmployment, JobCandidateProfile, JobCandidateProfileVersion, JobListing, JobRealPersonProof } from "./models"
 import { JOB_APPLICATION_RETENTION_CLASS, JOB_BOARD_PLATFORM_SCOPE, JOB_BOARD_SOURCE, JOB_PROFILE_RETENTION_CLASS } from "./constants"
 
-type JobSql = { execute(sql:string,params?:unknown[]):Promise<any[]> }
+type JobSql = { execute(sql:string,params?:unknown[]):Promise<Record<string, unknown>[]> }
 
 export type JobActor = {
   organizationId:string; personId:string; actorType:"user"|"member"|"customer";
@@ -419,7 +419,7 @@ export default class JobBoardModuleService extends MedusaService({
          values(?,?,?,?,?,'submitted',clock_timestamp(),?,1,?)`,
         [appId,listingId,listings[0].organization_id,personId,profiles[0].id,profiles[0].version,JOB_APPLICATION_RETENTION_CLASS],
       )
-    }catch(e){if(/23505|duplicate key|unique constraint/i.test(String((e as any)?.message??e)))throw conflict();throw e}
+    }catch(e){if(/23505|duplicate key|unique constraint/i.test(String((e as { message?: unknown })?.message ?? e)))throw conflict();throw e}
     await this.audit(db,{...actor,role:"candidate"},listings[0].organization_id,"application.submitted","job_application",appId,{listing_id:listingId,profile_version:profiles[0].version})
     return {id:appId,status:"submitted"}
   }
