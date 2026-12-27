@@ -3,7 +3,7 @@ import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { DOGRUADRES_JOB_BOARD_MODULE } from "../../../modules/dogruadres-job-board"
-import JobBoardModuleService,{JobBoardError,type JobActor,type JobListingInput} from "../../../modules/dogruadres-job-board/service"
+import JobBoardModuleService,{JobBoardError,type JobActor,type JobBoardAction,type JobListingInput} from "../../../modules/dogruadres-job-board/service"
 export const AUTHENTICATE=false
 const org=z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
 const listing=z.string().regex(/^dajob_[A-Za-z0-9_-]{1,80}$/)
@@ -26,10 +26,35 @@ function statusFor(e:unknown){
  if(e instanceof IdentityAccessDenied)return 403
  return 503
 }
-async function actorFor(req:MedusaRequest,organizationId:string,action:"job.listings.manage"|"job.applications.read"|"job.applications.manage"):Promise<JobActor|null>{
- const d=await access(req).personalAuthorizedJobDecision(sessionToken(req),organizationId,action)
- if(!d||d.organization_id!==organizationId||!["user","member","customer"].includes(d.actor_type)||!["owner","admin","member"].includes(d.role)||!d.actor_id)return null
- return {organizationId,personId:d.person_id,actorType:d.actor_type as JobActor["actorType"],actorId:d.actor_id,role:d.role as JobActor["role"]}
+async function actorFor(req:MedusaRequest,organizationId:string,action:JobBoardAction):Promise<JobActor|null>{
+ const accessService=access(req)
+ const token=sessionToken(req)
+ const d=await accessService.personalAuthorizedJobDecision(token,organizationId,action)
+ if(!d||d.organization_id!==organizationId||!["user","member","customer"].includes(d.actor_type)||
+   !["owner","admin","member"].includes(d.role)||!d.actor_id||!d.membership_id)return null
+
+  // These callbacks are passed into the Job Board service but remain owned by
+  // Access. The service supplies its injected transaction manager, ensuring
+  // both the advisory locks and the exact permission recheck share the write/read tx.
+  const samePrincipal=(current:typeof d|null|undefined)=>Boolean(
+    current&&current.person_id===d.person_id&&current.organization_id===d.organization_id&&
+    current.actor_type===d.actor_type&&current.actor_id===d.actor_id&&
+    current.role===d.role&&current.membership_id===d.membership_id
+  )
+  return {
+    organizationId,personId:d.person_id,actorType:d.actor_type as JobActor["actorType"],
+    actorId:d.actor_id,role:d.role as JobActor["role"],
+    lockAuthorizationScope:async(transactionManager:unknown)=>Boolean(
+      await accessService.personalLockJobAuthorizationScope(d.person_id,organizationId,
+        {transactionManager} as never)
+    ),
+    authorizeAction:async(requiredAction:JobBoardAction,transactionManager:unknown)=>{
+      const current=await accessService.personalAuthorizedJobDecision(
+        token,organizationId,requiredAction,{transactionManager} as never
+      )
+      return samePrincipal(current)
+    },
+  }
 }
 export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
  res.setHeader("Cache-Control","no-store")

@@ -100,8 +100,23 @@ const UPDATED_LISTING_INPUT = {
   title: "Kıdemli Parça Satış Uzmanı",
   summary: "Kıdemli B2B yedek parça satış ekibi için.",
 }
-const owner = { organizationId: ORG, personId: OWNER, actorType: "user" as const, actorId: "usr_jobpg_owner", role: "owner" as const }
-const permissionMember = { organizationId: ORG, personId: PERMISSION_MEMBER, actorType: "user" as const, actorId: "usr_jobpg_permission_member", role: "member" as const }
+async function lockAuthorizationScope(personId:string,manager:{execute:(sql:string,params?:unknown[])=>Promise<any[]>}){
+  await manager.execute("select pg_advisory_xact_lock(hashtext('da-permission-group'),hashtext(?))",[ORG])
+  await manager.execute("select pg_advisory_xact_lock(hashtext('dogruadres-membership'),hashtext(?))",[JSON.stringify([personId,ORG])])
+  return true
+}
+const owner = {
+  organizationId: ORG, personId: OWNER, actorType: "user" as const, actorId: "usr_jobpg_owner", role: "owner" as const,
+  lockAuthorizationScope:(manager:unknown)=>lockAuthorizationScope(OWNER,manager as {execute:(sql:string,params?:unknown[])=>Promise<any[]>}),
+  authorizeAction:(action:"job.listings.manage"|"job.applications.read"|"job.applications.manage",manager:unknown)=>
+    authorizedJobOrganizationAction(manager as any,"daomem_jobpg_owner",OWNER,ORG,"owner",action),
+}
+const permissionMember = {
+  organizationId: ORG, personId: PERMISSION_MEMBER, actorType: "user" as const, actorId: "usr_jobpg_permission_member", role: "member" as const,
+  lockAuthorizationScope:(manager:unknown)=>lockAuthorizationScope(PERMISSION_MEMBER,manager as {execute:(sql:string,params?:unknown[])=>Promise<any[]>}),
+  authorizeAction:(action:"job.listings.manage"|"job.applications.read"|"job.applications.manage",manager:unknown)=>
+    authorizedJobOrganizationAction(manager as any,"daomem_jobpg_permission_member",PERMISSION_MEMBER,ORG,"member",action),
+}
 const moderator = { personId: MODERATOR, actorType: "user" as const, actorId: "usr_jobpg_moderator", role: "platform_staff" as const }
 const candidate = { personId: CANDIDATE, actorType: "user" as const, actorId: "usr_jobpg_candidate" }
 

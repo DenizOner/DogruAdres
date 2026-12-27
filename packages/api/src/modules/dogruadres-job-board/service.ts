@@ -5,14 +5,16 @@ import { retryDelaySeconds, type DeliveryErrorCode, type OutboxClaim } from "../
 import { projectJobBoardAudit } from "./audit-envelope"
 import { JobApplication, JobBoardAuditEvent, JobBoardAuditOutbox, JobCandidateEmployment, JobCandidateProfile, JobCandidateProfileVersion, JobListing, JobRealPersonProof } from "./models"
 import { JOB_APPLICATION_RETENTION_CLASS, JOB_BOARD_PLATFORM_SCOPE, JOB_BOARD_SOURCE, JOB_PROFILE_RETENTION_CLASS } from "./constants"
-import { authorizedJobOrganizationAction, type JobPermission } from "../dogruadres-access/commerce/job/job-permission"
-import type { SecuritySql } from "../dogruadres-access/sessions/identity-session"
-
 type JobSql = { execute(sql:string,params?:unknown[]):Promise<Record<string, unknown>[]> }
+export type JobBoardAction = "job.listings.manage"|"job.applications.read"|"job.applications.manage"
 
 export type JobActor = {
   organizationId:string; personId:string; actorType:"user"|"member"|"customer";
-  actorId:string; role:"owner"|"admin"|"member"
+  actorId:string; role:"owner"|"admin"|"member";
+  /** Access-owned advisory locks, acquired before any Organization/membership row lock. */
+  lockAuthorizationScope:(transactionManager:unknown)=>Promise<boolean>;
+  /** Re-evaluate one exact action in the same transaction as the Job Board operation. */
+  authorizeAction:(action:JobBoardAction,transactionManager:unknown)=>Promise<boolean>;
 }
 export type JobCandidateActor = {personId:string;actorType:"user"|"member"|"customer";actorId:string}
 export type JobModeratorActor = JobCandidateActor & {role:"platform_staff"}
@@ -64,26 +66,22 @@ export default class JobBoardModuleService extends MedusaService({
     return manager
   }
 
-  /** Revalidate the live Organization and exact central Access action
-   * in this business transaction. The advisory locks use the same namespace
-   * and order as Access permission and membership mutation operations. */
+  /** Revalidate the live Organization and exact action using Access-owned
+   * transaction callbacks. The Access boundary takes its advisory locks first;
+   * this module then locks the Organization/membership rows and asks Access to
+   * re-evaluate the relevant grant in this exact business transaction. */
   private async assertOrganization(
-    db:JobSql,actor:JobActor,organizationId:string,actions:readonly JobPermission[],
+    db:JobSql,actor:JobActor,organizationId:string,actions:readonly JobBoardAction[],
   ) {
     if(!ORG_RE.test(organizationId)||actor.organizationId!==organizationId||
       !PERSON_RE.test(actor.personId)||!actor.actorId||
       !["user","member","customer"].includes(actor.actorType)||
-      !["owner","admin","member"].includes(actor.role))throw denied()
+      !["owner","admin","member"].includes(actor.role)||
+      typeof actor.lockAuthorizationScope!=="function"||
+      typeof actor.authorizeAction!=="function")throw denied()
+    if(!await actor.lockAuthorizationScope(db))throw denied()
     const rows=await db.execute(
-      `with organization_permission_lock as materialized (
-         select pg_advisory_xact_lock(hashtext('da-permission-group'),hashtext(?))
-       ), membership_permission_lock as materialized (
-         select pg_advisory_xact_lock(hashtext('dogruadres-membership'),hashtext(?))
-         from organization_permission_lock
-       )
-       select o.id,m.id as membership_id,m.role
-       from membership_permission_lock
-       cross join da_organization o
+      `select o.id,m.id as membership_id,m.role from da_organization o
        join da_organization_membership m on m.organization_id=o.id and m.person_id=?
         and m.status='active' and m.revoked_at is null and m.deleted_at is null
        where o.id=? and o.status='active' and o.deleted_at is null
@@ -103,14 +101,11 @@ export default class JobBoardModuleService extends MedusaService({
            and e.deleted_at is null
        )
        limit 2 for share of o,m`,
-      [organizationId,JSON.stringify([actor.personId,organizationId]),actor.personId,organizationId],
+      [actor.personId,organizationId],
     ) as Array<{id:string;membership_id:string;role:string}>
     if(rows.length!==1||rows[0].id!==organizationId||rows[0].role!==actor.role||!rows[0].membership_id)throw denied()
     for(const action of actions){
-      const allowed=await authorizedJobOrganizationAction(
-        db as unknown as SecuritySql,rows[0].membership_id,actor.personId,organizationId,actor.role,action,
-      )
-      if(!allowed)throw denied()
+      if(!await actor.authorizeAction(action,db))throw denied()
     }
   }
 

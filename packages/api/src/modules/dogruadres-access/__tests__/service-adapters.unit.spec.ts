@@ -155,6 +155,28 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     expect(repository.transaction).toHaveBeenCalledTimes(2)
   })
 
+  it("acquires Job Board authorization locks through the Access transaction adapter", async () => {
+    const service = serviceFixture()
+    const execute = jest.fn().mockResolvedValue([])
+    const context = { transactionManager: { execute } } as unknown as Context
+
+    await expect(service.personalLockJobAuthorizationScope(
+      "daprs_target", "daorg_company", context,
+    )).resolves.toBe(true)
+    expect(execute).toHaveBeenNthCalledWith(
+      1, "select pg_advisory_xact_lock(hashtext('da-permission-group'),hashtext(?))", ["daorg_company"],
+    )
+    expect(execute).toHaveBeenNthCalledWith(
+      2, "select pg_advisory_xact_lock(hashtext('dogruadres-membership'),hashtext(?))",
+      [JSON.stringify(["daprs_target","daorg_company"])],
+    )
+
+    await expect(service.personalLockJobAuthorizationScope(
+      "invalid", "daorg_company", context,
+    )).resolves.toBe(false)
+    expect(execute).toHaveBeenCalledTimes(2)
+  })
+
   it("creates the platform staff-grant adapter through the public service delegate", async () => {
     const service = serviceFixture()
     const context = { transactionManager: { execute: jest.fn() } } as unknown as Context

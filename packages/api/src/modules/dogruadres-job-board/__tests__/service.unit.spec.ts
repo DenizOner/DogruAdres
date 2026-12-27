@@ -19,7 +19,6 @@ jest.mock("../../dogruadres-access/commerce/job/job-permission", () => {
   return {
     ...actual,
     authorizedJobOrganizationDecision: jest.fn(),
-    authorizedJobOrganizationAction: jest.fn().mockResolvedValue(true),
   }
 })
 
@@ -35,7 +34,7 @@ import JobBoardModuleService, {
 } from "../service"
 import DogruAdresAccessModuleService from "../../dogruadres-access/service"
 import { securitySql } from "../../dogruadres-access/sessions/identity-session"
-import { authorizedJobOrganizationDecision, authorizedJobOrganizationAction } from "../../dogruadres-access/commerce/job/job-permission"
+import { authorizedJobOrganizationDecision } from "../../dogruadres-access/commerce/job/job-permission"
 
 const ORG = "daorg_unit"
 const PERSON = "daprs_unit"
@@ -44,6 +43,8 @@ const APP = "dajapp_unit"
 const OWNER = {
   organizationId: ORG, personId: PERSON, actorType: "user" as const,
   actorId: "usr_unit", role: "owner" as const,
+  lockAuthorizationScope: jest.fn().mockResolvedValue(true),
+  authorizeAction: jest.fn().mockResolvedValue(true),
 }
 const CANDIDATE = { personId: PERSON, actorType: "user" as const, actorId: "usr_unit" }
 const MODERATOR = { personId: PERSON, actorType: "user" as const, actorId: "usr_unit", role: "platform_staff" as const }
@@ -159,32 +160,35 @@ describe("Job Board transaction and organization boundaries", () => {
     await deniedCode(instance.candidatePreviews(PERSON, undefined, context(makeDb([[]]))), "ACCESS_DENIED")
   })
 
-  it("revalidates listing and application permissions in the consuming transaction", async () => {
+  it("locks the Access authorization scope before reading Organization state and delegates exact transaction actions", async () => {
     const instance = service()
-    ;(authorizedJobOrganizationAction as jest.Mock).mockClear()
+    OWNER.lockAuthorizationScope.mockClear()
+    OWNER.authorizeAction.mockClear()
 
-    await instance.organizationListings(OWNER, ORG, context(makeDb([[{ id: ORG, role: "owner" }], []])))
-    expect(authorizedJobOrganizationAction).toHaveBeenLastCalledWith(
-      expect.anything(), "damem_unit", PERSON, ORG, "owner", "job.listings.manage",
+    const listingDb=makeDb([[{id:ORG,role:"owner"}],[]])
+    await instance.organizationListings(OWNER,ORG,context(listingDb))
+    expect(OWNER.lockAuthorizationScope).toHaveBeenCalledWith(expect.objectContaining({execute:expect.any(Function)}))
+    expect(OWNER.authorizeAction).toHaveBeenLastCalledWith(
+      "job.listings.manage",expect.objectContaining({execute:expect.any(Function)}),
+    )
+    expect(listingDb.execute.mock.calls[0][0]).toContain("organization.provisioned")
+
+    const inboxDb=makeDb([[{id:ORG,role:"owner"}],[]])
+    await instance.organizationApplicationInbox(OWNER,ORG,context(inboxDb))
+    expect(OWNER.authorizeAction).toHaveBeenLastCalledWith(
+      "job.applications.read",expect.objectContaining({execute:expect.any(Function)}),
     )
 
-    await instance.organizationApplicationInbox(OWNER, ORG, context(makeDb([[{ id: ORG, role: "owner" }], []])))
-    expect(authorizedJobOrganizationAction).toHaveBeenLastCalledWith(
-      expect.anything(), "damem_unit", PERSON, ORG, "owner", "job.applications.read",
-    )
-
-    ;(authorizedJobOrganizationAction as jest.Mock)
-      .mockResolvedValueOnce(true)
-      .mockResolvedValueOnce(false)
+    OWNER.authorizeAction.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
     await deniedCode(
-      instance.updateApplicationStatus(OWNER, ORG, APP, 1, "reviewing", context(makeDb([[{ id: ORG, role: "owner" }]]))),
+      instance.updateApplicationStatus(OWNER,ORG,APP,1,"reviewing",context(makeDb([[{id:ORG,role:"owner"}]]))),
       "ACCESS_DENIED",
     )
-    expect(authorizedJobOrganizationAction).toHaveBeenCalledWith(
-      expect.anything(), "damem_unit", PERSON, ORG, "owner", "job.applications.read",
+    expect(OWNER.authorizeAction).toHaveBeenCalledWith(
+      "job.applications.read",expect.anything(),
     )
-    expect(authorizedJobOrganizationAction).toHaveBeenCalledWith(
-      expect.anything(), "damem_unit", PERSON, ORG, "owner", "job.applications.manage",
+    expect(OWNER.authorizeAction).toHaveBeenCalledWith(
+      "job.applications.manage",expect.anything(),
     )
   })
 

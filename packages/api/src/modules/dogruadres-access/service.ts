@@ -405,6 +405,17 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   async personalListRehberPermissions( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.rehberPermissionOperations_(context).personalListRehberPermissions(token, organizationId, context) }
   @InjectTransactionManager()
   async personalAuthorizedRehberDecision( token:string,organizationId:string,action:"contacts.read"|"contacts.manage"|"contacts.create"|"contacts.update"|"contacts.archive"|"contacts.delete"|"contacts.merge"|"contacts.identity.link"|"contacts.sensitive.read"|"contacts.sensitive.manage"|"contacts.import", @MedusaContext() context:Context={} ) { return authorizedRehberOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
+  @InjectTransactionManager()
+  async personalLockJobAuthorizationScope(personId:string,organizationId:string,@MedusaContext() context:Context={}):Promise<boolean>{
+    if(!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId)||!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))return false
+    const db=securitySql(context.transactionManager)
+    // Keep the Access lock order: Organization permission groups first, then
+    // the exact Person×Organization membership. All grant-changing paths use
+    // these same transaction-scoped advisory locks.
+    await db.execute("select pg_advisory_xact_lock(hashtext('da-permission-group'),hashtext(?))",[organizationId])
+    await db.execute("select pg_advisory_xact_lock(hashtext('dogruadres-membership'),hashtext(?))",[JSON.stringify([personId,organizationId])])
+    return true
+  }
   @InjectTransactionManager() async personalAuthorizedJobDecision(token:string,organizationId:string,action:JobPermission,@MedusaContext() context?:Context) { return authorizedJobOrganizationDecision(jobPermissionSecuritySql(context),token,organizationId,action) }
   @InjectTransactionManager()
   async personalAuthorizedHrDecision( token:string,organizationId:string,action:HrPermission, @MedusaContext() context:Context={} ) { return authorizedHrOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
