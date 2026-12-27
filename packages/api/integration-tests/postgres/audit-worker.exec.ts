@@ -128,11 +128,15 @@ export default async function({container}:any){
       if (claimable.length > 0) {
         const ids = claimable.map(row => row.id)
         const scheduled = await q(
-          "update da_audit_outbox set created_at=(select min(created_at) from da_audit_outbox)" +
-          " - interval '10 days' + (array_position($1::text[],id)-1)*interval '1 second'" +
-          " where id=any($1::text[]) and status='pending'" +
+          "with candidate as (" +
+          " select id from da_audit_outbox where id=any($1::text[]) and status='pending'" +
           " and (lease_expires_at is null or lease_expires_at<=clock_timestamp())" +
-          " and (next_attempt_at is null or next_attempt_at<=clock_timestamp()) returning id",
+          " and (next_attempt_at is null or next_attempt_at<=clock_timestamp())" +
+          " order by id for update skip locked" +
+          ") update da_audit_outbox o set created_at=" +
+          "(select min(created_at) from da_audit_outbox)-interval '10 days'" +
+          " +(array_position($1::text[],o.id)-1)*interval '1 second'" +
+          " from candidate c where o.id=c.id returning o.id",
           [ids],
         )
         // A scheduled worker can win between our read and UPDATE. Re-read
