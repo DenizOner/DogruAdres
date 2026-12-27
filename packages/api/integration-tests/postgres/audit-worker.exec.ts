@@ -592,6 +592,13 @@ export async function realAuditRelayRecovery(
       and e.action=any($1::text[])
     order by o.created_at,o.id limit 100`,[actions])
   assert.ok(eligible.length>=3,'BLOCKED: three genuine pending supported events required')
+  const originals=new Map<string,{id:string;created_at:Date;next_attempt_at:Date|null}>()
+  const remember=async(row:any)=>{
+    if(originals.has(row.id))return
+    const [current]=await q(`select created_at,next_attempt_at from da_audit_outbox where id=$1`,[row.id])
+    assert.ok(current,'BLOCKED: audit recovery row disappeared before it could be reserved')
+    originals.set(row.id,{id:row.id,created_at:current.created_at,next_attempt_at:current.next_attempt_at??null})
+  }
   // Reserve the third source before the 60s real-lease wait. The installed
   // native cron is intentionally running during that proof and may drain
   // unrelated pending rows; defer this exact event without changing its
@@ -603,13 +610,6 @@ export async function realAuditRelayRecovery(
     where id=$1 and status='pending' and attempt_count=0 and lease_token is null
     returning id`,[crashReservation.id])
   assert.equal(reserved.length,1,'BLOCKED: could not reserve a genuine pending event for native crash recovery')
-  const originals=new Map<string,{id:string;created_at:Date;next_attempt_at:Date|null}>()
-  const remember=async(row:any)=>{
-    if(originals.has(row.id))return
-    const [current]=await q(`select created_at,next_attempt_at from da_audit_outbox where id=$1`,[row.id])
-    assert.ok(current,'BLOCKED: audit recovery row disappeared before it could be reserved')
-    originals.set(row.id,{id:row.id,created_at:current.created_at,next_attempt_at:current.next_attempt_at??null})
-  }
   const prioritize=async(row:any)=>{
     await remember(row)
     const updated=await q(`update da_audit_outbox set
