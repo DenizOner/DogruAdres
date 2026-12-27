@@ -204,11 +204,11 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   @InjectTransactionManager()
   changeMembership(input: ChangeMembershipInput, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().changeMembership(input, sharedContext) }
   @InjectTransactionManager()
-  createOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["createOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context) { return this.orgMembership_().createOrganizationInvitation(input, sharedContext) }
+  createOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["createOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().createOrganizationInvitation(input, sharedContext) }
   @InjectTransactionManager()
-  revokeOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["revokeOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context) { return this.orgMembership_().revokeOrganizationInvitation(input, sharedContext) }
+  revokeOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["revokeOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().revokeOrganizationInvitation(input, sharedContext) }
   @InjectTransactionManager()
-  acceptOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["acceptOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context) { return this.orgMembership_().acceptOrganizationInvitation(input, sharedContext) }
+  acceptOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["acceptOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().acceptOrganizationInvitation(input, sharedContext) }
   private nativeMfa_(context: Context) {
     return new NativeMfaOperations(
       securitySql(context.transactionManager),
