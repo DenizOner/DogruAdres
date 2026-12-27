@@ -100,7 +100,6 @@ test("normalizer uses executed function evidence for function braces and drops o
       "FNH:1",
       "DA:1,1",
       "DA:2,1",
-      "DA:3,0",
       "DA:4,1",
       "DA:5,1",
       "DA:6,0",
@@ -108,8 +107,8 @@ test("normalizer uses executed function evidence for function braces and drops o
       "DA:8,0",
       "DA:9,0",
       "BRDA:4,0,0,1",
-      "LF:9",
-      "LH:5",
+      "LF:8",
+      "LH:4",
       "end_of_record",
       "",
     ].join("\n")
@@ -118,13 +117,49 @@ test("normalizer uses executed function evidence for function braces and drops o
     assert.equal(result.removedRows, 2)
     assert.match(result.content, /DA:3,1/)
     // LF/LH are recomputed after adding the previously missing function exit.
-    assert.match(result.content, /LF:8/)
-    assert.match(result.content, /LH:6/)
+    assert.match(result.content, /LF:7/)
+    assert.match(result.content, /LH:5/)
     assert.doesNotMatch(result.content, /DA:6,0/)
     assert.doesNotMatch(result.content, /DA:9,0/)
     assert.match(result.content, /DA:4,1/)
     assert.match(result.content, /BRDA:4,0,0,1/)
     assert.match(result.content, /FNDA:1,first/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("normalizer upgrades an existing zero-hit function exit row only when FNDA proves execution", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lcov-zero-hit-function-exit-"))
+  try {
+    const sourcePath = "packages/api/src/constructor.ts"
+    const source = [
+      "function first() {",
+      "  run()",
+      "}",
+    ].join("\n")
+    mkdirSync(join(dir, "packages", "api", "src"), { recursive: true })
+    writeFileSync(join(dir, sourcePath), source)
+    const lcov = [
+      "TN:unit",
+      "SF:" + sourcePath,
+      "FN:1,first",
+      "FNDA:1,first",
+      "FNF:1",
+      "FNH:1",
+      "DA:1,1",
+      "DA:2,1",
+      "DA:3,0",
+      "LF:3",
+      "LH:2",
+      "end_of_record",
+      "",
+    ].join("\n")
+    const result = normalizeLcovContent(lcov, { repoRoot: dir })
+    assert.equal(result.removedRows, 0)
+    assert.match(result.content, /DA:3,1/)
+    assert.match(result.content, /LF:3/)
+    assert.match(result.content, /LH:3/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
