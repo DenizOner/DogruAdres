@@ -183,7 +183,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   observePersonalOrganizations(token: string, organizationId?: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().observePersonalOrganizations(token, organizationId, context) }
   @InjectTransactionManager()
   personalStaff(token: string, task: string, resource: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().personalStaff(token, task, resource, context) }
-  private staffGrants_() { return new PlatformStaffOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
+  private staffGrants_() { return new PlatformStaffOperations(this.persistAuditEventsWithOutbox_.bind(this)) }
   @InjectTransactionManager() async personalAssignStaffGrant(token:string,input:{person_id:string;task:import("./platform/staff-grants").PlatformStaffTask;expires_at?:string|null;reason:string}, @MedusaContext() context:Context={}) { return this.staffGrants_().personalAssignStaffGrant(token, input, context) }
   @InjectTransactionManager() async personalRevokeStaffGrant(token:string,input:{grant_id:string;reason?:string}, @MedusaContext() context:Context={}) { return this.staffGrants_().personalRevokeStaffGrant(token, input, context) }
   @InjectTransactionManager() async personalListStaffGrants(token:string, @MedusaContext() context:Context={}) { return this.staffGrants_().personalListStaffGrants(token, context) }
