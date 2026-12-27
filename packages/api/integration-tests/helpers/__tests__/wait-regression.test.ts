@@ -90,7 +90,10 @@ test("F01: real Chrome Page.reload transient DOM absence recovers cleanly and re
           async ({ remainingMs, signal }) => {
             const stepDl = dl.child(Math.max(250, Math.min(5000, remainingMs())), "eval")
             try {
-              const r = await chrome.send(
+              const r = await chrome.send<{
+                exceptionDetails?: unknown
+                result?: { value?: unknown }
+              }>(
                 "Runtime.evaluate",
                 {
                   expression:
