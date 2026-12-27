@@ -504,6 +504,10 @@ export class PermissionGroupOperations {
     if (m.role === "owner" && m.protected_owner === true) {
       return organizationActionAllowed("owner", action, true, false)
     }
+    // Only current Member and legacy Admin memberships may reach audited
+    // personal/group grants. Unknown or malformed roles fail closed before
+    // loading any grant rows, so a synthetic role cannot self-authorize.
+    if (m.role !== "member" && m.role !== "admin") return false
     const personal = await db.execute(
       `select mode from da_organization_personal_permission
        where membership_id = ? and action = ? and deleted_at is null`,
