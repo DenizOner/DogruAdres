@@ -205,7 +205,7 @@ export default async function({container}:any){
     await ensureNativeAuditEventsDelivered(staffEvents,"Staff provisioning")
     const crashedId=staffEvents[0].outbox_id
     try{
-      for(const e of staffEvents){      for(const e of staffEvents){
+      for(const e of staffEvents){
         const rows=await q("select o.status,o.delivered_at,o.lease_token,o.attempt_count,"+
           " i.source_module,i.organization_id,i.action,i.resource,i.envelope"+
           " from da_audit_outbox o join da_audit_index_entry i on i.source_event_id=o.source_audit_event_id"+
@@ -257,7 +257,7 @@ export default async function({container}:any){
       assert.ok(ownerPauseEvents.every(e=>e.organization_id===ownerPauseEvents[0].organization_id))
       try{
         await ensureNativeAuditEventsDelivered(ownerPauseEvents,"Owner pause/resume")
-        for(const e of ownerPauseEvents){        for(const e of ownerPauseEvents){
+        for(const e of ownerPauseEvents){
           const [indexed]=await q(
             "select o.status,o.delivered_at,o.lease_token,o.attempt_count,"+
             " i.source_event_id,i.organization_id,i.target_id,i.action,i.resource,i.envelope"+
@@ -333,7 +333,7 @@ export default async function({container}:any){
       assert.ok(ownerClosingEvents.every(e=>/^dasc_[a-f0-9]{32}$/.test(e.request_id)))
       try{
         await ensureNativeAuditEventsDelivered(ownerClosingEvents,"Owner closing/withdrawal")
-        for(const event of ownerClosingEvents){        for(const event of ownerClosingEvents){
+        for(const event of ownerClosingEvents){
           const rows=await q(
             "select o.status,o.delivered_at,o.attempt_count,o.lease_token,"+
             " i.source_module,i.source_event_id,i.organization_id,i.target_id,"+
@@ -409,7 +409,7 @@ export default async function({container}:any){
       assert.equal(outboxOriginal.length,2)
       try{
         await ensureNativeAuditEventsDelivered(pair,"Store follow/unfollow")
-        for(const event of pair){        for(const event of pair){
+        for(const event of pair){
           const rows=await q(
             "select o.status,i.source_event_id,i.organization_id,i.target_id,"+
             " i.action,i.resource,i.envelope from da_audit_outbox o"+
@@ -468,7 +468,7 @@ export default async function({container}:any){
       }))
       try{
         await ensureNativeAuditEventsDelivered(policyEvents,"Company policy disable/reopen")
-        for(const event of policyEvents){        for(const event of policyEvents){
+        for(const event of policyEvents){
           const rows=await q(
             "select o.status,o.delivered_at,o.lease_token,"+
             " i.organization_id,i.source_event_id,i.action,i.resource,i.target_id,i.envelope"+
@@ -538,7 +538,7 @@ export default async function({container}:any){
       const draftOriginal=draftPair.map(e=>({id:e.outbox_id,created_at:e.created_at}))
       try{
         await ensureNativeAuditEventsDelivered(draftPair,"Owner Store draft")
-        for(const event of draftPair){        for(const event of draftPair){
+        for(const event of draftPair){
           const rows=await q(
             "select o.status,o.delivered_at,o.lease_token,o.attempt_count,"+
             " i.source_event_id,i.source_module,i.organization_id,i.target_id,"+
@@ -611,7 +611,7 @@ export default async function({container}:any){
         id:e.outbox_id,created_at:e.created_at}))
       try{
         await ensureNativeAuditEventsDelivered(delegatedEvents,"Member draft permission delegation")
-        for(const event of delegatedEvents){        for(const event of delegatedEvents){
+        for(const event of delegatedEvents){
           const rows=await q(`select o.status,o.delivered_at,o.attempt_count,
             o.lease_token,i.source_event_id,i.organization_id,i.target_id,
             i.action,i.resource,i.envelope
