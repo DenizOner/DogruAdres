@@ -21,7 +21,7 @@ export async function runMfaRecoveryAndPolicyRacesSuite(input: Record<string, an
         zeroOrderGroupId,
          
      groupInput, groupChange, companyRight,   reviewer,
-      assertWcag22AxeInChrome, auth, browsers, completePendingB22CustomerSignupFixture, container, nativeCustomer, otp, priceGroup, runForeignHistoricalOrderCheck,
+       auth, browsers, completePendingB22CustomerSignupFixture, container, nativeCustomer, otp, priceGroup, 
   } = input
     // B-01: real native MFA recovery versus a failed Foundation outbox.
     // Only isolated random disposable B22 CI PG16; no real user or prod path.

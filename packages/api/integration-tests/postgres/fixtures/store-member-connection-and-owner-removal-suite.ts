@@ -20,7 +20,7 @@ export async function runStoreMemberConnectionAndOwnerRemovalSuite(input: Record
         
     secondGammaOwnerId,    applicationName, applicationId,
        companyRight,   reviewer,
-      bNativeMember, container, currentOwnerCookieForLock, gammaOwnerMembership, get, grantId, member, otp, runCoownerClosingNoticeSuite, selected, sellerGamma, u, unapprovedStore, verifyOwnerSubmittedMemberDraft, verifyVehicleAndQuoteE2E,
+      bNativeMember, container,  gammaOwnerMembership, get, grantId, member, otp,  selected, sellerGamma, u, unapprovedStore,  
     } = input
   let cookie = input.cookie
     // B22 PG16 negative race: the native INSERT is held while a current

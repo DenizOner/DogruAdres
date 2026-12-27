@@ -29,7 +29,7 @@ export async function runQ2BuyerPurchaseRegionsAndPricelistSuite(input: Record<s
         
         
       
-      cartService, customerCart, customerEmail, customerEnrollCounter, customerMfa, customerPassword, foreignCart, get, member, nativeCustomer, otp, restoreStorePriceGroupOwnerBrowser, selected, sellerGamma, submit, unapprovedStore,
+      cartService, customerCart, customerEmail, customerEnrollCounter, customerMfa, customerPassword, foreignCart, get, member, nativeCustomer, otp,  selected, sellerGamma, submit, unapprovedStore,
   } = input
     // B22 buyer.purchase is Organization-scoped and NEVER inferred from
     // Owner/Member roles, native Customer or Store product permission.

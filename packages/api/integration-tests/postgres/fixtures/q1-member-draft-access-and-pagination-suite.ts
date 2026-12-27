@@ -28,7 +28,7 @@ export async function runQ1MemberDraftAccessAndPaginationSuite(input: Record<str
     betaAdminMembership,    
         
          
-         temporaryNotificationCoOwner, verifyMembershipNonDisclosure,
+         temporaryNotificationCoOwner, 
   } = input
     // P2 regression: 101 real synthetic active Members in one disposable
     // Organization. Owner must page every Member without leaking other

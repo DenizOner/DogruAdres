@@ -28,7 +28,7 @@ export async function runQ2CrossOrgCommercialAndRecoverySuite(input: Record<stri
         
          region,  applicationName, applicationId,
          
-      b22Profile, buyerCart, cartService, claimCart, customerCart, get, market, member, nativeCustomer, nativePort, offerRows, query, readNativeCart, secondApplicationId, secondOwnerStoreId, secondaryVariant, selected, sellerGamma, submit, temp, u, variant, verifyConcurrentOwnerStoreRenameRequests, verifyOwnerRenameTargetRefresh, verifyOwnerStoreRenameRequest, verifyOwnerWithdrawPendingStoreRename, verifyPlatformStoreRenameApproval, verifyRealNextStorefrontRenameUrls, verifyStaffReopensSuspendedStore, verifySuspendedStoreRenameBeforeReopen,
+      b22Profile, buyerCart, cartService, claimCart, customerCart, get, market, member, nativeCustomer, nativePort, offerRows, query, readNativeCart, secondApplicationId, secondOwnerStoreId, secondaryVariant, selected, sellerGamma, submit, temp, u, variant,        
       completedOrder, users, auth, browsers,
   } = input
     // B22 cross-Organization commercial scope: independent seller companies

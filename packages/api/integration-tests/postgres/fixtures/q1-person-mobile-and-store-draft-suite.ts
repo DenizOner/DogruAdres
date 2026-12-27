@@ -27,7 +27,7 @@ export async function runQ1PersonMobileAndStoreDraftSuite(input: Record<string, 
     rand, native,   stores, crt, host,     
     memberEmail, memberPassword, secondaryMfa,  
              
-      assertWcag22AxeInChrome, browsers, member, otp, reg, secondaryEnrolledCounter, u, verifyInvisibleStoreNameRejection, verifyStoreApplicationInitialReadRetry, verifyStoreDraftPhonePersonLockRace,
+       browsers, member, otp, reg, secondaryEnrolledCounter, u,   
   } = input
     // M0 private contact slice uses the already strongly authenticated Person.
     // It does not create a second Customer, Person, Owner or Organization.
