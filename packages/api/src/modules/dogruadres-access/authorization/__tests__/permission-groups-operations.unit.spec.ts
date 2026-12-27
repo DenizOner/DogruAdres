@@ -346,7 +346,7 @@ describe("single-action effective permission decision", () => {
     await expect(operations.personalEffectivePermission(
       nonDelegable as any, membershipId, "vehicle.delete",
     )).resolves.toBe(false)
-    expect(nonDelegable.execute).toHaveBeenCalledTimes(2)
+    expect(nonDelegable.execute).toHaveBeenCalledTimes(3)
   })
 
   it("treats legacy Admin as a Member only for baseline and explicit audited grants", async () => {
