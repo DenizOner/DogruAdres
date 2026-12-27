@@ -84,7 +84,7 @@ test("normalizer removes zero-hit standalone closing-brace rows but preserves ex
       "if (first()) {",
       "  run()",
       "}",
-    ].join("\\n")
+    ].join("\n")
     mkdirSync(join(dir, "packages", "api", "src"), { recursive: true })
     writeFileSync(join(dir, sourcePath), source)
     const lcov = [
@@ -99,7 +99,7 @@ test("normalizer removes zero-hit standalone closing-brace rows but preserves ex
       "BRDA:4,0,0,1",
       "end_of_record",
       "",
-    ].join("\\n")
+    ].join("\n")
 
     const result = normalizeLcovContent(lcov, { repoRoot: dir })
     assert.equal(result.removedRows, 1)
