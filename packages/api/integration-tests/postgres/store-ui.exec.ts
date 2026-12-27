@@ -495,6 +495,10 @@ export default async function({container}:any){
     Object.assign(q1q2Ctx, await runQ1PersonMobileAndStoreDraftSuite(q1q2Ctx))
     Object.assign(q1q2Ctx, await runQ1StaffProvisionAndPausedStoreSuite(q1q2Ctx))
     Object.assign(q1q2Ctx, await runQ1MemberDraftAccessAndPaginationSuite(q1q2Ctx))
+    if(chromeCoreShard==="q1"){
+      process.stdout.write("\nPASS Chrome Core shard q1 complete\n")
+      return
+    }
     Object.assign(q1q2Ctx, await runQ2BuyerPurchaseRegionsAndPricelistSuite(q1q2Ctx))
     const {
       ownerStoreId, scopedCatalog, reviewer, alphaMember, products, binding, cookie,
@@ -1102,10 +1106,6 @@ export default async function({container}:any){
     assert.equal(unchangedCart[0].source_audit_event_id,attributed.source_audit_event_id)
 
     await runQ2CrossOrgCommercialAndRecoverySuite(q1q2Ctx)
-    if(chromeCoreShard==="q1"){
-      process.stdout.write("\nPASS Chrome Core shard q1 complete\n")
-      return
-    }
     if(chromeCoreShard==="q2"){
       process.stdout.write("\nPASS Chrome Core shard q2 complete\n")
       return
@@ -1269,8 +1269,16 @@ export default async function({container}:any){
     }
     await runCr03RoleOnlyOwnerSuite(batchSuiteCtx)
     await runStoreMemberConnectionAndOwnerRemovalSuite(batchSuiteCtx)
+    if(chromeCoreShard==="q3"){
+      process.stdout.write("\nPASS Chrome Core shard q3 complete\n")
+      return
+    }
     const mfaSuiteOut = await runMfaRecoveryAndPolicyRacesSuite(batchSuiteCtx)
     await runApplicantDraftAndTaxCertificateSuite({ ...batchSuiteCtx, ...mfaSuiteOut })
+    if(chromeCoreShard==="q4"){
+      process.stdout.write("\nPASS Chrome Core shard q4 complete\n")
+      return
+    }
 
     process.stdout.write("NOT TESTED B22 Chrome: buyer checkout, independent acceptance and atomic cross-module revocation\n")
 
