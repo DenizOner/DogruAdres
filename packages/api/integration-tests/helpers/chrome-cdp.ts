@@ -162,9 +162,9 @@ export class ManagedChrome {
   private closed = false
   private wsClosed = false
   private chromeExited = false
-  private onEvent?: (msg: { method: string; params?: any }) => void
+  private onEvent?: (msg: { method: string; params?: unknown }) => void
 
-  constructor(opts: { profilePrefix?: string; profileBaseDir?: string; onEvent?: (msg: { method: string; params?: any }) => void } = {}) {
+  constructor(opts: { profilePrefix?: string; profileBaseDir?: string; onEvent?: (msg: { method: string; params?: unknown }) => void } = {}) {
     this.root = mkdtempSync(join(opts.profileBaseDir || tmpdir(), opts.profilePrefix ?? "chrome-da-profile-"))
     this.onEvent = opts.onEvent
   }
@@ -373,12 +373,12 @@ export class ManagedChrome {
     }
   }
 
-  send(
+  send<T = unknown>(
     method: string,
     params: object = {},
     timeoutOrDeadline: number | Deadline = 20000,
     signal?: AbortSignal,
-  ): Promise<unknown> {
+  ): Promise<T> {
     if (this.closed) {
       return Promise.reject(new TerminalTestError(`CDP closed before ${method}`, FailureCategory.CANCELLED))
     }
@@ -403,7 +403,7 @@ export class ManagedChrome {
     const timeoutMs =
       typeof timeoutOrDeadline === "number" ? timeoutOrDeadline : Math.max(1, Math.ceil(timeoutOrDeadline.remainingMs()))
 
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const id = ++this.nextId
       let settled = false
       const cleanupAbort = () => {
@@ -443,7 +443,7 @@ export class ManagedChrome {
           if (settled) return
           settled = true
           cleanupAbort()
-          resolve(val)
+          resolve(val as T)
         },
         reject: (err) => {
           if (settled) return
@@ -510,8 +510,8 @@ async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string)
         reject(new TerminalTestError("Browser WS unavailable", FailureCategory.CDP_CONNECTION_LOST))
       }
     })
-    const rpc = (id: number, method: string, params: object = {}) =>
-      new Promise<unknown>((resolve, reject) => {
+    const rpc = <T = unknown>(id: number, method: string, params: object = {}): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => reject(new TestTimeoutError(`Browser WS timeout ${method}`, FailureCategory.CDP_CONNECTION_LOST, 5000, 5000)), 5000)
         const onMessage = (ev: MessageEvent) => {
           try {
@@ -520,7 +520,7 @@ async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string)
               clearTimeout(timer)
               ws.removeEventListener("message", onMessage)
               if (msg.error) reject(new Error(msg.error.message || method))
-              else resolve(msg.result)
+              else resolve(msg.result as T)
             }
           } catch {
             // Ignore malformed messages
@@ -530,11 +530,11 @@ async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string)
         ws.send(JSON.stringify({ id, method, params }))
       })
 
-    const targetsRes = await rpc(1, "Target.getTargets")
-    const infos = (targetsRes?.targetInfos ?? []) as Array<{ targetId?: string; type?: string }>
+    const targetsRes = await rpc<{ targetInfos?: Array<{ targetId?: string; type?: string }> }>(1, "Target.getTargets")
+    const infos = targetsRes.targetInfos ?? []
     let targetId = infos.find((t) => t.type === "page")?.targetId
     if (!targetId) {
-      const created = await rpc(2, "Target.createTarget", { url: "about:blank" })
+      const created = await rpc<{ targetId?: string }>(2, "Target.createTarget", { url: "about:blank" })
       targetId = created?.targetId
     }
     if (!targetId || !/^[A-Za-z0-9_-]{8,128}$/.test(targetId)) {
