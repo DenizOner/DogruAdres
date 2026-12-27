@@ -26,6 +26,12 @@ import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../foundatio
  * holding `organization.review` — canonical Person view + account
  * security state, never Org-private data by default. */
 
+// Keep Job Board moderation as an executable catalog entry so the
+// task definition is covered by the same runtime tests as other task policy.
+function jobBoardModerationTask(): "job.moderate" {
+  return "job.moderate"
+}
+
 export const PLATFORM_STAFF_TASKS = [
   "organization.review",
   "organization.provision",
@@ -37,7 +43,7 @@ export const PLATFORM_STAFF_TASKS = [
   "platform.account.suspend",
   "store.application.policy.manage",
   "catalog.merge",
-  "job.moderate",
+  jobBoardModerationTask(),
 ] as const
 export type PlatformStaffTask = (typeof PLATFORM_STAFF_TASKS)[number]
 
@@ -45,15 +51,24 @@ const GRANT_MANAGE_TASK: PlatformStaffTask = "security.mfa.manage"
 const PERSON_RE = /^daprs_[A-Za-z0-9_-]+$/
 const GRANT_RE = /^[A-Za-z0-9_-]{1,128}$/
 
+type PlatformStaffAuditWriter = (
+  input: FoundationAuditInput[],
+  ctx: Context,
+) => Promise<Array<{ id: string }>>
+
+/** Reject missing runtime wiring before a staff-grant mutation can begin. */
+function requirePlatformStaffAuditWriter(writer: PlatformStaffAuditWriter): PlatformStaffAuditWriter {
+  if (typeof writer !== "function") {
+    throw new TypeError("PlatformStaffOperations requires the canonical audit writer")
+  }
+  return writer
+}
+
 export class PlatformStaffOperations {
   constructor(
-    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<Array<{ id: string }>>,
+    private persistAuditEventsWithOutbox: PlatformStaffAuditWriter,
   ) {
-    // Fail fast if the canonical audit writer was not wired by the module service.
-    // TypeScript protects normal callers; this also protects runtime/container wiring.
-    if (typeof this.persistAuditEventsWithOutbox !== "function") {
-      throw new TypeError("PlatformStaffOperations requires the canonical audit writer")
-    }
+    this.persistAuditEventsWithOutbox = requirePlatformStaffAuditWriter(this.persistAuditEventsWithOutbox)
   }
 
   private async requireGrantManager(db: SecuritySql, token: string) {
