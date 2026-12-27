@@ -208,4 +208,20 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     await expect(service.personalRequestExceptionalRecovery("synthetic-token", context)).resolves.toBe(result)
     expect(request).toHaveBeenCalledWith("synthetic-token", context)
   })
+
+describe("PlatformStaffOperations audit writer constructor boundary", () => {
+  it("requires the canonical audit writer immediately when the adapter is constructed", () => {
+    const writer = jest.fn(async () => [{ id: "daaud_platform_writer" }])
+    const operations = new PlatformStaffOperations(writer)
+
+    expect(operations).toBeInstanceOf(PlatformStaffOperations)
+    expect(() => new PlatformStaffOperations(undefined as never)).toThrow(
+      "PlatformStaffOperations requires the canonical audit writer",
+    )
+    expect(() => new PlatformStaffOperations(null as never)).toThrow(
+      "PlatformStaffOperations requires the canonical audit writer",
+    )
+  })
+})
+
 })
