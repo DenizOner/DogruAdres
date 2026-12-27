@@ -13,12 +13,17 @@ import { CompanyLauncherConflict, companyLauncherAvailable, companyLauncherProje
 import { PlatformLauncherConflict, platformLauncherAvailable, platformLauncherProject, platformLauncherValidate } from "./platform-launcher"
 import { authorizedJobOrganizationDecision } from "../commerce/job/job-permission"
 
+type ReadablePersonalOrganizations = {
+  person_id: string
+  organizations: Array<{ membership_id: string; role: string }>
+} | null
+
 export class LauncherOperations {
   constructor(
     _db: SecuritySql,
-    private readablePersonalOrganizations: (token: string, organizationId: string | undefined, touch: boolean, context: Context) => Promise<any>,
+    private readablePersonalOrganizations: (token: string, organizationId: string | undefined, touch: boolean, context: Context) => Promise<ReadablePersonalOrganizations>,
     _sharedContext: Context
-  ) {}
+  ) { void _db; void _sharedContext }
 
   private readablePersonalOrganizations_(token: string, organizationId: string | undefined, touch: boolean, context: Context) {
     return this.readablePersonalOrganizations(token, organizationId, touch, context)
