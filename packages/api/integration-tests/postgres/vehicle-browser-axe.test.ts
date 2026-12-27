@@ -408,7 +408,9 @@ async function run() {
     } finally {
       negativeDeadline.dispose()
     }
-    assert.ok(negative?.checkedDetail > 0 && negative?.checkedFormErr > 0, "Both negative-phase axe scans must evaluate rules")
+    const negativeResult = negative
+    assert.ok(negativeResult, "Negative browser acceptance result must be present")
+    assert.ok(negativeResult.checkedDetail > 0 && negativeResult.checkedFormErr > 0, "Both negative-phase axe scans must evaluate rules")
     assert.equal(vehiclePostRequests, 0, "VEH-02 invalid plate must send zero POST requests")
 
     const positiveDeadline = Deadline.fromTimeout(25000, "vehicle-browser-axe positive phase")
@@ -491,7 +493,7 @@ async function run() {
     assert.equal(vehiclePostRequests, 1, "Exactly one actual vehicle POST across negative and positive scenarios")
     assert.equal(expectedCreateRequests, 1, "The only vehicle POST must be the expected valid create")
     assert.equal(result.violations.length, 0, `WCAG 2.2 A/AA violations: ${JSON.stringify(result.violations)}`)
-    console.log(`PASS vehicle-browser-axe.test.ts (axe_checked=${Math.max(negative.checkedDetail, negative.checkedFormErr, result.checked)}, violations=0, invalid_post=0, valid_post=1)`)
+    console.log(`PASS vehicle-browser-axe.test.ts (axe_checked=${Math.max(negativeResult.checkedDetail, negativeResult.checkedFormErr, result.checked)}, violations=0, invalid_post=0, valid_post=1)`)
   } finally {
     await chrome.close()
     server.closeAllConnections?.()
