@@ -262,7 +262,7 @@ export class PlatformStaffOperations {
       [...params, limit, offset],
     )
     return {
-      persons: rows.map((r: any) => ({
+      persons: rows.map((r: Record<string, unknown>) => ({
         id: r.id,
         display_name: typeof r.display_name === "string" ? r.display_name : null,
         mobile_phone: typeof r.mobile_phone === "string" ? r.mobile_phone : null,
