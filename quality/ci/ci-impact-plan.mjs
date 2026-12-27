@@ -184,6 +184,9 @@ export function classifyPathTags(filename) {
   else add("unknown");
   if (filename.includes("/migrations/") && !tags.includes("db-migration")) add("db-migration");
   if (filename === "packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts") add("browser-test");
+  // This task-owned PG16 worker is the B22 native audit-relay producer.
+  // Keep its general pg-test tag and explicitly select the B22 Chrome gate.
+  if (filename === "packages/api/integration-tests/postgres/audit-worker.exec.ts") add("browser-test");
   if ((filename.startsWith("packages/api/src/") || filename.startsWith("quality/security/")) && AUTH_RE.test(filename))
     add("auth-sec");
   return tags;

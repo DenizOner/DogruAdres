@@ -572,6 +572,14 @@ test("a Postgres-folder browser helper selects browser acceptance, not the stand
   assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
 });
 
+test("B22 audit worker acceptance selects both PostgreSQL and browser acceptance", () => {
+  const path = "packages/api/integration-tests/postgres/audit-worker.exec.ts";
+  assert.deepEqual(classifyPathTags(path), ["pg-test", "browser-test"]);
+  const p = plan([F(path)]);
+  assert.equal(dec(p, "mfa_postgres"), "RUN");
+  assert.equal(dec(p, "b22_browser"), "RUN");
+});
+
 test("shared Chrome auth fixture selects both PostgreSQL and browser acceptance", () => {
   const p = plan([F("packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts")]);
   assert.equal(dec(p, "mfa_postgres"), "RUN");
