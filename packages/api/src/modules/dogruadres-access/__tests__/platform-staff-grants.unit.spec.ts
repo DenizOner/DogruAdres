@@ -10,12 +10,14 @@ const manager = {
 }
 
 function fixture() {
-  const execute = jest.fn(async (): Promise<unknown[]> => [])
+  const execute = jest.fn(async (sql: string, parameters?: unknown[]): Promise<unknown[]> => { void sql; void parameters; return [] })
   const flush = jest.fn(async () => undefined)
   const context = { transactionManager: { execute, flush } } as unknown as Context
-  const persistAudit = jest.fn(async () => [
-    { id: "daaud_staff_grant_test" },
-  ])
+  const persistAudit = jest.fn(async (events: FoundationAuditInput[], ctx: Context) => {
+    void events
+    void ctx
+    return [{ id: "daaud_staff_grant_test" }]
+  })
   const operations = new PlatformStaffOperations({}, persistAudit)
   const staff = jest.spyOn(IdentitySessions.prototype, "staff").mockResolvedValue(manager as never)
   return { execute, flush, context, persistAudit, operations, staff }
