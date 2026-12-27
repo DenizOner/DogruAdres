@@ -198,7 +198,7 @@
       "splitStatus": "NOT_EXTRACTED"
     },
     {
-      "id": "B22-5f2759f031e21b18",
+      "id": "B22-7a9ae430874d6d49",
       "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
       "marker": "PASS B22 audit native scheduler and crash restart: true Medusa cron, PostgreSQL-enforced natural lease expiry, stale token denial, durable ACK and one Index record",
       "markerKind": "PASS",
