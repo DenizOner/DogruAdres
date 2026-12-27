@@ -5,6 +5,7 @@ import path from 'path'
 import { resolveHttpSecrets } from './src/infrastructure/config/production-secrets'
 import { resolveEventBusModules } from './src/infrastructure/config/event-bus-config'
 import {ingressConfig} from './src/infrastructure/config/ingress-config'
+import { resolveMedusaWorkerMode } from './src/infrastructure/config/worker-mode'
 
 loadEnv(process.env.NODE_ENV || 'development', process.cwd())
 
@@ -91,7 +92,7 @@ module.exports = withMercur({
     mercur: { telemetry: false },
     databaseUrl: process.env.DATABASE_URL,
     redisUrl: process.env.REDIS_URL,
-    workerMode: process.env.MEDUSA_WORKER_MODE === "worker" ? "worker" : "shared",
+    workerMode: resolveMedusaWorkerMode(process.env.MEDUSA_WORKER_MODE),
     http: {
       storeCors: process.env.STORE_CORS!,
       adminCors: process.env.ADMIN_CORS!,
