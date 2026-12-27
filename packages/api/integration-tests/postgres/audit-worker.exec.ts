@@ -859,11 +859,12 @@ export async function realAuditRelayRecovery(
     assert.equal(await indexCount(eligible[1].source_audit_event_id),1)
     process.stdout.write('PASS B22 audit natural lease: DB clock 60s, new token, attempt=2, stale denial, noncommitted ACK recovery and one Index record\n')
 
-    // C: the dedicated child uses real Medusa and claim transaction, then
-    // kills itself with SIGKILL. The parent never kills other CI processes.
-    // The reserved third event remained pending but invisible to the native
-    // cron while the real lease elapsed. Make only that row due now, then
-    // let the isolated child perform the native claim and SIGKILL sequence.
+    // C: a dedicated Medusa exec child takes a genuine lease and is then
+    // terminated with SIGKILL. Start a native worker immediately afterwards:
+    // the production claim query must respect the still-live lease, then
+    // reclaim it only after PostgreSQL's original lease deadline. The parent
+    // Medusa shared-mode scheduler may also be live during exec; both schedulers
+    // safely compete through FOR UPDATE SKIP LOCKED and the lease predicate.
     const crashRow=crashReservation
     await prioritize(crashRow)
     const killed=spawnSync('node',[require.resolve('@medusajs/cli/cli.js'),'exec',
@@ -878,11 +879,21 @@ export async function realAuditRelayRecovery(
     assert.equal(abandoned.status,'pending')
     assert.equal(abandoned.attempt_count,2)
     assert.ok(typeof abandoned.lease_token==='string'&&abandoned.lease_token.length>10)
+    assert.ok(abandoned.lease_expires_at,'SIGKILL child must leave a durable lease deadline')
     assert.equal(await indexCount(crashRow.source_audit_event_id),0)
-    await awaitNaturalExpiry(crashRow.id)
+    const crashedLeaseToken=abandoned.lease_token
+    const originalLeaseExpired=async()=>{
+      const [row]=await q(
+        'select $1::timestamptz<=clock_timestamp() as expired',
+        [abandoned.lease_expires_at],
+      )
+      return row?.expired===true
+    }
 
-    // A/C: native Medusa job loader. No handler, direct batch or direct relay
-    // invocation occurs during this interval; only normal cron can deliver.
+    // Do not wait for a narrow "expired but not yet reclaimed" interval. The
+    // one-minute shared scheduler can claim at the exact expiry tick, which is
+    // valid native recovery and must not make this test flaky. A worker started
+    // now cannot steal the row early: claimAuditDelivery enforces lease expiry.
     const worker=spawn('node',[require.resolve('@medusajs/cli/cli.js'),
       'start','--host','127.0.0.1','--port','19067'],{
       cwd:process.cwd(),stdio:['ignore','pipe','pipe'],
@@ -897,21 +908,38 @@ export async function realAuditRelayRecovery(
       stream?.on('data',(chunk:Buffer)=>{outputBytes+=chunk.length})
     try{
       let delivered=false
-      const until=Date.now()+115000
+      const until=Date.now()+180000
       while(Date.now()<until){
-        if(worker.exitCode!==null||worker.signalCode!==null)
-          throw Error('BLOCKED: native worker exited before one-minute scheduled dispatch')
         const persisted=await state(crashRow.id)
         if(persisted.status==='delivered'){
-          assert.equal(persisted.attempt_count,3)
+          assert.equal(await originalLeaseExpired(),true,
+            'Native recovery must wait for the SIGKILL lease to expire in PostgreSQL')
+          assert.equal(persisted.attempt_count,3,
+            'The crashed claim must be replaced by exactly one natural retry')
           assert.equal(persisted.lease_token,null)
-          assert.equal(await indexCount(eligible[2].source_audit_event_id),1)
+          assert.equal(await nativeAck({
+            id:crashRow.id,leaseToken:crashedLeaseToken,attempt:2,reconcileOnly:false,
+          }),false,'The SIGKILL process lease token must remain stale after recovery')
+          assert.equal(await indexCount(crashRow.source_audit_event_id),1)
           delivered=true
           break
         }
+        assert.equal(persisted.status,'pending')
+        if(persisted.attempt_count===2){
+          assert.equal(persisted.lease_token,crashedLeaseToken,
+            'No worker may replace the SIGKILL claim before its lease expires')
+        }else{
+          assert.equal(persisted.attempt_count,3,
+            'A native worker may claim the crashed event only once after expiry')
+          assert.notEqual(persisted.lease_token,crashedLeaseToken)
+          assert.equal(await originalLeaseExpired(),true,
+            'A replacement claim must follow the original PostgreSQL lease deadline')
+        }
+        if(worker.exitCode!==null||worker.signalCode!==null)
+          throw Error('BLOCKED: native worker exited before durable post-crash delivery')
         await sleep(1000)
       }
-      assert.equal(delivered,true,'BLOCKED: native scheduled audit delivery not observed')
+      assert.equal(delivered,true,'BLOCKED: native scheduled audit delivery not observed after natural lease expiry')
       assert.ok(outputBytes<8*1024*1024,'BLOCKED: worker log growth exceeded bound')
     }finally{
       if(worker.exitCode===null&&worker.signalCode===null){
@@ -923,7 +951,7 @@ export async function realAuditRelayRecovery(
         }
       }
     }
-    process.stdout.write('PASS B22 audit native scheduler and crash restart: true Medusa cron, natural expired PG16 claim, persisted ACK, one Index record\n')
+    process.stdout.write('PASS B22 audit native scheduler and crash restart: true Medusa cron, PostgreSQL-enforced natural lease expiry, stale token denial, durable ACK and one Index record\\n')
   }finally{
     source.claimFoundationAuditOutbox=nativeClaim
     source.acknowledgeFoundationAudit=nativeAck
