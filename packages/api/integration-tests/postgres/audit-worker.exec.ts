@@ -540,9 +540,17 @@ export default async function({container}:any){
         const indexedPolicyEvents=new Map<string,any>()
         let boundary:{occurred_at:string;id:string}|undefined
         const visitedBoundaries=new Set<string>()
+        // Explicitly prove that at least one expected source event is older
+        // than page one. This prevents a future fixture change from making
+        // the regression silently stop exercising keyset pagination.
+        let page=await auditIndex.readOrganizationTimeline(policyOrg,100)
+        assert.ok(Array.isArray(page),"Scoped Audit Index timeline must return an array")
+        assert.equal(page.length,101,
+          "B22 must create more than 100 scoped Audit Index entries to exercise pagination")
+        const firstPageIds=new Set(page.slice(0,100).map((row:any)=>row.source_event_id))
+        assert.ok(policyEvents.some(event=>!firstPageIds.has(event.id)),
+          "At least one canonical company-policy event must require a continuation page")
         for(let pageNumber=0;pageNumber<100;pageNumber++){
-          const page=await auditIndex.readOrganizationTimeline(policyOrg,100,boundary)
-          assert.ok(Array.isArray(page),"Scoped Audit Index timeline must return an array")
           assert.ok(page.length<=101,"Audit Index keyset read must respect limit+1")
           const visible=page.slice(0,100)
           for(const row of visible){
@@ -565,6 +573,8 @@ export default async function({container}:any){
             "Audit Index pagination boundary must advance on every page")
           visitedBoundaries.add(boundaryKey)
           boundary=nextBoundary
+          page=await auditIndex.readOrganizationTimeline(policyOrg,100,boundary)
+          assert.ok(Array.isArray(page),"Scoped Audit Index continuation must return an array")
         }
         for(const event of policyEvents){
           const indexed=indexedPolicyEvents.get(event.id)
