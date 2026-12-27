@@ -3,22 +3,58 @@
  */
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync, rmSync, existsSync } from "node:fs"
+import { mkdtempSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { findChromeBinary, getFreePort, until, killProcess } from "./native-verification-browser"
 import { removeDirWithRetry, toJavaScriptStringLiteral } from "../helpers/chrome-cdp"
-import { classifyCdpExceptionDetails, FailureCategory, TerminalTestError, TestTimeoutError, TransientTestError } from "../helpers/timing"
+import { classifyCdpExceptionDetails, FailureCategory, TerminalTestError } from "../helpers/timing"
+
+interface BrowserTab { type?: string; webSocketDebuggerUrl?: string }
+interface CdpEventParams {
+  requestId?: string
+  request?: { method: string; url: string }
+  response?: { url: string; status: number }
+}
+interface CdpEventMessage {
+  id?: number
+  method?: string
+  params?: CdpEventParams
+  result?: unknown
+  error?: unknown
+}
+interface CdpRuntimeEvaluation { exceptionDetails?: unknown; result?: { value?: unknown } }
+interface MousePoint { x: number; y: number }
+interface OrganizationPageInfo {
+  id: string
+  slug?: string
+  role: string
+  search: string
+  path: string
+}
+interface B04Report {
+  browser: {
+    engine: string
+    observations: Array<{ phase: string; check: string; passed: true }>
+    cleanup: boolean
+    checksPassed?: boolean
+    lastPhase?: string
+  }
+  http: Array<{ phase: string; path: string; status: number }>
+  execution?: string
+  errorType?: string
+}
+
 
 export async function verifyB04Ui(p: {
   origin: string; email: string; password: string; personId: string
   org1: { id: string; name: string }; org2: { id: string; name: string }
-  revoke: () => Promise<void>; suspend: () => Promise<void>; report: any
+  revoke: () => Promise<void>; suspend: () => Promise<void>; report: B04Report
 }) {
   const profile = mkdtempSync(join(tmpdir(), "chrome-da-profile-b04-"))
   const port = await getFreePort()
   let chrome: ChildProcess | undefined, ws: WebSocket | undefined
-  const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   let nextId = 1, phase = "startup"
   const responses: { phase: string; path: string; status: number }[] = []
   const requests = new Map<string, string>()
@@ -43,7 +79,7 @@ export async function verifyB04Ui(p: {
       }
       return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok
     }, 30000, "B04 Chrome CDP")
-    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })).json() as any[]
+    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })).json() as BrowserTab[]
     const page = tabs.find(t => t.type === "page")
     assert.ok(page?.webSocketDebuggerUrl)
     ws = new WebSocket(page.webSocketDebuggerUrl)
@@ -58,37 +94,46 @@ export async function verifyB04Ui(p: {
     chrome.once("exit", () => rejectAll("B04 Chrome exited", FailureCategory.BROWSER_PROCESS_EXITED))
     ws.onclose = () => rejectAll("B04 CDP closed", FailureCategory.CDP_CONNECTION_LOST)
     ws.onmessage = event => {
-      const m = JSON.parse(event.data.toString())
-      if (m.id && pending.has(m.id)) {
-        const rpc = pending.get(m.id)!; clearTimeout(rpc.timer); pending.delete(m.id)
-        if (m.error) rpc.reject(Error("CDP command rejected")); else rpc.resolve(m.result)
+      const m = JSON.parse(event.data.toString()) as CdpEventMessage
+      const params = m.params
+      if (typeof m.id === "number" && pending.has(m.id)) {
+        const rpc = pending.get(m.id)!
+        clearTimeout(rpc.timer)
+        pending.delete(m.id)
+        if (m.error) rpc.reject(Error("CDP command rejected"))
+        else rpc.resolve(m.result)
       }
-      if (m.method === "Network.requestWillBeSent") {
-        requests.set(m.params.requestId, phase)
-        if (m.params.request.method !== "GET") posts.push(alias(m.params.request.url))
+      if (m.method === "Network.requestWillBeSent" && params?.requestId && params.request) {
+        requests.set(params.requestId, phase)
+        if (params.request.method !== "GET") posts.push(alias(params.request.url))
       }
-      if (m.method === "Network.responseReceived") responses.push({ phase: requests.get(m.params.requestId) ?? phase,
-        path: alias(m.params.response.url), status: m.params.response.status })
+      if (m.method === "Network.responseReceived" && params?.requestId && params.response) {
+        responses.push({
+          phase: requests.get(params.requestId) ?? phase,
+          path: alias(params.response.url),
+          status: params.response.status,
+        })
+      }
     }
-    const send = (method: string, params: object = {}): Promise<any> => new Promise((resolve, reject) => {
+    const send = <T = unknown>(method: string, params: object = {}): Promise<T> => new Promise((resolve, reject) => {
       const id = nextId++
       const timer = setTimeout(() => { pending.delete(id); reject(Error("CDP command timeout")) }, 15000)
-      pending.set(id, { resolve, reject, timer }); ws!.send(JSON.stringify({ id, method, params }))
+      pending.set(id, { resolve: value => resolve(value as T), reject, timer }); ws!.send(JSON.stringify({ id, method, params }))
     })
-    const evaluate = async (expression: string) => {
-      const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
+    const evaluate = async <T = unknown>(expression: string): Promise<T> => {
+      const r = await send<CdpRuntimeEvaluation>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
       assert.ok(!r.exceptionDetails, "Chrome evaluation failed")
-      return r.result?.value
+      return r.result?.value as T
     }
     const wait = async (expression: string, desc: string) => until(async ({ remainingMs }) => {
       const stepMs = Math.max(250, Math.min(10000, remainingMs()))
-      const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
+      const r = await send<CdpRuntimeEvaluation>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
       if (r.exceptionDetails) throw classifyCdpExceptionDetails(r.exceptionDetails, "B04 wait")
       return r.result?.value === true && stepMs >= 0
     }, 20000, desc)
     const visible = (id: string) => `!!document.getElementById(${toJavaScriptStringLiteral(id)})?.getClientRects().length`
     const click = async (selector: string) => {
-      const point = await evaluate(`(()=>{const e=document.querySelector(${toJavaScriptStringLiteral(selector)});if(!e) return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
+      const point = await evaluate<MousePoint | null>(`(()=>{const e=document.querySelector(${toJavaScriptStringLiteral(selector)});if(!e) return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
       assert.ok(point, "Required visible UI control missing")
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
@@ -97,7 +142,7 @@ export async function verifyB04Ui(p: {
     const network = async (path: string, status: number) => until(async () => responses.some(r => r.phase === phase && r.path === path && r.status === status), 20000, "UI network status")
     const scoped = async (org: typeof p.org1, role: string) => {
       await until(async () => {
-        const info = await evaluate(`(()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return {id:d.id,slug:d.slug,role:d.role,search:location.search,path:location.pathname}}catch{return null}})()`)
+        const info = await evaluate<OrganizationPageInfo | null>(`(()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return {id:d.id,slug:d.slug,role:d.role,search:location.search,path:location.pathname}}catch{return null}})()`)
         return !!(info && info.path === '/organization/' + (info.slug || org.id) && info.id === org.id && info.role === role)
       }, 20000, "scoped role DOM and URL")
       await network(`/personal/organizations?scope=${org === p.org1 ? "Org1" : "Org2"}`, 200)
@@ -130,10 +175,10 @@ export async function verifyB04Ui(p: {
       const label = org.name + " — " + (org === p.org1 ? "admin" : "member")
       // Both personal and company documents expose the real authorized chooser.
       await until(async () => {
-        const labels = await evaluate("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
+        const labels = await evaluate<string[]>("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
         return Array.isArray(labels) && labels.includes(label)
       }, 20000, "exact authorized Organization chooser entry")
-      const labels = await evaluate("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
+      const labels = await evaluate<string[]>("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
       const index = labels.indexOf(label)
       assert.ok(index >= 0, "Authorized chooser entry missing")
       await click(`#organizations button:nth-child(${index + 1})`)

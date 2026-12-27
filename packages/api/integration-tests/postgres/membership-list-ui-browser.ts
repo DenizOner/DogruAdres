@@ -3,26 +3,81 @@
  */
 import assert from "node:assert/strict"
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdtempSync, rmSync, existsSync } from "node:fs"
+import { mkdtempSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { findChromeBinary, getFreePort, until, killProcess } from "./native-verification-browser"
 import { removeDirWithRetry, toJavaScriptStringLiteral } from "../helpers/chrome-cdp"
 import { classifyCdpExceptionDetails, FailureCategory, TerminalTestError } from "../helpers/timing"
 
+interface BrowserTab { type?: string; webSocketDebuggerUrl?: string }
+interface BrowserCookie { name: string; value: string }
+interface CdpEventParams {
+  requestId: string
+  networkId: string
+  request: { method: string; url: string }
+  response: { url: string; status: number; headers: Record<string, string> }
+}
+interface CdpEventMessage {
+  id?: number
+  method?: string
+  params: CdpEventParams
+  result?: unknown
+  error?: unknown
+}
+interface CdpRuntimeEvaluation { exceptionDetails?: unknown; result?: { value?: unknown } }
+interface CdpPausedRequest { requestId: string; networkId: string }
+interface MousePoint { x: number; y: number }
+interface MembershipDto {
+  id: string
+  person_id: string
+  protected_owner: boolean
+  role: string
+  status: string
+}
+interface MembershipResponse { memberships: MembershipDto[] }
+interface MembershipNetworkResponse {
+  phase: string
+  method: string
+  id: string
+  scope: "Org1" | "Org2"
+  response: { url: string; status: number; headers: Record<string, string> }
+}
+interface B05Evidence {
+  actor: "Admin" | "Owner"
+  engine: string
+  observations: Array<{ phase: string; check: string; outcome: "PASS"; evidence: string }>
+  http: Array<{
+    phase: string
+    evidence: "REAL BACKEND"
+    method: "GET"
+    scope: "Org1" | "Org2"
+    status: number
+    rows?: number
+    dtoKeys?: string[]
+    noStore?: boolean
+    sqlMatched?: boolean
+  }>
+  cleanup: boolean
+  passed?: boolean
+  lastPhase?: string
+}
+interface B05Report { browsers: B05Evidence[] }
+
+
 export async function verifyB05Ui(p: {
   origin: string; email: string; password: string; personId: string; actor: "Admin" | "Owner"
-  org1: { id: string; name: string }; org2: { id: string; name: string }; report: any
-  readback: (rows: any[]) => Promise<void>; revoke: () => Promise<void>
+  org1: { id: string; name: string }; org2: { id: string; name: string }; report: B05Report
+  readback: (rows: MembershipDto[]) => Promise<void>; revoke: () => Promise<void>
   captureSession?: (cookie: string) => void
 }) {
   const profile = mkdtempSync(join(tmpdir(), "chrome-da-profile-b05-")), port = await getFreePort()
   let chrome: ChildProcess | undefined, ws: WebSocket | undefined, nextId = 1, phase = "login", holdNext = false
-  let held: any, eventError = false
-  const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  let held: CdpPausedRequest | undefined, eventError = false
+  const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   const requests = new Map<string, { phase: string; method: string }>(), finished = new Set<string>()
-  const responses: any[] = [], writes: string[] = []
-  const evidence: any = { actor: p.actor, engine: "real Chrome --headless=new / CDP", observations: [], http: [], cleanup: false }
+  const responses: MembershipNetworkResponse[] = [], writes: string[] = []
+  const evidence: B05Evidence = { actor: p.actor, engine: "real Chrome --headless=new / CDP", observations: [], http: [], cleanup: false }
   p.report.browsers.push(evidence)
   const note = (check: string, simulated = false) => evidence.observations.push({ phase, check, outcome: "PASS", evidence: simulated ? "SIMULATED UI ONLY" : "REAL UI / NATIVE HTTP / SQL" })
   try {
@@ -35,8 +90,10 @@ export async function verifyB05Ui(p: {
       }
       return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok
     }, 30000, "B05 CDP readiness")
-    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })).json() as any[]
-    ws = new WebSocket(tabs.find(t => t.type === "page").webSocketDebuggerUrl)
+    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })).json() as BrowserTab[]
+    const page = tabs.find(t => t.type === "page")
+    assert.ok(page?.webSocketDebuggerUrl, "Chrome page target unavailable")
+    ws = new WebSocket(page.webSocketDebuggerUrl)
     await new Promise<void>((resolve, reject) => {
       const openTimer = setTimeout(() => reject(new TerminalTestError("CDP WebSocket open timeout", FailureCategory.CDP_CONNECTION_LOST)), 5000)
       ws!.onopen = () => { clearTimeout(openTimer); resolve() }
@@ -47,12 +104,12 @@ export async function verifyB05Ui(p: {
     }
     chrome.once("exit", () => rejectAll("B05 Chrome exited", FailureCategory.BROWSER_PROCESS_EXITED))
     ws.onclose = () => rejectAll("B05 CDP closed", FailureCategory.CDP_CONNECTION_LOST)
-    const send = (method: string, params: object = {}): Promise<any> => new Promise((resolve, reject) => {
+    const send = <T = unknown>(method: string, params: object = {}): Promise<T> => new Promise((resolve, reject) => {
       const id = nextId++, timer = setTimeout(() => { pending.delete(id); reject(Error("CDP timeout")) }, 15000)
-      pending.set(id, { resolve, reject, timer }); ws!.send(JSON.stringify({ id, method, params }))
+      pending.set(id, { resolve: value => resolve(value as T), reject, timer }); ws!.send(JSON.stringify({ id, method, params }))
     })
     ws.onmessage = event => {
-      const m = JSON.parse(event.data.toString())
+      const m = JSON.parse(event.data.toString()) as CdpEventMessage
       if (m.id && pending.has(m.id)) {
         const rpc = pending.get(m.id)!; clearTimeout(rpc.timer); pending.delete(m.id)
         if (m.error) rpc.reject(Error("CDP command rejected")); else rpc.resolve(m.result)
@@ -63,7 +120,7 @@ export async function verifyB05Ui(p: {
       }
       if (m.method === "Network.responseReceived") {
         const u = new URL(m.params.response.url), req = requests.get(m.params.requestId)
-        if (u.origin === p.origin && u.pathname === "/organization/memberships") {
+        if (u.origin === p.origin && u.pathname === "/organization/memberships" && req) {
           responses.push({ ...req, id: m.params.requestId, scope: u.searchParams.get("organization") === p.org1.id ? "Org1" : "Org2", response: m.params.response })
         }
       }
@@ -73,18 +130,18 @@ export async function verifyB05Ui(p: {
         else void send("Fetch.continueRequest", { requestId: m.params.requestId }).catch(() => { eventError = true })
       }
     }
-    const evaluate = async (expression: string) => {
-      const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
-      assert.ok(!r.exceptionDetails, "Browser evaluation failed"); return r.result?.value
+    const evaluate = async <T = unknown>(expression: string): Promise<T> => {
+      const r = await send<CdpRuntimeEvaluation>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
+      assert.ok(!r.exceptionDetails, "Browser evaluation failed"); return r.result?.value as T
     }
     const wait = (expression: string, desc: string) => until(async () => {
-      const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
+      const r = await send<CdpRuntimeEvaluation>("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
       if (r.exceptionDetails) throw classifyCdpExceptionDetails(r.exceptionDetails, "B05 wait")
       return r.result?.value === true
     }, 20000, desc)
     const visible = (id: string) => `!!document.getElementById(${toJavaScriptStringLiteral(id)})?.getClientRects().length`
     const click = async (selector: string) => {
-      const point = await evaluate(`(()=>{const e=document.querySelector(${toJavaScriptStringLiteral(selector)});if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
+      const point = await evaluate<MousePoint | null>(`(()=>{const e=document.querySelector(${toJavaScriptStringLiteral(selector)});if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
       assert.ok(point, "Visible UI control missing")
       await send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 })
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 })
@@ -94,17 +151,21 @@ export async function verifyB05Ui(p: {
       const role = p.actor === "Owner" ? "owner" : org === p.org1 ? "admin" : "member"
       const label = org.name + " — " + role
       await until(async () => {
-        const labels = await evaluate("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
+        const labels = await evaluate<string[]>("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
         return Array.isArray(labels) && labels.includes(label)
       }, 20000, "exact authorized Organization chooser entry")
-      const labels = await evaluate("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
+      const labels = await evaluate<string[]>("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
       const index = labels.indexOf(label)
       assert.ok(index >= 0, "Chooser entry missing"); await click(`#organizations button:nth-child(${index + 1})`)
     }
     const status = (text: string) => `document.getElementById('memberships-status').textContent===${toJavaScriptStringLiteral(text)}`
     const ready = (n: number) => wait(`location.pathname.startsWith('/organization')&&${status('Üyelik listesi güncellendi.')}&&document.querySelectorAll('#memberships p').length===${n}&&document.getElementById('memberships').ariaBusy==='false'`, "B05 visible list")
     const arm = () => { assert.ok(!held && !holdNext, "Interception already armed"); holdNext = true }
-    const paused = async () => { await until(async () => !!held, 20000, "B05 membership request pause"); return held }
+    const paused = async (): Promise<CdpPausedRequest> => {
+      await until(async () => !!held, 20000, "B05 membership request pause")
+      assert.ok(held, "B05 membership request was not paused")
+      return held
+    }
     const release = async () => { const req = await paused(); held = undefined; await send("Fetch.continueRequest", { requestId: req.requestId }) }
     const loading = async () => {
       await paused()
@@ -114,8 +175,8 @@ export async function verifyB05Ui(p: {
       await ready(n)
       assert.equal(await evaluate(`(()=>{const d=JSON.parse(document.getElementById('detail').textContent);return d.id===${toJavaScriptStringLiteral(p.org1.id)}&&d.role===${toJavaScriptStringLiteral(p.actor.toLowerCase())}})()`), true, "Exact selected role/scope DOM")
       const r = await until(async () => responses.find(r => r.phase === phase && r.response.status === 200 && finished.has(r.id)), 20000, "Genuine membership HTTP200")
-      const raw = await send("Network.getResponseBody", { requestId: r.id })
-      const data = JSON.parse(raw.base64Encoded ? Buffer.from(raw.body, "base64").toString() : raw.body)
+      const raw = await send<{ base64Encoded: boolean; body: string }>("Network.getResponseBody", { requestId: r.id })
+      const data = JSON.parse(raw.base64Encoded ? Buffer.from(raw.body, "base64").toString() : raw.body) as MembershipResponse
       assert.deepEqual(Object.keys(data), ["memberships"], "Response envelope")
       assert.equal(data.memberships.length, n)
       for (const row of data.memberships) assert.deepEqual(Object.keys(row).sort(), ["id", "person_id", "protected_owner", "role", "status"].sort(), "Exact redacted DTO")
@@ -129,7 +190,7 @@ export async function verifyB05Ui(p: {
     const denied = async (org: typeof p.org1, role: "Admin" | "Member") => {
       // Wait for scope DOM and panel concealment without dynamic evaluate interpolation.
       await until(async () => {
-        const state = await evaluate(`(()=>{
+        const state = await evaluate<{ path: string; id: string; slug?: string; role: string; concealed: boolean } | null>(`(()=>{
           try {
             const d = JSON.parse(document.getElementById('detail')?.textContent || '{}');
             const noControls = document.querySelectorAll('#memberships p,#memberships button,#memberships select').length === 0;
@@ -147,7 +208,7 @@ export async function verifyB05Ui(p: {
       evidence.http.push({ phase, evidence: "REAL BACKEND", method: "GET", scope: org === p.org1 ? "Org1" : "Org2", status: 403 })
     }
     await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable")
-    assert.equal((await send("Network.getCookies", { urls: [p.origin] })).cookies.length, 0, "Fresh isolated Chrome profile")
+    assert.equal((await send<{ cookies: BrowserCookie[] }>("Network.getCookies", { urls: [p.origin] })).cookies.length, 0, "Fresh isolated Chrome profile")
     await send("Fetch.enable", { patterns: [{ urlPattern: p.origin + "/organization/memberships*", requestStage: "Request" }] })
     await send("Page.navigate", { url: p.origin + "/personal" }); await wait(`location.pathname==='/personal'&&${visible("login")}`, "B05 personal login UI")
     await input('#login input[name="email"]', p.email); await input('#login input[name="password"]', p.password); await click("#login button")
@@ -158,11 +219,11 @@ export async function verifyB05Ui(p: {
       phase = "member-denied"; await select(p.org2); await denied(p.org2, "Member")
       note("Org2 Member meaningful denial, no membership/Admin controls or stale Org1 rows")
       phase = "member-reload"; await send("Page.reload", { ignoreCache: true }); await denied(p.org2, "Member")
-      const reloadedDetail = JSON.parse(await evaluate(`document.getElementById('detail')?.textContent||'{}'`))
+      const reloadedDetail = JSON.parse(await evaluate<string>(`document.getElementById('detail')?.textContent||'{}'`)) as { id: string; slug?: string }
       assert.equal(reloadedDetail.id, p.org2.id)
       assert.equal(await evaluate(`location.pathname`), '/organization/' + (reloadedDetail.slug || p.org2.id))
       note("Actual Member page reload retains correct Org2 scope and safe denial")
-      const cookie = (await send("Network.getCookies", { urls: [p.origin] })).cookies.find((c: any) => c.name === "da_session")
+      const cookie = (await send<{ cookies: BrowserCookie[] }>("Network.getCookies", { urls: [p.origin] })).cookies.find(c => c.name === "da_session")
       assert.ok(cookie?.value, "Browser session absent"); p.captureSession?.("da_session=" + cookie.value)
     } else {
       phase = "initial-list"; arm(); await select(p.org1); await loading(); await release(); await realList(2)

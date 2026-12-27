@@ -28,7 +28,7 @@ export function toJavaScriptStringLiteral(value: string): string {
     throw new TypeError("Unable to serialize JavaScript string literal")
   }
 
-  return serialized.replace(/[<>&\/\u2028\u2029]/g, (character) => {
+  return serialized.replace(/[<>&/\u2028\u2029]/g, (character) => {
     switch (character) {
       case "<": return "\\u003C"
       case ">": return "\\u003E"
