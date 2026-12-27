@@ -1,4 +1,4 @@
-import { authorizedJobOrganizationDecision, effectiveJobAllowed, hasCanonicalJobBoardProvisioning, isJobPermission, type JobPermission } from "../job-permission"
+import { authorizedJobOrganizationAction, authorizedJobOrganizationDecision, effectiveJobAllowed, hasCanonicalJobBoardProvisioning, isJobPermission, type JobPermission } from "../job-permission"
 import { IdentityAccessDenied, isCurrentProtectedOwner, type SecuritySql } from "../../../sessions/identity-session"
 import { verifiedActiveHrMembership } from "../../hr/hr-permission"
 import DogruAdresAccessModuleService from "../../../service"
@@ -28,9 +28,12 @@ describe("Job Board Organization permission evaluation", () => {
     expect(isJobPermission("job.admin")).toBe(false)
   })
 
-  it("allows a current group grant for a Job Board action", async () => {
-    const db = fakeDb([[], [{ actions: ["job.listings.manage"] }]])
+  it("allows a current group grant and locks its permission rows", async () => {
+    const execute = jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ actions: ["job.listings.manage"] }])
+    const db = { execute } as unknown as SecuritySql
     expect(await effectiveJobAllowed(db, "damem_member", "job.listings.manage")).toBe(true)
+    expect(execute.mock.calls[0][0]).toContain("for share")
+    expect(execute.mock.calls[1][0]).toContain("for share of gm,g")
   })
 
   it("honors an explicit personal deny over a group grant", async () => {
@@ -49,6 +52,54 @@ describe("Job Board Organization permission evaluation", () => {
   })
 })
 
+
+describe("Job Board transaction-scoped action revalidation", () => {
+  beforeEach(() => jest.clearAllMocks())
+
+  it("locks the effective personal and group permission rows through the transaction", async () => {
+    const db = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ actions: ["job.listings.manage"] }]),
+    }
+    await expect(authorizedJobOrganizationAction(
+      db as unknown as SecuritySql, "daomem_actor", "daprs_actor", "daorg_company", "member", "job.listings.manage",
+    )).resolves.toBe(true)
+    expect(db.execute).toHaveBeenCalledTimes(2)
+    expect(db.execute.mock.calls[0][0]).toContain("for share")
+    expect(db.execute.mock.calls[1][0]).toContain("for share of gm,g")
+  })
+
+  it("denies a protected Owner when its current database proof is absent", async () => {
+    const db = { execute: jest.fn() }
+    ;(isCurrentProtectedOwner as jest.Mock).mockResolvedValue(false)
+    await expect(authorizedJobOrganizationAction(
+      db as unknown as SecuritySql, "daomem_actor", "daprs_actor", "daorg_company", "owner", "job.listings.manage",
+    )).resolves.toBe(false)
+    expect(isCurrentProtectedOwner).toHaveBeenCalledWith(db, "daprs_actor", "daorg_company")
+    expect(db.execute).not.toHaveBeenCalled()
+  })
+
+  it("allows a protected Owner only through the central Owner catalog", async () => {
+    const db = { execute: jest.fn() }
+    ;(isCurrentProtectedOwner as jest.Mock).mockResolvedValue(true)
+    await expect(authorizedJobOrganizationAction(
+      db as unknown as SecuritySql, "daomem_actor", "daprs_actor", "daorg_company", "owner", "job.listings.manage",
+    )).resolves.toBe(true)
+    expect(db.execute).not.toHaveBeenCalled()
+  })
+
+  it("rejects malformed identities and unsupported actions before loading grants", async () => {
+    const db = { execute: jest.fn() }
+    await expect(authorizedJobOrganizationAction(
+      db as unknown as SecuritySql, "daomem_actor", "bad-person", "daorg_company", "member", "job.listings.manage",
+    )).resolves.toBe(false)
+    await expect(authorizedJobOrganizationAction(
+      db as unknown as SecuritySql, "daomem_actor", "daprs_actor", "daorg_company", "owner", "hr.employees.read" as unknown as JobPermission,
+    )).resolves.toBe(false)
+    expect(db.execute).not.toHaveBeenCalled()
+  })
+})
 
 describe("Job Board single Organization authorization decision", () => {
   const current = {

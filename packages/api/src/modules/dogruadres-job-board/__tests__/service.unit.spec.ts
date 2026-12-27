@@ -16,7 +16,11 @@ jest.mock("../../dogruadres-access/sessions/identity-session", () => {
 })
 jest.mock("../../dogruadres-access/commerce/job/job-permission", () => {
   const actual = jest.requireActual("../../dogruadres-access/commerce/job/job-permission")
-  return { ...actual, authorizedJobOrganizationDecision: jest.fn() }
+  return {
+    ...actual,
+    authorizedJobOrganizationDecision: jest.fn(),
+    authorizedJobOrganizationAction: jest.fn().mockResolvedValue(true),
+  }
 })
 
 import type { Context } from "@medusajs/framework/types"
@@ -31,7 +35,7 @@ import JobBoardModuleService, {
 } from "../service"
 import DogruAdresAccessModuleService from "../../dogruadres-access/service"
 import { securitySql } from "../../dogruadres-access/sessions/identity-session"
-import { authorizedJobOrganizationDecision } from "../../dogruadres-access/commerce/job/job-permission"
+import { authorizedJobOrganizationDecision, authorizedJobOrganizationAction } from "../../dogruadres-access/commerce/job/job-permission"
 
 const ORG = "daorg_unit"
 const PERSON = "daprs_unit"
@@ -60,6 +64,12 @@ function makeDb(responses: unknown[][] = []) {
   const queue = [...responses]
   const execute = jest.fn(async (sql: string, params?: unknown[]) => {
     const next = queue.shift() ?? []
+    if (sql.includes("select o.id,m.id as membership_id,m.role")) {
+      return next.map(row => ({
+        ...(row as Record<string, unknown>),
+        membership_id: (row as Record<string, unknown>).membership_id ?? "damem_unit",
+      }))
+    }
     // The service's audit INSERT uses RETURNING *. Reconstruct that persisted
     // row from the real bound parameters so the canonical envelope projector
     // receives a valid source record, not an ID-only placeholder.
@@ -147,6 +157,35 @@ describe("Job Board transaction and organization boundaries", () => {
     const instance = service()
     await deniedCode(instance.candidatePreviews("invalid", undefined, context(makeDb([]))), "ACCESS_DENIED")
     await deniedCode(instance.candidatePreviews(PERSON, undefined, context(makeDb([[]]))), "ACCESS_DENIED")
+  })
+
+  it("revalidates listing and application permissions in the consuming transaction", async () => {
+    const instance = service()
+    ;(authorizedJobOrganizationAction as jest.Mock).mockClear()
+
+    await instance.organizationListings(OWNER, ORG, context(makeDb([[{ id: ORG, role: "owner" }], []])))
+    expect(authorizedJobOrganizationAction).toHaveBeenLastCalledWith(
+      expect.anything(), "damem_unit", PERSON, ORG, "owner", "job.listings.manage",
+    )
+
+    await instance.organizationApplicationInbox(OWNER, ORG, context(makeDb([[{ id: ORG, role: "owner" }], []])))
+    expect(authorizedJobOrganizationAction).toHaveBeenLastCalledWith(
+      expect.anything(), "damem_unit", PERSON, ORG, "owner", "job.applications.read",
+    )
+
+    ;(authorizedJobOrganizationAction as jest.Mock)
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false)
+    await deniedCode(
+      instance.updateApplicationStatus(OWNER, ORG, APP, 1, "reviewing", context(makeDb([[{ id: ORG, role: "owner" }]]))),
+      "ACCESS_DENIED",
+    )
+    expect(authorizedJobOrganizationAction).toHaveBeenCalledWith(
+      expect.anything(), "damem_unit", PERSON, ORG, "owner", "job.applications.read",
+    )
+    expect(authorizedJobOrganizationAction).toHaveBeenCalledWith(
+      expect.anything(), "damem_unit", PERSON, ORG, "owner", "job.applications.manage",
+    )
   })
 
   it("lists and creates Company drafts with an audit event and outbox in the same transaction", async () => {

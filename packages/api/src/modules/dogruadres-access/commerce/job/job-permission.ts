@@ -45,12 +45,16 @@ export async function hasCanonicalJobBoardProvisioning(
 
 export async function effectiveJobAllowed(db:SecuritySql,membershipId:string,action:JobPermission):Promise<boolean>{
   const personal=await db.execute(
-    "select mode from da_organization_personal_permission where membership_id=? and action=? and deleted_at is null",
+    "select mode from da_organization_personal_permission where membership_id=? and action=? and deleted_at is null for share",
     [membershipId,action],
   ) as Array<{mode:string}>
   const mode=(personal.length===1?personal[0].mode:null) as PersonalPermissionMode|null
   const groups=await db.execute(
-    `select g.actions from da_organization_permission_group_member gm join da_organization_permission_group g on g.id=gm.group_id where gm.membership_id=? and gm.deleted_at is null and g.deleted_at is null and g.is_system_owner_group=false`,
+    `select gm.id as membership_id,g.id as group_id,g.actions
+     from da_organization_permission_group_member gm
+     join da_organization_permission_group g on g.id=gm.group_id
+     where gm.membership_id=? and gm.deleted_at is null and g.deleted_at is null and g.is_system_owner_group=false
+     order by gm.id,g.id for share of gm,g`,
     [membershipId],
   ) as Array<{actions:unknown}>
   const allowed:OrganizationAction[]=[]
@@ -87,4 +91,31 @@ export async function authorizedJobOrganizationDecision(
     role: current.role,
     membership_id: current.membership_id,
   }
+}
+
+
+/**
+ * Re-evaluate one exact Job Board action inside the consuming module's
+ * transaction. The caller must first acquire the Access-owned Organization
+ * permission-group and Person×Organization membership advisory locks, then
+ * lock/revalidate the live membership. This helper locks the current grant
+ * rows and uses the same central policy as the HTTP decision.
+ */
+export async function authorizedJobOrganizationAction(
+  db:SecuritySql,
+  membershipId:string,
+  personId:string,
+  organizationId:string,
+  role:string,
+  action:JobPermission,
+):Promise<boolean>{
+  if(!isJobPermission(action)||!membershipId||
+     !/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId)||
+     !/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))return false
+  if(role==="owner"){
+    if(!await isCurrentProtectedOwner(db,personId,organizationId))return false
+    return organizationActionAllowed("owner",action,true,false)
+  }
+  if(role!=="admin"&&role!=="member")return false
+  return effectiveJobAllowed(db,membershipId,action)
 }

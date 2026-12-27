@@ -3,6 +3,7 @@ import { Migration20261225200000 } from "../migrations/Migration20261225200000"
 import { Migration20261225190000 } from "../../dogruadres-access/migrations/Migration20261225190000"
 import { Migration20261225210000 } from "../../dogruadres-audit-index/migrations/Migration20261225210000"
 import { Migration20261226130000 } from "../migrations/Migration20261226130000"
+import { Migration20261228120000 } from "../migrations/Migration20261228120000"
 
 type MigrationConstructor = new (driver: any, config: any) => {
   addSql(statement: string): void
@@ -94,6 +95,21 @@ describe("Job Board production migrations", () => {
     expect(sql).toContain("set candidate_profile_id=p.id")
     expect(sql).toContain("da_job_application_profile_version_fk")
     expect(sql).toContain("IDX_da_job_application_profile_version")
+  })
+
+  it("installs DB guards for submitted profile and versioned employment snapshots", async () => {
+    const statements = await collectSql(Migration20261228120000)
+    const sql = statements.join("\\n")
+    expect(sql).toContain('create or replace function "da_job_candidate_snapshot_reject_mutation"()')
+    expect(sql).toContain("DA-JOB candidate snapshots are immutable")
+    expect(sql).toContain('before update or delete on "da_job_candidate_profile_version"')
+    expect(sql).toContain('before truncate on "da_job_candidate_profile_version"')
+    expect(sql).toContain('before update or delete on "da_job_candidate_employment"')
+    expect(sql).toContain('before truncate on "da_job_candidate_employment"')
+    expect(sql).toContain("SECURITY DEFINER")
+    expect(sql).toContain("append-only audit source/outbox")
+    expect(sql).not.toMatch(/set_config|session_replication_role|disable trigger/i)
+    await expect(makeMigration(Migration20261228120000).down()).rejects.toThrow("#589")
   })
 
   it("refuses destructive rollback for personal records and append-only evidence", async () => {

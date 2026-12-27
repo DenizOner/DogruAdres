@@ -5,6 +5,8 @@ import { retryDelaySeconds, type DeliveryErrorCode, type OutboxClaim } from "../
 import { projectJobBoardAudit } from "./audit-envelope"
 import { JobApplication, JobBoardAuditEvent, JobBoardAuditOutbox, JobCandidateEmployment, JobCandidateProfile, JobCandidateProfileVersion, JobListing, JobRealPersonProof } from "./models"
 import { JOB_APPLICATION_RETENTION_CLASS, JOB_BOARD_PLATFORM_SCOPE, JOB_BOARD_SOURCE, JOB_PROFILE_RETENTION_CLASS } from "./constants"
+import { authorizedJobOrganizationAction, type JobPermission } from "../dogruadres-access/commerce/job/job-permission"
+import type { SecuritySql } from "../dogruadres-access/sessions/identity-session"
 
 type JobSql = { execute(sql:string,params?:unknown[]):Promise<Record<string, unknown>[]> }
 
@@ -62,22 +64,28 @@ export default class JobBoardModuleService extends MedusaService({
     return manager
   }
 
-  /** The HTTP adapter obtains a fresh Access-module decision for every
-   * operation (active membership, Organization status and exact job action).
-   * This module accepts only that verified principal and never imports
-   * Access internals or duplicates its session/permission policy. */
-  private async assertOrganization(db:JobSql,actor:JobActor,organizationId:string) {
-    // The route has already obtained a fresh, centralized permission decision.
-    // Re-check the live membership and platform provisioning proof inside the
-    // Job Board transaction to close the gap between authorization and write.
+  /** Revalidate the live Organization and exact central Access action
+   * in this business transaction. The advisory locks use the same namespace
+   * and order as Access permission and membership mutation operations. */
+  private async assertOrganization(
+    db:JobSql,actor:JobActor,organizationId:string,actions:readonly JobPermission[],
+  ) {
     if(!ORG_RE.test(organizationId)||actor.organizationId!==organizationId||
       !PERSON_RE.test(actor.personId)||!actor.actorId||
       !["user","member","customer"].includes(actor.actorType)||
       !["owner","admin","member"].includes(actor.role))throw denied()
     const rows=await db.execute(
-      `select o.id,m.role from da_organization o
+      `with organization_permission_lock as materialized (
+         select pg_advisory_xact_lock(hashtext('da-permission-group'),hashtext(?))
+       ), membership_permission_lock as materialized (
+         select pg_advisory_xact_lock(hashtext('dogruadres-membership'),hashtext(?))
+         from organization_permission_lock
+       )
+       select o.id,m.id as membership_id,m.role
+       from membership_permission_lock
+       cross join da_organization o
        join da_organization_membership m on m.organization_id=o.id and m.person_id=?
-        and m.status='active' and m.deleted_at is null
+        and m.status='active' and m.revoked_at is null and m.deleted_at is null
        where o.id=? and o.status='active' and o.deleted_at is null
        and exists(
          select 1
@@ -95,9 +103,15 @@ export default class JobBoardModuleService extends MedusaService({
            and e.deleted_at is null
        )
        limit 2 for share of o,m`,
-      [actor.personId,organizationId],
-    ) as Array<{id:string;role:string}>
-    if(rows.length!==1||rows[0].id!==organizationId||rows[0].role!==actor.role)throw denied()
+      [organizationId,JSON.stringify([actor.personId,organizationId]),actor.personId,organizationId],
+    ) as Array<{id:string;membership_id:string;role:string}>
+    if(rows.length!==1||rows[0].id!==organizationId||rows[0].role!==actor.role||!rows[0].membership_id)throw denied()
+    for(const action of actions){
+      const allowed=await authorizedJobOrganizationAction(
+        db as unknown as SecuritySql,rows[0].membership_id,actor.personId,organizationId,actor.role,action,
+      )
+      if(!allowed)throw denied()
+    }
   }
 
   private async assertCandidate(db:JobSql,personId:string) {
@@ -162,7 +176,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async organizationListings(actor:JobActor,organizationId:string,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId,["job.listings.manage"])
     return db.execute(
       `select id,title,summary,description,employment_type,workplace_type,location,status,version,
        created_at,updated_at,submitted_at,published_at,closed_at,moderation_reason
@@ -173,7 +187,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async createListing(actor:JobActor,organizationId:string,input:JobListingInput,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId,["job.listings.manage"])
     const v=validateJobListingInput(input),listingId=id("dajob")
     await db.execute(
       `insert into da_job_listing(id,organization_id,title,summary,description,employment_type,workplace_type,location,status,version,created_by_person_id,updated_by_person_id)
@@ -186,7 +200,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async updateListing(actor:JobActor,organizationId:string,listingId:string,expectedVersion:number,input:JobListingInput,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId,["job.listings.manage"])
     if(!LISTING_RE.test(listingId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw bad()
     const v=validateJobListingInput(input)
     const old=await db.execute("select status,version from da_job_listing where id=? and organization_id=? and deleted_at is null for update",[listingId,organizationId]) as Array<{status:string;version:number}>
@@ -210,7 +224,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async submitListing(actor:JobActor,organizationId:string,listingId:string,expectedVersion:number,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId,["job.listings.manage"])
     if(!LISTING_RE.test(listingId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw bad()
     const rows=await db.execute(
       `update da_job_listing set status='pending_review',submitted_at=clock_timestamp(),moderation_reason=null,closed_at=null,
@@ -226,7 +240,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async closeListing(actor:JobActor,organizationId:string,listingId:string,expectedVersion:number,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId,["job.listings.manage"])
     if(!LISTING_RE.test(listingId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw bad()
     const rows=await db.execute(
       `update da_job_listing set status='closed',closed_at=clock_timestamp(),version=version+1,
@@ -426,7 +440,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async organizationApplications(actor:JobActor,organizationId:string,listingId:string,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId,["job.applications.read"])
     if(!LISTING_RE.test(listingId))throw bad()
     return db.execute(
       `select a.id,a.listing_id,a.status,a.submitted_at,a.version,p.display_name as candidate_name,
@@ -450,7 +464,7 @@ export default class JobBoardModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async organizationApplicationInbox(actor:JobActor,organizationId:string,@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId,["job.applications.read"])
     return db.execute(
       `select a.id,a.listing_id,l.title as listing_title,a.status,a.submitted_at,a.version,
        p.display_name as candidate_name,p.mobile_phone as candidate_phone,false as phone_verified,
@@ -475,7 +489,7 @@ export default class JobBoardModuleService extends MedusaService({
   @InjectTransactionManager()
   async updateApplicationStatus(actor:JobActor,organizationId:string,applicationId:string,expectedVersion:number,
     status:"reviewing"|"accepted"|"rejected",@MedusaContext() ctx:Context={}) {
-    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId)
+    const db=this.db(ctx);await this.assertOrganization(db,actor,organizationId,["job.applications.read","job.applications.manage"])
     if(!APP_RE.test(applicationId)||!Number.isSafeInteger(expectedVersion)||expectedVersion<1)throw bad()
     const current=await db.execute("select status,version from da_job_application where id=? and organization_id=? and deleted_at is null for update",[applicationId,organizationId]) as Array<{status:string;version:number}>
     if(current.length!==1)throw missing()

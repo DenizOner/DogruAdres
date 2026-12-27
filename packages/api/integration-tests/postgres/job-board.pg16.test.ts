@@ -16,12 +16,14 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import JobBoardModuleService, { JobBoardError } from "../../src/modules/dogruadres-job-board/service"
+import { authorizedJobOrganizationAction } from "../../src/modules/dogruadres-access/commerce/job/job-permission"
 import { projectJobBoardAudit } from "../../src/modules/dogruadres-job-board/audit-envelope"
 import { Migration20261225180000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225180000"
 import { Migration20261225200000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261225200000"
 import { Migration20261225190000 } from "../../src/modules/dogruadres-access/migrations/Migration20261225190000"
 import { Migration20261225210000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261225210000"
 import { Migration20261226130000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261226130000"
+import { Migration20261228120000 } from "../../src/modules/dogruadres-job-board/migrations/Migration20261228120000"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -82,6 +84,7 @@ const ORG = "daorg_jobpg_company"
 const FOREIGN_ORG = "daorg_jobpg_foreign"
 const OWNER = "daprs_jobpg_owner"
 const MEMBER_WITHOUT_GRANT = "daprs_jobpg_member"
+const PERMISSION_MEMBER = "daprs_jobpg_permission_member"
 const MODERATOR = "daprs_jobpg_moderator"
 const CANDIDATE = "daprs_jobpg_candidate"
 const LISTING_INPUT = {
@@ -98,6 +101,7 @@ const UPDATED_LISTING_INPUT = {
   summary: "Kıdemli B2B yedek parça satış ekibi için.",
 }
 const owner = { organizationId: ORG, personId: OWNER, actorType: "user" as const, actorId: "usr_jobpg_owner", role: "owner" as const }
+const permissionMember = { organizationId: ORG, personId: PERMISSION_MEMBER, actorType: "user" as const, actorId: "usr_jobpg_permission_member", role: "member" as const }
 const moderator = { personId: MODERATOR, actorType: "user" as const, actorId: "usr_jobpg_moderator", role: "platform_staff" as const }
 const candidate = { personId: CANDIDATE, actorType: "user" as const, actorId: "usr_jobpg_candidate" }
 
@@ -117,7 +121,7 @@ async function seedFoundation(tx: Query) {
   await tx.unsafe(`create table da_organization_membership(
     id text primary key,organization_id text not null,person_id text not null,
     role text not null,status text not null default 'active',protected_owner boolean not null default false,
-    deleted_at timestamptz
+    revoked_at timestamptz,deleted_at timestamptz
   )`)
   await tx.unsafe(`create table da_audit_event(
     id text primary key,module text not null,actor_person_id text not null,actor_type text not null,
@@ -133,6 +137,15 @@ async function seedFoundation(tx: Query) {
   await tx.unsafe(`create table da_organization_permission_group(
     id text primary key,actions jsonb not null default '[]'::jsonb,version integer not null default 1,
     updated_at timestamptz not null default now(),is_system_owner_group boolean not null default false,deleted_at timestamptz
+  )`)
+  await tx.unsafe(`create table da_organization_permission_group_member(
+    id text primary key,group_id text not null references da_organization_permission_group(id) on delete cascade,
+    membership_id text not null references da_organization_membership(id) on delete cascade,deleted_at timestamptz
+  )`)
+  await tx.unsafe(`create table da_organization_personal_permission(
+    id text primary key,membership_id text not null references da_organization_membership(id) on delete cascade,
+    action text not null,mode text not null check(mode in ('allow','deny','inherit')),
+    version integer not null default 1,deleted_at timestamptz
   )`)
   await tx.unsafe(`create table da_audit_index_entry(
     id text primary key,source_module text not null,
@@ -152,8 +165,8 @@ async function seedFoundation(tx: Query) {
     [ORG,FOREIGN_ORG],
   )
   await tx.unsafe(
-    "insert into da_person(id,display_name,mobile_phone) values ($1,'PG16 Owner',null),($2,'PG16 Member',null),($3,'PG16 Moderator',null),($4,'PG16 Candidate',null),($5,'PG16 Race Candidate',null)",
-    [OWNER,MEMBER_WITHOUT_GRANT,MODERATOR,CANDIDATE,"daprs_jobpg_race"],
+    "insert into da_person(id,display_name,mobile_phone) values ($1,'PG16 Owner',null),($2,'PG16 Member',null),($3,'PG16 Moderator',null),($4,'PG16 Candidate',null),($5,'PG16 Race Candidate',null),($6,'PG16 Permission Member',null)",
+    [OWNER,MEMBER_WITHOUT_GRANT,MODERATOR,CANDIDATE,"daprs_jobpg_race",PERMISSION_MEMBER],
   )
   await tx.unsafe(
     `insert into da_platform_staff_grant(id,person_id,task,resource)
@@ -164,9 +177,22 @@ async function seedFoundation(tx: Query) {
     `insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner)
      values ('daomem_jobpg_owner',$1,$2,'owner','active',true),
             ('daomem_jobpg_member',$1,$3,'member','active',false),
+            ('daomem_jobpg_permission_member',$1,$5,'member','active',false),
             ('daomem_jobpg_foreign_owner',$4,$2,'owner','active',true)`,
-    [ORG,OWNER,MEMBER_WITHOUT_GRANT,FOREIGN_ORG],
+    [ORG,OWNER,MEMBER_WITHOUT_GRANT,FOREIGN_ORG,PERMISSION_MEMBER],
   )
+  await tx.unsafe(`insert into da_organization_permission_group(id,actions,is_system_owner_group)
+    values ('daopg_jobpg_listing_grant','["job.listings.manage"]'::jsonb,false),
+           ('daopg_jobpg_read_grant','["job.applications.read"]'::jsonb,false),
+           ('daopg_jobpg_manage_grant','["job.applications.manage"]'::jsonb,false)`)
+  await tx.unsafe(`insert into da_organization_permission_group_member(id,group_id,membership_id)
+    values ('daopgm_jobpg_listing','daopg_jobpg_listing_grant','daomem_jobpg_permission_member'),
+           ('daopgm_jobpg_read','daopg_jobpg_read_grant','daomem_jobpg_permission_member'),
+           ('daopgm_jobpg_manage','daopg_jobpg_manage_grant','daomem_jobpg_permission_member')`)
+  await tx.unsafe(`insert into da_organization_personal_permission(id,membership_id,action,mode)
+    values ('daopp_jobpg_listing','daomem_jobpg_permission_member','job.listings.manage','inherit'),
+           ('daopp_jobpg_read','daomem_jobpg_permission_member','job.applications.read','inherit')`)
+
   // A real platform provisioning evidence pair is required by the service.
   await tx.unsafe(
     `insert into da_audit_event
@@ -218,6 +244,7 @@ async function main() {
     await migrate(db, Migration20261225200000)
     await migrate(db, Migration20261225210000)
     await migrate(db, Migration20261226130000)
+    await migrate(db, Migration20261228120000)
 
     await check("Owner permission migration updates only live protected Owner groups", async () => {
       const rows = await db.unsafe("select id,actions,version from da_organization_permission_group order by id")
@@ -425,6 +452,36 @@ async function main() {
       await rejectsJob(service.organizationListings({...owner,personId:CANDIDATE},ORG,ctx),"ACCESS_DENIED")
     })
 
+    await check("route authorization is revalidated after personal and group permissions are revoked", async () => {
+      const routeDecision = (action: "job.listings.manage" | "job.applications.read" | "job.applications.manage") =>
+        db.begin(async (tx: Query) => authorizedJobOrganizationAction(
+          contextFor(tx).transactionManager,
+          "daomem_jobpg_permission_member",
+          PERMISSION_MEMBER,
+          ORG,
+          "member",
+          action,
+        ))
+
+      assert.equal(await routeDecision("job.listings.manage"), true)
+      await db.unsafe("update da_organization_personal_permission set mode='deny',version=version+1 where id='daopp_jobpg_listing'")
+      await rejectsJob(service.organizationListings(permissionMember,ORG,ctx),"ACCESS_DENIED")
+
+      assert.equal(await routeDecision("job.applications.read"), true)
+      await db.unsafe("update da_organization_personal_permission set mode='deny',version=version+1 where id='daopp_jobpg_read'")
+      await rejectsJob(service.organizationApplicationInbox(permissionMember,ORG,ctx),"ACCESS_DENIED")
+
+      await db.unsafe("update da_organization_personal_permission set mode='inherit',version=version+1 where id='daopp_jobpg_read'")
+      assert.equal(await routeDecision("job.applications.read"), true)
+      assert.equal(await routeDecision("job.applications.manage"), true)
+      await db.unsafe("update da_organization_permission_group_member set deleted_at=clock_timestamp() where id='daopgm_jobpg_manage'")
+      await rejectsJob(
+        service.updateApplicationStatus(permissionMember,ORG,"dajapp_jobpg_revoked",1,"reviewing",ctx),
+        "ACCESS_DENIED",
+      )
+      assert.equal((await service.organizationApplicationInbox(permissionMember,ORG,ctx)).length,0)
+    })
+
     await check("listing moves draft -> moderation -> published", async () => {
       const submitted = await service.submitListing(owner,ORG,listingId,1,ctx)
       assert.deepEqual({status:submitted.status,version:submitted.version},{status:"pending_review",version:2})
@@ -596,6 +653,43 @@ async function main() {
         ? JSON.parse(applicationView[0].employment_history) : applicationView[0].employment_history
       assert.equal(submittedHistory.length,1)
       assert.equal(submittedHistory[0].employer_name,"PG16 Otomotiv")
+    })
+
+    await check("submitted profile versions and employment history reject UPDATE DELETE and TRUNCATE", async () => {
+      const versions = await db.unsafe(
+        "select id from da_job_candidate_profile_version where profile_id=$1 and person_id=$2 order by version",
+        [candidateProfileId,CANDIDATE],
+      )
+      assert.equal(versions.length,2)
+      const firstVersionId=versions[0].id
+      await assert.rejects(
+        db.unsafe("update da_job_candidate_profile_version set summary='rewritten' where id=$1",[firstVersionId]),
+        /DA-JOB candidate snapshots are immutable/,
+      )
+      await assert.rejects(
+        db.unsafe("update da_job_candidate_profile_version set deleted_at=clock_timestamp() where id=$1",[firstVersionId]),
+        /DA-JOB candidate snapshots are immutable/,
+      )
+      await assert.rejects(
+        db.unsafe("delete from da_job_candidate_profile_version where id=$1",[firstVersionId]),
+        /DA-JOB candidate snapshots are immutable/,
+      )
+      await assert.rejects(
+        db.unsafe("update da_job_candidate_employment set deleted_at=clock_timestamp() where profile_id=$1 and profile_version=1",[candidateProfileId]),
+        /DA-JOB candidate snapshots are immutable/,
+      )
+      await assert.rejects(
+        db.unsafe("delete from da_job_candidate_employment where profile_id=$1 and profile_version=1",[candidateProfileId]),
+        /DA-JOB candidate snapshots are immutable/,
+      )
+      await assert.rejects(
+        db.unsafe("truncate da_job_candidate_employment"),
+        /DA-JOB candidate snapshots are immutable/,
+      )
+      await assert.rejects(
+        db.unsafe("truncate da_job_application,da_job_candidate_employment,da_job_candidate_profile_version"),
+        /DA-JOB candidate snapshots are immutable/,
+      )
     })
 
     await check("application status uses optimistic version and audited transitions", async () => {
