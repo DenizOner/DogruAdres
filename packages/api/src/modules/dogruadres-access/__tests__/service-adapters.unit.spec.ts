@@ -4,6 +4,7 @@ import { PermissionGroupOperations } from "../authorization/permission-groups"
 import { OwnerRemovalOperations } from "../authorization/owner-removals"
 import { AccountLifecycleOperations } from "../platform/account-lifecycle"
 import { ExceptionalRecoveryOperations } from "../platform/exceptional-recovery"
+import { EmailChangeOperations } from "../platform/email-change"
 
 function serviceFixture() {
   return Object.create(AccessService.prototype) as AccessService
@@ -22,6 +23,62 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     expect(permissionGroups).toBeInstanceOf(PermissionGroupOperations)
     expect(ownerRemovals).toBeInstanceOf(OwnerRemovalOperations)
     expect(accountLifecycle).toBeInstanceOf(AccountLifecycleOperations)
+  })
+
+  it("routes email-change request, apply and cancel through the transaction-bound adapter", async () => {
+    const service = serviceFixture()
+    const context = { transactionManager: { execute: jest.fn() } } as unknown as Context
+    const container = { resolve: jest.fn() }
+    const requestResult = { id: "email_change_request" }
+    const applyResult = { changed: true }
+    const cancelResult = { cancelled: true }
+    const request = jest.spyOn(EmailChangeOperations.prototype, "personalRequestEmailChange")
+      .mockResolvedValue(requestResult as never)
+    const apply = jest.spyOn(EmailChangeOperations.prototype, "personalApplyEmailChange")
+      .mockResolvedValue(applyResult as never)
+    const cancel = jest.spyOn(EmailChangeOperations.prototype, "personalCancelEmailChange")
+      .mockResolvedValue(cancelResult as never)
+
+    const adapter = Reflect.get(service, "emailChange_").call(service, container)
+    expect(adapter).toBeInstanceOf(EmailChangeOperations)
+
+    await expect(service.personalRequestEmailChange(
+      "synthetic-token", { new_email: "new@example.test" }, context, container,
+    )).resolves.toBe(requestResult)
+    await expect(service.personalApplyEmailChange(
+      "synthetic-token", { change_id: "change_1", verify_token: "verify_1" }, context, container,
+    )).resolves.toBe(applyResult)
+    await expect(service.personalCancelEmailChange(
+      "synthetic-token", { change_id: "change_1" }, context,
+    )).resolves.toBe(cancelResult)
+
+    expect(request).toHaveBeenCalledWith(
+      "synthetic-token", { new_email: "new@example.test" }, context, container,
+    )
+    expect(apply).toHaveBeenCalledWith(
+      "synthetic-token", { change_id: "change_1", verify_token: "verify_1" }, context, container,
+    )
+    expect(cancel).toHaveBeenCalledWith(
+      "synthetic-token", { change_id: "change_1" }, context,
+    )
+  })
+
+  it("delegates exceptional-recovery consume with its exact transaction and container context", async () => {
+    const service = serviceFixture()
+    const context = { transactionManager: { execute: jest.fn() } } as unknown as Context
+    const container = { resolve: jest.fn() }
+    const result = { consumed: true }
+    const consume = jest.spyOn(
+      ExceptionalRecoveryOperations.prototype,
+      "personalConsumeExceptionalRecovery",
+    ).mockResolvedValue(result as never)
+
+    await expect(service.personalConsumeExceptionalRecovery(
+      "synthetic-token", { request_id: "recovery_1" }, context, container,
+    )).resolves.toBe(result)
+    expect(consume).toHaveBeenCalledWith(
+      "synthetic-token", { request_id: "recovery_1" }, context, container,
+    )
   })
 
   it("delegates exceptional-recovery requests with the exact transaction context", async () => {
