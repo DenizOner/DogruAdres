@@ -127,20 +127,55 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
     await reviewer.send("Page.reload",{ignoreCache:true})
     await reviewer.wait("!document.getElementById('workspace').hidden")
     await reviewer.select(orgName,"owner")
-    await reviewer.wait("!document.getElementById('store-owner-closing-panel').hidden && "+
+    reviewer.phase="b22-coowner-owner-closing-ui"
+    await reviewer.wait("!document.getElementById('store-owner-pause-panel').hidden && "+
+      "!document.getElementById('store-owner-closing-panel').hidden && "+
       "Array.from(document.querySelectorAll("+
       "'#store-owner-pause-form select[name=seller_id] option')).some("+
-      "o=>o.value==="+JSON.stringify(ownerStoreId)+")")
+      "o=>o.value==="+JSON.stringify(ownerStoreId)+")",
+      "B22 co-owner Owner closing controls are visible")
     await reviewer.eval("(()=>{const s=document.querySelector("+
       "'#store-owner-pause-form select[name=seller_id]');s.value="+
       JSON.stringify(ownerStoreId)+";s.dispatchEvent(new Event('change',"+
       "{bubbles:true}));return true})()")
-    await reviewer.wait("document.getElementById('store-owner-closing-status')."+
+    // Exercise the actual visible refresh control as well as the select change.
+    // This avoids depending on a background change event after workspace reload.
+    await reviewer.click("#store-owner-closing-refresh")
+    const expectedClosingStatus=
+      "document.getElementById('store-owner-closing-status')."+
       "textContent.includes('Kapatma talebi geri çekildi.') && "+
       "document.getElementById('store-owner-closing-status')."+
       "textContent.includes('Korunan Owner bildirim kayıtları: 2/2') && "+
       "document.getElementById('store-owner-closing-status')."+
-      "textContent.includes('Kişisel bildirim kaydedildi; e-posta denemesi sırada.')")
+      "textContent.includes('Kişisel bildirim kaydedildi; e-posta denemesi sırada.')"
+    try{
+      await reviewer.wait(expectedClosingStatus,"B22 co-owner private closing status is rendered")
+    }catch(error){
+      // Failure-only diagnostics deliberately retain only booleans and HTTP
+      // method/status pairs; no organization, seller, Person, email or token.
+      let state:unknown=null
+      try{
+        state=await reviewer.callFunction(
+          "function(seller){const p=document.getElementById('store-owner-pause-panel');"+
+          "const c=document.getElementById('store-owner-closing-panel');"+
+          "const s=document.querySelector('#store-owner-pause-form select[name=seller_id]');"+
+          "const t=document.getElementById('store-owner-closing-status');"+
+          "const text=t?.textContent||'';return {documentVisible:document.visibilityState==='visible',"+
+          "workspaceVisible:!!document.querySelector('#workspace:not([hidden])'),"+
+          "ownerPausePanelVisible:!!p&&!p.hidden,ownerClosingPanelVisible:!!c&&!c.hidden,"+
+          "selectedSellerPresent:Array.from(s?.options||[]).some(o=>o.value===seller),"+
+          "statusVerifying:text.includes('Kapatma durumu doğrulanıyor'),"+
+          "statusDenied:text.includes('Kapatma durumu doğrulanamadı'),"+
+          "statusWithdrawn:text.includes('Kapatma talebi geri çekildi.'),"+
+          "coverageRendered:text.includes('Korunan Owner bildirim kayıtları: 2/2'),"+
+          "queuedNoticeRendered:text.includes('Kişisel bildirim kaydedildi; e-posta denemesi sırada.')}}",
+          ownerStoreId)
+      }catch{}
+      const http=reviewer.http.filter(x=>x.path.startsWith('/organization/store-owner-closing'))
+        .slice(-5).map(x=>({method:x.method,status:x.status}))
+      throw new Error("B22 co-owner closing UI diagnostic: "+
+        JSON.stringify({state,http})+"; "+String((error as Error)?.message??error).slice(0,180))
+    }
     const textShown=await reviewer.eval(
       "document.getElementById('store-owner-closing-status').textContent")
     assert.equal(textShown.includes(emailA),false)
