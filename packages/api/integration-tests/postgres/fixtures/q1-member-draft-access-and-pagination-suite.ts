@@ -732,5 +732,5 @@ export async function runQ1MemberDraftAccessAndPaginationSuite(input: Record<str
     await verifyMembershipNonDisclosure({organizationId:organizations[0].id,
       activeId:alphaMember.id,foreignId:betaAdminMembership.id,personId:B.person,
       browser:reviewer,foundation,q})
-  return { alphaMember, candidate, ended, restored }
+  return { alphaMember, candidate, ended, restored, largeMemberOrg }
 }

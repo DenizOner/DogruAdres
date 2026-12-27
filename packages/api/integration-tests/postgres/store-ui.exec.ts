@@ -165,10 +165,7 @@ async function finalizeVerifiedRegistrationFixture(
   assert.equal(status, 201, "Confirmed task-owned email proof must resume and create exactly one canonical Person")
   return status
 }
-
-
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-async function _completePendingB22CustomerSignupFixture(
+async function completePendingB22CustomerSignupFixture(
   q: (sql: string, params?: unknown[]) => Promise<any[]>,
   browser: B06Chrome,
   input: {
@@ -402,8 +399,8 @@ export default async function({container}:any){
       auth_identity_id:customerReg.authIdentity.id,
       provider:"totp",issuer:"B22 isolated verified Customer"
     })
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const _customerEnrollCounter=Math.floor(Date.now()/30000)
+     
+    const customerEnrollCounter=Math.floor(Date.now()/30000)
     await auth.verifyAuthMfa({
       id:customerMfa.mfa.id,
       auth_identity_id:customerReg.authIdentity.id,
@@ -490,7 +487,10 @@ export default async function({container}:any){
       crt, host, browsers, assertWcag22AxeInChrome, otp, reg, member, u,
       memberEmail, memberPassword, secondaryMfa, secondaryEnrolledCounter,
       betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
-      certificate,
+      certificate, auth, cartService, customerCart, customerEmail, customerEnrollCounter,
+      customerMfa, customerPassword, foreignCart, nativeCustomer, sellerGamma, unapprovedStore,
+      nativePort, temp, users, bNativeMember, gammaOwnerMembership, pg, taxDir,
+      finalizeVerifiedRegistrationFixture, completePendingB22CustomerSignupFixture,
     }
     Object.assign(q1q2Ctx, await runQ1PersonMobileAndStoreDraftSuite(q1q2Ctx))
     Object.assign(q1q2Ctx, await runQ1StaffProvisionAndPausedStoreSuite(q1q2Ctx))
@@ -973,8 +973,8 @@ export default async function({container}:any){
       "Both independent Store block revocation histories must persist")
     process.stdout.write("PASS B22 two platform-approved Stores: each Store's buyer block separately denies whole multi-Store scope; unblock A cannot lift B; both unblocked restores 200, no cart writes\n")
     process.stdout.write("PASS B22 audited Owner Store Buyer Organization block: two-Store scope 403 if one blocked, idempotent unblock restores 200; no checkout\n")
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const _completedOrder=await createB22CompletedSourceOrderFixture({
+     
+    const completedOrder=await createB22CompletedSourceOrderFixture({
       container,rand,sourceSellerId:secondOwnerStoreId,
       productCreatorSellerId:stores[0].id,memberId:member.id,
       shippingProfileId:b22Profile.id,customerId:nativeCustomer.id,
@@ -1105,7 +1105,7 @@ export default async function({container}:any){
     assert.equal(unchangedCart[0].organization_id,organizations[0].id)
     assert.equal(unchangedCart[0].source_audit_event_id,attributed.source_audit_event_id)
 
-    await runQ2CrossOrgCommercialAndRecoverySuite(q1q2Ctx)
+    await runQ2CrossOrgCommercialAndRecoverySuite({ ...q1q2Ctx, market, query, completedOrder })
     if(chromeCoreShard==="q2"){
       process.stdout.write("\nPASS Chrome Core shard q2 complete\n")
       return
@@ -1259,13 +1259,16 @@ export default async function({container}:any){
     process.stdout.write("PASS B22 Chrome/HTTP/PG16: Owner revokes legacy Admin products.edit through existing API without restoring Admin grants\n")
 
     await runOwnerPermissionPolicySuite({ browser, q, organizations, alphaMember, ownerStoreId, A, B })
-    const batchSuiteCtx = {
-      browser, q, until, foundation, organizations, alphaMember, ownerStoreId, A, B,
+    const batchSuiteCtx: Record<string, any> = {
+      ...q1q2Ctx,
+      browser, q, until, foundation, container, organizations, alphaMember, ownerStoreId, A, B,
       rand, native, primary, memberships, stores, products, crt, host, binding, cookie,
       betaAdminMembership, bMemberEmail, bMemberPassword, bMemberMfa, bMemberEnrollCounter,
       memberEmail, memberPassword, secondaryMfa, gammaSellerId, zeroOrderGroupId,
       secondGammaOwnerId, sales, region, certificate, applicationName, applicationId,
       sameRequest, groupInput, groupChange, companyRight, choice, candidate, reviewer,
+      market, query, completedOrder, browsers, otp, pg, taxDir,
+      finalizeVerifiedRegistrationFixture, completePendingB22CustomerSignupFixture,
     }
     await runCr03RoleOnlyOwnerSuite(batchSuiteCtx)
     await runStoreMemberConnectionAndOwnerRemovalSuite(batchSuiteCtx)
