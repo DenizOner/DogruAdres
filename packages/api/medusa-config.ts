@@ -214,6 +214,9 @@ module.exports = withMercur({
     {
       resolve: './src/modules/dogruadres-hr',
     },
+    {
+      resolve: './src/modules/dogruadres-job-board',
+    },
   ],
 })
 

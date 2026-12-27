@@ -24,6 +24,7 @@ import { BuyerOperations } from './commerce/buyer/buyer-operations'
 import { RehberPermissionOperations } from './commerce/rehber/rehber-permission-operations'
 import { authorizedRehberOrganizationDecision } from './commerce/rehber/rehber-permission'
 import { authorizedHrOrganizationDecision, resolveHrTargetMembership, verifiedActiveHrMembership, type HrPermission } from './commerce/hr/hr-permission'
+import { authorizedJobOrganizationDecision, type JobPermission } from "./commerce/job/job-permission"
 import { ProductDraftOperations } from './commerce/products/product-draft-operations'
 import { LauncherOperations } from './launchers/launcher-operations'
 import { NativeMfaOperations } from './mfa/native-mfa-operations'
@@ -80,6 +81,11 @@ export { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInpu
 // native collision, application claim or the recipient's current authorization.
 // The source must have physically vacated BOTH native name and URL and the
 // assigned-right decision must have its intact canonical audit/outbox.
+
+/** Builds the Job Board SQL port only from the decorator-injected transaction. */
+export function jobPermissionSecuritySql(context?: Context): SecuritySql {
+  return securitySql(context?.transactionManager)
+}
 
 export default class DogruAdresAccessModuleService extends MedusaService({ PersonAppearance: requireRegisteredModel("PersonAppearance", PersonAppearance),
   Person,
@@ -399,6 +405,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   async personalListRehberPermissions( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.rehberPermissionOperations_(context).personalListRehberPermissions(token, organizationId, context) }
   @InjectTransactionManager()
   async personalAuthorizedRehberDecision( token:string,organizationId:string,action:"contacts.read"|"contacts.manage"|"contacts.create"|"contacts.update"|"contacts.archive"|"contacts.delete"|"contacts.merge"|"contacts.identity.link"|"contacts.sensitive.read"|"contacts.sensitive.manage"|"contacts.import", @MedusaContext() context:Context={} ) { return authorizedRehberOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
+  @InjectTransactionManager() async personalAuthorizedJobDecision(token:string,organizationId:string,action:JobPermission,@MedusaContext() context?:Context) { return authorizedJobOrganizationDecision(jobPermissionSecuritySql(context),token,organizationId,action) }
   @InjectTransactionManager()
   async personalAuthorizedHrDecision( token:string,organizationId:string,action:HrPermission, @MedusaContext() context:Context={} ) { return authorizedHrOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
   @InjectTransactionManager()

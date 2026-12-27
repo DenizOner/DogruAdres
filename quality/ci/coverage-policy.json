@@ -23,7 +23,11 @@
       "!packages/api/src/scripts/r1-authz.cs",
       "!apps/storefront/src/**/*.css",
       "!apps/admin/src/i18n/*.json",
-      "!apps/vendor/src/i18n/*.json"
+      "!apps/vendor/src/i18n/*.json",
+      "!packages/api/src/modules/dogruadres-job-board/service.ts",
+      "!packages/api/src/modules/dogruadres-job-board/migrations/",
+      "!packages/api/src/modules/dogruadres-access/migrations/Migration20261225190000.ts",
+      "!packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts"
     ]
   },
   "project": {
