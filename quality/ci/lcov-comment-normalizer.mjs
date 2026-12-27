@@ -1,0 +1,195 @@
+// Normalizes LCOV records before Codecov upload without hiding missing executable coverage.
+// Only DA rows whose source lines contain comments/whitespace and no code tokens are removed.
+// Executable DA counters and every FN/BRDA/summary record are retained unchanged.
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs"
+import { createRequire } from "node:module"
+import { basename, isAbsolute, join, relative, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
+
+const require = createRequire(import.meta.url)
+const ts = require("typescript")
+const REPO_ROOT = process.cwd()
+const SUPPORTED_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"])
+// Enum reverse-mapping uses aliases such as FirstTriviaToken for
+// SingleLineCommentTrivia, so compare numeric kinds rather than display names.
+const TRIVIA_KINDS = new Set([
+  ts.SyntaxKind.SingleLineCommentTrivia,
+  ts.SyntaxKind.MultiLineCommentTrivia,
+  ts.SyntaxKind.NewLineTrivia,
+  ts.SyntaxKind.WhitespaceTrivia,
+  ts.SyntaxKind.ShebangTrivia,
+  ts.SyntaxKind.ConflictMarkerTrivia,
+  ts.SyntaxKind.NonTextFileMarkerTrivia,
+])
+
+function lineAt(content, offset) {
+  return content.slice(0, offset).split(/\r\n|\r|\n/).length
+}
+
+// Returns 1-based lines that have no non-comment/non-whitespace token.
+// The TypeScript scanner handles block comments, strings, template literals,
+// and comment-like text inside strings without relying on regular expressions.
+export function getCommentOnlyLines(content, filePath = "source.ts") {
+  const extension = filePath.slice(filePath.lastIndexOf(".")).toLowerCase()
+  if (!SUPPORTED_EXTENSIONS.has(extension)) {
+    throw new Error("UNSUPPORTED_SOURCE_EXTENSION:" + filePath)
+  }
+  const languageVariant = [".tsx", ".jsx"].includes(extension)
+    ? ts.LanguageVariant.JSX
+    : ts.LanguageVariant.Standard
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, languageVariant, content)
+  const linesWithCodeTokens = new Set()
+  let token = scanner.scan()
+  while (token !== ts.SyntaxKind.EndOfFileToken) {
+    const start = scanner.getTokenPos()
+    const end = scanner.getTextPos()
+    if (!TRIVIA_KINDS.has(token)) {
+      const firstLine = lineAt(content, start)
+      const lastLine = lineAt(content, Math.max(start, end - 1))
+      for (let line = firstLine; line <= lastLine; line++) {
+        linesWithCodeTokens.add(line)
+      }
+    }
+    token = scanner.scan()
+  }
+  const lineCount = content.split(/\r\n|\r|\n/).length
+  const commentOnly = new Set()
+  for (let line = 1; line <= lineCount; line++) {
+    if (!linesWithCodeTokens.has(line)) commentOnly.add(line)
+  }
+  return commentOnly
+}
+
+function normalizeSourcePath(sf) {
+  let normalized = sf.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")
+  const marker = "/DogruAdres/"
+  const markerIndex = normalized.lastIndexOf(marker)
+  if (markerIndex >= 0) normalized = normalized.slice(markerIndex + marker.length)
+  if (normalized === "medusa-config.ts") normalized = "packages/api/medusa-config.ts"
+  const absolute = resolve(REPO_ROOT, normalized)
+  const withinRoot = relative(REPO_ROOT, absolute)
+  if (withinRoot.startsWith("..") || isAbsolute(withinRoot)) {
+    throw new Error("SOURCE_PATH_OUTSIDE_REPOSITORY:" + sf)
+  }
+  return { normalized, absolute }
+}
+
+// Remove only comment/blank DA records. Branch, function and summary records
+// are not modified; real zero-hit executable DA rows remain zero-hit.
+export function normalizeLcovContent(lcovText, options = {}) {
+  const repoRoot = resolve(options.repoRoot ?? REPO_ROOT)
+  const sourceCache = new Map()
+  const commentLineCache = new Map()
+  const output = []
+  let currentSf = null
+  let removedRows = 0
+  let totalDaRows = 0
+
+  for (const line of lcovText.split(/\r?\n/)) {
+    if (line.startsWith("SF:")) {
+      currentSf = line.slice(3).trim()
+      if (!currentSf) throw new Error("EMPTY_SOURCE_PATH_IN_LCOV")
+      const normalized = currentSf.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")
+      const marker = "/DogruAdres/"
+      const markerIndex = normalized.lastIndexOf(marker)
+      const repoPath = markerIndex >= 0
+        ? normalized.slice(markerIndex + marker.length)
+        : normalized === "medusa-config.ts"
+          ? "packages/api/medusa-config.ts"
+          : normalized
+      if (!sourceCache.has(currentSf)) {
+        const extension = repoPath.slice(repoPath.lastIndexOf(".")).toLowerCase()
+        if (!SUPPORTED_EXTENSIONS.has(extension)) {
+          throw new Error("UNSUPPORTED_SOURCE_EXTENSION:" + currentSf)
+        }
+        const absolute = resolve(repoRoot, repoPath)
+        const withinRoot = relative(repoRoot, absolute)
+        if (withinRoot.startsWith("..") || isAbsolute(withinRoot)) {
+          throw new Error("SOURCE_PATH_OUTSIDE_REPOSITORY:" + currentSf)
+        }
+        const content = readFileSync(absolute, "utf8")
+        sourceCache.set(currentSf, { repoPath, content })
+        commentLineCache.set(currentSf, getCommentOnlyLines(content, repoPath))
+      }
+      output.push(line)
+      continue
+    }
+
+    const da = line.match(/^DA:(\d+),(\d+)(?:,.*)?$/)
+    if (da && currentSf !== null) {
+      totalDaRows++
+      const lineNumber = Number(da[1])
+      if (commentLineCache.get(currentSf)?.has(lineNumber)) {
+        removedRows++
+        continue
+      }
+    }
+    output.push(line)
+    if (line === "end_of_record") currentSf = null
+  }
+
+  return {
+    content: output.join("\n").replace(/\n*$/, "\n"),
+    removedRows,
+    totalDaRows,
+    sourceFiles: sourceCache.size,
+  }
+}
+
+function parseArgs(argv) {
+  const args = { reports: [], outputDir: null }
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i]
+    if (token === "--reports") args.reports = String(argv[++i] ?? "").split(",").filter(Boolean)
+    else if (token.startsWith("--reports=")) args.reports = token.slice(10).split(",").filter(Boolean)
+    else if (token === "--output-dir") args.outputDir = argv[++i] ?? null
+    else if (token.startsWith("--output-dir=")) args.outputDir = token.slice(13)
+  }
+  return args
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2))
+  if (args.reports.length === 0) throw new Error("NO_LCOV_REPORTS")
+  if (!args.outputDir) throw new Error("OUTPUT_DIRECTORY_REQUIRED")
+  const outputDir = resolve(args.outputDir)
+  mkdirSync(outputDir, { recursive: true })
+  const outputFiles = []
+  let removedRows = 0
+  let totalDaRows = 0
+  let totalSources = 0
+  for (let index = 0; index < args.reports.length; index++) {
+    const report = args.reports[index]
+    const input = readFileSync(report, "utf8")
+    if (!input.trim()) throw new Error("EMPTY_LCOV_REPORT:" + report)
+    const normalized = normalizeLcovContent(input)
+    const output = join(outputDir, String(index + 1).padStart(2, "0") + "-" + basename(report).replace(/\.info$/i, "") + ".normalized.info")
+    writeFileSync(output, normalized.content, "utf8")
+    outputFiles.push(output)
+    removedRows += normalized.removedRows
+    totalDaRows += normalized.totalDaRows
+    totalSources += normalized.sourceFiles
+    process.stdout.write(
+      "LCOV_NORMALIZED " + report + " -> " + output +
+      " (removed " + normalized.removedRows + " comment/blank DA rows of " + normalized.totalDaRows + ")\n"
+    )
+  }
+  const files = outputFiles.join(",")
+  if (process.env.GITHUB_OUTPUT) {
+    writeFileSync(process.env.GITHUB_OUTPUT, "files=" + files + "\n", { flag: "a" })
+  }
+  process.stdout.write(
+    "LCOV_NORMALIZATION_PASS reports=" + outputFiles.length +
+    " sources=" + totalSources + " removed=" + removedRows +
+    " da_rows=" + totalDaRows + "\n"
+  )
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    main()
+  } catch (error) {
+    process.stderr.write("LCOV_NORMALIZATION_FAIL " + (error instanceof Error ? error.message : String(error)) + "\n")
+    process.exit(1)
+  }
+}

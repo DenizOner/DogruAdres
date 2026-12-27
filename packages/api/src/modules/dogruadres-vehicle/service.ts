@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 import { randomBytes } from "node:crypto"
@@ -36,6 +37,7 @@ export default class VehicleModuleService extends VehicleBaseService {
   // container (medusa-app-loader: asValue). The former setAuthorizationAdapter() pattern
   // stored request-scoped identity on a shared instance field — a concurrency hazard.
   // The adapter is now passed explicitly as a call parameter; no instance state is mutated.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   private assertVehicleActor_(actor: VerifiedMutation, organizationId: string, _operation?: string) {
     // The request-scoped Policy A adapter is the sole authority for the action.
     // Do not re-apply a legacy role shortcut here: current permission groups may
@@ -405,12 +407,11 @@ export default class VehicleModuleService extends VehicleBaseService {
     const existing = liveForItem.filter((row: any) => row.vehicle_id === input.vehicleId)
     const assignment = existing.length === 1
       ? await this.updateVehicleOrderAssignments({
+          // Snapshot fields describe original assignment-time purchase
+          // evidence. Quantity updates must not rewrite the historical title,
+          // status, order display number, or purchase unit price.
           id: existing[0].id,
           quantity: input.quantity,
-          item_title_snapshot: input.itemTitleSnapshot,
-          order_display_id_snapshot: input.orderDisplayIdSnapshot,
-          order_status_snapshot: input.orderStatusSnapshot,
-          unit_price_snapshot_try: input.unitPriceSnapshotTry,
           notes: input.notes,
         }, sharedContext)
       : await this.createVehicleOrderAssignments({

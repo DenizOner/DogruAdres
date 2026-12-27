@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * KM-22 (#780): company permission groups (KM-01/KM-02/KM-03) exercised
  * against REAL disposable PostgreSQL 16.15 — the real migration DDL
@@ -32,8 +33,7 @@
  * claimed by this node.
  */
 import assert from "node:assert/strict"
-import { randomUUID, createHash, randomBytes } from "node:crypto"
-import AccessService from "../../src/modules/dogruadres-access/service"
+import { createHash, randomBytes } from "node:crypto"
 import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
 import { Migration20261017150237 } from "../../src/modules/dogruadres-access/migrations/Migration20261017150237"
 import { Migration20261018000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261018000000"
@@ -227,6 +227,14 @@ async function main() {
       const inherited = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
       assert.equal(inherited, true)
       await assert.rejects(inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "vehicle.create", mode: "inherit" }, ctx)))
+      const baselineCreate = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER2_MEMBERSHIP, "vehicle.create"))
+      assert.equal(baselineCreate, true, "plain active Member retains baseline vehicle.create")
+      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "vehicle.create", mode: "deny" }, ctx))
+      const deniedBaselineCreate = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER2_MEMBERSHIP, "vehicle.create"))
+      assert.equal(deniedBaselineCreate, false, "explicit personal deny overrides the baseline")
+      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "vehicle.create", mode: "allow" }, ctx))
+      const allowedBaselineCreate = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER2_MEMBERSHIP, "vehicle.create"))
+      assert.equal(allowedBaselineCreate, true, "explicit personal allow preserves the baseline")
       await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "quote.export", mode: "allow" }, ctx))
       const member2Export = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER2_MEMBERSHIP, "quote.export"))
       assert.equal(member2Export, true)

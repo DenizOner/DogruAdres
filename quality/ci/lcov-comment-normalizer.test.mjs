@@ -1,0 +1,111 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { getCommentOnlyLines, normalizeLcovContent } from "./lcov-comment-normalizer.mjs"
+
+test("comment-only line detection understands line/block comments and ignores comment-like strings", () => {
+  const source = [
+    "// leading comment",
+    "/* block comment",
+    " * still comment",
+    " */",
+    "const url = '// this is a string'",
+    "const value = 1 // trailing comment",
+    "// comment between statements",
+    "if (value) {",
+    "  run()",
+    "}",
+  ].join("\n")
+  const commentOnly = getCommentOnlyLines(source, "example.ts")
+  assert.deepEqual([...commentOnly].sort((a, b) => a - b), [1, 2, 3, 4, 7])
+})
+
+test("normalizer removes DA records only for comment/blank lines and preserves executable/branch records", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lcov-comment-normalizer-"))
+  try {
+    const sourcePath = "packages/api/src/example.ts"
+    const source = [
+      "// comment",
+      "/* block",
+      " * still comment",
+      " */",
+      "const url = '// string data'",
+      "const value = 1 // inline comment",
+      "",
+      "if (value) {",
+      "  run()",
+      "}",
+    ].join("\n")
+    mkdirSync(join(dir, "packages", "api", "src"), { recursive: true })
+    writeFileSync(join(dir, sourcePath), source)
+    const lcov = [
+      "TN:unit",
+      "SF:" + sourcePath,
+      "DA:1,0",
+      "DA:2,1",
+      "DA:3,0",
+      "DA:4,0",
+      "DA:5,0",
+      "DA:6,2",
+      "DA:7,0",
+      "DA:8,0",
+      "DA:9,1",
+      "DA:10,1",
+      "BRDA:8,0,0,0",
+      "LF:10",
+      "LH:3",
+      "end_of_record",
+      "",
+    ].join("\n")
+
+    const result = normalizeLcovContent(lcov, { repoRoot: dir })
+    assert.equal(result.removedRows, 5)
+    assert.match(result.content, /DA:5,0/)
+    assert.match(result.content, /DA:6,2/)
+    assert.match(result.content, /DA:8,0/)
+    assert.match(result.content, /BRDA:8,0,0,0/)
+    assert.doesNotMatch(result.content, /DA:1,0|DA:2,1|DA:3,0|DA:4,0|DA:7,0/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("normalizer fails closed when the source file is missing or unsupported", () => {
+  const dir = mkdtempSync(join(tmpdir(), "lcov-comment-normalizer-missing-"))
+  try {
+    assert.throws(
+      () => normalizeLcovContent("SF:packages/api/src/missing.ts\nDA:1,0\nend_of_record\n", { repoRoot: dir }),
+      /ENOENT/
+    )
+    assert.throws(
+      () => normalizeLcovContent("SF:packages/api/src/asset.css\nDA:1,0\nend_of_record\n", { repoRoot: dir }),
+      /UNSUPPORTED_SOURCE_EXTENSION/
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+
+test("Foundation workflow uploads the normalized LCOV output as its diagnostic artifact", () => {
+  const workflow = readFileSync(
+    join(process.cwd(), ".github/workflows/identity-organization-foundation.yml"),
+    "utf8",
+  )
+  const artifactStart = workflow.indexOf("- name: Preserve normalized LCOV diagnostics (5 days)")
+  const artifactEnd = workflow.indexOf("- name:", artifactStart + 1)
+  assert.notEqual(artifactStart, -1, "The normalized diagnostic artifact step must exist")
+  const artifactStep = workflow.slice(artifactStart, artifactEnd === -1 ? undefined : artifactEnd)
+  assert.ok(artifactStep.includes("steps.coverage_normalize.outcome == 'success'"))
+  assert.ok(artifactStep.includes("${{ runner.temp }}/dogruadres-lcov-normalized/*.normalized.info"))
+  assert.ok(!artifactStep.includes("packages/api/coverage"))
+  assert.ok(!artifactStep.includes("coverage/**/lcov.info"))
+
+  const codecovStart = workflow.indexOf("- name: Upload coverage reports to Codecov")
+  const codecovEnd = workflow.indexOf("- name:", codecovStart + 1)
+  assert.notEqual(codecovStart, -1, "The Codecov upload step must exist")
+  const codecovStep = workflow.slice(codecovStart, codecovEnd === -1 ? undefined : codecovEnd)
+  assert.ok(codecovStep.includes("files: ${{ steps.coverage_normalize.outputs.files }}"))
+})
