@@ -73,7 +73,7 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
       <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Tema tercihi çalışma alanının renklerini değiştirir. Dil, gösterim para birimi ve gezinme ülkesi şimdilik yalnızca kişisel tercih olarak saklanır; konsol metinleri Türkçe kalır ve fiyat/ülke gezinimi davranışını değiştirmez. Bu tercihler mağaza fiyatlarını veya şirket yetkilerini değiştirmez.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem">
         <label>Arayüz Dili<select name="ui_locale"><option value="tr">Türkçe (TR)</option><option value="en">English (EN)</option><option value="ar">العربية (AR - RTL)</option></select></label>
-        <label>Gösterim Para Birimi<select name="display_currency"><option value="TRY">TRY (₺)</option><option value="USD">USD (\$)</option><option value="EUR">EUR (€)</option></select></label>
+        <label>Gösterim Para Birimi<select name="display_currency"><option value="TRY">TRY (₺)</option><option value="USD">USD ($)</option><option value="EUR">EUR (€)</option></select></label>
         <label>Gezinme Ülkesi<select name="navigation_country"><option value="TR">Türkiye</option></select></label>
         <label>Tema Modu<select name="theme_mode"><option value="system">Sistem (OS)</option><option value="light">Açık</option><option value="dark">Koyu</option></select></label>
       </div>
