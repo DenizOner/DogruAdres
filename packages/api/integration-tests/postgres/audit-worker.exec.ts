@@ -8,6 +8,7 @@ import {Client} from "@medusajs/framework/pg"
 import {runAuditRelayBatch} from "../../src/jobs/dogruadres-audit-relay"
 import {relayOneFoundationAudit} from "../../src/workflows/dogruadres-audit-relay/relay"
 import {once} from "node:events"
+import {setTimeout as delay} from "node:timers/promises"
 
 export default async function({container}:any){
   const u=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
@@ -31,6 +32,143 @@ export default async function({container}:any){
   const pg=new Client({connectionString:u.toString()})
   await pg.connect()
   const q=async(sql:string,args:unknown[]=[]) => (await pg.query(sql,args)).rows
+
+  type AuditDeliveryRef = { id: string; outbox_id: string }
+  type OutboxDeliveryState = {
+    id: string
+    source_audit_event_id: string
+    status: string
+    created_at: Date
+    delivered_at: Date | null
+    next_attempt_at: Date | null
+    attempt_count: number
+    lease_token: string | null
+    lease_expires_at: Date | null
+  }
+
+  /**
+   * The native Medusa relay scheduler is live during the long Chrome journey.
+   * It can validly deliver these event groups before this script reaches its
+   * manual relay step. Accept PENDING and DELIVERED as intermediate states,
+   * but require the same final contract: durable ACK and one Index row.
+   *
+   * A pending row with a live lease is left to its current worker. Only
+   * pending/unclaimed rows are moved earlier inside this disposable database
+   * and passed to the real Access -> Index relay. Retry backoff is not cleared.
+   */
+  const ensureNativeAuditEventsDelivered = async (
+    events: AuditDeliveryRef[],
+    label: string,
+  ): Promise<OutboxDeliveryState[]> => {
+    assert.ok(events.length > 0, "BLOCKED: " + label + " has no canonical audit sources")
+    const outboxIds = events.map(event => event.outbox_id)
+    const eventIds = events.map(event => event.id)
+    assert.equal(new Set(outboxIds).size, outboxIds.length, "Duplicate outbox identity in " + label)
+    assert.equal(new Set(eventIds).size, eventIds.length, "Duplicate audit source identity in " + label)
+
+    const readStates = async (): Promise<OutboxDeliveryState[]> => q(
+      "select id,source_audit_event_id,status,created_at,delivered_at,next_attempt_at," +
+      " attempt_count,lease_token,lease_expires_at from da_audit_outbox where id=any($1::text[])",
+      [outboxIds],
+    )
+
+    const deadline = Date.now() + 25000
+    let manualRuns = 0
+    while (true) {
+      const states = await readStates()
+      assert.equal(states.length, events.length,
+        "BLOCKED: " + label + " must retain every canonical outbox row")
+      const byOutbox = new Map(states.map(row => [row.id, row]))
+      for (const event of events) {
+        const row = byOutbox.get(event.outbox_id)
+        assert.ok(row, "BLOCKED: " + label + " outbox row disappeared")
+        assert.equal(row.source_audit_event_id, event.id,
+          "Audit source/outbox identity changed in " + label)
+        assert.ok(["pending", "delivered"].includes(row.status),
+          "BLOCKED: " + label + " entered unexpected outbox state " + row.status)
+        if (row.status === "delivered") {
+          assert.ok(row.delivered_at, "Delivered " + label + " row must have durable ACK time")
+          assert.equal(row.lease_token, null, "Delivered " + label + " row must release its lease")
+          assert.ok(Number(row.attempt_count) >= 1,
+            "Delivered " + label + " row must have at least one real claim")
+        }
+      }
+
+      const pending = states.filter(row => row.status === "pending")
+      if (pending.length === 0) break
+
+      // Do not steal a live claim from the normal worker. A claimed row is
+      // polled until its current transaction either commits or releases it.
+      const unclaimed = pending.filter(row => row.lease_token === null)
+      if (unclaimed.length > 0) {
+        const futureRetry = unclaimed.filter(row =>
+          row.next_attempt_at !== null &&
+          new Date(row.next_attempt_at).getTime() > Date.now(),
+        )
+        assert.equal(futureRetry.length, 0,
+          "BLOCKED: " + label + " contains a deferred retry whose production backoff has not elapsed")
+
+        const ids = unclaimed.map(row => row.id)
+        const scheduled = await q(
+          "update da_audit_outbox set created_at=(select min(created_at) from da_audit_outbox)" +
+          " - interval '10 days' + (array_position($1::text[],id)-1)*interval '1 second'" +
+          " where id=any($1::text[]) and status='pending' and lease_token is null returning id",
+          [ids],
+        )
+        // A scheduled worker can win between our read and UPDATE. Re-read
+        // authoritative state instead of requiring the test to own the race.
+        if (scheduled.length > 0) {
+          manualRuns += 1
+          const batch = await runAuditRelayBatch(container, scheduled.length)
+          if (manualRuns >= 4 && batch.delivered === 0 &&
+              ["source_unavailable", "quarantined", "deferred"].includes(batch.lastOutcome)) {
+            throw new Error(
+              "BLOCKED: " + label + " relay made no progress; outcome=" + batch.lastOutcome,
+            )
+          }
+        }
+      }
+
+      if (Date.now() >= deadline) {
+        const latest = await readStates()
+        throw new Error(
+          "BLOCKED: " + label + " did not reach durable delivery within 25s; " +
+          latest.map(row =>
+            row.id + ":" + row.status + ":attempt=" + row.attempt_count +
+            ":lease=" + (row.lease_token ? "active" : "none") +
+            ":next=" + (row.next_attempt_at ? "deferred" : "due"),
+          ).join(", "),
+        )
+      }
+      await delay(250)
+    }
+
+    const finalStates = await readStates()
+    assert.equal(finalStates.length, events.length)
+    for (const row of finalStates) {
+      assert.equal(row.status, "delivered", "Native audit relay must durably ACK " + label)
+      assert.ok(row.delivered_at)
+      assert.equal(row.lease_token, null)
+      assert.ok(Number(row.attempt_count) >= 1)
+    }
+
+    // Validate canonical source-to-Index cardinality independently of each
+    // scenario's envelope, privacy, resource and tenant-scope assertions.
+    const indexed = await q(
+      "select source_event_id,count(*)::int as n from da_audit_index_entry" +
+      " where source_event_id=any($1::text[]) group by source_event_id",
+      [eventIds],
+    ) as Array<{ source_event_id: string; n: number }>
+    assert.equal(indexed.length, events.length,
+      "Every " + label + " source must have exactly one Index projection")
+    const counts = new Map(indexed.map(row => [row.source_event_id, Number(row.n)]))
+    for (const eventId of eventIds) {
+      assert.equal(counts.get(eventId), 1,
+        "Native Index must contain exactly one projection for " + label + " source " + eventId)
+    }
+    return finalStates
+  }
+
   try{
     if(process.env.B22_AUDIT_RECOVERY_CHILD==='claim-crash'){
       const target=process.env.B22_AUDIT_RECOVERY_TARGET
