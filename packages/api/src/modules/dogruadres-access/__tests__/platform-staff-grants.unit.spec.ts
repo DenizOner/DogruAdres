@@ -24,6 +24,15 @@ function fixture() {
 }
 
 describe("PlatformStaffOperations (KM-16/KM-17)", () => {
+  it("fails fast when the canonical audit writer is not supplied", () => {
+    expect(() => new PlatformStaffOperations(
+      undefined as unknown as (
+        events: FoundationAuditInput[],
+        context: Context,
+      ) => Promise<Array<{ id: string }>>,
+    )).toThrow("PlatformStaffOperations requires the canonical audit writer")
+  })
+
   it("registers Job Board moderation as a grantable platform task", () => {
     expect(PLATFORM_STAFF_TASKS).toContain("job.moderate")
   })
