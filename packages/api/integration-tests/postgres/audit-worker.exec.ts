@@ -40,7 +40,7 @@ export default async function({container}:any){
       assert.equal(claim?.id,target)
       const [persisted]=await q('select status,attempt_count,lease_token from da_audit_outbox where id=$1',[target])
       assert.equal(persisted?.status,'pending')
-      assert.equal(persisted?.attempt_count,1)
+      assert.equal(persisted?.attempt_count,2)
       assert.equal(persisted?.lease_token,claim.leaseToken)
       await pg.end()
       process.kill(process.pid,'SIGKILL')
@@ -592,31 +592,34 @@ export async function realAuditRelayRecovery(
       and e.action=any($1::text[])
     order by o.created_at,o.id limit 100`,[actions])
   assert.ok(eligible.length>=3,'BLOCKED: three genuine pending supported events required')
-  const originals=new Map<string,{id:string;created_at:Date;next_attempt_at:Date|null}>()
+  const originals=new Map<string,{id:string;created_at:Date;next_attempt_at:Date|null;attempt_count:number;last_error_code:string|null}>()
   const remember=async(row:any)=>{
     if(originals.has(row.id))return
-    const [current]=await q(`select created_at,next_attempt_at from da_audit_outbox where id=$1`,[row.id])
+    const [current]=await q(`select created_at,next_attempt_at,attempt_count,last_error_code from da_audit_outbox where id=$1`,[row.id])
     assert.ok(current,'BLOCKED: audit recovery row disappeared before it could be reserved')
-    originals.set(row.id,{id:row.id,created_at:current.created_at,next_attempt_at:current.next_attempt_at??null})
+    originals.set(row.id,{
+      id:row.id,created_at:current.created_at,next_attempt_at:current.next_attempt_at??null,
+      attempt_count:Number(current.attempt_count),last_error_code:current.last_error_code??null,
+    })
   }
-  // Reserve the third source before the 60s real-lease wait. The installed
-  // native cron is intentionally running during that proof and may drain
-  // unrelated pending rows; defer this exact event without changing its
-  // audit identity so the subsequent SIGKILL test has a deterministic source.
+  // Place the third genuine source into a valid deferred-retry state during
+  // the 60s lease proof. The DB constraint requires next_attempt_at to stay
+  // null while attempt_count=0, so this reservation is represented as a
+  // prior deferred attempt rather than an impossible never-attempted row.
   const crashReservation=eligible[2]
   await remember(crashReservation)
   const reserved=await q(`update da_audit_outbox
-    set next_attempt_at=clock_timestamp()+interval '10 minutes'
+    set attempt_count=1, next_attempt_at=clock_timestamp()+interval '10 minutes',
+        last_error_code='RECONCILIATION_DEFERRED'
     where id=$1 and status='pending' and attempt_count=0 and lease_token is null
     returning id`,[crashReservation.id])
-  assert.equal(reserved.length,1,'BLOCKED: could not reserve a genuine pending event for native crash recovery')
+  assert.equal(reserved.length,1,'BLOCKED: could not reserve a genuine pending event in a valid deferred-retry state')
   const prioritize=async(row:any)=>{
     await remember(row)
     const updated=await q(`update da_audit_outbox set
       created_at=(select min(created_at) from da_audit_outbox)-interval '10 days',
-      next_attempt_at=null
-      where id=$1 and status='pending' and attempt_count=0
-        and lease_token is null returning id`,[row.id])
+      next_attempt_at=null,last_error_code=null
+      where id=$1 and status='pending' and lease_token is null returning id`,[row.id])
     assert.equal(updated.length,1)
   }
   const state=async(id:string)=>{
@@ -711,7 +714,7 @@ export async function realAuditRelayRecovery(
       'BLOCKED: dedicated worker did not end with SIGKILL')
     const abandoned=await state(crashRow.id)
     assert.equal(abandoned.status,'pending')
-    assert.equal(abandoned.attempt_count,1)
+    assert.equal(abandoned.attempt_count,2)
     assert.ok(typeof abandoned.lease_token==='string'&&abandoned.lease_token.length>10)
     assert.equal(await indexCount(crashRow.source_audit_event_id),0)
     await awaitNaturalExpiry(crashRow.id)
@@ -738,7 +741,7 @@ export async function realAuditRelayRecovery(
           throw Error('BLOCKED: native worker exited before one-minute scheduled dispatch')
         const persisted=await state(crashRow.id)
         if(persisted.status==='delivered'){
-          assert.equal(persisted.attempt_count,2)
+          assert.equal(persisted.attempt_count,3)
           assert.equal(persisted.lease_token,null)
           assert.equal(await indexCount(eligible[2].source_audit_event_id),1)
           delivered=true
@@ -763,6 +766,10 @@ export async function realAuditRelayRecovery(
     source.claimFoundationAuditOutbox=nativeClaim
     source.acknowledgeFoundationAudit=nativeAck
     for(const row of originals.values())
-      await q('update da_audit_outbox set created_at=$2,next_attempt_at=$3 where id=$1',[row.id,row.created_at,row.next_attempt_at])
+      await q(`update da_audit_outbox set created_at=$2,
+        next_attempt_at=case when status='pending' and lease_token is null then $3 else next_attempt_at end,
+        attempt_count=case when status='pending' and lease_token is null then $4 else attempt_count end,
+        last_error_code=case when status='pending' and lease_token is null then $5 else last_error_code end
+        where id=$1`,[row.id,row.created_at,row.next_attempt_at,row.attempt_count,row.last_error_code])
   }
 }
