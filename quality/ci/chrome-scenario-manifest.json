@@ -200,7 +200,7 @@
     {
       "id": "B22-5f2759f031e21b18",
       "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
-      "marker": "PASS B22 audit native scheduler and crash restart: true Medusa cron, natural expired PG16 claim, persisted ACK, one Index record",
+      "marker": "PASS B22 audit native scheduler and crash restart: true Medusa cron, PostgreSQL-enforced natural lease expiry, stale token denial, durable ACK and one Index record",
       "markerKind": "PASS",
       "analysisTags": [
         "reliability"

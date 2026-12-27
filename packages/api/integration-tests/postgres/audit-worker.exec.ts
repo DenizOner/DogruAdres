@@ -951,7 +951,7 @@ export async function realAuditRelayRecovery(
         }
       }
     }
-    process.stdout.write('PASS B22 audit native scheduler and crash restart: true Medusa cron, PostgreSQL-enforced natural lease expiry, stale token denial, durable ACK and one Index record\\n')
+    process.stdout.write('PASS B22 audit native scheduler and crash restart: true Medusa cron, PostgreSQL-enforced natural lease expiry, stale token denial, durable ACK and one Index record\n')
   }finally{
     source.claimFoundationAuditOutbox=nativeClaim
     source.acknowledgeFoundationAudit=nativeAck
