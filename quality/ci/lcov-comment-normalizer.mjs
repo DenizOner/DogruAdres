@@ -90,7 +90,7 @@ export function getStandaloneClosingBraceLines(content, filePath = "source.ts") 
     ? ts.LanguageVariant.JSX
     : ts.LanguageVariant.Standard
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, languageVariant, content)
-  const lineCount = content.split(/\\r\\n|\\r|\\n/).length
+  const lineCount = content.split(/\r\n|\r|\n/).length
   const tokensByLine = Array.from({ length: lineCount }, () => [])
   let token = scanner.scan()
   while (token !== ts.SyntaxKind.EndOfFileToken) {
