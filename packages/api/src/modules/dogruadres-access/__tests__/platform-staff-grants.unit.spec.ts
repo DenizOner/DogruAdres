@@ -1,6 +1,6 @@
 import type { Context } from "@medusajs/framework/types"
 import { IdentitySessions } from "../sessions/identity-session"
-import { PlatformStaffOperations } from "../platform/staff-grants"
+import { PLATFORM_STAFF_TASKS, PlatformStaffOperations } from "../platform/staff-grants"
 import type { FoundationAuditInput } from "../foundation-types"
 
 const manager = {
@@ -24,6 +24,10 @@ function fixture() {
 }
 
 describe("PlatformStaffOperations (KM-16/KM-17)", () => {
+  it("registers Job Board moderation as a grantable platform task", () => {
+    expect(PLATFORM_STAFF_TASKS).toContain("job.moderate")
+  })
+
   afterEach(() => jest.restoreAllMocks())
 
   it("settles an expired grant before assigning the replacement and records the old grant in audit", async () => {
