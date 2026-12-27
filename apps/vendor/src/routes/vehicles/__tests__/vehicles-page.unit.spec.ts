@@ -538,7 +538,8 @@ describe("VehiclesPage component authorization and organization races", () => {
       // Organization list -> first organization -> live permission projection.
       let tree = renderVehiclePage()
       const initialEffects = [...vehiclePageHooks.effects]
-      initialEffects[1]?.()
+      initialEffects[1]?.() // Fetch the CSRF token.
+      initialEffects[2]?.() // Load organizations and select the first active org.
       await flushVehiclePagePromises()
 
       tree = renderVehiclePage()
