@@ -260,11 +260,14 @@ async function run() {
 
   try {
     await chrome.start({ cdpStartupTimeoutMs: 20000 })
-    const cdp = (method: string, params: Record<string, unknown> = {}, timeoutOrDeadline: number | Deadline = 20000, signal?: AbortSignal) =>
-      chrome.send(method, params, timeoutOrDeadline, signal)
+    const cdp = <T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutOrDeadline: number | Deadline = 20000, signal?: AbortSignal): Promise<T> =>
+      chrome.send<T>(method, params, timeoutOrDeadline, signal)
 
     const evalJs = async (expression: string, timeoutOrDeadline: number | Deadline = 20000, signal?: AbortSignal) => {
-      const res = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, timeoutOrDeadline, signal)
+      const res = await cdp<{
+        exceptionDetails?: unknown
+        result?: { value?: unknown }
+      }>("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, timeoutOrDeadline, signal)
       if (res.exceptionDetails) {
         throw new Error(`Browser eval error: ${JSON.stringify(res.exceptionDetails)}`)
       }
