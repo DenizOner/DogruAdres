@@ -18,7 +18,7 @@ function fixture() {
     void ctx
     return [{ id: "daaud_staff_grant_test" }]
   })
-  const operations = new PlatformStaffOperations({}, persistAudit)
+  const operations = new PlatformStaffOperations(persistAudit)
   const staff = jest.spyOn(IdentitySessions.prototype, "staff").mockResolvedValue(manager as never)
   return { execute, flush, context, persistAudit, operations, staff }
 }
