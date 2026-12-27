@@ -504,7 +504,7 @@ export default async function({container}:any){
       ownerStoreId, scopedCatalog, reviewer, alphaMember, products, binding, cookie,
       region, catalogUrl, cartStoreIds, offerRows, readNativeCart, buyerCart, get,
       secondOwnerStoreId, attributed, b22Profile, claimCart, customerContext, variant,
-      applicationName, applicationId, groupInput, groupChange, companyRight, choice, candidate,
+      applicationName, applicationId, buyerGrant, groupInput, groupChange, companyRight, choice, candidate,
     } = q1q2Ctx
 
     // B22 follow is a Buyer Organization-owned relationship (not a Person
@@ -1106,7 +1106,7 @@ export default async function({container}:any){
     const {
       gammaSellerId, zeroOrderGroupId, b22PublishableKey, betaScopeUrl, cmd,
       hookProbeCart, hookProbeOffer, redisEnv, redisKey, concurrentCart,
-      betaSellerBlock, buyerGrant,
+      betaSellerBlock,
     } = q2CrossOut
     if(chromeCoreShard==="q2"){
       process.stdout.write("\nPASS Chrome Core shard q2 complete\n")
