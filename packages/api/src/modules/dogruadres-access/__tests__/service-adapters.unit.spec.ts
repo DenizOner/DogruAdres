@@ -65,9 +65,18 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     await expect(service.revokeOrganizationInvitation(revokeInput, context)).resolves.toBe(revokeResult)
     await expect(service.acceptOrganizationInvitation(acceptInput, context)).resolves.toBe(acceptResult)
 
-    expect(create).toHaveBeenCalledWith(createInput, context)
-    expect(revoke).toHaveBeenCalledWith(revokeInput, context)
-    expect(accept).toHaveBeenCalledWith(acceptInput, context)
+    // Exercise the service defaults too: the @MedusaContext parameter must
+    // preserve a valid empty transaction context when no context is supplied.
+    await expect(service.createOrganizationInvitation(createInput)).resolves.toBe(createResult)
+    await expect(service.revokeOrganizationInvitation(revokeInput)).resolves.toBe(revokeResult)
+    await expect(service.acceptOrganizationInvitation(acceptInput)).resolves.toBe(acceptResult)
+
+    expect(create).toHaveBeenNthCalledWith(1, createInput, context)
+    expect(revoke).toHaveBeenNthCalledWith(1, revokeInput, context)
+    expect(accept).toHaveBeenNthCalledWith(1, acceptInput, context)
+    expect(create).toHaveBeenNthCalledWith(2, createInput, {})
+    expect(revoke).toHaveBeenNthCalledWith(2, revokeInput, {})
+    expect(accept).toHaveBeenNthCalledWith(2, acceptInput, {})
   })
 
   it("routes email-change request, apply and cancel through the transaction-bound adapter", async () => {
