@@ -83,6 +83,12 @@ test("Markdown-only changes skip TypeScript and ESLint entirely", () => {
   assert.deepEqual(scope.packages, []);
 });
 
+test("Codecov and Redis ACL policy inputs do not trigger unrelated workspace lint", () => {
+  const scope = classifyTypescriptEslintScope(["codecov.yml", "infra/redis/users.acl.template"]);
+  assert.equal(scope.mode, "no-code");
+  assert.deepEqual(scope.packages, []);
+});
+
 test("one Admin source file runs Admin typecheck and lints only that changed file", () => {
   const scope = classifyTypescriptEslintScope(["apps/admin/src/routes/example/page.tsx"]);
   assert.equal(scope.mode, "impact-scoped");
