@@ -22,7 +22,7 @@ describe("dogruadres-audit-relay scheduled job", () => {
     expect(typeof dogruadresAuditRelayJob).toBe("function")
   })
 
-  it("pauses cron only for the explicitly scoped isolated B22 audit CI fixture", () => {
+  it("pauses cron only for the explicitly scoped isolated audit-recovery CI fixture", () => {
     const pullRequestEnv = {
       CI: "true",
       PG_MFA_TEST_SCOPE: "b22-audit",
