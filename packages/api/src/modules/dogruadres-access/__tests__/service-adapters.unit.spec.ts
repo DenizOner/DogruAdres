@@ -17,12 +17,12 @@ function serviceFixture() {
     execute: jest.fn(),
     flush: jest.fn(async () => undefined),
   }
+  const transaction = jest.fn(async <T,>(
+    callback: (manager: typeof transactionManager) => Promise<T>,
+  ) => callback(transactionManager))
   Object.defineProperty(service, "baseRepository_", {
     configurable: true,
-    value: {
-      transaction: async <T,>(callback: (manager: typeof transactionManager) => Promise<T>) =>
-        callback(transactionManager),
-    },
+    value: { transaction },
   })
   return service
 }
@@ -82,9 +82,20 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     await expect(service.acceptOrganizationInvitation(acceptInput, context)).resolves.toBe(acceptResult)
 
 
-    expect(create).toHaveBeenCalledWith(createInput, context)
-    expect(revoke).toHaveBeenCalledWith(revokeInput, context)
-    expect(accept).toHaveBeenCalledWith(acceptInput, context)
+    expect(create).toHaveBeenNthCalledWith(1, createInput, context)
+    expect(revoke).toHaveBeenNthCalledWith(1, revokeInput, context)
+    expect(accept).toHaveBeenNthCalledWith(1, acceptInput, context)
+
+    // Without an explicit context the Medusa decorator must open a real
+    // transaction through baseRepository_ and pass its manager to the adapter.
+    await expect(service.createOrganizationInvitation(createInput)).resolves.toBe(createResult)
+    await expect(service.revokeOrganizationInvitation(revokeInput)).resolves.toBe(revokeResult)
+    await expect(service.acceptOrganizationInvitation(acceptInput)).resolves.toBe(acceptResult)
+    expect(create).toHaveBeenNthCalledWith(2, createInput, expect.objectContaining({ transactionManager: expect.any(Object) }))
+    expect(revoke).toHaveBeenNthCalledWith(2, revokeInput, expect.objectContaining({ transactionManager: expect.any(Object) }))
+    expect(accept).toHaveBeenNthCalledWith(2, acceptInput, expect.objectContaining({ transactionManager: expect.any(Object) }))
+    const repository = Reflect.get(service, "baseRepository_") as { transaction: jest.Mock }
+    expect(repository.transaction).toHaveBeenCalledTimes(3)
   })
 
   it("routes email-change request, apply and cancel through the transaction-bound adapter", async () => {
