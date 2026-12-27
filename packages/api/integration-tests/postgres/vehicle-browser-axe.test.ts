@@ -447,7 +447,10 @@ async function run() {
       // Org switch clears previous org vehicles + scan empty state
       const betaBtn = [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Beta Lojistik'));
       betaBtn.click();
-      await waitFor(() => document.getElementById('company-vehicles-list').textContent.includes('Henüz kayıtlı şirket aracı yok'), 'Org switch cleared vehicles');
+      await waitFor(() =>
+        document.getElementById('company-vehicles-list').textContent.includes('Henüz kayıtlı şirket aracı yok') &&
+        !document.getElementById('company-vehicles-create-open').hidden,
+        'Org switch cleared vehicles and projected the Member create permission');
       if (document.getElementById('company-vehicles-create-open').hidden) {
         throw new Error('Beta Member must retain the baseline vehicle.create capability');
       }
