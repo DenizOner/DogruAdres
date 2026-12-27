@@ -48,7 +48,13 @@ const GRANT_RE = /^[A-Za-z0-9_-]{1,128}$/
 export class PlatformStaffOperations {
   constructor(
     private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<Array<{ id: string }>>,
-  ) {}
+  ) {
+    // Fail fast if the canonical audit writer was not wired by the module service.
+    // TypeScript protects normal callers; this also protects runtime/container wiring.
+    if (typeof this.persistAuditEventsWithOutbox !== "function") {
+      throw new TypeError("PlatformStaffOperations requires the canonical audit writer")
+    }
+  }
 
   private async requireGrantManager(db: SecuritySql, token: string) {
     const sessions = new IdentitySessions(db)
