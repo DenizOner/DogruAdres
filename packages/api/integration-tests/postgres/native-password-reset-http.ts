@@ -14,7 +14,7 @@ import { getFreePort, until, verifyNativeBrowser } from "./native-verification-b
 import { verificationBoundarySnapshot } from "./native-verification-http"
 import { isStrongPassword } from "../../src/infrastructure/http/password-policy"
 
-const req = createRequire(import.meta.url)
+const req = createRequire(__filename)
 const express = req(req.resolve("express", { paths: [req.resolve("@medusajs/medusa/package.json")] }))
 
 export async function verifyNativePasswordResetHttp(container: MedusaContainer, params: {
