@@ -9,7 +9,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { access, csrf, enabled, sessionToken } from "../../infrastructure/http/security"
 import { verifiedEmailForActorContext } from "../../modules/dogruadres-access/authorization/actor-email"
 import { IdentityAccessDenied } from "../../modules/dogruadres-access/sessions/identity-session"
-import { JobBoardError } from "../../modules/dogruadres-job-board/service"
+import { JobBoardError, type JobActor } from "../../modules/dogruadres-job-board/service"
 import { GET as getOrganizationJobs, POST as postOrganizationJobs } from "../organization/jobs/route"
 import { GET as getPersonalJobs } from "../personal/jobs/route"
 import { GET as getPersonalJob, POST as postPersonalJob } from "../personal/jobs/[id]/route"
@@ -46,7 +46,7 @@ const SESSION = {
 }
 const DECISION = {
   organization_id: ORG, person_id: SESSION.person_id, actor_type: "user",
-  actor_id: SESSION.actor_id, role: "owner",
+  actor_id: SESSION.actor_id, role: "owner", membership_id: "damem_actor",
 }
 const LISTING_INPUT = {
   title: "Parça Satış Uzmanı",
@@ -108,6 +108,7 @@ function configureAccess(options: {
     personalSession: jest.fn().mockResolvedValue(options.session === undefined ? SESSION : options.session),
     personalStaff: jest.fn().mockResolvedValue(options.staff === undefined ? { allowed: true } : options.staff),
     personalAuthorizedJobDecision: jest.fn().mockResolvedValue(options.decision === undefined ? DECISION : options.decision),
+    personalLockJobAuthorizationScope: jest.fn().mockResolvedValue(true),
   }
   ;(access as jest.Mock).mockReturnValue(port)
   return port
@@ -158,6 +159,38 @@ describe("Organization Job Board HTTP routes", () => {
     expect(port.personalAuthorizedJobDecision).not.toHaveBeenCalled()
     expect(svc.organizationListings).not.toHaveBeenCalled()
     expect(svc.organizationApplicationInbox).not.toHaveBeenCalled()
+  })
+
+  it("passes Access-owned locks and exact-action rechecks the original principal in the Job Board transaction", async () => {
+    const svc = serviceDouble()
+    const port = configureAccess()
+    const res = response()
+    await getOrganizationJobs(request(svc, { query: { organization_id: ORG } }), res)
+    expectStatus(res, 200)
+
+    const actor = svc.organizationListings.mock.calls[0][0] as JobActor
+    const transactionManager = { execute: jest.fn().mockResolvedValue([]) }
+
+    await expect(actor.lockAuthorizationScope(transactionManager)).resolves.toBe(true)
+    expect(port.personalLockJobAuthorizationScope).toHaveBeenCalledWith(
+      SESSION.person_id, ORG, { transactionManager },
+    )
+
+    await expect(actor.authorizeAction("job.listings.manage", transactionManager)).resolves.toBe(true)
+    expect(port.personalAuthorizedJobDecision).toHaveBeenLastCalledWith(
+      "session-token", ORG, "job.listings.manage", { transactionManager },
+    )
+
+    // A different membership returned by the transaction-bound Access query
+    // must not inherit the original route principal's authorization.
+    port.personalAuthorizedJobDecision.mockResolvedValueOnce({
+      ...DECISION, membership_id: "damem_replaced",
+    })
+    await expect(actor.authorizeAction("job.listings.manage", transactionManager)).resolves.toBe(false)
+
+    // Failed Access lock acquisition is propagated as a closed decision.
+    port.personalLockJobAuthorizationScope.mockResolvedValueOnce(false)
+    await expect(actor.lockAuthorizationScope(transactionManager)).resolves.toBe(false)
   })
 
   it("returns only the granular listing and application capabilities granted to the Company member", async () => {
