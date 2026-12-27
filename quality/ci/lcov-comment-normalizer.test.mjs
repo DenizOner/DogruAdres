@@ -87,7 +87,7 @@ test("normalizer uses executed function evidence for function braces and drops o
       "function never() {",
       "  run()",
       "}",
-    ].join("\\n")
+    ].join("\n")
     mkdirSync(join(dir, "packages", "api", "src"), { recursive: true })
     writeFileSync(join(dir, sourcePath), source)
     const lcov = [
@@ -113,7 +113,7 @@ test("normalizer uses executed function evidence for function braces and drops o
       "LH:5",
       "end_of_record",
       "",
-    ].join("\\n")
+    ].join("\n")
 
     const result = normalizeLcovContent(lcov, { repoRoot: dir })
     assert.equal(result.removedRows, 2)
