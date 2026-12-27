@@ -5,6 +5,7 @@ import { OwnerRemovalOperations } from "../authorization/owner-removals"
 import { AccountLifecycleOperations } from "../platform/account-lifecycle"
 import { ExceptionalRecoveryOperations } from "../platform/exceptional-recovery"
 import { EmailChangeOperations } from "../platform/email-change"
+import { OrganizationMembershipOperations } from "../memberships/organization-membership-operations"
 
 function serviceFixture() {
   return Object.create(AccessService.prototype) as AccessService
@@ -23,6 +24,50 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     expect(permissionGroups).toBeInstanceOf(PermissionGroupOperations)
     expect(ownerRemovals).toBeInstanceOf(OwnerRemovalOperations)
     expect(accountLifecycle).toBeInstanceOf(AccountLifecycleOperations)
+  })
+
+  it("delegates invitation create, revoke and accept through the typed Organization membership adapter", async () => {
+    const service = serviceFixture()
+    const context = { transactionManager: { execute: jest.fn() } } as unknown as Context
+    const createInput = {
+      organization_id: "daorg_company",
+      actor_person_id: "daprs_owner",
+      actor_type: "user",
+      actor_id: "usr_owner",
+      email: "member@example.test",
+      role: "member" as const,
+    }
+    const revokeInput = {
+      organization_id: "daorg_company",
+      invitation_id: "dainvitation_1",
+      actor_person_id: "daprs_owner",
+      actor_type: "user",
+      actor_id: "usr_owner",
+    }
+    const acceptInput = {
+      token: "invitation-token",
+      email: "member@example.test",
+      email_verified: true,
+      actor: { actor_type: "user", actor_id: "usr_member" },
+    }
+    const createResult = { id: "dainvitation_1" }
+    const revokeResult = { revoked: true }
+    const acceptResult = { membership_id: "damem_member" }
+
+    const create = jest.spyOn(OrganizationMembershipOperations.prototype, "createOrganizationInvitation")
+      .mockResolvedValue(createResult as never)
+    const revoke = jest.spyOn(OrganizationMembershipOperations.prototype, "revokeOrganizationInvitation")
+      .mockResolvedValue(revokeResult as never)
+    const accept = jest.spyOn(OrganizationMembershipOperations.prototype, "acceptOrganizationInvitation")
+      .mockResolvedValue(acceptResult as never)
+
+    await expect(service.createOrganizationInvitation(createInput, context)).resolves.toBe(createResult)
+    await expect(service.revokeOrganizationInvitation(revokeInput, context)).resolves.toBe(revokeResult)
+    await expect(service.acceptOrganizationInvitation(acceptInput, context)).resolves.toBe(acceptResult)
+
+    expect(create).toHaveBeenCalledWith(createInput, context)
+    expect(revoke).toHaveBeenCalledWith(revokeInput, context)
+    expect(accept).toHaveBeenCalledWith(acceptInput, context)
   })
 
   it("routes email-change request, apply and cancel through the transaction-bound adapter", async () => {
