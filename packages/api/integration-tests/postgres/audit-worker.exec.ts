@@ -584,7 +584,7 @@ export async function realAuditRelayRecovery(
   const index=container.resolve('dogruadresAuditIndex') as any
   const actions=['organization.membership_changed','organization.invitation_created',
     'organization.invitation_revoked','organization.invitation_accepted']
-  const eligible=await q(`select o.id,o.created_at,o.source_audit_event_id
+  const eligible=await q(`select o.id,o.created_at,o.next_attempt_at,o.source_audit_event_id
     from da_audit_outbox o join da_audit_event e on e.id=o.source_audit_event_id
     where o.status='pending' and o.deleted_at is null and o.attempt_count=0
       and o.lease_token is null and (o.next_attempt_at is null or o.next_attempt_at<=clock_timestamp())
@@ -592,11 +592,29 @@ export async function realAuditRelayRecovery(
       and e.action=any($1::text[])
     order by o.created_at,o.id limit 100`,[actions])
   assert.ok(eligible.length>=3,'BLOCKED: three genuine pending supported events required')
-  const originals:Array<{id:string;created_at:Date}>=[]
+  // Reserve the third source before the 60s real-lease wait. The installed
+  // native cron is intentionally running during that proof and may drain
+  // unrelated pending rows; defer this exact event without changing its
+  // audit identity so the subsequent SIGKILL test has a deterministic source.
+  const crashReservation=eligible[2]
+  await remember(crashReservation)
+  const reserved=await q(`update da_audit_outbox
+    set next_attempt_at=clock_timestamp()+interval '10 minutes'
+    where id=$1 and status='pending' and attempt_count=0 and lease_token is null
+    returning id`,[crashReservation.id])
+  assert.equal(reserved.length,1,'BLOCKED: could not reserve a genuine pending event for native crash recovery')
+  const originals=new Map<string,{id:string;created_at:Date;next_attempt_at:Date|null}>()
+  const remember=async(row:any)=>{
+    if(originals.has(row.id))return
+    const [current]=await q(`select created_at,next_attempt_at from da_audit_outbox where id=$1`,[row.id])
+    assert.ok(current,'BLOCKED: audit recovery row disappeared before it could be reserved')
+    originals.set(row.id,{id:row.id,created_at:current.created_at,next_attempt_at:current.next_attempt_at??null})
+  }
   const prioritize=async(row:any)=>{
-    originals.push({id:row.id,created_at:row.created_at})
+    await remember(row)
     const updated=await q(`update da_audit_outbox set
-      created_at=(select min(created_at) from da_audit_outbox)-interval '10 days'
+      created_at=(select min(created_at) from da_audit_outbox)-interval '10 days',
+      next_attempt_at=null
       where id=$1 and status='pending' and attempt_count=0
         and lease_token is null returning id`,[row.id])
     assert.equal(updated.length,1)
@@ -678,18 +696,10 @@ export async function realAuditRelayRecovery(
 
     // C: the dedicated child uses real Medusa and claim transaction, then
     // kills itself with SIGKILL. The parent never kills other CI processes.
-    // The installed native cron continues running during the real 60s
-    // lease-expiry proof above. Re-select a currently pending event here;
-    // the original third row may already have been legitimately delivered.
-    const crashCandidates=await q(`select o.id,o.created_at,o.source_audit_event_id
-      from da_audit_outbox o join da_audit_event e on e.id=o.source_audit_event_id
-      where o.status='pending' and o.deleted_at is null and o.attempt_count=0
-        and o.lease_token is null and (o.next_attempt_at is null or o.next_attempt_at<=clock_timestamp())
-        and e.deleted_at is null and e.role_context in ('owner','admin','member')
-        and e.action=any($1::text[])
-      order by o.created_at,o.id limit 20`,[actions])
-    const crashRow=crashCandidates[0]
-    assert.ok(crashRow,'BLOCKED: no fresh pending supported event remains for native crash recovery')
+    // The reserved third event remained pending but invisible to the native
+    // cron while the real lease elapsed. Make only that row due now, then
+    // let the isolated child perform the native claim and SIGKILL sequence.
+    const crashRow=crashReservation
     await prioritize(crashRow)
     const killed=spawnSync('node',[require.resolve('@medusajs/cli/cli.js'),'exec',
       './integration-tests/postgres/audit-worker.exec.ts'],{
@@ -752,7 +762,7 @@ export async function realAuditRelayRecovery(
   }finally{
     source.claimFoundationAuditOutbox=nativeClaim
     source.acknowledgeFoundationAudit=nativeAck
-    for(const row of originals)
-      await q('update da_audit_outbox set created_at=$2 where id=$1',[row.id,row.created_at])
+    for(const row of originals.values())
+      await q('update da_audit_outbox set created_at=$2,next_attempt_at=$3 where id=$1',[row.id,row.created_at,row.next_attempt_at])
   }
 }
