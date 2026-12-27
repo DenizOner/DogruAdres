@@ -28,7 +28,7 @@ export class B19Chrome {
   private managed: ManagedChrome
   readonly http: Array<{ method: string; path: string; status: number; trustedTls: boolean; phase: string }> = []
   phase = 'init'
-  onEvent?: (message: any) => void
+  onEvent?: (message: { method: string; params?: unknown }) => void
   private methodMap = new Map<string, string>()
 
   constructor(readonly origin: string, readonly label: string) {
@@ -37,17 +37,29 @@ export class B19Chrome {
       profileBaseDir: process.env.B19_DIR || undefined,
       onEvent: (m) => {
         this.onEvent?.(m)
-        if (m.method === 'Network.requestWillBeSent') {
-          this.methodMap.set(m.params.requestId, m.params.request.method)
+        const params = m.params && typeof m.params === 'object' && !Array.isArray(m.params)
+          ? m.params as Record<string, unknown>
+          : null
+        if (m.method === 'Network.requestWillBeSent' && params) {
+          const request = params.request && typeof params.request === 'object' && !Array.isArray(params.request)
+            ? params.request as Record<string, unknown>
+            : null
+          if (typeof params.requestId === 'string' && typeof request?.method === 'string') {
+            this.methodMap.set(params.requestId, request.method)
+          }
         }
-        if (m.method === 'Network.responseReceived') {
+        if (m.method === 'Network.responseReceived' && params) {
           try {
-            const r = m.params.response, u = new URL(r.url)
+            const r = params.response && typeof params.response === 'object' && !Array.isArray(params.response)
+              ? params.response as Record<string, unknown>
+              : null
+            if (!r || typeof r.url !== 'string') return
+            const u = new URL(r.url)
             if (u.origin === this.origin) {
               this.http.push({
-                method: this.methodMap.get(m.params.requestId) ?? '?',
+                method: typeof params.requestId === 'string' ? this.methodMap.get(params.requestId) ?? '?' : '?',
                 path: u.pathname,
-                status: r.status,
+                status: typeof r.status === 'number' ? r.status : 0,
                 trustedTls: r.securityState === 'secure' && !!r.securityDetails,
                 phase: this.phase,
               })
