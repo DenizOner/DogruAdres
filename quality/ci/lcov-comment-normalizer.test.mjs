@@ -73,43 +73,56 @@ test("normalizer removes DA records only for comment/blank lines and preserves e
 })
 
 
-test("normalizer removes zero-hit standalone closing-brace rows but preserves executable and branch records", () => {
+test("normalizer uses executed function evidence for function braces and drops other structural braces", () => {
   const dir = mkdtempSync(join(tmpdir(), "lcov-structural-brace-"))
   try {
     const sourcePath = "packages/api/src/example.ts"
     const source = [
       "function first() {",
-      "  return true",
+      "  run()",
       "}",
       "if (first()) {",
       "  run()",
       "}",
-    ].join("\n")
+      "function never() {",
+      "  run()",
+      "}",
+    ].join("\\n")
     mkdirSync(join(dir, "packages", "api", "src"), { recursive: true })
     writeFileSync(join(dir, sourcePath), source)
     const lcov = [
       "TN:unit",
       "SF:" + sourcePath,
+      "FN:1,first",
+      "FN:7,never",
+      "FNDA:1,first",
+      "FNDA:0,never",
+      "FNF:2",
+      "FNH:1",
       "DA:1,1",
       "DA:2,1",
       "DA:3,0",
       "DA:4,1",
       "DA:5,1",
-      "DA:6,1",
+      "DA:6,0",
+      "DA:7,0",
+      "DA:8,0",
+      "DA:9,0",
       "BRDA:4,0,0,1",
+      "LF:9",
+      "LH:5",
       "end_of_record",
       "",
-    ].join("\n")
+    ].join("\\n")
 
     const result = normalizeLcovContent(lcov, { repoRoot: dir })
-    assert.equal(result.removedRows, 1)
-    assert.match(result.content, /DA:1,1/)
-    assert.match(result.content, /DA:2,1/)
-    assert.doesNotMatch(result.content, /DA:3,0/)
+    assert.equal(result.removedRows, 2)
+    assert.match(result.content, /DA:3,1/)
+    assert.doesNotMatch(result.content, /DA:6,0/)
+    assert.doesNotMatch(result.content, /DA:9,0/)
     assert.match(result.content, /DA:4,1/)
-    assert.match(result.content, /DA:5,1/)
-    assert.match(result.content, /DA:6,1/)
     assert.match(result.content, /BRDA:4,0,0,1/)
+    assert.match(result.content, /FNDA:1,first/)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
