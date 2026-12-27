@@ -38,12 +38,12 @@ export default async function({container}:any){
     id: string
     source_audit_event_id: string
     status: string
-    created_at: Date
-    delivered_at: Date | null
-    next_attempt_at: Date | null
+    created_at: Date | string
+    delivered_at: Date | string | null
+    next_attempt_at: Date | string | null
     attempt_count: number
     lease_token: string | null
-    lease_expires_at: Date | null
+    lease_expires_at: Date | string | null
   }
 
   /**
@@ -52,9 +52,9 @@ export default async function({container}:any){
    * manual relay step. Accept PENDING and DELIVERED as intermediate states,
    * but require the same final contract: durable ACK and one Index row.
    *
-   * A pending row with a live lease is left to its current worker. Only
-   * pending/unclaimed rows are moved earlier inside this disposable database
-   * and passed to the real Access -> Index relay. Retry backoff is not cleared.
+   * A live lease is never stolen. The production claim policy permits reclaim
+   * only after lease_expires_at; this helper uses the same predicate and gives
+   * the 60-second lease a bounded expiry window. Retry backoff is never cleared.
    */
   const ensureNativeAuditEventsDelivered = async (
     events: AuditDeliveryRef[],
@@ -71,8 +71,14 @@ export default async function({container}:any){
       " attempt_count,lease_token,lease_expires_at from da_audit_outbox where id=any($1::text[])",
       [outboxIds],
     )
+    const asMillis = (value: Date | string | null): number | null =>
+      value === null ? null : new Date(value).getTime()
 
-    const deadline = Date.now() + 25000
+    const startedAt = Date.now()
+    const ordinaryDeadline = startedAt + 25000
+    // The production lease is 60 seconds. A fresh, legitimate worker claim
+    // may therefore need one lease window plus a short reconciliation margin.
+    const hardDeadline = startedAt + 90000
     let manualRuns = 0
     while (true) {
       const states = await readStates()
@@ -97,22 +103,34 @@ export default async function({container}:any){
       const pending = states.filter(row => row.status === "pending")
       if (pending.length === 0) break
 
-      // Do not steal a live claim from the normal worker. A claimed row is
-      // polled until its current transaction either commits or releases it.
-      const unclaimed = pending.filter(row => row.lease_token === null)
-      if (unclaimed.length > 0) {
-        const futureRetry = unclaimed.filter(row =>
-          row.next_attempt_at !== null &&
-          new Date(row.next_attempt_at).getTime() > Date.now(),
-        )
-        assert.equal(futureRetry.length, 0,
-          "BLOCKED: " + label + " contains a deferred retry whose production backoff has not elapsed")
+      const now = Date.now()
+      const futureRetry = pending.filter(row => {
+        const retryAt = asMillis(row.next_attempt_at)
+        return retryAt !== null && retryAt > now
+      })
+      assert.equal(futureRetry.length, 0,
+        "BLOCKED: " + label + " contains a deferred retry whose production backoff has not elapsed")
 
-        const ids = unclaimed.map(row => row.id)
+      // Match claimAuditDelivery exactly: lease_expires_at NULL or expired
+      // is reclaimable, regardless of whether an expired lease token remains.
+      // A lease that is still live stays owned by its existing worker.
+      const claimable = pending.filter(row => {
+        const leaseExpiry = asMillis(row.lease_expires_at)
+        return leaseExpiry === null || leaseExpiry <= now
+      })
+      const liveLeases = pending.filter(row => {
+        const leaseExpiry = asMillis(row.lease_expires_at)
+        return leaseExpiry !== null && leaseExpiry > now
+      })
+
+      if (claimable.length > 0) {
+        const ids = claimable.map(row => row.id)
         const scheduled = await q(
           "update da_audit_outbox set created_at=(select min(created_at) from da_audit_outbox)" +
           " - interval '10 days' + (array_position($1::text[],id)-1)*interval '1 second'" +
-          " where id=any($1::text[]) and status='pending' and lease_token is null returning id",
+          " where id=any($1::text[]) and status='pending'" +
+          " and (lease_expires_at is null or lease_expires_at<=clock_timestamp())" +
+          " and (next_attempt_at is null or next_attempt_at<=clock_timestamp()) returning id",
           [ids],
         )
         // A scheduled worker can win between our read and UPDATE. Re-read
@@ -129,14 +147,23 @@ export default async function({container}:any){
         }
       }
 
+      const latestLeaseExpiry = liveLeases.reduce((latest, row) => {
+        const expiry = asMillis(row.lease_expires_at) ?? 0
+        return Math.max(latest, expiry)
+      }, 0)
+      const deadline = Math.min(
+        hardDeadline,
+        Math.max(ordinaryDeadline, latestLeaseExpiry + 10000),
+      )
       if (Date.now() >= deadline) {
         const latest = await readStates()
         throw new Error(
-          "BLOCKED: " + label + " did not reach durable delivery within 25s; " +
+          "BLOCKED: " + label + " did not reach durable delivery before the lease deadline; " +
           latest.map(row =>
             row.id + ":" + row.status + ":attempt=" + row.attempt_count +
             ":lease=" + (row.lease_token ? "active" : "none") +
-            ":next=" + (row.next_attempt_at ? "deferred" : "due"),
+            ":lease_expires_at=" + (row.lease_expires_at ? new Date(row.lease_expires_at).toISOString() : "none") +
+            ":next=" + (row.next_attempt_at ? new Date(row.next_attempt_at).toISOString() : "due"),
           ).join(", "),
         )
       }
