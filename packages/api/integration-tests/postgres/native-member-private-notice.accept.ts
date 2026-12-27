@@ -8,12 +8,51 @@ import assert from "node:assert/strict"
 import {randomBytes} from "node:crypto"
 import {createServer} from "node:net"
 import {runOwnerClosingEmailTick} from "../../src/jobs/dogruadres-platform-closing-email"
+import type { MedusaContainer } from "@medusajs/framework/types"
 import {until} from "./managed-chrome-browser"
 import type {B06Chrome} from "./mfa-enrollment-ui-browser"
 
+type DbRow = Record<string, unknown>
+type TestQuery = (sql: string, params?: unknown[]) => Promise<DbRow[]>
+type OwnerClosingResponse = {
+  status: number
+  cache?: string | null
+  body: {
+    state: string
+    seller_id?: string
+    version?: number
+    can_withdraw?: boolean
+    permanent_finalization_enabled: boolean
+    email_notice: {
+      status: string
+      attempts: number
+      smtp_accepted: boolean
+      mailbox_delivery_verified: boolean
+    }
+    notification_coverage: {
+      protected_owners: number
+      personal_receipts: number
+      mailbox_delivery_verified: boolean
+    }
+  }
+}
+type NotificationBellResponse = {
+  status: number
+  cache?: string | null
+  body: {
+    notifications: Array<{ title?: string; context?: string | null }>
+    unread_count: number
+  }
+}
+type OwnerMailActorRow = {
+  auth_identity_id: string
+  actor_id: string
+  email: string
+}
+
 export async function verifyB22CoownerNativeMemberReadback(input:{
-  browser:B06Chrome;reviewer:B06Chrome;container:any;
-  q:(sql:string,params?:any[])=>Promise<any[]>;
+  browser:B06Chrome;reviewer:B06Chrome;container:MedusaContainer;
+  q:TestQuery;
   personA:string;personB:string;memberMembershipId:string;
   orgA:string;orgB:string;orgName:string;ownerStoreId:string;emailA:string;emailB:string;
 }):Promise<void>{
@@ -23,12 +62,12 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
   // the approved Owner UI above established B's actual Member/Seller
   // link. At this point B remains an ordinary Organization Member. This
   // task-owned PG16 role fixture is NOT an Owner-promotion product API.
-  const privateClosing=async(actor:B06Chrome,orgId:string)=>
+  const privateClosing=(actor:B06Chrome,orgId:string):Promise<OwnerClosingResponse>=>
     actor.callFunction("async function(org,seller){"+
       "const r=await fetch('/organization/store-owner-closing?'+new URLSearchParams("+
       "{organization_id:org,seller_id:seller}),{cache:'no-store'});"+
       "return {status:r.status,body:await r.json(),cache:r.headers.get('cache-control')}}",
-      orgId,ownerStoreId)
+      orgId,ownerStoreId) as Promise<OwnerClosingResponse>
   const ownerMembership=await q("select id,role,status,protected_owner,revoked_at "+
     "from da_organization_membership where id=$1 and person_id=$2 "+
     "and organization_id=$3 and deleted_at is null",
@@ -49,16 +88,16 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
   assert.equal(latestEvent.length,1)
   const receipts=await q("select person_id from da_notification_receipt "+
     "where audit_event_id=$1 order by person_id",[latestEvent[0].source_audit_event_id])
-  assert.deepEqual(receipts.map((r:any)=>r.person_id).sort(),
+  assert.deepEqual(receipts.map((r)=>r.person_id).sort(),
     [personA,personB].sort())
   // #275: use this already-disposable real Owner A/Owner B fixture for
   // the personal notification-bell security boundary, not an SQL mock.
-  const readBell=async(actor:B06Chrome,selectedOrg="")=>
+  const readBell=(actor:B06Chrome,selectedOrg=""):Promise<NotificationBellResponse>=>
     actor.callFunction("async function(org){"+
       "const suffix=org?'?organization='+encodeURIComponent(org):'';"+
       "const r=await fetch('/organization/notifications'+suffix,{cache:'no-store'});"+
       "return {status:r.status,body:await r.json(),cache:r.headers.get('cache-control')}}",
-      selectedOrg)
+      selectedOrg) as Promise<NotificationBellResponse>
   const [ownReceipt]=await q("select id,read_at from da_notification_receipt "+
     "where person_id=$1 and audit_event_id=$2",
     [personA,latestEvent[0].source_audit_event_id])
@@ -69,10 +108,10 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
   assert.equal(companyBell.status,200)
   assert.ok(String(personalBell.cache).includes("no-store"))
   const withdrawnTitle="Mağaza kapatma talebi geri çekildi"
-  assert.equal(personalBell.body.notifications.some((n:any)=>
+  assert.equal(personalBell.body.notifications.some((n)=>
     n.title===withdrawnTitle||n.context===orgName),false,
     "Personal bell cannot expose company Store events or company names")
-  assert.equal(companyBell.body.notifications.some((n:any)=>
+  assert.equal(companyBell.body.notifications.some((n)=>
     n.title===withdrawnTitle&&n.context===orgName),true,
     "Verified Owner in selected Company must still read its own company notice")
   assert.equal(companyBell.body.unread_count>=personalBell.body.unread_count+
@@ -170,7 +209,7 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
           "coverageRendered:text.includes('Korunan Owner bildirim kayıtları: 2/2'),"+
           "queuedNoticeRendered:text.includes('Kişisel bildirim kaydedildi; e-posta denemesi sırada.')}}",
           ownerStoreId)
-      }catch{}
+      }catch{state={available:false}}
       const http=reviewer.http.filter(x=>x.path.startsWith('/organization/store-owner-closing'))
         .slice(-5).map(x=>({method:x.method,status:x.status}))
       throw new Error("B22 co-owner closing UI diagnostic: "+
@@ -269,11 +308,11 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
  * never turn SMTP 250 into mailbox delivery or mutate production data.
  */
 async function verifyLinkedNativeMemberOwnerMail(input:{
-  reviewer:B06Chrome;container:any;
-  q:(sql:string,params?:any[])=>Promise<any[]>;
+  reviewer:B06Chrome;container:MedusaContainer;
+  q:TestQuery;
   personA:string;personB:string;latestEvent:string;emailB:string;
   orgName:string;ownerStoreId:string;
-  privateClosing:()=>Promise<any>;
+  privateClosing:()=>Promise<OwnerClosingResponse>;
 }){
   const {reviewer,container,q,personA,personB,latestEvent,emailB,
     orgName,ownerStoreId,privateClosing}=input
@@ -294,7 +333,7 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
   assert.equal(source.length,1)
   const receipts=await q("select person_id from da_notification_receipt "+
     "where audit_event_id=$1 order by person_id",[latestEvent])
-  assert.deepEqual(receipts.map((x:any)=>x.person_id).sort(),
+  assert.deepEqual(receipts.map((x)=>x.person_id).sort(),
     [personA,personB].sort())
   const insertedA=await q("insert into da_store_owner_closing_email "+
     "(audit_event_id,person_id,next_attempt_at) "+
@@ -320,7 +359,7 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
   const [actor]=await q("select b.auth_identity_id,b.actor_id,u.email "+
     "from da_login_binding b join public.user u on u.id=b.actor_id "+
     "where b.person_id=$1 and b.actor_type='user' and b.revoked_at is null "+
-    "and b.verified_at is not null and u.deleted_at is null",[personB])
+    "and b.verified_at is not null and u.deleted_at is null",[personB]) as OwnerMailActorRow[]
   assert.ok(actor)
   assert.equal(actor.email,emailB)
   const nativeAuth=container.resolve("auth")
@@ -341,7 +380,7 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
   const proofs=await nativeAuth.listAuthVerifications({
     auth_identity_id:actor.auth_identity_id,entity_type:"email"
   },{take:null})
-  assert.equal(proofs.some((x:any)=>x.verified_at&&!x.deleted_at),false)
+  assert.equal(proofs.some((x)=>x.verified_at&&!x.deleted_at),false)
   const sockets=new Set<import("node:net").Socket>()
   const seen={recipients:[] as string[],ids:[] as string[],data:0,denied:0}
   const server=createServer(socket=>{
@@ -410,7 +449,7 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
     assert.equal(def.length,1)
     aDeferred=true
     process.env.NODE_ENV="test"
-    await runOwnerClosingEmailTick(scoped as any)
+    await runOwnerClosingEmailTick(scoped as unknown as MedusaContainer)
     let b=await q("select attempts,last_result,message_id,accepted_at "+
       "from da_store_owner_closing_email where audit_event_id=$1 and person_id=$2",
       [latestEvent,personB])
@@ -434,14 +473,14 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
     const fresh=await nativeAuth.listAuthVerifications({
       auth_identity_id:actor.auth_identity_id,entity_type:"email"
     },{take:null})
-    assert.equal(fresh.some((x:any)=>x.id===proofId&&x.verified_at&&!x.deleted_at),true)
+    assert.equal(fresh.some((x)=>x.id===proofId&&x.verified_at&&!x.deleted_at),true)
     const due=await q("update da_store_owner_closing_email "+
       "set next_attempt_at=clock_timestamp()-interval '1 second' "+
       "where audit_event_id=$1 and person_id=$2 and attempts=1 "+
       "and last_result='unverified_identity' returning person_id",
       [latestEvent,personB])
     assert.equal(due.length,1)
-    await runOwnerClosingEmailTick(scoped as any)
+    await runOwnerClosingEmailTick(scoped as unknown as MedusaContainer)
     b=await q("select attempts,last_result,message_id,accepted_at "+
       "from da_store_owner_closing_email where audit_event_id=$1 and person_id=$2",
       [latestEvent,personB])
@@ -495,7 +534,7 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
     assert.equal(await reviewer.eval(
       "document.getElementById('store-owner-closing-status').getAttribute('role')"),
       "status","Live status must remain accessible")
-    await runOwnerClosingEmailTick(scoped as any)
+    await runOwnerClosingEmailTick(scoped as unknown as MedusaContainer)
     assert.equal(seen.data,1,"Immediate worker replay must not resend")
     process.stdout.write(
       "PASS B22 Chrome/HTTPS/PG16: real SellerMember link then native "+
@@ -515,14 +554,14 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
     // positive mail scenario must leave the surrounding B22 browser fixture
     // able to perform later real password + MFA recovery logins.
     if(retiredFixtureProofs.length){
-      const originalIds=retiredFixtureProofs.map((row:any)=>row.id).sort()
+      const originalIds=retiredFixtureProofs.map((row)=>row.id).sort()
       const restored=await q(
         "update auth_verification set deleted_at=null "+
         "where auth_identity_id=$1 and id=any($2::text[]) "+
         "and deleted_at is not null returning id",
         [actor.auth_identity_id,originalIds]
       )
-      assert.deepEqual(restored.map((row:any)=>row.id).sort(),originalIds,
+      assert.deepEqual(restored.map((row)=>row.id).sort(),originalIds,
         "Restore every original synthetic verified-email proof after the isolated SMTP test")
     }
     if(aDeferred){
@@ -554,8 +593,8 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
  * changing A's original schedule or claiming external mailbox delivery.
  */
 export async function verifyB22LateProtectedOwnerClosingNotice(input:{
-  browser:B06Chrome;reviewer:B06Chrome;container:any;
-  q:(sql:string,params?:any[])=>Promise<any[]>;
+  browser:B06Chrome;reviewer:B06Chrome;container:MedusaContainer;
+  q:TestQuery;
   personA:string;personB:string;memberMembershipId:string;
   organizationId:string;sellerId:string
 }):Promise<void>{
@@ -566,9 +605,9 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
   assert.notEqual(personA,personB)
   const path="/organization/store-owner-closing?"+
     new URLSearchParams({organization_id:organizationId,seller_id:sellerId})
-  const get=(b:B06Chrome)=>b.callFunction(
+  const get=(b:B06Chrome):Promise<OwnerClosingResponse>=>b.callFunction(
     "async function(path){const r=await fetch(path,{cache:'no-store'});"+
-    "return {status:r.status,body:await r.json()}}",path)
+    "return {status:r.status,body:await r.json()}}",path) as Promise<OwnerClosingResponse>
   const write=async(action:"start"|"withdraw",version:number)=>
     browser.callFunction(
       "async function(args){const x=JSON.parse(args);"+
@@ -604,7 +643,7 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
   const eventId=source[0].source_audit_event_id
   const beforeRecipients=await q("select person_id from da_notification_receipt "+
     "where audit_event_id=$1 order by person_id",[eventId])
-  assert.deepEqual(beforeRecipients.map((r:any)=>r.person_id),[personA],
+  assert.deepEqual(beforeRecipients.map((r)=>r.person_id),[personA],
     "The later Owner must not already have a historical creation-time receipt")
   const beforeAudit=await q("select e.id,e.occurred_at,x.id as outbox_id "+
     "from da_audit_event e join da_audit_outbox x "+
@@ -627,9 +666,9 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
     await browser.send("Page.bringToFront")
     await browser.send("Page.reload",{ignoreCache:true})
     await browser.wait("!document.getElementById('workspace').hidden")
-    await browser.select(org.name,"owner")
+    await browser.select(orgName,"owner")
     await browser.ready()
-    const postBefore=browser.http.filter((item:any)=>
+    const postBefore=browser.http.filter((item)=>
       item.method==="POST"&&item.path==="/organization/memberships"&&
       item.status===200).length
     await browser.button("Korumalı Owner yap "+memberMembershipId)
@@ -640,7 +679,7 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
       return rows.length===1&&rows[0].role==="owner"&&
         rows[0].protected_owner===true&&rows[0].status==="active"
     },20000,"real Owner HTTPS promotion before late closing notice")
-    await until(async()=>browser.http.filter((item:any)=>
+    await until(async()=>browser.http.filter((item)=>
       item.method==="POST"&&item.path==="/organization/memberships"&&
       item.status===200).length>=postBefore+1,
     20000,"real protected Owner promotion POST 200")
@@ -653,10 +692,10 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
     assert.equal(promotion.length,beforePromotion.length+1,
       "Real Owner promotion must commit one NEW canonical audit")
     for(const historical of beforePromotion)
-      assert.deepEqual(promotion.find((x:any)=>x.id===historical.id),historical,
+      assert.deepEqual(promotion.find((x)=>x.id===historical.id),historical,
         "Existing membership audit/outbox must remain unchanged")
-    const added=promotion.filter((x:any)=>
-      !beforePromotion.some((prev:any)=>prev.id===x.id))
+    const added=promotion.filter((x)=>
+      !beforePromotion.some((prev)=>prev.id===x.id))
     assert.equal(added.length,1)
     assert.equal(added[0].actor_person_id,personA)
     assert.equal(added[0].outboxes,1)
@@ -675,26 +714,26 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
     // claim failure and canonical retry time, NOT SMTP 250 or delivery.
     const scoped={resolve:(key:string)=>key==="dogruadresAccess"?
       {getActiveSmtpConfig:async()=>null}:container.resolve(key)}
-    await runOwnerClosingEmailTick(scoped as any)
+    await runOwnerClosingEmailTick(scoped as unknown as MedusaContainer)
     const receipts=await q("select person_id from da_notification_receipt "+
       "where audit_event_id=$1 order by person_id",[eventId])
-    assert.deepEqual(receipts.map((r:any)=>r.person_id).sort(),
+    assert.deepEqual(receipts.map((r)=>r.person_id).sort(),
       [personA,personB].sort())
     const rows=await q("select person_id,attempts,last_result,next_attempt_at,"+
       "late_schedule_at,message_id,accepted_at from da_store_owner_closing_email "+
       "where audit_event_id=$1 order by person_id",[eventId])
     assert.equal(rows.length,2)
-    const byPerson=new Map(rows.map((r:any)=>[r.person_id,r]))
-    const a=byPerson.get(personA) as any
-    const b=byPerson.get(personB) as any
+    const byPerson=new Map(rows.map((r)=>[r.person_id,r]))
+    const a=byPerson.get(personA)
+    const b=byPerson.get(personB)
     assert.ok(a&&b)
     assert.equal(a.late_schedule_at,null)
-    assert.equal(new Date(a.next_attempt_at).getTime()-
-      new Date(beforeAudit[0].occurred_at).getTime(),86400000,
+    assert.equal(new Date(String(a.next_attempt_at)).getTime()-
+      new Date(String(beforeAudit[0].occurred_at)).getTime(),86400000,
       "Original Owner keeps exact original +24h slot")
     assert.ok(b.late_schedule_at,"Only the later Owner gets a new schedule")
-    assert.equal(new Date(b.next_attempt_at).getTime()-
-      new Date(b.late_schedule_at).getTime(),86400000,
+    assert.equal(new Date(String(b.next_attempt_at)).getTime()-
+      new Date(String(b.late_schedule_at)).getTime(),86400000,
       "Later Owner's next retry is +24h after enrollment, not the old event")
     for(const x of [a,b]){
       assert.equal(x.attempts,1)
@@ -713,7 +752,7 @@ export async function verifyB22LateProtectedOwnerClosingNotice(input:{
     const beforeReplay=await q("select person_id,attempts,last_result,"+
       "next_attempt_at,late_schedule_at from da_store_owner_closing_email "+
       "where audit_event_id=$1 order by person_id",[eventId])
-    await runOwnerClosingEmailTick(scoped as any)
+    await runOwnerClosingEmailTick(scoped as unknown as MedusaContainer)
     assert.deepEqual(await q("select person_id,attempts,last_result,"+
       "next_attempt_at,late_schedule_at from da_store_owner_closing_email "+
       "where audit_event_id=$1 order by person_id",[eventId]),beforeReplay,
