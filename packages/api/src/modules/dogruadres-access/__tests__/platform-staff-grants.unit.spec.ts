@@ -90,7 +90,7 @@ describe("PlatformStaffOperations (KM-16/KM-17)", () => {
         action: "platform.staff_grant_assigned",
         target_id: "daprs_target",
         previous_values: undefined,
-        new_values: { task: "job.moderate", resource: "platform", expires_at: null, reason: "Job Board moderation" },
+        new_values: expect.objectContaining({ person_id: "daprs_target", task: "job.moderate", resource: "platform", expires_at: null, reason: "Job Board moderation" }),
       })],
       f.context,
     )
