@@ -410,7 +410,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
    * supplies its active transaction manager. Opening or decorating an
    * independent transaction here would break the atomic authorization boundary.
    */
-  async personalLockJobAuthorizationScope(personId:string,organizationId:string,context:Context={}):Promise<boolean>{
+  async personalLockJobAuthorizationScope(personId:string,organizationId:string,context:Context):Promise<boolean>{
     if(!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId)||!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))return false
     const db=securitySql(context.transactionManager)
     // Keep the Access lock order: Organization permission groups first, then
