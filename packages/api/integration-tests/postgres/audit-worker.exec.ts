@@ -72,7 +72,9 @@ export default async function({container}:any){
       [outboxIds],
     )
     const asMillis = (value: Date | string | null): number | null =>
-      value === null ? null : new Date(value).getTime()
+      value === null ? null : value instanceof Date ? value.getTime() : new Date(value).getTime()
+    const asIso = (value: Date | string | null): string =>
+      value === null ? "none" : value instanceof Date ? value.toISOString() : new Date(value).toISOString()
 
     const startedAt = Date.now()
     const ordinaryDeadline = startedAt + 25000
@@ -162,8 +164,8 @@ export default async function({container}:any){
           latest.map(row =>
             row.id + ":" + row.status + ":attempt=" + row.attempt_count +
             ":lease=" + (row.lease_token ? "active" : "none") +
-            ":lease_expires_at=" + (row.lease_expires_at ? new Date(row.lease_expires_at).toISOString() : "none") +
-            ":next=" + (row.next_attempt_at ? new Date(row.next_attempt_at).toISOString() : "due"),
+            ":lease_expires_at=" + asIso(row.lease_expires_at) +
+            ":next=" + asIso(row.next_attempt_at),
           ).join(", "),
         )
       }
