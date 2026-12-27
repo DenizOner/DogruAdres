@@ -542,7 +542,7 @@ describe("VehiclesPage component authorization and organization races", () => {
       await flushVehiclePagePromises()
 
       tree = renderVehiclePage()
-      const loadOrganizationA = vehiclePageHooks.effects[2]
+      const loadOrganizationA = vehiclePageHooks.effects[3]
       loadOrganizationA?.()
       await flushVehiclePagePromises()
       expect(vehiclePageHooks.states[7]).toBe(true)
@@ -583,7 +583,7 @@ describe("VehiclesPage component authorization and organization races", () => {
 
       // A 401 from the next organization also fails closed.
       tree = renderVehiclePage()
-      vehiclePageHooks.effects[2]?.()
+      vehiclePageHooks.effects[3]?.()
       await flushVehiclePagePromises()
       expect(vehiclePageHooks.states[7]).toBe(false)
 
@@ -591,7 +591,7 @@ describe("VehiclesPage component authorization and organization races", () => {
       header = findVehiclePageElement(tree, VehiclePageHeaderStub)
       header!.props.setActiveOrg(organizationC)
       tree = renderVehiclePage()
-      vehiclePageHooks.effects[2]?.()
+      vehiclePageHooks.effects[3]?.()
       await flushVehiclePagePromises()
       expect(vehiclePageHooks.states[7]).toBe(false)
       expect(vehiclePageHooks.states[15]).toBe("vehicles.errorVehicleConnection")
@@ -600,7 +600,7 @@ describe("VehiclesPage component authorization and organization races", () => {
       header = findVehiclePageElement(tree, VehiclePageHeaderStub)
       header!.props.setActiveOrg(organizationD)
       tree = renderVehiclePage()
-      vehiclePageHooks.effects[2]?.()
+      vehiclePageHooks.effects[3]?.()
       await flushVehiclePagePromises()
       expect(vehiclePageHooks.states[5]).toBe(false)
       expect(vehiclePageHooks.states[6]).toBe(false)
@@ -634,7 +634,7 @@ describe("VehiclesPage component authorization and organization races", () => {
       await flushVehiclePagePromises()
 
       tree = renderVehiclePage()
-      vehiclePageHooks.effects[2]?.()
+      vehiclePageHooks.effects[3]?.()
       await flushVehiclePagePromises()
 
       // Set valid form data and start a create while CSRF is pending.
@@ -664,7 +664,7 @@ describe("VehiclesPage component authorization and organization races", () => {
       // also discarded by the organization switch.
       headerForCreate!.props.setActiveOrg(organizationA)
       tree = renderVehiclePage()
-      vehiclePageHooks.effects[2]?.()
+      vehiclePageHooks.effects[3]?.()
       await flushVehiclePagePromises()
       vehiclePageHooks.states[9] = "delete"
       vehiclePageHooks.states[10] = vehicle
