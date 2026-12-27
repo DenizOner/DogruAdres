@@ -204,11 +204,11 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   @InjectTransactionManager()
   changeMembership(input: ChangeMembershipInput, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().changeMembership(input, sharedContext) }
   @InjectTransactionManager()
-  createOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().createOrganizationInvitation(input, sharedContext) }
+  createOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["createOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().createOrganizationInvitation(input, sharedContext) }
   @InjectTransactionManager()
-  revokeOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().revokeOrganizationInvitation(input, sharedContext) }
+  revokeOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["revokeOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().revokeOrganizationInvitation(input, sharedContext) }
   @InjectTransactionManager()
-  acceptOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().acceptOrganizationInvitation(input, sharedContext) }
+  acceptOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["acceptOrganizationInvitation"]>[0], @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().acceptOrganizationInvitation(input, sharedContext) }
   private nativeMfa_(context: Context) {
     return new NativeMfaOperations(
       securitySql(context.transactionManager),
@@ -491,15 +491,15 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   private permissionGroups_() { return new PermissionGroupOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   private ownerRemovals_() { return new OwnerRemovalOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   private accountLifecycle_() { return new AccountLifecycleOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
-  private emailChange_(container?: any) { return new EmailChangeOperations(container, this.persistAuditEventsWithOutbox_.bind(this)) }
-  @InjectTransactionManager() async personalRequestEmailChange(token:string,input:{new_email:string}, @MedusaContext() context:Context={}, container?: any) { return this.emailChange_(container).personalRequestEmailChange(token, input, context, container) }
-  @InjectTransactionManager() async personalApplyEmailChange(token:string,input:{change_id:string;verify_token:string;verified_email?:string}, @MedusaContext() context:Context={}, container?: any) { return this.emailChange_(container).personalApplyEmailChange(token, input, context, container) }
+  private emailChange_(container?: unknown) { return new EmailChangeOperations(container, this.persistAuditEventsWithOutbox_.bind(this)) }
+  @InjectTransactionManager() async personalRequestEmailChange(token:string,input:{new_email:string}, @MedusaContext() context:Context={}, container?: unknown) { return this.emailChange_(container).personalRequestEmailChange(token, input, context, container) }
+  @InjectTransactionManager() async personalApplyEmailChange(token:string,input:{change_id:string;verify_token:string;verified_email?:string}, @MedusaContext() context:Context={}, container?: unknown) { return this.emailChange_(container).personalApplyEmailChange(token, input, context, container) }
   @InjectTransactionManager() async personalCancelEmailChange(token:string,input:{change_id:string}, @MedusaContext() context:Context={}) { return this.emailChange_().personalCancelEmailChange(token, input, context) }
   private exceptionalRecovery_() { return new ExceptionalRecoveryOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   @InjectTransactionManager() async personalRequestExceptionalRecovery(token:string, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalRequestExceptionalRecovery(token, context) }
   @InjectTransactionManager() async personalProveExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalProveExceptionalRecovery(token, input, context) }
   @InjectTransactionManager() async personalDecideExceptionalRecovery(token:string,input:{request_id:string;outcome:"approved"|"rejected";reason?:string}, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalDecideExceptionalRecovery(token, input, context) }
-  @InjectTransactionManager() async personalConsumeExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}, container?: any) { return this.exceptionalRecovery_().personalConsumeExceptionalRecovery(token, input, context, container) }
+  @InjectTransactionManager() async personalConsumeExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}, container?: unknown) { return this.exceptionalRecovery_().personalConsumeExceptionalRecovery(token, input, context, container) }
   @InjectTransactionManager() async personalCancelExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalCancelExceptionalRecovery(token, input, context) }
   @InjectTransactionManager() async personalListExceptionalRecoveries(token:string, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalListExceptionalRecoveries(token, context) }
   private appearance_() { return new AppearancePreferencesOperations(this) }
