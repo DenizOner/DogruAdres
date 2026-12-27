@@ -543,8 +543,8 @@ export async function verifyOwnerClosingBrowser(input:{
     assert.equal(expired.body.remaining_seconds,0)
     assert.equal(expired.body.permanent_finalization_enabled,false)
     assert.deepEqual(expired.body.notification_coverage,{
-      protected_owners:2,personal_receipts:0,mailbox_delivery_verified:false
-    },"Synthetic expired event has no mandatory in-account delivery records")
+      protected_owners:2,personal_receipts:2,mailbox_delivery_verified:false
+    },"Expired Owner state must expose both canonical in-account receipts without claiming mailbox delivery")
     // The actual authorized Owner screen must stop calling an expired
     // waiting period a countdown. Do not display a completed/terminated
     // Store, release its name, or enable a withdrawal after the deadline.
