@@ -572,7 +572,7 @@ test("a Postgres-folder browser helper selects browser acceptance, not the stand
   assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
 });
 
-test("B22 audit worker acceptance selects both PostgreSQL and browser acceptance", () => {
+test("native audit worker acceptance selects database and browser verification", () => {
   const path = "packages/api/integration-tests/postgres/audit-worker.exec.ts";
   assert.deepEqual(classifyPathTags(path), ["pg-test", "browser-test"]);
   const p = plan([F(path)]);
