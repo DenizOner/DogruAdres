@@ -489,6 +489,9 @@ test("path tags cover the main surfaces", () => {
   assert.ok(classifyPathTags("docs/guide.md").includes("docs"));
   assert.deepEqual(classifyPathTags("quality/automation/review-gate.mjs"), ["governance-tooling"]);
   assert.ok(classifyPathTags("quality/ci/ci-impact-plan.mjs").includes("ci-tooling"));
+  assert.deepEqual(classifyPathTags("codecov.yml"), ["ci-tooling"]);
+  assert.deepEqual(classifyPathTags("infra/redis/users.acl.template"), ["security-policy"]);
+  assert.deepEqual(classifyPathTags("quality/dast/real-api-security-headers.mjs"), ["security-policy"]);
   assert.deepEqual(classifyPathTags("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts"), ["browser-test"]);
   const authFixtureTags = classifyPathTags("packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts");
   assert.ok(authFixtureTags.includes("pg-test"));
