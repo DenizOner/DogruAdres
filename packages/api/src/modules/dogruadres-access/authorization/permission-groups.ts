@@ -63,8 +63,8 @@ export class PermissionGroupOperations {
   constructor(
     // Retained for constructor symmetry with sibling operation classes;
     // all persistence here goes through raw SQL + the audit helper.
-    _svc: any,
-    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<any[]>,
+    _svc: unknown,
+    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<Array<{ id: string }>>,
   ) { void _svc }
 
   private async requireProtectedOwner(db: SecuritySql, token: string, org: string, action: OrganizationAction) {
@@ -179,7 +179,7 @@ export class PermissionGroupOperations {
        order by g.is_system_owner_group desc, g.name, g.id`,
       [org],
     )
-    return rows.map((r: any) => ({
+    return rows.map((r: Record<string, unknown>) => ({
       id: r.id,
       name: r.name,
       is_system_owner_group: r.is_system_owner_group === true,
@@ -591,7 +591,7 @@ export class PermissionGroupOperations {
             and g.is_system_owner_group = false`,
         [membershipId],
       )
-      const groups = groupRows.map((g: any) => ({
+      const groups = groupRows.map((g: Record<string, unknown>) => ({
         id: String(g.id),
         name: String(g.name),
         actions: (Array.isArray(g.actions) ? g.actions : []).filter(
