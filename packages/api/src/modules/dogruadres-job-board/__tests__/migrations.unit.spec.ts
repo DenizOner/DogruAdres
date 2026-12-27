@@ -108,7 +108,7 @@ describe("Job Board production migrations", () => {
     expect(sql).toContain('before truncate on "da_job_candidate_employment"')
     expect(sql).toContain("SECURITY DEFINER")
     expect(sql).toContain("append-only audit source/outbox")
-    expect(sql).not.toMatch(/\\bset_config\\s*\\(|\\bsession_replication_role\\s*=|alter\\s+table[^;]*\\bdisable\\s+trigger\\b/i)
+    expect(sql).not.toMatch(/\bset_config\s*\(|\bsession_replication_role\s*=|alter\s+table[^;]*\bdisable\s+trigger\b/i)
     await expect(makeMigration(Migration20261228120000).down()).rejects.toThrow("#589")
   })
 
