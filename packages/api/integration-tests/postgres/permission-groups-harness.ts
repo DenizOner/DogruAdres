@@ -58,7 +58,7 @@ export function identityCoreOperationsForTest(tx: any, sqlBind: (tx: any, text: 
   core.svc = service
   const persist = core.persistAuditEventsWithOutbox.bind(core)
   const ops = new PermissionGroupOperations(service, persist)
-  const staffOps = new PlatformStaffOperations(service, persist)
+  const staffOps = new PlatformStaffOperations(persist)
   const ownerRemovals = new OwnerRemovalOperations(service, persist)
   const accountLifecycle = new AccountLifecycleOperations(service, persist)
   const emailChange = new EmailChangeOperations(service, persist)
