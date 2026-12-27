@@ -513,7 +513,15 @@ export class PermissionGroupOperations {
        where membership_id = ? and action = ? and deleted_at is null`,
       [membershipId, action],
     )
-    const mode = (personal.length === 1 ? personal[0].mode : null) as PersonalPermissionMode | null
+    // Duplicate or malformed active rows are ambiguous security state. Fail
+    // closed before group lookup instead of letting another source mask it.
+    if (personal.length > 1) return false
+    const modeValue = personal.length === 1 ? personal[0].mode : null
+    if (modeValue !== null && modeValue !== "allow" && modeValue !== "deny" && modeValue !== "inherit") {
+      return false
+    }
+    const mode = modeValue as PersonalPermissionMode | null
+    if (mode === "deny") return false
     const groups = await db.execute(
       `select g.actions from da_organization_permission_group_member gm
        join da_organization_permission_group g on g.id = gm.group_id
@@ -531,7 +539,11 @@ export class PermissionGroupOperations {
         }
       }
     }
-    return effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
+    const auditedGrant = effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
+    // Membership-based baseline permissions remain available when no
+    // explicit personal/group grant exists. All delegated actions still
+    // pass through the one central policy, including its non-delegable list.
+    return organizationActionAllowed(m.role, action, m.protected_owner === true, auditedGrant)
   }
 
   /** HR-REM-03 (#253): per-action effective-permission breakdown for ONE
