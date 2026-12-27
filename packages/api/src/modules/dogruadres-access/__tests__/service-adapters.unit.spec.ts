@@ -134,6 +134,25 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     expect(cancel).toHaveBeenCalledWith(
       "synthetic-token", { change_id: "change_1" }, context,
     )
+
+    // The decorator owns the no-context path and opens a transaction on
+    // baseRepository_; exercise it without weakening the service contract.
+    await expect(service.personalRequestEmailChange(
+      "synthetic-token", { new_email: "new@example.test" }, undefined, container,
+    )).resolves.toBe(requestResult)
+    await expect(service.personalApplyEmailChange(
+      "synthetic-token", { change_id: "change_1", verify_token: "verify_1" }, undefined, container,
+    )).resolves.toBe(applyResult)
+    expect(request).toHaveBeenNthCalledWith(
+      2, "synthetic-token", { new_email: "new@example.test" },
+      expect.objectContaining({ transactionManager: expect.any(Object) }), container,
+    )
+    expect(apply).toHaveBeenNthCalledWith(
+      2, "synthetic-token", { change_id: "change_1", verify_token: "verify_1" },
+      expect.objectContaining({ transactionManager: expect.any(Object) }), container,
+    )
+    const repository = Reflect.get(service, "baseRepository_") as { transaction: jest.Mock }
+    expect(repository.transaction).toHaveBeenCalledTimes(2)
   })
 
   it("creates the platform staff-grant adapter through the public service delegate", async () => {
@@ -163,6 +182,18 @@ describe("DogruadresAccessModuleService operation adapters", () => {
     expect(consume).toHaveBeenCalledWith(
       "synthetic-token", { request_id: "recovery_1" }, context, container,
     )
+
+    // The decorated method must still open the repository transaction when
+    // its caller omits Context but supplies the optional operation container.
+    await expect(service.personalConsumeExceptionalRecovery(
+      "synthetic-token", { request_id: "recovery_1" }, undefined, container,
+    )).resolves.toBe(result)
+    expect(consume).toHaveBeenNthCalledWith(
+      2, "synthetic-token", { request_id: "recovery_1" },
+      expect.objectContaining({ transactionManager: expect.any(Object) }), container,
+    )
+    const repository = Reflect.get(service, "baseRepository_") as { transaction: jest.Mock }
+    expect(repository.transaction).toHaveBeenCalledTimes(1)
   })
 
   it("delegates exceptional-recovery requests with the exact transaction context", async () => {
