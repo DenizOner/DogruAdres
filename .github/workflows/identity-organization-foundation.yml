@@ -9,11 +9,11 @@ on:
         type: choice
         options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, b22-ui, b22-audit, closure-20x]
       chrome_core_shard:
-        description: Chrome Core execution shard (all, q1-q2, q3-q4)
+        description: Chrome Core execution shard (all, q1, q2, q3, q4)
         required: false
         type: choice
         default: all
-        options: [all, q1-q2, q3-q4]
+        options: [all, q1, q2, q3, q4]
   pull_request:
     branches: [main]
     # Draft changes use targeted local checks; complete CI starts when ready.

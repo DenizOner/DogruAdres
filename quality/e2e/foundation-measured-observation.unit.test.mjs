@@ -5,15 +5,22 @@
 // SOURCE-ONLY locks over the real files. A passing run is NOT native MFA
 // acceptance; it proves the driver/contract can no longer fabricate evidence.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const driver = readFileSync(new URL(
   '../../packages/api/integration-tests/postgres/mfa-12-state-native.accept.ts',
   import.meta.url), 'utf8');
-const storeUi = readFileSync(new URL(
-  '../../packages/api/integration-tests/postgres/store-ui.exec.ts',
-  import.meta.url), 'utf8');
+const fixturesDir = new URL(
+  '../../packages/api/integration-tests/postgres/fixtures/',
+  import.meta.url);
+const storeUi = [
+  readFileSync(new URL('../../packages/api/integration-tests/postgres/store-ui.exec.ts', import.meta.url), 'utf8'),
+  ...readdirSync(fixturesDir)
+    .filter(name => name.endsWith('.ts'))
+    .sort()
+    .map(name => readFileSync(new URL(name, fixturesDir), 'utf8')),
+].join('\n');
 
 test('serverState is derived from the live GET body/DB rows, not copied from the expected case', () => {
   assert.doesNotMatch(driver, /mode:\s*entry\.platformMode/,
