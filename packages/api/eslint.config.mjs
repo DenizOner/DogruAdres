@@ -31,7 +31,7 @@ export default defineConfig([
     // Unit tests frequently model Medusa's dynamic container and SQL adapters.
     // Keep the exception test-only; production API code remains subject to the
     // explicit-any rule and all other recommended TypeScript checks.
-    files: ["**/__tests__/**/*.{js,cjs,mjs,ts,tsx}"],
+    files: ["**/__tests__/**/*.{js,cjs,mjs,ts,tsx}", "integration-tests/**/*.{js,cjs,mjs,ts,tsx}"],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
     },
