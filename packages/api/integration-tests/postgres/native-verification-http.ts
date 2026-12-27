@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import { createHash, randomBytes, randomInt } from "node:crypto"
 import { createServer } from "node:http"
+import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { ApiLoader, expressLoader } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, getResolvedPlugins } from "@medusajs/framework/utils"
@@ -9,8 +10,11 @@ import type { MedusaContainer } from "@medusajs/framework/types"
 import { createApiKeysWorkflow, createRegionsWorkflow, createSalesChannelsWorkflow, linkSalesChannelsToApiKeyWorkflow } from "@medusajs/medusa/core-flows"
 import { verifyNativeBrowser, getFreePort } from "./native-verification-browser"
 
+const nodeRequire = createRequire(__filename)
+const medusaPackageJson = nodeRequire.resolve("@medusajs/medusa/package.json")
+
 // Reuse Medusa's installed Express dependency; do not add a project dependency.
-const express = require(require.resolve("express", { paths: [require.resolve("@medusajs/medusa/package.json")] }))
+const express = nodeRequire(nodeRequire.resolve("express", { paths: [medusaPackageJson] }))
 
 export async function verificationBoundarySnapshot(pg: any) {
   // Snapshot the authoritative identity, membership, grant, permission and
@@ -110,13 +114,15 @@ export async function verifyNativeHttp(
     const config = container.resolve(ContainerRegistrationKeys.CONFIG_MODULE)
     config.projectConfig.http.authCors = [config.projectConfig.http.authCors, storefrontOrigin].filter(Boolean).join(",")
     try {
-      const { configManager } = require(require.resolve("@medusajs/framework/config", { paths: [require.resolve("@medusajs/framework/package.json")] }))
+      const { configManager } = nodeRequire(nodeRequire.resolve("@medusajs/framework/config", { paths: [nodeRequire.resolve("@medusajs/framework/package.json")] }))
       if (configManager?.config?.projectConfig?.http) {
         configManager.config.projectConfig.http.authCors = config.projectConfig.http.authCors
       }
-    } catch {}
+    } catch {
+      // Medusa config-manager internals are optional; request-local config above remains authoritative.
+    }
     const plugins = await getResolvedPlugins(process.cwd(), config, true)
-    const sourceDir = [join(dirname(require.resolve("@medusajs/medusa/package.json")), "dist/api"), ...plugins.map(plugin => join(plugin.resolve, "api"))]
+    const sourceDir = [join(dirname(medusaPackageJson), "dist/api"), ...plugins.map(plugin => join(plugin.resolve, "api"))]
     assert.ok(sourceDir.includes(join(process.cwd(), "src/api")), "Project API middleware must be part of native route discovery")
     await new ApiLoader({ app, sourceDir, container, baseRestrictedFields: config.projectConfig.http.restrictedFields?.store, storeRelationsLimit: config.projectConfig.http.storeRelationsLimit }).load()
     // OS chooses an unoccupied loopback-only port; no existing listener is reused.
@@ -780,16 +786,18 @@ export async function verifyPersonalRegistrationHttp(
     config.projectConfig.http.authCors =
       [config.projectConfig.http.authCors, storefrontOrigin].filter(Boolean).join(",")
     try {
-      const { configManager } = require(require.resolve("@medusajs/framework/config", {
-        paths: [require.resolve("@medusajs/framework/package.json")],
+      const { configManager } = nodeRequire(nodeRequire.resolve("@medusajs/framework/config", {
+        paths: [nodeRequire.resolve("@medusajs/framework/package.json")],
       }))
       if (configManager?.config?.projectConfig?.http) {
         configManager.config.projectConfig.http.authCors = config.projectConfig.http.authCors
       }
-    } catch {}
+    } catch {
+      // Medusa config-manager internals are optional; request-local config above remains authoritative.
+    }
     const plugins = await getResolvedPlugins(process.cwd(), config, true)
     const sourceDir = [
-      join(dirname(require.resolve("@medusajs/medusa/package.json")), "dist/api"),
+      join(dirname(medusaPackageJson), "dist/api"),
       ...plugins.map(plugin => join(plugin.resolve, "api")),
     ]
     assert.ok(sourceDir.includes(join(process.cwd(), "src/api")),
