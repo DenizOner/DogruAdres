@@ -13,8 +13,27 @@ import { verifyNativeBrowser, getFreePort } from "./native-verification-browser"
 const express = require(require.resolve("express", { paths: [require.resolve("@medusajs/medusa/package.json")] }))
 
 export async function verificationBoundarySnapshot(pg: any) {
-  // All existing domain rows, not merely counts: no Person/Org/grant/audit mutation.
-  const tables = await pg("information_schema.tables").where({ table_schema: "public", table_type: "BASE TABLE" }).where("table_name", "like", "da\\_%").orderBy("table_name")
+  // Snapshot the authoritative identity, membership, grant, permission and
+  // append-only audit records. Do not include mutable delivery/outbox worker
+  // progress: unrelated scheduled retries must not make this privacy boundary flaky.
+  const protectedTables = [
+    "da_person",
+    "da_person_security",
+    "da_organization",
+    "da_organization_membership",
+    "da_actor_mapping",
+    "da_login_binding",
+    "da_verified_actor_binding",
+    "da_platform_staff_grant",
+    "da_organization_personal_permission",
+    "da_organization_permission_group",
+    "da_organization_permission_group_member",
+    "da_audit_event",
+  ]
+  const tables = await pg("information_schema.tables")
+    .where({ table_schema: "public", table_type: "BASE TABLE" })
+    .whereIn("table_name", protectedTables)
+    .orderBy("table_name")
   const snapshot: Record<string, string> = {}
   for (const { table_name } of tables) {
     const rows = (await pg(table_name).select("*")).map((row: any) => JSON.stringify(row)).sort()
