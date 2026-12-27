@@ -3,8 +3,21 @@ import { mayAcceptInvitation } from "../invitations/invitation-policy"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
 import { DOGRUADRES_AUDIT_MODULE, jobPermissionSecuritySql } from "../service"
 import { IdentityAccessDenied } from "../sessions/identity-session"
+import type { Context } from "@medusajs/framework/types"
+import type { FoundationAuditInput } from "../foundation-types"
+import { PlatformStaffOperations } from "../platform/staff-grants"
 
 describe("DogruAdres organization security rules", () => {
+  it("constructs platform staff grant operations with the canonical typed audit writer", () => {
+    const persistAudit = async (events: FoundationAuditInput[], context: Context): Promise<Array<{ id: string }>> => {
+      void events
+      void context
+      return [{ id: "daaud_security_contract" }]
+    }
+
+    expect(new PlatformStaffOperations(persistAudit)).toBeInstanceOf(PlatformStaffOperations)
+  })
+
   it("does not allow removing the final protected active Owner", () => {
     expect(isOwnerDemotionAllowed(1)).toBe(false)
     expect(isOwnerDemotionAllowed(2)).toBe(true)
