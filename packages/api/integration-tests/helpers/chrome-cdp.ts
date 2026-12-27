@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -54,6 +54,27 @@ export function getFreePort(): Promise<number> {
   })
 }
 
+/**
+ * Reads the port selected by Chrome when launched with --remote-debugging-port=0.
+ * Chrome writes the port and browser WebSocket path to DevToolsActivePort only
+ * after it has selected a real listening port. This removes the free-port TOCTOU
+ * race (time-of-check/time-of-use) between our test process and Chrome.
+ */
+export function readDevToolsActivePort(userDataDir: string): number | null {
+  const activePortFile = join(userDataDir, "DevToolsActivePort")
+  if (!existsSync(activePortFile)) return null
+  try {
+    const [rawPort, browserPath] = readFileSync(activePortFile, "utf8").split(/\r?\n/)
+    const port = Number(rawPort)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+    if (!/^\/devtools\/browser\/[A-Za-z0-9_-]{8,128}$/.test(browserPath ?? "")) return null
+    return port
+  } catch {
+    // Chrome may be writing the file; the caller retries until its own deadline.
+    return null
+  }
+}
+
 export function killProcessTree(proc: ChildProcess | undefined): void {
   if (!proc) return
   try {
@@ -84,8 +105,8 @@ export async function removeDirWithRetry(dirPath: string, timeoutMs = 6000): Pro
       try {
         rmSync(dirPath, { recursive: true, force: true })
         if (!existsSync(dirPath)) return
-      } catch (err: any) {
-        const code = err?.code
+      } catch (err: unknown) {
+        const code = (err as { code?: string } | null)?.code
         if (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY") {
           throw err
         }
@@ -115,7 +136,7 @@ export function installNssTrust(rootDir: string, caCertPath: string, certName = 
 }
 
 export interface PendingCdpCommand {
-  resolve: (value: any) => void
+  resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
   method: string
@@ -129,7 +150,7 @@ export interface ManagedChromeOptions {
   cdpStartupTimeoutMs?: number
   initialUrl?: string
   extraArgs?: string[]
-  onEvent?: (msg: { method: string; params?: any }) => void
+  onEvent?: (msg: { method: string; params?: unknown }) => void
 }
 
 export class ManagedChrome {
@@ -141,9 +162,9 @@ export class ManagedChrome {
   private closed = false
   private wsClosed = false
   private chromeExited = false
-  private onEvent?: (msg: { method: string; params?: any }) => void
+  private onEvent?: (msg: { method: string; params?: unknown }) => void
 
-  constructor(opts: { profilePrefix?: string; profileBaseDir?: string; onEvent?: (msg: { method: string; params?: any }) => void } = {}) {
+  constructor(opts: { profilePrefix?: string; profileBaseDir?: string; onEvent?: (msg: { method: string; params?: unknown }) => void } = {}) {
     this.root = mkdtempSync(join(opts.profileBaseDir || tmpdir(), opts.profilePrefix ?? "chrome-da-profile-"))
     this.onEvent = opts.onEvent
   }
@@ -169,8 +190,8 @@ export class ManagedChrome {
     if (opts.caCertPath) {
       installNssTrust(this.root, opts.caCertPath, opts.certName ?? "B06 task CA")
     }
-    const port = await getFreePort()
-    const startupTimeoutMs = opts.cdpStartupTimeoutMs ?? 15000
+    let port = 0
+    const startupTimeoutMs = opts.cdpStartupTimeoutMs ?? 30000
     const userDataDir = join(this.root, "profile")
     const args = [
       "--headless=new",
@@ -193,8 +214,8 @@ export class ManagedChrome {
     this.chrome.stderr?.on("data", (chunk: Buffer | string) => {
       if (stderrBuf.length < 4096) {
         stderrBuf += String(chunk)
-        const m = stderrBuf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/([A-Za-z0-9_-]{8,128})/)
-        if (m) browserId = m[1]
+        const m = stderrBuf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\/devtools\/browser\/([A-Za-z0-9_-]{8,128})/)
+        if (m) { port = Number(m[1]); browserId = m[2] }
       }
     })
 
@@ -214,6 +235,8 @@ export class ManagedChrome {
             throw new TerminalTestError("B06 CDP startup failed: Chrome exited", FailureCategory.BROWSER_PROCESS_EXITED)
           }
           if (browserId) return true
+          if (!port) port = readDevToolsActivePort(userDataDir) ?? 0
+          if (!port) return false
           const reqMs = Math.max(100, Math.min(1500, remainingMs()))
           try {
             const res = await fetch(`http://127.0.0.1:${port}/json/version`, {
@@ -316,7 +339,7 @@ export class ManagedChrome {
     }
 
     ws.onmessage = (e) => {
-      let m: any
+      let m: { method?: string; params?: unknown; id?: number; error?: { code?: number; message?: string }; result?: unknown }
       try {
         m = JSON.parse(e.data.toString())
       } catch {
@@ -350,12 +373,12 @@ export class ManagedChrome {
     }
   }
 
-  send(
+  send<T = unknown>(
     method: string,
     params: object = {},
     timeoutOrDeadline: number | Deadline = 20000,
     signal?: AbortSignal,
-  ): Promise<any> {
+  ): Promise<T> {
     if (this.closed) {
       return Promise.reject(new TerminalTestError(`CDP closed before ${method}`, FailureCategory.CANCELLED))
     }
@@ -380,7 +403,7 @@ export class ManagedChrome {
     const timeoutMs =
       typeof timeoutOrDeadline === "number" ? timeoutOrDeadline : Math.max(1, Math.ceil(timeoutOrDeadline.remainingMs()))
 
-    return new Promise((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const id = ++this.nextId
       let settled = false
       const cleanupAbort = () => {
@@ -420,7 +443,7 @@ export class ManagedChrome {
           if (settled) return
           settled = true
           cleanupAbort()
-          resolve(val)
+          resolve(val as T)
         },
         reject: (err) => {
           if (settled) return
@@ -487,8 +510,8 @@ async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string)
         reject(new TerminalTestError("Browser WS unavailable", FailureCategory.CDP_CONNECTION_LOST))
       }
     })
-    const rpc = (id: number, method: string, params: object = {}) =>
-      new Promise<any>((resolve, reject) => {
+    const rpc = <T = unknown>(id: number, method: string, params: object = {}): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => reject(new TestTimeoutError(`Browser WS timeout ${method}`, FailureCategory.CDP_CONNECTION_LOST, 5000, 5000)), 5000)
         const onMessage = (ev: MessageEvent) => {
           try {
@@ -497,7 +520,7 @@ async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string)
               clearTimeout(timer)
               ws.removeEventListener("message", onMessage)
               if (msg.error) reject(new Error(msg.error.message || method))
-              else resolve(msg.result)
+              else resolve(msg.result as T)
             }
           } catch {
             // Ignore malformed messages
@@ -507,11 +530,11 @@ async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string)
         ws.send(JSON.stringify({ id, method, params }))
       })
 
-    const targetsRes = await rpc(1, "Target.getTargets")
-    const infos = (targetsRes?.targetInfos ?? []) as Array<{ targetId?: string; type?: string }>
+    const targetsRes = await rpc<{ targetInfos?: Array<{ targetId?: string; type?: string }> }>(1, "Target.getTargets")
+    const infos = targetsRes.targetInfos ?? []
     let targetId = infos.find((t) => t.type === "page")?.targetId
     if (!targetId) {
-      const created = await rpc(2, "Target.createTarget", { url: "about:blank" })
+      const created = await rpc<{ targetId?: string }>(2, "Target.createTarget", { url: "about:blank" })
       targetId = created?.targetId
     }
     if (!targetId || !/^[A-Za-z0-9_-]{8,128}$/.test(targetId)) {

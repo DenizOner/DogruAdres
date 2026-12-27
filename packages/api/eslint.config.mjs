@@ -27,4 +27,13 @@ export default defineConfig([
       },
     },
   },
+  {
+    // B19's acceptance runner crosses dynamic Medusa, PostgreSQL, HTTPS and
+    // Chrome protocol boundaries. Limit its explicit-any exception to this
+    // real integration harness; production modules remain fully checked.
+    files: ["integration-tests/postgres/notifications.exec.ts"],
+    rules: {
+      "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
 ]);
