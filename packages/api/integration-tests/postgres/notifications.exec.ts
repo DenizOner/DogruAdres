@@ -26,7 +26,7 @@ export default async function({container}:any) {
       readSubmissions++
       if(dropRead){
         dropRead=false
-        res.end=((..._args:any[])=>{assert.equal(res.statusCode,200);dropped++;res.destroy();return res}) as any
+        res.end=((...args:any[])=>{void args;assert.equal(res.statusCode,200);dropped++;res.destroy();return res}) as any
       }
     }
     app.app(req,res)
@@ -291,7 +291,9 @@ export default async function({container}:any) {
     record('browser-acceptance',{outcomes,http,chromeA:a.http,chromeB:b.http,pid:process.pid,origin,zeroSmtp:true})
     console.log('PASS B19 real Chrome/HTTPS/PG16: full notification reload, read persistence, uncertain POST, negative org/CSRF/Origin & audit cardinality')
   }catch(error){
-    for(const b of browsers){try{record('failure-'+b.label,{message:(error as Error).message,dom:await b.eval("({status:document.getElementById('status').textContent,notification:document.getElementById('notification-status').textContent,hidden:document.getElementById('workspace').hidden,count:document.getElementById('notification-count').textContent})")});await b.screenshot(join(dir,'failure-'+b.label+'-'+Date.now()+'.png'))}catch{}}
+    for(const b of browsers){try{record('failure-'+b.label,{message:(error as Error).message,dom:await b.eval("({status:document.getElementById('status').textContent,notification:document.getElementById('notification-status').textContent,hidden:document.getElementById('workspace').hidden,count:document.getElementById('notification-count').textContent})")});await b.screenshot(join(dir,'failure-'+b.label+'-'+Date.now()+'.png'))}catch{
+      // A browser may already be closed while preserving the original failure evidence.
+    }}
     record('failure-sql',{readSubmissions,dropped,receipts:await q('select id,read_at from da_notification_receipt')})
     throw error
   }finally{
