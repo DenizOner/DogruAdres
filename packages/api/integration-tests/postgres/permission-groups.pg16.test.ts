@@ -205,7 +205,7 @@ async function main() {
       await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "add", organization_id: ORG, group_id: supportGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
       const exported = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "quote.export"))
       assert.equal(exported, true)
-      const destructiveDelete = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "quote.export"))
+      const destructiveDelete = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
       assert.equal(destructiveDelete, false, "a normal group must never grant the non-delegable vehicle.delete action")
       const read = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.read"))
       assert.equal(read, true)
@@ -223,10 +223,10 @@ async function main() {
 
     await check("three-option personal permission: deny overrides group, inherit needs a group, Owner unnarrowable", async () => {
       await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "quote.export", mode: "deny" }, ctx))
-      const denied = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      const denied = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "quote.export"))
       assert.equal(denied, false, "personal deny must override the Sales group allow")
       await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "quote.export", mode: "inherit" }, ctx))
-      const inherited = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      const inherited = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "quote.export"))
       assert.equal(inherited, true)
       await assert.rejects(inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "vehicle.create", mode: "inherit" }, ctx)))
       const baselineCreate = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER2_MEMBERSHIP, "vehicle.create"))
