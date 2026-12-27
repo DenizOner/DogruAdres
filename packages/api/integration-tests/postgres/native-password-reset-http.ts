@@ -4,16 +4,18 @@
  * All identities, credentials and listeners are disposable.
  */
 import assert from "node:assert/strict"
-import { randomBytes } from "node:crypto"
 import { createServer } from "node:http"
+import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { ApiLoader, expressLoader } from "@medusajs/framework/http"
 import type { IAuthModuleService, MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, generateJwtToken, getResolvedPlugins, Modules } from "@medusajs/framework/utils"
 import { getFreePort, until, verifyNativeBrowser } from "./native-verification-browser"
 import { verificationBoundarySnapshot } from "./native-verification-http"
+import { isStrongPassword } from "../../src/infrastructure/http/password-policy"
 
-const express = require(require.resolve("express", { paths: [require.resolve("@medusajs/medusa/package.json")] }))
+const req = createRequire(__filename)
+const express = req(req.resolve("express", { paths: [req.resolve("@medusajs/medusa/package.json")] }))
 
 export async function verifyNativePasswordResetHttp(container: MedusaContainer, params: {
   recipient: string
@@ -46,7 +48,7 @@ export async function verifyNativePasswordResetHttp(container: MedusaContainer, 
   const storefrontOrigin = "http://127.0.0.1:" + storefrontPort
   let shutdown: (() => Promise<void>) | undefined
   try {
-    app.use((req: any, _res: any, next: any) => {
+    app.use((req: { scope?: unknown; requestId?: string }, _res: unknown, next: () => void) => {
       req.scope = container.createScope()
       req.requestId = "synthetic-customer-password-reset"
       next()
@@ -78,7 +80,17 @@ export async function verifyNativePasswordResetHttp(container: MedusaContainer, 
       redirect: "error",
       signal: AbortSignal.timeout(15000),
     })
-    const newPassword = "NewA9!" + randomBytes(24).toString("base64url")
+    const newPassword = "NewA9!M7v3Q8x2R5k4P6n9"
+    const replayPassword = "ReplayA9!N6q4K8v2M5x9P3c7"
+    const expiredPassword = "ExpiredA9!P6m2R8v4N9x5K3q7"
+    // These fixtures deliberately avoid random repetition runs: the canonical
+    // password policy rejects four identical consecutive characters, which
+    // could otherwise make an expired-token test return 400 before token
+    // validation and turn the HTTP assertion into a flaky result.
+    assert.ok(
+      [newPassword, replayPassword, expiredPassword].every(isStrongPassword),
+      "All password-reset HTTP fixtures must satisfy the canonical policy",
+    )
     const denied = await update("invalid.synthetic.reset", newPassword)
     assert.equal(denied.status, 401, "Malformed reset bearer must fail on real HTTP")
     assert.ok(!await validPassword(newPassword) && await validPassword(originalPassword), "Invalid token changed password")
@@ -122,7 +134,7 @@ export async function verifyNativePasswordResetHttp(container: MedusaContainer, 
     assert.ok(!await validPassword(originalPassword), "Old password remained valid after Chrome success")
     process.stdout.write("PASS password reset HTTP success: request, delivered link, Chrome form, real Medusa update, durable credential change\n")
 
-    const replay = await update(token, "ReplayA9!" + randomBytes(20).toString("hex"))
+    const replay = await update(token, replayPassword)
     assert.equal(replay.status, 401, "Consumed reset bearer must fail native HTTP replay")
     assert.ok(await validPassword(newPassword), "Replay changed the password")
     process.stdout.write("PASS password reset HTTP replay: consumed bearer rejected with committed password unchanged\n")

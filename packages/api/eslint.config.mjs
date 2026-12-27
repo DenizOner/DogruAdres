@@ -42,6 +42,8 @@ export default defineConfig([
       "integration-tests/postgres/audit-worker.exec.ts",
       "integration-tests/postgres/native-verification-http.ts",
       "integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      // Preserve main's narrowly scoped B19 notification integration exception.
+      "integration-tests/postgres/notifications.exec.ts",
     ],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",

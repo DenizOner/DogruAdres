@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Real Chrome -> Next.js Storefront -> native Medusa API -> PostgreSQL verification acceptance.
  * Runs on the existing free runner / loopback network against the disposable PG16 service.
@@ -5,19 +6,18 @@
  */
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs"
+import { spawn, type ChildProcess } from "node:child_process"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import {
   findChromeBinary,
   getFreePort,
+  readDevToolsActivePort,
   killProcessTree,
   removeDirWithRetry,
 } from "../helpers/chrome-cdp"
-import {
-  BrowserEvalError,
-  until,
+import {  until,
   sleep as pause,
   FailureCategory,
   TerminalTestError,
@@ -57,10 +57,7 @@ export async function verifyNativeBrowser({
   apiOrigin,
   publishableKey,
   storefrontPort: providedPort,
-  token,
-  recipient: _recipient,
-  identityId: _identityId,
-  initialRow,
+  token,  initialRow,
   pg,
   logs,
   passwordReset,
@@ -68,7 +65,7 @@ export async function verifyNativeBrowser({
 }: NativeBrowserParams): Promise<void> {
   const chromePath = findChromeBinary()
   const storefrontPort = providedPort ?? (await getFreePort())
-  const cdpPort = await getFreePort()
+  let cdpPort = 0
   const storefrontDir = resolve(process.cwd(), "../../apps/storefront")
 
   const tempProfile = mkdtempSync(join(tmpdir(), "chrome-da-profile-"))
@@ -85,7 +82,7 @@ export async function verifyNativeBrowser({
       try {
         process.kill(-storefront.pid, "SIGKILL")
         return
-      } catch {}
+      } catch { /* ignore */ }
     }
     killProcess(storefront)
   }
@@ -165,7 +162,7 @@ export async function verifyNativeBrowser({
     // 2. Launch real Chrome in headless mode with remote debugging port.
     chrome = spawn(chromePath, [
       "--headless=new",
-      `--remote-debugging-port=${cdpPort}`,
+      "--remote-debugging-port=0",
       "--remote-debugging-address=127.0.0.1",
       "--no-sandbox",
       "--disable-gpu",
@@ -174,7 +171,9 @@ export async function verifyNativeBrowser({
       "about:blank",
     ], { stdio: "ignore" })
 
-    // Wait for CDP readiness.
+    // Chrome selects an ephemeral debugging port itself and publishes it in
+    // DevToolsActivePort. This avoids a TOCTOU race from pre-allocating a port
+    // that another process may bind before Chrome starts listening.
     await until(async () => {
       if (chrome!.exitCode !== null || chrome!.signalCode !== null) {
         throw new TerminalTestError(
@@ -182,13 +181,25 @@ export async function verifyNativeBrowser({
           FailureCategory.BROWSER_PROCESS_EXITED,
         )
       }
-      const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`, { signal: AbortSignal.timeout(2000) })
-      return res.ok
-    }, 15000, "Chrome CDP loopback readiness")
+      const announcedPort = readDevToolsActivePort(tempProfile)
+      if (!announcedPort) return false
+      cdpPort = announcedPort
+      try {
+        const res = await fetch(`http://127.0.0.1:${announcedPort}/json/version`, {
+          signal: AbortSignal.timeout(2000),
+        })
+        return res.ok
+      } catch {
+        // The ActivePort file can appear just before the HTTP endpoint accepts connections.
+        return false
+      }
+    }, 30000, "Chrome CDP loopback readiness via DevToolsActivePort")
+    assert.ok(Number.isInteger(cdpPort) && cdpPort > 0, "Chrome did not publish a valid CDP port")
+    const activeCdpPort = cdpPort
 
-    const tabs = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: AbortSignal.timeout(3000) })).json()
+    const tabs = await (await fetch(`http://127.0.0.1:${activeCdpPort}/json/list`, { signal: AbortSignal.timeout(3000) })).json()
     const pageTab = tabs.find((t: any) => t.type === "page") ||
-      (await (await fetch(`http://127.0.0.1:${cdpPort}/json/new`, { method: "PUT", signal: AbortSignal.timeout(3000) })).json())
+      (await (await fetch(`http://127.0.0.1:${activeCdpPort}/json/new`, { method: "PUT", signal: AbortSignal.timeout(3000) })).json())
     assert.ok(pageTab?.webSocketDebuggerUrl, "Missing Chrome page WebSocket debugger URL")
 
     ws = new WebSocket(pageTab.webSocketDebuggerUrl)
@@ -496,7 +507,7 @@ export async function verifyNativeBrowser({
       assert.ok(submitted, "Real password reset submit button missing")
       try {
         await until(async () => {
-          return await evaluate<boolean>("Array.from(document.querySelectorAll(\'h1\')).some(el=>el.textContent?.trim()===\'Password changed\' && el.getClientRects().length>0)")
+          return await evaluate<boolean>("Array.from(document.querySelectorAll('h1')).some(el=>el.textContent?.trim()==='Password changed' && el.getClientRects().length>0)")
         }, 30000, "Next.js real password update action")
       } catch {
         // Diagnostic contains only booleans, counts and HTTP status codes.
@@ -686,23 +697,59 @@ export async function verifyNativeBrowser({
       })
       storefront.stdout?.on("data", d => { storefrontLogs += d.toString() })
       storefront.stderr?.on("data", d => { storefrontLogs += d.toString() })
+      // Follow the locale rewrite to the actual page. Accepting the first 307
+      // only proves middleware is responding; it does not prove that Next has
+      // compiled/rendered the localized verification route before Chrome loads it.
+      let warmupStatus = 0
       await until(async () => {
         if (storefront!.exitCode !== null) throw Error("Untrusted-origin Storefront exited")
         const res = await fetch(`http://127.0.0.1:${storefrontPort}/auth/verify-email?token=probe`, {
-          redirect: "manual", signal: AbortSignal.timeout(10000),
+          redirect: "follow",
+          cache: "no-store",
+          signal: AbortSignal.timeout(15000),
         })
-        return res.status === 200 || res.status === 307
-      }, 60000, "untrusted API origin Next route readiness")
+        warmupStatus = res.status
+        if (!res.ok) return false
+        const html = await res.text()
+        // The route is a client component. SSR must at least return its known
+        // loading state; React then switches to the fail-closed unavailable UI
+        // after hydration because NEXT_PUBLIC_MEDUSA_BACKEND_URL is empty or unsafe.
+        return html.includes("Bağlantı kontrol ediliyor...") ||
+          html.includes("Checking verification link...")
+      }, 60000, "untrusted API origin localized Next route SSR readiness")
+
       await cdpSend("Network.setCacheDisabled", { cacheDisabled: true })
       const requestStart = networkRequests.length
       await cdpSend("Page.navigate", { url: targetUrl })
-      await until(async () => {
-        const text = await evaluate<string>("document.body?.innerText ?? ''")
-        return typeof text === "string" && (
-          text.includes("Doğrulama Şu Anda Kullanılamıyor") ||
-          text.includes("Verification Unavailable")
+      try {
+        await until(async () => {
+          const text = await evaluate<string>("document.body?.innerText ?? ''")
+          return typeof text === "string" && (
+            text.includes("Doğrulama Şu Anda Kullanılamıyor") ||
+            text.includes("Verification Unavailable")
+          )
+        }, 40000, `fail-closed ${scenario} UI after localized route warmup`)
+      } catch (error) {
+        // Keep this diagnostic safe: never print the full URL, token, email,
+        // headers, request bodies, or unfiltered server logs.
+        const redact = (value: string) => value
+          .replaceAll(token, "[REDACTED]")
+          .replaceAll(encodeURIComponent(token), "[REDACTED]")
+        let browserState = { path: "", readyState: "unavailable", bodyText: "" }
+        try {
+          browserState = await evaluate<{ path: string; readyState: string; bodyText: string }>(
+            "({path:location.pathname,readyState:document.readyState,bodyText:(document.body?.innerText??'').slice(0,500)})",
+          )
+          browserState.bodyText = redact(browserState.bodyText)
+        } catch {
+          // Preserve the original timeout when CDP diagnostics are unavailable.
+        }
+        const safeNextLogs = redact(storefrontLogs).slice(-3000)
+        throw new Error(
+          `fail-closed ${scenario} UI did not hydrate: ${String(error)}; ` +
+          JSON.stringify({ warmupStatus, browserState, safeNextLogs }),
         )
-      }, 25000, `fail-closed ${scenario} UI`)
+      }
       const href = await evaluate<string>("window.location.href")
       assert.ok(!href.includes(token), `${scenario}: URL must scrub the verification bearer`)
       assert.ok(!await evaluate("document.getElementById('btn-confirm-email')"),
@@ -723,7 +770,7 @@ export async function verifyNativeBrowser({
     await rejectUntrustedApiOrigin("https://[::ffff:7f00:1]:9443", "IPv4-mapped loopback")
   } finally {
     if (ws) {
-      try { ws.close() } catch {}
+      try { ws.close() } catch { /* ignore */ }
     }
     killProcess(chrome)
     await removeDirWithRetry(tempProfile, 6000).catch(() => {})

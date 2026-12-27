@@ -26,7 +26,7 @@ export default async function({container}:any) {
       readSubmissions++
       if(dropRead){
         dropRead=false
-        res.end=((..._args:any[])=>{assert.equal(res.statusCode,200);dropped++;res.destroy();return res}) as any
+        res.end=((...args:any[])=>{void args;assert.equal(res.statusCode,200);dropped++;res.destroy();return res}) as any
       }
     }
     app.app(req,res)
@@ -85,7 +85,12 @@ export default async function({container}:any) {
       await browser.input('#challenge input[name=code]',otp(fixtures.a.seed));await browser.click('#challenge button')
       await browser.wait("!document.getElementById('workspace').hidden && document.getElementById('notification-count').textContent==='(0 okunmamış)'")
       let paused:string|undefined
-      browser.onEvent=m=>{if(m.method==='Fetch.requestPaused')paused=m.params.requestId}
+      browser.onEvent=m=>{
+        if(m.method==='Fetch.requestPaused' && m.params && typeof m.params==='object' && !Array.isArray(m.params)){
+          const requestId=(m.params as Record<string,unknown>).requestId
+          if(typeof requestId==='string')paused=requestId
+        }
+      }
       await browser.send('Fetch.enable',{patterns:[{urlPattern:origin+'/organization/notifications?*',requestStage:'Response'}]})
       await browser.click('#notification-bell');await until(async()=>paused,10000,'notification response pause')
       assert.equal(await browser.eval("document.getElementById('notification-status').textContent==='Bildirimler yükleniyor…' && document.getElementById('notification-list').getAttribute('aria-busy')==='true'"),true)
@@ -241,11 +246,16 @@ export default async function({container}:any) {
     const submissionsBefore=readSubmissions
     await a.send('Fetch.enable',{patterns:[{urlPattern:origin+'/organization/notifications',requestStage:'Response'}]})
     let fault:Promise<any>|undefined
-    a.onEvent=m=>{if(m.method==='Fetch.requestPaused'){
-      if(m.params.request.method==='POST'){
-        dropped++;fault=a.send('Fetch.failRequest',{requestId:m.params.requestId,errorReason:'ConnectionClosed'})
-      }else void a.send('Fetch.continueRequest',{requestId:m.params.requestId})
-    }}
+    a.onEvent=m=>{
+      if(m.method!=='Fetch.requestPaused' || !m.params || typeof m.params!=='object' || Array.isArray(m.params))return
+      const params=m.params as Record<string,unknown>
+      const request=params.request && typeof params.request==='object' && !Array.isArray(params.request)
+        ? params.request as Record<string,unknown> : null
+      if(typeof params.requestId!=='string' || typeof request?.method!=='string')return
+      if(request.method==='POST'){
+        dropped++;fault=a.send('Fetch.failRequest',{requestId:params.requestId,errorReason:'ConnectionClosed'})
+      }else void a.send('Fetch.continueRequest',{requestId:params.requestId})
+    }
     await a.click('#notification-list li:first-child button')
     await a.wait("document.getElementById('notification-status').textContent.includes('sonucu belirsiz')")
     await fault;await a.send('Fetch.disable');a.onEvent=undefined
@@ -281,7 +291,9 @@ export default async function({container}:any) {
     record('browser-acceptance',{outcomes,http,chromeA:a.http,chromeB:b.http,pid:process.pid,origin,zeroSmtp:true})
     console.log('PASS B19 real Chrome/HTTPS/PG16: full notification reload, read persistence, uncertain POST, negative org/CSRF/Origin & audit cardinality')
   }catch(error){
-    for(const b of browsers){try{record('failure-'+b.label,{message:(error as Error).message,dom:await b.eval("({status:document.getElementById('status').textContent,notification:document.getElementById('notification-status').textContent,hidden:document.getElementById('workspace').hidden,count:document.getElementById('notification-count').textContent})")});await b.screenshot(join(dir,'failure-'+b.label+'-'+Date.now()+'.png'))}catch{}}
+    for(const b of browsers){try{record('failure-'+b.label,{message:(error as Error).message,dom:await b.eval("({status:document.getElementById('status').textContent,notification:document.getElementById('notification-status').textContent,hidden:document.getElementById('workspace').hidden,count:document.getElementById('notification-count').textContent})")});await b.screenshot(join(dir,'failure-'+b.label+'-'+Date.now()+'.png'))}catch{
+      // A browser may already be closed while preserving the original failure evidence.
+    }}
     record('failure-sql',{readSubmissions,dropped,receipts:await q('select id,read_at from da_notification_receipt')})
     throw error
   }finally{

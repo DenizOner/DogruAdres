@@ -24,11 +24,21 @@ export function otp(seed: string): string {
   return computeTotp(seed)
 }
 
+type CdpRuntimeResult = {
+  exceptionDetails?: { text?: string }
+  result: { value?: unknown; objectId?: string }
+}
+type CdpDocumentResult = { root: { nodeId: number } }
+type CdpNodeResult = { nodeId?: number }
+type CdpBoxModelResult = { model?: { content: number[] } }
+type CdpCookieResult = { cookies: Array<{ name: string; value: string }> }
+type CdpScreenshotResult = { data: string }
+
 export class B19Chrome {
   private managed: ManagedChrome
   readonly http: Array<{ method: string; path: string; status: number; trustedTls: boolean; phase: string }> = []
   phase = 'init'
-  onEvent?: (message: any) => void
+  onEvent?: (message: { method: string; params?: unknown }) => void
   private methodMap = new Map<string, string>()
 
   constructor(readonly origin: string, readonly label: string) {
@@ -37,22 +47,36 @@ export class B19Chrome {
       profileBaseDir: process.env.B19_DIR || undefined,
       onEvent: (m) => {
         this.onEvent?.(m)
-        if (m.method === 'Network.requestWillBeSent') {
-          this.methodMap.set(m.params.requestId, m.params.request.method)
+        const params = m.params && typeof m.params === 'object' && !Array.isArray(m.params)
+          ? m.params as Record<string, unknown>
+          : null
+        if (m.method === 'Network.requestWillBeSent' && params) {
+          const request = params.request && typeof params.request === 'object' && !Array.isArray(params.request)
+            ? params.request as Record<string, unknown>
+            : null
+          if (typeof params.requestId === 'string' && typeof request?.method === 'string') {
+            this.methodMap.set(params.requestId, request.method)
+          }
         }
-        if (m.method === 'Network.responseReceived') {
+        if (m.method === 'Network.responseReceived' && params) {
           try {
-            const r = m.params.response, u = new URL(r.url)
+            const r = params.response && typeof params.response === 'object' && !Array.isArray(params.response)
+              ? params.response as Record<string, unknown>
+              : null
+            if (!r || typeof r.url !== 'string') return
+            const u = new URL(r.url)
             if (u.origin === this.origin) {
               this.http.push({
-                method: this.methodMap.get(m.params.requestId) ?? '?',
+                method: typeof params.requestId === 'string' ? this.methodMap.get(params.requestId) ?? '?' : '?',
                 path: u.pathname,
-                status: r.status,
+                status: typeof r.status === 'number' ? r.status : 0,
                 trustedTls: r.securityState === 'secure' && !!r.securityDetails,
                 phase: this.phase,
               })
             }
-          } catch {}
+          } catch {
+            // Ignore malformed CDP response metadata; the test's explicit assertions remain authoritative.
+          }
         }
       },
     })
@@ -66,24 +90,27 @@ export class B19Chrome {
     writeFileSync(join(this.managed.root, 'pid.json'), JSON.stringify({ pid: this.managed.chrome?.pid, root: this.managed.root }))
     for (const m of ['Page.enable', 'DOM.enable', 'Runtime.enable', 'Network.enable', 'Security.enable']) await this.send(m)
     this.phase = 'nav'
-    const nav = await this.send('Page.navigate', { url: this.origin + '/personal' })
+    const nav = await this.send<{ errorText?: string }>('Page.navigate', { url: this.origin + '/personal' })
     assert.ok(!nav.errorText, `${this.label} nav failed: ${nav.errorText}`)
     await this.wait("!document.getElementById('login').hidden", 15000)
     assert.ok(this.http.some(r => r.path === '/personal' && r.status === 200 && r.trustedTls), `${this.label} B19_TRUSTED_HTTPS_REQUIRED`)
   }
 
-  send(method: string, params: object = {}, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<any> {
-    return this.managed.send(method, params, timeoutOrDeadline, signal)
+  // CDP response shapes vary by protocol method; existing browser acceptance consumers read the method-specific payload dynamically.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  send<T = any>(method: string, params: object = {}, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<T> {
+    return this.managed.send<T>(method, params, timeoutOrDeadline, signal)
   }
 
-  async eval(expr: string, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<any> {
-    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Browser-evaluated expressions return method-specific test fixture shapes.
+  async eval<T = any>(expr: string, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<T> {
+    const r = await this.send<CdpRuntimeResult>('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
     assert.ok(!r.exceptionDetails, `${this.label} eval: ${r.exceptionDetails?.text}`)
-    return r.result?.value
+    return r.result.value as T
   }
 
-  private async evalForWait(expr: string, timeoutOrDeadline: number | Deadline, signal?: AbortSignal): Promise<any> {
-    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
+  private async evalForWait(expr: string, timeoutOrDeadline: number | Deadline, signal?: AbortSignal): Promise<unknown> {
+    const r = await this.send<CdpRuntimeResult>('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
     if (r.exceptionDetails) {
       throw classifyCdpExceptionDetails(r.exceptionDetails, `${this.label} wait`)
     }
@@ -117,11 +144,11 @@ export class B19Chrome {
 
   async click(sel: string): Promise<void> {
     // Use DOM CDP methods instead of eval with interpolated selector (avoids js/bad-code-sanitization)
-    let box: any
+    let box: CdpBoxModelResult | undefined
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const doc = await this.send('DOM.getDocument', { depth: 0 })
-        const found = await this.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel })
+        const doc = await this.send<CdpDocumentResult>('DOM.getDocument', { depth: 0 })
+        const found = await this.send<CdpNodeResult>('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel })
         if (!found?.nodeId) {
           if (attempt === 2) assert.ok(found?.nodeId, `${this.label} missing: ${sel}`)
           await new Promise((r) => setTimeout(r, 150))
@@ -129,10 +156,11 @@ export class B19Chrome {
         }
         await this.send('DOM.scrollIntoViewIfNeeded', { nodeId: found.nodeId })
         await this.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
-        box = await this.send('DOM.getBoxModel', { nodeId: found.nodeId })
+        box = await this.send<CdpBoxModelResult>('DOM.getBoxModel', { nodeId: found.nodeId })
         if (box?.model) break
-      } catch (err: any) {
-        if (attempt === 2 || !String(err?.message ?? err).includes('-32000')) throw err
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : String(err)
+        if (attempt === 2 || !message.includes('-32000')) throw err
       }
       await new Promise((r) => setTimeout(r, 150))
     }
@@ -147,12 +175,12 @@ export class B19Chrome {
   /** Drag from one element to another using real CDP mouse events (not synthetic DOM dispatch). */
   async drag(fromSel: string, toSel: string): Promise<void> {
     const doc = await this.send('DOM.getDocument', { depth: 0 })
-    const fromNode = await this.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: fromSel })
-    const toNode = await this.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: toSel })
+    const fromNode = await this.send<CdpNodeResult>('DOM.querySelector', { nodeId: doc.root.nodeId, selector: fromSel })
+    const toNode = await this.send<CdpNodeResult>('DOM.querySelector', { nodeId: doc.root.nodeId, selector: toSel })
     assert.ok(fromNode.nodeId && toNode.nodeId, `${this.label} drag: elements missing (${fromSel} -> ${toSel})`)
     await this.send('DOM.scrollIntoViewIfNeeded', { nodeId: fromNode.nodeId })
-    const fromBox = await this.send('DOM.getBoxModel', { nodeId: fromNode.nodeId })
-    const toBox = await this.send('DOM.getBoxModel', { nodeId: toNode.nodeId })
+    const fromBox = await this.send<CdpBoxModelResult>('DOM.getBoxModel', { nodeId: fromNode.nodeId })
+    const toBox = await this.send<CdpBoxModelResult>('DOM.getBoxModel', { nodeId: toNode.nodeId })
     assert.ok(fromBox.model && toBox.model, `${this.label} drag: getBoxModel failed`)
     const fx = (fromBox.model.content[0] + fromBox.model.content[4]) / 2
     const fy = (fromBox.model.content[1] + fromBox.model.content[5]) / 2
@@ -215,9 +243,10 @@ export class B19Chrome {
   }
 
   /** Call a JS function via CDP Runtime.callFunctionOn, passing arg as a CDP value (no string interpolation). */
-  async evalWithArg(fn: string, arg: unknown): Promise<any> {
-    const global = await this.send('Runtime.evaluate', { expression: 'window', returnByValue: false })
-    const res = await this.send('Runtime.callFunctionOn', {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Runtime.callFunctionOn returns the caller's browser-side function result.
+  async evalWithArg<T = any>(fn: string, arg: unknown): Promise<T> {
+    const global = await this.send<CdpRuntimeResult>('Runtime.evaluate', { expression: 'window', returnByValue: false })
+    const res = await this.send<CdpRuntimeResult>('Runtime.callFunctionOn', {
       objectId: global.result.objectId,
       functionDeclaration: fn,
       arguments: [{ value: arg }],
@@ -225,19 +254,19 @@ export class B19Chrome {
       awaitPromise: true,
     })
     if (res.exceptionDetails) throw Error(`${this.label} evalWithArg: ${res.exceptionDetails?.text}`)
-    return res.result?.value
+    return res.result.value as T
   }
   async input(sel: string, value: string): Promise<void> {
     await this.click(sel); await this.send('Input.insertText', { text: value })
   }
 
   async cookie(): Promise<string | undefined> {
-    const r = await this.send('Network.getCookies', { urls: [this.origin] })
-    return r.cookies.find((c: any) => c.name === 'da_session')?.value
+    const r = await this.send<CdpCookieResult>('Network.getCookies', { urls: [this.origin] })
+    return r.cookies.find((c) => c.name === 'da_session')?.value
   }
 
   async screenshot(path: string): Promise<void> {
-    const r = await this.send('Page.captureScreenshot', { format: 'png' })
+    const r = await this.send<CdpScreenshotResult>('Page.captureScreenshot', { format: 'png' })
     writeFileSync(path, Buffer.from(r.data, 'base64'), { mode: 0o600 })
   }
 
