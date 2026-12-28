@@ -12,6 +12,7 @@ export const REPO = 'DenizOner/DogruAdres'
 export const PR_GATE_FRESHNESS_CONTEXT = 'PR Feedback Gate — Live Freshness'
 export const PR_FEEDBACK_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD review, GAP & learning'
 export const PR_FEEDBACK_GATE_APP_ID = 15368
+export const PR_QUALITY_ORCHESTRATOR_CONTEXT = 'PR Quality Orchestrator'
 // Pinned identity observed on this repository's Codex review summaries.
 export const CODEX_REVIEW_BOT_ID = 199175422
 export const GITHUB_ACTIONS_BOT_ID = 41898282
@@ -214,10 +215,18 @@ export function parseQualityRequestComment(comment) {
   } catch { return null }
 }
 export function hasQualityRequest(s, stage, requestKey) {
+  const source = feedbackSourceInventory(s)
+  if (requestKey !== qualityRequestKey(s, stage)) return false
+  const expectedItems = source.items.map(({ key, version }) => ({ key, version }))
   return (s.comments ?? []).some(comment => {
     const meta = parseQualityRequestComment(comment)
-    return meta?.stage === stage && meta.pr === s.pr && meta.head === s.head &&
-      meta.base === s.base && meta.requestKey === requestKey
+    if (meta?.stage !== stage || meta.pr !== s.pr || meta.head !== s.head ||
+        meta.base !== s.base || meta.requestKey !== requestKey ||
+        meta.feedbackVersion !== source.feedbackVersion ||
+        JSON.stringify(meta.feedbackItems) !== JSON.stringify(expectedItems)) return false
+    if (stage === 'review') return meta.reviewFingerprint === reviewDiffFingerprint(s)
+    return meta.ciEvidenceFingerprint === ciEvidenceFingerprint(s.ci) &&
+      meta.learningCheckpointVersion === (currentFinalLearningCheckpoint(s)?.version ?? 'NONE')
   })
 }
 
@@ -606,6 +615,9 @@ function reviewStateResult(s) {
     }
     if (exactSource.some(({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && r.feedbackVersion !== expectedFeedbackVersion))
       reasonCodes.add('REVIEW_FEEDBACK_VERSION_MISMATCH')
+    if (exactSource.some(({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' &&
+      (r.request_key !== qualityRequestKey(s, 'review') || !hasQualityRequest(s, 'review', r.request_key))))
+      reasonCodes.add('REVIEW_TASK_REQUEST_MISMATCH')
     if (exactSource.some(({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && !feedbackDispositionCoverage(s, r)))
       reasonCodes.add('REVIEW_FEEDBACK_DISPOSITION_INCOMPLETE')
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('REVIEW_PRIOR_REPORT_UNRESOLVED')
@@ -812,6 +824,9 @@ function gapStateResult(s) {
     if (!ciIsSettled) reasonCodes.add('GAP_CI_NOT_SETTLED')
     if (exactSource.some(({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && r.feedbackVersion !== expectedFeedback))
       reasonCodes.add('GAP_FEEDBACK_VERSION_MISMATCH')
+    if (exactSource.some(({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' &&
+      (r.request_key !== qualityRequestKey(s, 'gap') || !hasQualityRequest(s, 'gap', r.request_key))))
+      reasonCodes.add('GAP_TASK_REQUEST_MISMATCH')
     if (exactSource.some(({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && !feedbackDispositionCoverage(s, r)))
       reasonCodes.add('GAP_FEEDBACK_DISPOSITION_INCOMPLETE')
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('GAP_PRIOR_REPORT_UNRESOLVED')
@@ -1031,10 +1046,16 @@ export function currentReviewReport(s) {
     .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
   if (!rows.length) return null
   const { c, r } = rows[0]
-  return r ? { ...r, commentId: c.id, updatedAt: timestamp(c), validSchema: true } : {
-    verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
-    reason: 'A current-HEAD report exists but does not satisfy the required schema or task binding.'
-  }
+  if (!r) return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
+    reason: 'A current-HEAD report exists but does not satisfy the required schema.' }
+  if (r.schema === 'REVIEW-PROVENANCE-v3' &&
+      (r.request_key !== qualityRequestKey(s, 'review') || !hasQualityRequest(s, 'review', r.request_key)))
+    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
+      reason: 'The Review report is not bound to the current exact task request. Correct it using the current request key.' }
+  if (r.verdict === 'PASS' && !reviewStateResult(s).diagnostics.valid)
+    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
+      reason: 'The Review PASS does not currently satisfy all report, feedback, finding-ledger and exact-revision checks.' }
+  return { ...r, commentId: c.id, updatedAt: timestamp(c), validSchema: true }
 }
 export function currentGapReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
@@ -1049,10 +1070,16 @@ export function currentGapReport(s) {
     .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
   if (!rows.length) return null
   const { c, r } = rows[0]
-  return r ? { ...r, commentId: c.id, updatedAt: timestamp(c), validSchema: true } : {
-    verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
-    reason: 'A current-HEAD report exists but does not satisfy the required schema or task binding.'
-  }
+  if (!r) return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
+    reason: 'A current-HEAD report exists but does not satisfy the required schema.' }
+  if (r.schema === 'TASK-GAP-AUDIT-v4' &&
+      (r.request_key !== qualityRequestKey(s, 'gap') || !hasQualityRequest(s, 'gap', r.request_key)))
+    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
+      reason: 'The GAP report is not bound to the current exact task request. Correct it using the current request key.' }
+  if (r.verdict === 'GAP PASS' && !gapStateResult(s).diagnostics.valid)
+    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
+      reason: 'The GAP PASS does not currently satisfy all report, feedback, learning, CI, finding-ledger and exact-revision checks.' }
+  return { ...r, commentId: c.id, updatedAt: timestamp(c), validSchema: true }
 }
 export function qualityAssessmentFromAuditReports(s) {
   const inventory = feedbackInventory(s)
@@ -1200,7 +1227,8 @@ function proofVerificationsFingerprint(ci) {
 }
 export function ciEvidenceFingerprint(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return null
-  const checks = latestBy(ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT), x => x.app + ':' + x.name, x => x.started)
+  const checks = latestBy(ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT &&
+    x.name !== PR_QUALITY_ORCHESTRATOR_CONTEXT), x => x.app + ':' + x.name, x => x.started)
     .map(x => ({ id: x.id ?? null, app: x.app ?? null, appSlug: x.appSlug ?? null, name: x.name,
       externalId: x.externalId ?? null, checkSuiteId: x.checkSuiteId ?? null,
       headSha: x.headSha ?? null, status: x.status, conclusion: x.conclusion ?? null,
@@ -1336,7 +1364,8 @@ function latestBy(items, key, when) {
 }
 export function ciSettled(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return false
-  const evidenceChecks = ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT)
+  const evidenceChecks = ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT &&
+    x.name !== PR_QUALITY_ORCHESTRATOR_CONTEXT)
   if (ci.checks.some(x => !Number.isSafeInteger(x.app) || !nonempty(x.name) || !time(x.started)) ||
       ci.runs.some(x => !Number.isSafeInteger(x.workflow) || !Number.isSafeInteger(x.attempt) || !time(x.updated)) ||
       ci.statuses.some(x => !nonempty(x.context) || !time(x.updated))) return false
