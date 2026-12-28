@@ -1409,7 +1409,20 @@ export function evaluateStage(s, stage, assessment) {
   const reconciliation = stage === 'pre-review' && mode === 'reconcile'
   for (const item of inventory.items) {
     const entry = byKey.get(item.key)
-    if (item.automaticDisposition) continue
+    if (item.automaticDisposition) {
+      // Explicitly supplied entries for auto-derived receipts are optional,
+      // but cannot override the derived status, evidence, or item version.
+      if (entry) {
+        fail(entry.version === undefined || entry.version === item.version,
+          'PR-FEEDBACK-OPEN-OR-UNVERIFIED:' + item.key)
+        fail(entry.status === item.automaticDisposition.status &&
+          entry.evidence === item.automaticDisposition.evidence &&
+          (item.automaticDisposition.issue === undefined || entry.issue === item.automaticDisposition.issue) &&
+          (item.automaticDisposition.owner === undefined || entry.owner === item.automaticDisposition.owner),
+          'PR-FEEDBACK-OPEN-OR-UNVERIFIED:' + item.key)
+      }
+      continue
+    }
     const waiting = entry?.status === 'awaiting-independent-confirmation'
     if (waiting) awaiting++
     fail(!!entry && (entry.version === undefined || entry.version === item.version) && allowed.includes(entry.status) &&
