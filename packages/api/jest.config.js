@@ -16,6 +16,7 @@ module.exports = {
     ],
   },
   testEnvironment: "node",
+  reporters: ["default", "<rootDir>/../../quality/testing/jest-diagnostics-reporter.cjs"],
   transformIgnorePatterns: [
     "/node_modules/(?!.*core-flows[\\\\/]dist[\\\\/](cart|order|payment)[\\\\/]|(?:.*[\\\\/])?(htmlparser2|domhandler|domutils|domelementtype|dom-serializer|entities)[\\\\/]dist[\\\\/])",
   ],
