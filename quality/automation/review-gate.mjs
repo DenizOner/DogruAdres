@@ -957,6 +957,9 @@ export function ciSettled(ci) {
   if (!Array.isArray(ci.requiredContexts) || !ci.requiredContexts.length ||
       ci.requiredContexts.some(c => !nonempty(c)) ||
       new Set(ci.requiredContexts).size !== ci.requiredContexts.length) return false
+  // The observed live ruleset must match the repository-owned catalog exactly;
+  // the planner catalog and Codecov evidence are deliberately separate lists.
+  if (JSON.stringify([...ci.requiredContexts].sort()) !== JSON.stringify([...RULESET_REQUIRED_CONTEXTS].sort())) return false
   if (!Array.isArray(ci.requiredCheckPublishers) || !ci.requiredCheckPublishers.length) return false
   const publisherPairs = new Set()
   for (const requirement of ci.requiredCheckPublishers) {
@@ -967,7 +970,11 @@ export function ciSettled(ci) {
     if (publisherPairs.has(pair)) return false
     publisherPairs.add(pair)
   }
-  if (ci.requiredContexts.some(context => !ci.requiredCheckPublishers.some(x => x.context === context))) return false
+  if (ci.requiredCheckPublishers.length !== RULESET_REQUIRED_CHECKS.length) return false
+  for (const expected of RULESET_REQUIRED_CHECKS) {
+    if (!ci.requiredCheckPublishers.some(x => x.context === expected.context &&
+        x.integration_id === expected.integrationId)) return false
+  }
   if (!validPlan(ci)) return false
   const duplicateIds = items => {
     const ids = items.map(x => x.id).filter(Number.isSafeInteger)
@@ -1026,6 +1033,14 @@ export function ciSettled(ci) {
       return false
     }
     return false
+  }
+  // Provider checks such as Codecov are blocking quality evidence even when
+  // they are intentionally not branch-ruleset contexts. Require the exact
+  // publisher and a successful check-run on this PR HEAD separately.
+  for (const required of COVERAGE_REQUIRED_CHECKS) {
+    const check = checks.find(x => x.name === required.context && x.headSha === ci.headSha &&
+      (required.integrationId === null || x.app === required.integrationId))
+    if (!check || check.status !== 'completed' || check.conclusion !== 'success') return false
   }
   return true
 }
