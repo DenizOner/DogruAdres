@@ -130,16 +130,33 @@ function auditFile(head, path, changed) {
   const parameterizedRegistrations = (source.match(/\b(?:test|it)\s*\.\s*(?:each|for)\s*\(/g) || []).length;
 
   if (/\.py$/i.test(path)) {
-    const methods = pythonMethods(source);
-    const classification = classifyPython(path, source, methods);
+    // The AST parser is authoritative for executable unittest methods.
+    // A line/regex scan also finds "def test_*" text inside triple-quoted
+    // source fixtures, which are not executable test registrations.
+    const scannedMethods = pythonMethods(source);
     let parsed = { status: 'unavailable', methods: [], reason: 'Python AST inventory did not run.' };
     try {
       parsed = pythonSourceContexts(source);
     } catch (error) {
       parsed = { status: 'runner-error', methods: [], reason: String(error.message || error).slice(0, 800) };
     }
+    const astMethods = Array.isArray(parsed.methods) ? parsed.methods : [];
+    const methods = parsed.status === 'available'
+      ? astMethods.map(astMethod => {
+          const scanned = scannedMethods.find(method =>
+            method.name === astMethod.name && method.line === astMethod.line
+          );
+          return {
+            ...(scanned || {}),
+            name: astMethod.name,
+            line: astMethod.line,
+            hasAstIdentity: Boolean(astMethod.className || astMethod.name)
+          };
+        })
+      : scannedMethods;
+    const classification = classifyPython(path, source, methods);
     const contexts = methods.map(method =>
-      parsed.methods?.find(item => item.name === method.name && item.line === method.line) || null
+      astMethods.find(item => item.name === method.name && item.line === method.line) || null
     );
     const inventoryStatuses = new Set([
       'DECLARATIONS_FOUND',
