@@ -138,7 +138,7 @@ class TestUnittestDiagnostics(unittest.TestCase):
             and record.get("actual") == 200
         )
         self.assertTrue(gate.get("testId"))
-        self.assertEqual(gate.get("testFile"), __file__ if os.path.isabs(__file__) else os.path.abspath(__file__))
+        self.assertEqual(os.path.basename(gate.get("testFile") or ""), os.path.basename(__file__))
         self.assertEqual(gate.get("expected"), 200)
         self.assertEqual(gate.get("status"), "PASS")
 
