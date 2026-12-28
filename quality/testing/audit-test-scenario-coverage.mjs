@@ -13,6 +13,8 @@ import { fileURLToPath } from 'node:url';
 import diagnostics from './diagnostics.cjs';
 const { appendRecord, sourceScenarioContext, sourceFileScenarioContext } = diagnostics;
 import { extractJsTestBlocks, pythonMethods, isTestPath } from './check-test-diagnostics.mjs';
+import scenarioTransformer from './scenario-context-transform.cjs';
+const { instrumentTestSource, maskNonCode, findHookCalls } = scenarioTransformer;
 
 const TEST_FILE = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py)$/i;
 
@@ -111,6 +113,93 @@ function classifyJavaScript(path, source, blocks) {
   }
   if (blocks.length) return { adapter: 'test-registration-without-confirmed-adapter', grade: 'UNVERIFIED' };
   return { adapter: 'unclassified-test-file', grade: 'UNVERIFIED' };
+}
+
+
+/**
+ * Preview the exact source transform used by Node, Bun and API Jest.
+ *
+ * This is a static transformability check, not proof that a test ran. Runtime
+ * execution is evidenced separately by TEST_SOURCE_TRANSFORM / testcase JSONL.
+ */
+export function assessSourceTransformPreview(path, source, registrationCount, classification) {
+  const count = Math.max(0, Number(registrationCount) || 0);
+  const adapter = String(classification?.adapter || '');
+  const usesVitest = /vitest-test\.mjs/.test(source) || /from\s*['"]vitest['"]/.test(source);
+  const apiJestPath = path.startsWith('packages/api/');
+  const jestExtensionSupported = /\.[jt]s$/i.test(path);
+  const pipelineAvailable = !usesVitest && (
+    adapter.startsWith('node-shared') ||
+    adapter.startsWith('node-preload') ||
+    adapter.startsWith('bun-shared') ||
+    adapter.startsWith('bun-preload') ||
+    (adapter.includes('jest-global') && apiJestPath && jestExtensionSupported)
+  );
+
+  // Count all setup registrations from masked executable source, then compare
+  // them with hooks for which the transformer can actually find an inline body.
+  const masked = maskNonCode(source);
+  const setupHookPattern = /(?<![\w$])(?:[A-Za-z_$][\w$]*\.)*(?:beforeEach|beforeAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  const declaredSetupHooks = [...masked.matchAll(setupHookPattern)].length;
+  const detectedSetupHooks = findHookCalls(masked, source).filter(hook =>
+    /(?:^|\.)before(?:Each|All)(?:\.|$)/.test(String(hook.name || ''))
+  ).length;
+
+  let preview = { changed: false, callbacks: 0, hookCaptures: 0, localCaptures: 0 };
+  let transformError = null;
+  if (count > 0) {
+    try {
+      preview = instrumentTestSource(source, path);
+    } catch (error) {
+      transformError = String(error?.message || error).slice(0, 600);
+    }
+  }
+  const previewCallbacks = Math.min(count, Math.max(0, Number(preview.callbacks) || 0));
+  const coveredCallbacks = pipelineAvailable ? previewCallbacks : 0;
+  const unresolvedCallbacks = Math.max(0, count - coveredCallbacks);
+
+  // Each detected beforeEach/beforeAll receives at least one fixture snapshot
+  // insertion. An unrecognized alias/reference is intentionally left unresolved.
+  const hookCapturePoints = pipelineAvailable
+    ? Math.min(detectedSetupHooks, Math.max(0, Number(preview.hookCaptures) || 0))
+    : 0;
+  const unresolvedSetupHooks = Math.max(0, declaredSetupHooks - hookCapturePoints);
+  const callbackPreviewComplete = unresolvedCallbacks === 0 &&
+    (count === 0 || (pipelineAvailable && preview.callbacks === count && preview.changed));
+  const setupHookPreviewComplete = unresolvedSetupHooks === 0;
+  const reasons = [];
+  if (usesVitest) reasons.push('VITEST_SOURCE_TRANSFORM_NOT_CONFIGURED');
+  else if (count > 0 && !pipelineAvailable) reasons.push('RUNTIME_TRANSFORM_PIPELINE_NOT_CONFIRMED');
+  if (transformError) reasons.push('SOURCE_TRANSFORM_ERROR: ' + transformError);
+  if (count > 0 && preview.callbacks !== count) reasons.push('TEST_CALLBACK_TRANSFORM_COUNT_MISMATCH');
+  if (declaredSetupHooks !== detectedSetupHooks) reasons.push('SETUP_HOOK_CALLBACK_NOT_INLINE_OR_UNSUPPORTED');
+  if (declaredSetupHooks > hookCapturePoints) reasons.push('SETUP_HOOK_CAPTURE_INSERTION_MISSING');
+
+  const status = count === 0 && declaredSetupHooks === 0
+    ? 'NOT_APPLICABLE'
+    : callbackPreviewComplete && setupHookPreviewComplete
+      ? 'PREVIEW_COMPLETE'
+      : pipelineAvailable ? 'PREVIEW_PARTIAL' : 'UNSUPPORTED';
+  return {
+    sourceTransformPreviewStatus: status,
+    sourceTransformPipelineAvailable: pipelineAvailable,
+    sourceTransformPreviewCases: count,
+    sourceTransformPreviewCoveredCases: coveredCallbacks,
+    sourceTransformPreviewUnresolvedCases: unresolvedCallbacks,
+    sourceTransformPreviewCoveragePercent: count
+      ? Number((coveredCallbacks / count * 100).toFixed(1))
+      : 100,
+    setupHookTransformPreviewCases: declaredSetupHooks,
+    setupHookTransformPreviewDetectedCases: detectedSetupHooks,
+    setupHookTransformPreviewCapturedCases: hookCapturePoints,
+    setupHookTransformPreviewUnresolvedCases: unresolvedSetupHooks,
+    setupHookTransformPreviewCoveragePercent: declaredSetupHooks
+      ? Number((hookCapturePoints / declaredSetupHooks * 100).toFixed(1))
+      : 100,
+    plannedLocalBindingCapturePoints: Math.max(0, Number(preview.localCaptures) || 0),
+    plannedHookBindingCapturePoints: Math.max(0, Number(preview.hookCaptures) || 0),
+    sourceTransformPreviewReasons: reasons
+  };
 }
 
 function detectScenarioReportAdapterContracts(head) {
@@ -313,7 +402,14 @@ function auditFile(head, path, changed, adapterContracts) {
   }
 
   const blocks = extractJsTestBlocks(source);
-  const classification = classifyJavaScript(path, source, blocks);
+  const initialClassification = classifyJavaScript(path, source, blocks);
+  const sourceTransformPreview = assessSourceTransformPreview(path, source, blocks.length, initialClassification);
+  const classification = {
+    ...initialClassification,
+    ...(initialClassification.grade === 'FULL_AUTO' && sourceTransformPreview.sourceTransformPreviewStatus !== 'PREVIEW_COMPLETE'
+      ? { grade: 'PARTIAL', adapter: initialClassification.adapter + '-source-transform-preview-incomplete' }
+      : {})
+  };
   const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
   const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
   const scriptScenarioSupported = isStandaloneCommand;
@@ -435,6 +531,7 @@ function auditFile(head, path, changed, adapterContracts) {
   return {
     path, changedInPr: changed, ...classification,
     testCaseRegistrations: registrations,
+    ...sourceTransformPreview,
     explicitScenarioContexts,
     completeDeclaredContextCases,
     sourceExplicitScenarioContexts,
@@ -541,6 +638,12 @@ export function summarize(files, baseCount, changedCount, adapterContracts) {
   const sourceFixtureInventoryUnresolvedCases = files.reduce((sum, file) => sum + (file.sourceFixtureInventoryUnresolvedCases || 0), 0);
   const completeScenarioReportCases = files.reduce((sum, file) => sum + (file.completeScenarioReportCases || 0), 0);
   const completeScenarioReportUnresolvedCases = Math.max(0, registrations - completeScenarioReportCases);
+  const sourceTransformPreviewCases = files.reduce((sum, file) => sum + (file.sourceTransformPreviewCases || 0), 0);
+  const sourceTransformPreviewCoveredCases = files.reduce((sum, file) => sum + (file.sourceTransformPreviewCoveredCases || 0), 0);
+  const sourceTransformPreviewUnresolvedCases = files.reduce((sum, file) => sum + (file.sourceTransformPreviewUnresolvedCases || 0), 0);
+  const setupHookTransformPreviewCases = files.reduce((sum, file) => sum + (file.setupHookTransformPreviewCases || 0), 0);
+  const setupHookTransformPreviewCapturedCases = files.reduce((sum, file) => sum + (file.setupHookTransformPreviewCapturedCases || 0), 0);
+  const setupHookTransformPreviewUnresolvedCases = files.reduce((sum, file) => sum + (file.setupHookTransformPreviewUnresolvedCases || 0), 0);
   return {
     baseTestFiles: baseCount,
     headTestFiles: files.length,
@@ -582,6 +685,20 @@ export function summarize(files, baseCount, changedCount, adapterContracts) {
     completeScenarioReportUnresolvedCases,
     completeScenarioReportCoveragePercent: registrations ? Number((completeScenarioReportCases / registrations * 100).toFixed(1)) : 100,
     completeScenarioReportTargetPercent: 100,
+    sourceTransformPreviewCases,
+    sourceTransformPreviewCoveredCases,
+    sourceTransformPreviewUnresolvedCases,
+    sourceTransformPreviewCoveragePercent: sourceTransformPreviewCases
+      ? Number((sourceTransformPreviewCoveredCases / sourceTransformPreviewCases * 100).toFixed(1))
+      : 100,
+    sourceTransformPreviewTargetPercent: 100,
+    setupHookTransformPreviewCases,
+    setupHookTransformPreviewCapturedCases,
+    setupHookTransformPreviewUnresolvedCases,
+    setupHookTransformPreviewCoveragePercent: setupHookTransformPreviewCases
+      ? Number((setupHookTransformPreviewCapturedCases / setupHookTransformPreviewCases * 100).toFixed(1))
+      : 100,
+    setupHookTransformPreviewTargetPercent: 100,
     scenarioReportAdapterContracts: adapterContracts,
     fixtureStateCaptureCases,
     fixtureStateCaptureCoveragePercent: registrations
@@ -676,7 +793,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         explicitScenarioContextCoveragePercent: 100,
         completeDeclaredContextCoveragePercent: 100,
         testRegistrationsMissingExplicitScenarioContext: 0,
-        testRegistrationsMissingCompleteScenarioContext: 0
+        testRegistrationsMissingCompleteScenarioContext: 0,
+        sourceTransformPreviewCoveragePercent: 100,
+        sourceTransformPreviewUnresolvedCases: 0,
+        setupHookTransformPreviewCoveragePercent: 100,
+        setupHookTransformPreviewUnresolvedCases: 0
       },
       actual: {
         sourceReadFailures: summary.sourceReadFailures,
@@ -690,7 +811,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         explicitScenarioContextCoveragePercent: summary.explicitScenarioContextCoveragePercent,
         completeDeclaredContextCoveragePercent: summary.completeDeclaredContextCoveragePercent,
         testRegistrationsMissingExplicitScenarioContext: summary.testRegistrationsMissingExplicitScenarioContext,
-        testRegistrationsMissingCompleteScenarioContext: summary.testRegistrationsMissingCompleteScenarioContext
+        testRegistrationsMissingCompleteScenarioContext: summary.testRegistrationsMissingCompleteScenarioContext,
+        sourceTransformPreviewCoveragePercent: summary.sourceTransformPreviewCoveragePercent,
+        sourceTransformPreviewUnresolvedCases: summary.sourceTransformPreviewUnresolvedCases,
+        setupHookTransformPreviewCoveragePercent: summary.setupHookTransformPreviewCoveragePercent,
+        setupHookTransformPreviewUnresolvedCases: summary.setupHookTransformPreviewUnresolvedCases
       },
       status: summary.sourceReadFailures ||
         summary.sourceContextScenarioMatchCoveragePercent < 100 ||
@@ -701,11 +826,22 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         summary.explicitScenarioContextCoveragePercent < 100 ||
         summary.completeDeclaredContextCoveragePercent < 100 ||
         summary.testRegistrationsMissingExplicitScenarioContext > 0 ||
-        summary.testRegistrationsMissingCompleteScenarioContext > 0 ? 'FAIL' : 'PASS'
+        summary.testRegistrationsMissingCompleteScenarioContext > 0 ||
+        summary.sourceTransformPreviewCoveragePercent < 100 ||
+        summary.sourceTransformPreviewUnresolvedCases > 0 ||
+        summary.setupHookTransformPreviewCoveragePercent < 100 ||
+        summary.setupHookTransformPreviewUnresolvedCases > 0 ? 'FAIL' : 'PASS'
     });
     process.stdout.write(JSON.stringify({
       schema: report.schema, baseSha, headSha, summary, reportPath,
-      partial: files.filter(file => file.grade === 'PARTIAL').map(file => ({ path: file.path, adapter: file.adapter })),
+      partial: files.filter(file => file.grade === 'PARTIAL').map(file => ({
+        path: file.path,
+        adapter: file.adapter,
+        sourceTransformPreviewStatus: file.sourceTransformPreviewStatus || null,
+        sourceTransformPreviewReasons: file.sourceTransformPreviewReasons || [],
+        sourceTransformPreviewUnresolvedCases: file.sourceTransformPreviewUnresolvedCases || 0,
+        setupHookTransformPreviewUnresolvedCases: file.setupHookTransformPreviewUnresolvedCases || 0
+      })),
       unverified: files.filter(file => file.grade === 'UNVERIFIED').map(file => ({ path: file.path, adapter: file.adapter }))
     }, null, 2) + '\n');
     if (summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100 ||
@@ -716,7 +852,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         summary.explicitScenarioContextCoveragePercent < 100 ||
         summary.completeDeclaredContextCoveragePercent < 100 ||
         summary.testRegistrationsMissingExplicitScenarioContext > 0 ||
-        summary.testRegistrationsMissingCompleteScenarioContext > 0) process.exitCode = 1;
+        summary.testRegistrationsMissingCompleteScenarioContext > 0 ||
+        summary.sourceTransformPreviewCoveragePercent < 100 ||
+        summary.sourceTransformPreviewUnresolvedCases > 0 ||
+        summary.setupHookTransformPreviewCoveragePercent < 100 ||
+        summary.setupHookTransformPreviewUnresolvedCases > 0) process.exitCode = 1;
   } catch (error) {
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT_ERROR', {
       baseSha, headSha, status: 'ERROR',

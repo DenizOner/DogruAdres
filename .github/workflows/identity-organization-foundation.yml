@@ -457,6 +457,14 @@ jobs:
             sourceTestBodyEvidenceCases: summary.sourceTestBodyEvidenceCases,
             sourceTestBodyUnmappedCases: summary.sourceTestBodyUnmappedCases,
             sourceTestBodyEvidenceCoveragePercent: summary.sourceTestBodyEvidenceCoveragePercent,
+            sourceTransformPreviewCases: summary.sourceTransformPreviewCases,
+            sourceTransformPreviewCoveredCases: summary.sourceTransformPreviewCoveredCases,
+            sourceTransformPreviewUnresolvedCases: summary.sourceTransformPreviewUnresolvedCases,
+            sourceTransformPreviewCoveragePercent: summary.sourceTransformPreviewCoveragePercent,
+            setupHookTransformPreviewCases: summary.setupHookTransformPreviewCases,
+            setupHookTransformPreviewCapturedCases: summary.setupHookTransformPreviewCapturedCases,
+            setupHookTransformPreviewUnresolvedCases: summary.setupHookTransformPreviewUnresolvedCases,
+            setupHookTransformPreviewCoveragePercent: summary.setupHookTransformPreviewCoveragePercent,
             sourceContextMetadataCoveragePercent: summary.sourceContextMetadataCoveragePercent,
             filesWithSourceContextMetadata: summary.filesWithSourceContextMetadata,
             fullAutomaticDiagnosticsFiles: summary.fullAutomaticDiagnosticsFiles,
@@ -471,6 +479,11 @@ jobs:
           }
           if (summary.sourceContextUnavailableCases !== 0 || summary.sourceContextMetadataCoveragePercent !== 100) {
             console.error('Every registered test case must resolve to source-derived scenario context metadata.');
+            process.exit(1);
+          }
+          if (summary.sourceTransformPreviewCoveragePercent !== 100 || summary.sourceTransformPreviewUnresolvedCases !== 0 ||
+              summary.setupHookTransformPreviewCoveragePercent !== 100 || summary.setupHookTransformPreviewUnresolvedCases !== 0) {
+            console.error('Every JavaScript test callback and supported beforeEach/beforeAll setup hook must have a complete source-transform preview.');
             process.exit(1);
           }
           NODE

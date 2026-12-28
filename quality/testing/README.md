@@ -87,3 +87,23 @@ Foundation runs the Node reporter/serializer/contract tests, Python unittest ass
 Her test vakası çalıştırılmadan önce ortak adaptör tarafından ayrıca bir `TEST_CONTEXT` kaydı yayımlanır. Kayıt altı zorunlu bölümü içerir: `scenario`, `initialState`, `inputData`, `intermediateGateResults`, `expected` ve `actual`. JavaScript/TypeScript için bu bildirim test callback'i başlamadan, Python `unittest` için `setUp` tamamlandıktan sonra gerçek fixture snapshot'ıyla, tekil kabul komutları için child process başlatılmadan önce yazılır. Test bitimindeki gerçek gate'ler ve sonuçlar terminal kayıtlarda ayrıca tutulur; başlangıç anındaki `RUNNING` durumu nihai sonuç gibi kullanılmaz.
 
 `explicitScenarioContextCoveragePercent` ve `completeDeclaredContextCoveragePercent` bütün takip edilen vakalarda adaptörün yayımladığı altı bölümlü açık bildirimi sayar. Kaynak dosyada geliştiricinin elle yazdığı bildirimler ayrı metriklerde tutulur: `sourceExplicitScenarioContextCoveragePercent` ve `sourceDeclaredCompleteContextCoveragePercent`. Böylece otomatik adaptör bildirimi, elle yazılmış kaynak bildirimi varmış gibi gösterilmez. CI, açık ve eksiksiz adaptör bildirimi oranlarının %100 olmasını ve eksik vaka sayısının sıfır olmasını zorunlu kılar.
+
+
+## Source-transform preview versus execution evidence
+
+The repository scenario audit also runs the same source transformer used by the
+Node preload, Bun preload plugin and API Jest transformer against every detected
+JavaScript/TypeScript test file. It compares the number of callback registrations
+found by the source inventory with the number the transformer can instrument,
+and compares every inline `beforeEach` / `beforeAll` call with the hook capture
+insertions. A named/aliased setup callback that the transformer cannot inspect
+is reported as unresolved instead of being counted as captured.
+
+`sourceTransformPreviewCoveragePercent` and
+`setupHookTransformPreviewCoveragePercent` are static transformability checks;
+they do **not** prove that the test ran or that a runtime value was emitted.
+Execution evidence remains the per-run `TEST_SOURCE_TRANSFORM`,
+`TEST_FIXTURE_BINDINGS`, `TEST_CASE_*` and `TEST_SCENARIO_REPORT` JSONL
+records. The current Vitest wrapper instruments testcase/matcher calls but does
+not install the lexical source transformer, so Vitest test files are not treated
+as having the same runtime fixture-capture guarantee.

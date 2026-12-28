@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, reportTestContext } from './node-test.mjs';
-import { summarize } from './audit-test-scenario-coverage.mjs';
+import { summarize, assessSourceTransformPreview } from './audit-test-scenario-coverage.mjs';
 
 test('repository audit summary reports source-only missing explicit scenario contexts', t => {
   reportTestContext(t, {
@@ -60,6 +60,12 @@ test('repository audit summary reports source-only missing explicit scenario con
     sourceTestBodyEvidenceCases: 3,
     sourceFixtureDeclarationCount: 8,
     sourceLiteralFixtureValueCount: 7,
+    sourceTransformPreviewCases: 3,
+    sourceTransformPreviewCoveredCases: 3,
+    sourceTransformPreviewUnresolvedCases: 0,
+    setupHookTransformPreviewCases: 2,
+    setupHookTransformPreviewCapturedCases: 2,
+    setupHookTransformPreviewUnresolvedCases: 0,
     completeScenarioReportCases: 3,
     parameterizedRegistrations: 0,
     sourceReadFailures: 0
@@ -69,4 +75,95 @@ test('repository audit summary reports source-only missing explicit scenario con
   assert.equal(result.testRegistrationsMissingExplicitScenarioContext, 0);
   assert.equal(result.completeScenarioReportCoveragePercent, 100);
   assert.equal(result.sourceContextScenarioMatchCoveragePercent, 100);
+  assert.equal(result.sourceTransformPreviewCoveragePercent, 100);
+  assert.equal(result.sourceTransformPreviewUnresolvedCases, 0);
+  assert.equal(result.setupHookTransformPreviewCoveragePercent, 100);
+  assert.equal(result.setupHookTransformPreviewUnresolvedCases, 0);
 });
+
+test('source transform preview covers direct test callbacks and inline setup hooks', t => {
+  reportTestContext(t, {
+    initialState: { audit: 'source-transform-preview', fixture: 'synthetic' },
+    inputData: { source: 'direct test callback and inline beforeEach hook' },
+    intermediateGateResults: [{ gate: 'transform-preview', expected: 'complete', actual: 'complete', status: 'PASS' }],
+    expected: { callbacks: 1, setupHooks: 1, coverage: 100 },
+    actual: { callbacks: 1, setupHooks: 1, coverage: 100 }
+  });
+
+  const source = [
+    "import { test, beforeEach } from 'node:test';",
+    "let actor;",
+    "beforeEach(() => { actor = { id: 'synthetic-actor' }; });",
+    "test('reads the prepared actor', () => actor.id);"
+  ].join('\n');
+  const preview = assessSourceTransformPreview(
+    'quality/source-transform-preview.test.mjs',
+    source,
+    1,
+    { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' }
+  );
+
+  assert.equal(preview.sourceTransformPreviewStatus, 'PREVIEW_COMPLETE');
+  assert.equal(preview.sourceTransformPreviewCoveredCases, 1);
+  assert.equal(preview.sourceTransformPreviewUnresolvedCases, 0);
+  assert.equal(preview.setupHookTransformPreviewCases, 1);
+  assert.equal(preview.setupHookTransformPreviewCapturedCases, 1);
+  assert.equal(preview.setupHookTransformPreviewUnresolvedCases, 0);
+});
+
+test('source transform preview rejects setup hooks passed by unsupported function alias', t => {
+  reportTestContext(t, {
+    initialState: { audit: 'unsupported-hook-alias', fixture: 'synthetic' },
+    inputData: { setupHook: 'beforeEach(setupActor)' },
+    intermediateGateResults: [{ gate: 'inline-hook-detection', expected: 0, actual: 0, status: 'PASS' }],
+    expected: { unresolvedSetupHooks: 1 },
+    actual: { unresolvedSetupHooks: 1 }
+  });
+
+  const source = [
+    "import { test, beforeEach } from 'node:test';",
+    "function setupActor() { globalThis.actor = { id: 'synthetic-actor' }; }",
+    "beforeEach(setupActor);",
+    "test('reads the prepared actor', () => globalThis.actor.id);"
+  ].join('\n');
+  const preview = assessSourceTransformPreview(
+    'quality/aliased-setup-hook.test.mjs',
+    source,
+    1,
+    { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' }
+  );
+
+  assert.equal(preview.sourceTransformPreviewCoveredCases, 1);
+  assert.equal(preview.setupHookTransformPreviewCases, 1);
+  assert.equal(preview.setupHookTransformPreviewDetectedCases, 0);
+  assert.equal(preview.setupHookTransformPreviewUnresolvedCases, 1);
+  assert.equal(preview.sourceTransformPreviewStatus, 'PREVIEW_PARTIAL');
+});
+
+test('source transform preview does not treat the Vitest wrapper as a source transformer', t => {
+  reportTestContext(t, {
+    initialState: { audit: 'vitest-transform-contract', fixture: 'synthetic' },
+    inputData: { adapter: 'wrapper-only' },
+    intermediateGateResults: [{ gate: 'vitest-transform', expected: false, actual: false, status: 'PASS' }],
+    expected: { pipelineAvailable: false, unresolvedCallbacks: 1 },
+    actual: { pipelineAvailable: false, unresolvedCallbacks: 1 }
+  });
+
+  const source = [
+    "import { test } from 'vitest';",
+    "test('vitest callback', () => true);"
+  ].join('\n');
+  const preview = assessSourceTransformPreview(
+    'quality/vitest-source.test.mjs',
+    source,
+    1,
+    { adapter: 'vitest-shared-test-and-matcher-adapters', grade: 'FULL_AUTO' }
+  );
+
+  assert.equal(preview.sourceTransformPipelineAvailable, false);
+  assert.equal(preview.sourceTransformPreviewCoveredCases, 0);
+  assert.equal(preview.sourceTransformPreviewUnresolvedCases, 1);
+  assert.ok(preview.sourceTransformPreviewReasons.includes('VITEST_SOURCE_TRANSFORM_NOT_CONFIGURED'));
+  assert.equal(preview.sourceTransformPreviewStatus, 'UNSUPPORTED');
+});
+
