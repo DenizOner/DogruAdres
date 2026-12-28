@@ -346,7 +346,7 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'REVIEW-PROVENANCE-v3', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + reviewRequestKey, 'verdict: PASS'
-  ].join('\\n'), 1003, late))
+  ].join('\n'), 1003, late))
   assert.equal(currentReviewReport(malformedReview)?.verdict, 'INVALID',
     'a malformed current-schema reply after the active request is surfaced, not silently ignored')
 
@@ -356,7 +356,7 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'TASK-GAP-AUDIT-v4', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + gapRequestKey, 'verdict: GAP PASS'
-  ].join('\\n'), 1005, late))
+  ].join('\n'), 1005, late))
   assert.equal(currentGapReport(malformedGap)?.verdict, 'INVALID',
     'a malformed current-schema GAP reply after the active request cannot wedge the state machine')
 })
