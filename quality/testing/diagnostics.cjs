@@ -67,11 +67,39 @@ function runtimeSnapshot(){
  const environment={};for(const key of ['CI','GITHUB_ACTIONS','GITHUB_JOB','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','NODE_ENV','TEST_TYPE','RUNNER_OS'])if(process.env[key]!==undefined)environment[key]=redactString(process.env[key]);
  return{runtime:process.version,versions:{node:process.versions?.node,bun:process.versions?.bun||null},platform:process.platform,arch:process.arch,os:os.release(),cwd:process.cwd(),pid:process.pid,environment};
 }
+function stableTestId(testFile,testName,sourceLine=null){
+ return crypto.createHash('sha256').update([
+  process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||'local',
+  String(testFile||'unknown-test-file'),String(testName||'unnamed test'),String(sourceLine??'')
+ ].join('\\0')).digest('hex').slice(0,32);
+}
 function appendRecord(event,fields={},options={}){
- const context=storage.getStore(),record={schema:'da-test-diagnostic-v1',recordId:crypto.randomUUID(),
+ const context=storage.getStore();
+ // Keep a bounded, per-test ledger so terminal records carry the exact
+ // assertion/gate path that led to PASS or FAIL, not just the final status.
+ if(context&&event==='GATE_RESULT'&&Array.isArray(context.gateResults)){
+  context.gateResults.push(snapshot(fields));
+  if(context.gateResults.length>500)context.gateResults.shift();
+  context.lastGateResult=snapshot(fields);
+ }
+ if(context&&/^TEST_CASE_(?:PASS|FAIL|SKIP|TODO|ERROR)$/.test(event)){
+  const declared=context.declaredContext||{};
+  const terminalStatus=fields.status||event.slice('TEST_CASE_'.length);
+  fields={
+   ...declared,
+   ...context.automaticContext,
+   ...fields,
+   scenario:{...(context.scenario||{}),...(declared.scenario||{})},
+   intermediateGateResults:[...(declared.intermediateGateResults||[]),...(context.gateResults||[])],
+   expected:fields.expected??declared.expected??context.lastGateResult?.expected??{status:'PASS',assertionCount:(context.gateResults||[]).length},
+   actual:fields.actual??declared.actual??context.lastGateResult?.actual??{status:terminalStatus,assertionCount:(context.gateResults||[]).length},
+   diagnosticSummary:{assertionCount:(context.gateResults||[]).length,failedAssertions:(context.gateResults||[]).filter(x=>x.status==='FAIL').length}
+  };
+ }
+ const record={schema:'da-test-diagnostic-v1',recordId:crypto.randomUUID(),
  runId:process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+process.pid),timestamp:new Date().toISOString(),
  runner:options.runner||process.env.DA_TEST_RUNNER||'unknown',event,
- ...(context?{testId:context.id,testName:context.name,testFile:context.file||null}:{}),...snapshot(fields)};
+ ...(context?{testId:context.id,testName:context.name,testFile:context.file||null,testLine:context.line??null,scenario:context.scenario||{name:context.name,source:'test-registration-title'}}:{}),...snapshot(fields)};
  const line=JSON.stringify(record)+'\n',target=process.env.DA_TEST_DIAGNOSTICS_FILE;
  if(target){fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,line,{flag:'a',mode:0o600});}
  else try{process.stderr.write('[DA_TEST_DIAG] '+line);}catch{/* never mask the original test result */}
@@ -90,13 +118,14 @@ function createDiagnosticTest(register,options={}){
   const callback=index>=0?copy[index]:null;
   if(typeof callback!=='function'){appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);return Reflect.apply(registrar,undefined,copy);}
   const resolvedContext=typeof options.resolveContext==='function'?options.resolveContext(copy[0],callback)||{}:{};
-  const context={id:crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||resolvedContext.testFile||null,runner:options.runner||'unknown',reportedContext:false,startedAt:Date.now()};
+  const context={id:typeof options.testId==='function'?options.testId(copy[0],callback,resolvedContext):crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||resolvedContext.testFile||null,line:resolvedContext.line??null,runner:options.runner||'unknown',reportedContext:false,startedAt:Date.now(),gateResults:[],lastGateResult:null,declaredContext:null,scenario:{name:redactString(copy[0]??callback.name??'anonymous test'),source:'test-registration-title',file:options.testFile||options.file||resolvedContext.testFile||null,line:resolvedContext.line??null}};
   copy[index]=async function(...callbackArgs){const started=Date.now();return storage.run(context,async()=>{
-   const automaticContext={initialState:runtimeSnapshot(),inputData:{testName:context.name,testFile:context.file,callbackArguments:snapshot(callbackArgs),declared:false},intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}};
+   const automaticContext={scenario:context.scenario,initialState:runtimeSnapshot(),inputData:{scenarioName:context.name,testName:context.name,testFile:context.file,callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false},intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}};
+   context.automaticContext=automaticContext;
    appendRecord('TEST_CONTEXT_AUTO',automaticContext,options);
    appendRecord('TEST_CASE_START',{...automaticContext},options);
-   try{const result=await Reflect.apply(callback,this,callbackArgs);appendRecord('TEST_CASE_PASS',{status:'PASS',durationMs:Date.now()-started,expected:{status:'PASS'},actual:{status:'PASS'},contextReported:context.reportedContext},options);return result;}
-   catch(error){appendRecord('TEST_CASE_FAIL',{status:'FAIL',durationMs:Date.now()-started,expected:error?.expected??{status:'PASS'},actual:error?.actual??{status:'FAIL'},contextReported:context.reportedContext,error:serializeError(error)},options);throw error;}
+   try{const result=await Reflect.apply(callback,this,callbackArgs);appendRecord('TEST_CASE_PASS',{status:'PASS',durationMs:Date.now()-started,expected:context.declaredContext?.expected??context.lastGateResult?.expected??{status:'PASS',assertionCount:context.gateResults.length},actual:context.declaredContext?.actual??context.lastGateResult?.actual??{status:'PASS',assertionCount:context.gateResults.length},contextReported:context.reportedContext},options);return result;}
+   catch(error){appendRecord('TEST_CASE_FAIL',{status:'FAIL',durationMs:Date.now()-started,expected:error?.expected??context.lastGateResult?.expected??{status:'PASS'},actual:error?.actual??context.lastGateResult?.actual??{status:'FAIL'},contextReported:context.reportedContext,error:serializeError(error)},options);throw error;}
   });};
   return Reflect.apply(registrar,undefined,copy);
  }
@@ -131,7 +160,7 @@ function createDiagnosticTest(register,options={}){
 function reportTestContext(testContext,details={}){
  const payload={initialState:details.initialState??runtimeSnapshot(),inputData:details.inputData??null,
  intermediateGateResults:details.intermediateGateResults||details.gateResults||[],expected:details.expected??null,actual:details.actual??null,context:details.context||null};
- const context=storage.getStore();if(context)context.reportedContext=true;appendRecord('TEST_CONTEXT',{...(context?{}:{testName:testContext?.fullName||testContext?.name||null}),...payload});
+ const context=storage.getStore();if(context){context.reportedContext=true;context.declaredContext=payload;context.scenario={...(context.scenario||{}),...(details.scenario||{}),name:details.scenario?.name||context.name,source:details.scenario?.source||'explicit-reportTestContext'};if(Array.isArray(payload.intermediateGateResults))context.gateResults.push(...payload.intermediateGateResults.map(snapshot));}appendRecord('TEST_CONTEXT',{...(context?{}:{testName:testContext?.fullName||testContext?.name||null}),...payload});
  if(typeof testContext?.diagnostic==='function')try{testContext.diagnostic('DA_TEST_CONTEXT:'+JSON.stringify(snapshot(payload)));}catch{/* supplemental */}
 }
 function reportGateResult(gate,expected,actual,details={}){
@@ -301,4 +330,4 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  return assertionLibrary;
 }
 
-module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,createDiagnosticTest,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
+module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,stableTestId,createDiagnosticTest,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
