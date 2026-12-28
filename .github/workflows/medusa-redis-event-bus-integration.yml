@@ -59,7 +59,7 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run Event Bus configuration contract tests
-        run: node --test quality/ci/event-bus-config.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/event-bus-config.test.mjs
 
       - name: Start isolated Redis 7.4.12 with a CI-only authenticated account
         shell: bash
@@ -174,7 +174,7 @@ jobs:
         run: |
           test -n "$EVENTS_REDIS_URL"
           set +e
-          bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
           test_status=$?
           set -e
           if [ "$test_status" -ne 0 ]; then
@@ -214,3 +214,12 @@ jobs:
         run: |
           docker rm -f dogruadres-event-bus-redis >/dev/null 2>&1 || true
           rm -f "$RUNNER_TEMP/dogruadres-event-bus-users.acl"
+
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7

@@ -90,7 +90,7 @@ jobs:
           package-manager-cache: false
 
       - name: Verify dependency-cruiser contract unit test
-        run: node --test quality/architecture/dependency-cruiser.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/architecture/dependency-cruiser.test.mjs
 
       - name: Install ephemeral quality CLIs in runner temp
         shell: bash
@@ -218,6 +218,14 @@ jobs:
           fi
           echo "PASS: jscpd detects duplicated fixture and accepts unique fixture"
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   knip-unused-inventory:
     name: Unused source & dependency inventory (Knip — advisory)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
