@@ -161,7 +161,11 @@ function callbackBodyAtArgument(masked,open,close,argumentIndex,allowExpression=
       return {
         start: bodyStart,
         end: segmentEnd,
-        parameters,
+        // Compute before returning: expression-bodied callbacks exit before
+        // the block-body path declares its parameter list below.
+        parameters: parameterStart >= 0 && parameterEnd >= parameterStart
+          ? patternBindingNames(masked, parameterStart, parameterEnd)
+          : [],
         expressionBody: true,
         usesOwnThis: false
       };
