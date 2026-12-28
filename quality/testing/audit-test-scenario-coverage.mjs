@@ -165,7 +165,6 @@ export function assessSourceTransformPreview(path, source, registrationCount, cl
   // Count all setup registrations from masked executable source, then compare
   // them with hooks for which the transformer can actually find an inline body.
   const masked = maskNonCode(source);
-  const setupHookPattern = /(?<![\w$])(?:[A-Za-z_$][\w$]*\.)*(?:beforeEach|beforeAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   const declaredSetupHooks = countDeclaredSetupHookCalls(masked);
   const detectedSetupHooks = findHookCalls(masked, source).filter(hook =>
     /(?:^|\.)before(?:Each|All)(?:\.|$)/.test(String(hook.name || ''))
