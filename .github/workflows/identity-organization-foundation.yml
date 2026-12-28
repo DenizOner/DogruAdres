@@ -109,7 +109,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=codeql_js_ts --proof-out="$RUNNER_TEMP/ci-proof-codeql_js_ts.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/ci-impact-plan.mjs --emit-proof=codeql_js_ts --proof-out="$RUNNER_TEMP/ci-proof-codeql_js_ts.json"
       - name: Upload CI proof artifact (codeql_js_ts)
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -219,7 +219,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=r1_windows --proof-out="$RUNNER_TEMP/ci-proof-r1_windows.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/ci-impact-plan.mjs --emit-proof=r1_windows --proof-out="$RUNNER_TEMP/ci-proof-r1_windows.json"
       - name: Upload CI proof artifact (r1_windows)
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -459,7 +459,7 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node quality/ci/coverage-baseline-required.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/coverage-baseline-required.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/lcov-comment-normalizer.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/production-deploy-safety.test.mjs quality/ci/chrome-scenario-inventory.test.mjs quality/ci/chrome-core-shard.test.mjs
       - name: Live read-only review metadata contract
@@ -487,7 +487,7 @@ jobs:
           rm -f "$pair_path" "$snapshot_path" "$feedback_path"
           for attempt in 1 2 3; do
             : > "$error_path"
-            if ! node quality/automation/review-gate.mjs snapshot-pair "$PR_NUMBER" > "$pair_path" 2>"$error_path"; then
+            if ! node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/review-gate.mjs snapshot-pair "$PR_NUMBER" > "$pair_path" 2>"$error_path"; then
               if grep -Fq 'PR evidence changed during check' "$error_path"; then
                 echo "PR evidence changed during paired snapshot read; retrying the complete pair ($attempt/3)." >&2
                 continue
@@ -1112,7 +1112,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=api_build --proof-out="$RUNNER_TEMP/ci-proof-api_build.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/ci-impact-plan.mjs --emit-proof=api_build --proof-out="$RUNNER_TEMP/ci-proof-api_build.json"
       - name: Upload CI proof artifact (api_build)
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1302,7 +1302,7 @@ jobs:
           if ! command -v pg_dump >/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y postgresql-client-16
           fi
-          node scripts/foundation-pg-backup-restore-proof.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/foundation-pg-backup-restore-proof.mjs
       - name: SMTP send proof — loopback capture only (#761 P-15/GAP-04, external delivery NOT TESTED)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
         working-directory: packages/api
@@ -1372,7 +1372,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=mfa_postgres --proof-out="$RUNNER_TEMP/ci-proof-mfa_postgres.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/ci-impact-plan.mjs --emit-proof=mfa_postgres --proof-out="$RUNNER_TEMP/ci-proof-mfa_postgres.json"
       - name: Upload CI proof artifact (mfa_postgres)
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1552,7 +1552,7 @@ jobs:
         run: |
           GIT_HEAD_SHA="$(git rev-parse HEAD)"
           export GIT_HEAD_SHA
-          node quality/ci/produce-provenance.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/produce-provenance.mjs
         env:
           PRODUCER_JOB_ID: b22-browser-core
           PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-core-provenance
@@ -1808,7 +1808,7 @@ jobs:
         run: |
           GIT_HEAD_SHA="$(git rev-parse HEAD)"
           export GIT_HEAD_SHA
-          node quality/ci/produce-provenance.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/produce-provenance.mjs
         env:
           PRODUCER_JOB_ID: b22-audit-recovery
           PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-audit-recovery-provenance
@@ -1986,7 +1986,7 @@ jobs:
         run: |
           GIT_HEAD_SHA="$(git rev-parse HEAD)"
           export GIT_HEAD_SHA
-          node quality/ci/produce-provenance.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/produce-provenance.mjs
         env:
           PRODUCER_JOB_ID: b22-browser-admin-vehicle-verify
           PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-admin-vehicle-provenance
@@ -2099,7 +2099,7 @@ jobs:
           ACCEPTANCE_GATE_INPUT="$(node -e 'const d = JSON.parse(process.env.GATE_BASE_JSON); d.actualHeadSha = process.argv[1]; console.log(JSON.stringify(d))' "$ACTUAL_SHA")"
           export ACCEPTANCE_GATE_INPUT
           node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/acceptance-gate.test.mjs
-          node quality/ci/acceptance-gate.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs
       # No b22_browser proof emission: the required context names this
       # aggregate job, whose draft-mode success cannot prove either actual
       # browser producer ran. B22 REUSED stays disabled until composite

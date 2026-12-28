@@ -42,7 +42,7 @@ jobs:
         if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && github.ref == 'refs/heads/main' && github.repository == 'DenizOner/DogruAdres' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: node quality/automation/branch-lifecycle.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/branch-lifecycle.mjs
 
       - name: Upload machine-readable test diagnostics
         if: always()

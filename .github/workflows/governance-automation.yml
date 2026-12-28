@@ -195,4 +195,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PULSE_ISSUE_NUMBER: '245'
-        run: node quality/automation/repo-pulse.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/repo-pulse.mjs

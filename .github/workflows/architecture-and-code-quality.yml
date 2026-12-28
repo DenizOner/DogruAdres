@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node quality/ast-grep/verify-rules.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ast-grep/verify-rules.mjs
 
       - name: Scan repository with ast-grep rules
         shell: bash
