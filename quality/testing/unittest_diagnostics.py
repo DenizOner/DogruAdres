@@ -1,0 +1,67 @@
+"""Shared, secret-safe, machine-readable diagnostics for Python unittest."""
+import json,os,platform,re,sys,time,traceback,uuid,unittest
+from pathlib import Path
+_SECRET_KEY=re.compile(r"(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn)",re.I)
+_SECRET_VALUE=re.compile(r"(Bearer\s+[A-Za-z0-9._~+/=-]+|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})",re.I)
+_CONTEXT={}
+def _redact(value):return _SECRET_VALUE.sub("[REDACTED]",str(value))
+def _snapshot(value,key="",depth=0,seen=None):
+ if _SECRET_KEY.search(str(key)):return"[REDACTED]"
+ if value is None or isinstance(value,(bool,int,float)):return value
+ if isinstance(value,str):
+  out=_redact(value);return out[:4000]+"…[truncated]"if len(out)>4000 else out
+ if depth>=5:return"[Max diagnostic depth]"
+ if seen is None:seen=set()
+ if id(value)in seen:return"[Circular]"
+ seen.add(id(value))
+ if isinstance(value,dict):
+  out={}
+  for i,(name,item)in enumerate(value.items()):
+   if i>=40:out["__omittedKeys"]=len(value)-40;break
+   out[str(name)]=_snapshot(item,str(name),depth+1,seen)
+  return out
+ if isinstance(value,(list,tuple,set)):
+  items=list(value);return{"type":type(value).__name__,"length":len(items),"values":[_snapshot(x,depth=depth+1,seen=seen)for x in items[:20]],**({"omitted":len(items)-20}if len(items)>20 else{})}
+ return _redact(repr(value))
+def _append(event,fields=None):
+ record={"schema":"da-test-diagnostic-v1","recordId":str(uuid.uuid4()),"runId":os.environ.get("DA_TEST_RUN_ID")or os.environ.get("GITHUB_RUN_ID")or"local-python",
+ "timestamp":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"runner":"python:unittest","event":event,**_snapshot(fields or{})}
+ line=json.dumps(record,ensure_ascii=False,separators=(",",":"))+"\n";target=os.environ.get("DA_TEST_DIAGNOSTICS_FILE")
+ if target:
+  Path(target).parent.mkdir(parents=True,exist_ok=True)
+  with open(target,"a",encoding="utf-8")as f:f.write(line)
+ else:sys.stderr.write("[DA_TEST_DIAG] "+line)
+ return record
+def report_test_context(test_case,*,initial_state=None,input_data=None,gate_results=None,expected=None,actual=None,context=None):
+ payload={"testName":getattr(test_case,"id",lambda:None)(),"initialState":initial_state or{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
+ "inputData":input_data,"intermediateGateResults":gate_results or[],"expected":expected,"actual":actual,"context":context}
+ _CONTEXT[id(test_case)]=payload;_append("TEST_CONTEXT",payload)
+class DiagnosticTextTestResult(unittest.TextTestResult):
+ def startTest(self,test):
+  super().startTest(test);self._started=time.monotonic();self._id=str(uuid.uuid4());ctx=_CONTEXT.get(id(test),{})
+  _append("TEST_CASE_START",{"testId":self._id,"testName":test.id(),"testFile":test.__class__.__module__,
+   "initialState":ctx.get("initialState",{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()}),
+   "inputData":ctx.get("inputData"),"intermediateGateResults":ctx.get("intermediateGateResults",[]),"expected":ctx.get("expected"),"actual":ctx.get("actual")})
+ def _finish(self,test,status,err=None):
+  ctx=_CONTEXT.get(id(test),{});fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":test.__class__.__module__,"status":status,
+   "durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),"expected":ctx.get("expected"),"actual":ctx.get("actual")}
+  if err:
+   et,ev,tb=err;fields["error"]={"name":getattr(et,"__name__",str(et)),"message":_redact(str(ev)),"traceback":[_redact(x)for x in traceback.format_exception(et,ev,tb)[-30:]]}
+  _append("TEST_CASE_"+status,fields);_CONTEXT.pop(id(test),None)
+ def addSuccess(self,t):super().addSuccess(t);self._finish(t,"PASS")
+ def addFailure(self,t,e):super().addFailure(t,e);self._finish(t,"FAIL",e)
+ def addError(self,t,e):super().addError(t,e);self._finish(t,"ERROR",e)
+ def addSkip(self,t,r):super().addSkip(t,r);self._finish(t,"SKIP",(Exception,Exception(r),None))
+ def addExpectedFailure(self,t,e):super().addExpectedFailure(t,e);self._finish(t,"EXPECTED_FAILURE",e)
+ def addUnexpectedSuccess(self,t):super().addUnexpectedSuccess(t);self._finish(t,"UNEXPECTED_SUCCESS")
+class DiagnosticTextTestRunner(unittest.TextTestRunner):
+ resultclass=DiagnosticTextTestResult
+ def run(self,test):
+  _append("RUN_START",{"initialState":{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd(),
+   "environmentNames":sorted(k for k in os.environ if k in{"CI","GITHUB_ACTIONS","GITHUB_JOB","GITHUB_RUN_ID","GITHUB_RUN_ATTEMPT","GITHUB_SHA"})},"inputData":{"suite":str(test)}})
+  started=time.monotonic();result=super().run(test)
+  _append("RUN_FINISH",{"status":"PASS"if result.wasSuccessful()else"FAIL","durationMs":round((time.monotonic()-started)*1000),
+   "actual":{"testsRun":result.testsRun,"failures":len(result.failures),"errors":len(result.errors),"skipped":len(result.skipped)},"expected":{"failures":0,"errors":0}})
+  return result
+def diagnostic_unittest_main(*,module="__main__",**kwargs):
+ kwargs.setdefault("testRunner",DiagnosticTextTestRunner);return unittest.main(module=module,**kwargs)
