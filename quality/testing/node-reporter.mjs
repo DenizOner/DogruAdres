@@ -1,4 +1,4 @@
-import d from './diagnostics.cjs';
+import diagnostics from './diagnostics.cjs';
 const names={'test:start':'RUNNER_TEST_START','test:pass':'RUNNER_TEST_PASS','test:fail':'RUNNER_TEST_FAIL','test:skip':'RUNNER_TEST_SKIP','test:todo':'RUNNER_TEST_TODO','test:diagnostic':'RUNNER_TEST_DIAGNOSTIC','test:plan':'RUNNER_TEST_PLAN','test:summary':'RUNNER_TEST_SUMMARY'};
 export function normalizeNodeEvent(event){
  const data=event.data||{};

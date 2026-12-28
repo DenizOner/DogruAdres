@@ -41,7 +41,7 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
   super().startTest(test);self._started=time.monotonic();self._id=str(uuid.uuid4());ctx=_CONTEXT.get(id(test),{})
   _append("TEST_CASE_START",{"testId":self._id,"testName":test.id(),"testFile":test.__class__.__module__,
    "initialState":ctx.get("initialState",{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()}),
-   "inputData":ctx.get("inputData"),"intermediateGateResults":ctx.get("intermediateGateResults",[]),"expected":ctx.get("expected"),"actual":ctx.get("actual")})
+   "inputData":ctx.get("inputData") or {"testName":test.id()},"intermediateGateResults":ctx.get("intermediateGateResults",[]),"expected":ctx.get("expected") or {"status":"PASS"},"actual":ctx.get("actual") or {"status":"RUNNING"}})
  def _finish(self,test,status,err=None):
   ctx=_CONTEXT.get(id(test),{});fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":test.__class__.__module__,"status":status,
    "durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),
