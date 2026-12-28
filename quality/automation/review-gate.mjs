@@ -2032,7 +2032,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
       process.env.GITHUB_REPOSITORY === REPO &&
       process.env.GITHUB_REF === 'refs/heads/main' &&
       process.env.GITHUB_WORKFLOW_REF === REPO + '/.github/workflows/pr-feedback-preflight.yml@refs/heads/main'
-    if (s.author !== api('user').login && !trustedOrchestrator)
+    if (!trustedOrchestrator && s.author !== api('user').login)
       throw Error('Only the accountable PR author or trusted main-branch PR orchestrator may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
     if (body === s.body) return 'unchanged'
