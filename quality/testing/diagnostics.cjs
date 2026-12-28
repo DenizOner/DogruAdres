@@ -82,7 +82,8 @@ function createDiagnosticTest(register,options={}){
  function invoke(registrar,args){
   const copy=[...args],index=copy.length-1,callback=copy[index];
   if(typeof callback!=='function'){appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);return Reflect.apply(registrar,undefined,copy);}
-  const context={id:crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||null,runner:options.runner||'unknown',reportedContext:false,startedAt:Date.now()};
+  const resolvedContext=typeof options.resolveContext==='function'?options.resolveContext(copy[0],callback)||{}:{};
+  const context={id:crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||resolvedContext.testFile||null,runner:options.runner||'unknown',reportedContext:false,startedAt:Date.now()};
   copy[index]=async function(...callbackArgs){const started=Date.now();return storage.run(context,async()=>{
    const automaticContext={initialState:runtimeSnapshot(),inputData:{testName:context.name,testFile:context.file,callbackArguments:snapshot(callbackArgs),declared:false},intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}};
    appendRecord('TEST_CONTEXT_AUTO',automaticContext,options);

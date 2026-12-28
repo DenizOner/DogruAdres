@@ -13,7 +13,8 @@ test("Bun native JUnit reports individual cases into the common JSONL stream", (
   const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
   expect(output).toBeDefined();
   expect(readFileSync(output, "utf8")).toContain("TEST_CONTEXT");
-  expect(readFileSync(output, "utf8")).toContain("TEST_CASE_START");
+  expect(readFileSync(output, "utf8")).toContain("TEST_CASE_START")
+  expect(readFileSync(output, "utf8")).toContain("TEST_CASE_END");
   expect(42).toBe(42);
   const matcherRecords = readFileSync(output, "utf8");
   expect(matcherRecords).toContain("assertion:toBe");
