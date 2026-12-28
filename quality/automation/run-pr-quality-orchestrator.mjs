@@ -1,0 +1,263 @@
+import { readFileSync } from 'node:fs'
+import {
+  REPO, client, createGhRunner, withRecordLock,
+  buildQualityRequestComment, parseQualityRequestComment, parseQualityStatusComment,
+  buildQualityStatusComment, qualityRequestKey, currentReviewReport, currentGapReport,
+  currentFinalLearningCheckpoint, qualityAssessmentFromAuditReports,
+  reviewStateDiagnostics, gapStateDiagnostics, feedbackInventory,
+  evaluate, evaluateStage, ciSettled, analysisContext
+} from './review-gate.mjs'
+import { deriveQualityPlan, selectPullRequestNumbers } from './pr-quality-orchestrator.mjs'
+import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
+
+const gh = createGhRunner()
+const gates = client(gh)
+const api = (path, method, payload) => gh(['api', path, ...(method ? ['--method', method, '--input', '-'] : [])],
+  payload === undefined ? undefined : JSON.stringify(payload))
+
+function currentCiFailures(ci, head) {
+  if (!ci) return []
+  const names = new Set([
+    ...REQUIRED_CHECKS.map(x => x.context),
+    ...RULESET_REQUIRED_CONTEXTS,
+    ...COVERAGE_REQUIRED_CHECKS.map(x => x.context)
+  ])
+  const latest = new Map()
+  for (const check of ci.checks ?? []) {
+    if (check.headSha !== head || !names.has(check.name)) continue
+    const key = String(check.app) + ':' + check.name
+    const previous = latest.get(key)
+    if (!previous || Date.parse(check.started ?? 0) >= Date.parse(previous.started ?? 0)) latest.set(key, check)
+  }
+  const failures = []
+  for (const check of latest.values()) {
+    if (check.status === 'completed' &&
+        !['success', 'skipped', 'neutral'].includes(check.conclusion)) {
+      failures.push(check.name + ': ' + (check.conclusion ?? 'unknown'))
+    }
+  }
+  const latestStatuses = new Map()
+  for (const status of ci.statuses ?? []) {
+    if (!names.has(status.context)) continue
+    const prior = latestStatuses.get(status.context)
+    if (!prior || Date.parse(status.updated ?? 0) >= Date.parse(prior.updated ?? 0))
+      latestStatuses.set(status.context, status)
+  }
+  for (const status of latestStatuses.values()) {
+    if (['failure', 'error'].includes(status.state))
+      failures.push(status.context + ': ' + status.state)
+  }
+  const criticalWorkflows = new Set(['Identity Organization Foundation', 'CI Workflow & Secret Hygiene', 'CodeQL'])
+  for (const run of ci.runs ?? []) {
+    if (run.headSha === head && criticalWorkflows.has(run.workflowName) &&
+        run.status === 'completed' &&
+        ['failure', 'cancelled', 'timed_out', 'action_required'].includes(run.conclusion)) {
+      failures.push(run.workflowName + ': ' + run.conclusion)
+    }
+  }
+  return [...new Set(failures)].sort()
+}
+
+function taskRequests(snapshot) {
+  return snapshot.comments.map(parseQualityRequestComment).filter(meta =>
+    meta && meta.pr === snapshot.pr && meta.head === snapshot.head && meta.base === snapshot.base)
+    .map(meta => ({ stage: meta.stage, requestKey: meta.requestKey, pr: meta.pr,
+      head: meta.head, base: meta.base, issuedAt: meta.issuedAt }))
+}
+
+function derive(snapshot) {
+  const reviewDiagnostics = reviewStateDiagnostics(snapshot)
+  const gapDiagnostics = gapStateDiagnostics(snapshot)
+  const reviewReport = currentReviewReport(snapshot)
+  const gapReport = currentGapReport(snapshot)
+  const checkpoint = currentFinalLearningCheckpoint(snapshot)
+  const preflight = evaluate(snapshot, {
+    requireReview: false, requireLearning: false, requireGap: false
+  })
+  const failures = currentCiFailures(snapshot.ci, snapshot.head)
+  const settled = ciSettled(snapshot.ci)
+  let finalFailures = []
+  if (reviewDiagnostics.valid && gapDiagnostics.valid && checkpoint) {
+    const assessment = qualityAssessmentFromAuditReports(snapshot)
+    finalFailures = assessment
+      ? evaluateStage(snapshot, 'check', assessment).failures
+      : ['PR-FEEDBACK-COVERAGE']
+  }
+  return {
+    input: {
+      pr: snapshot.pr, head: snapshot.head, base: snapshot.base,
+      closed: snapshot.state !== 'OPEN',
+      draft: snapshot.draft,
+      ciSettled: settled,
+      ciFailed: failures.length > 0,
+      ciFailures: failures,
+      prerequisiteFailures: preflight.failures,
+      finalFailures,
+      reviewPass: reviewDiagnostics.valid,
+      reviewRequestKey: qualityRequestKey(snapshot, 'review'),
+      reviewReport,
+      learningValid: !!checkpoint,
+      gapPass: gapDiagnostics.valid,
+      gapRequestKey: qualityRequestKey(snapshot, 'gap'),
+      gapReport,
+      requests: taskRequests(snapshot)
+    },
+    reviewDiagnostics, gapDiagnostics, checkpoint
+  }
+}
+
+const phaseToStatus = plan => {
+  if (plan.phase === 'REVIEW_REQUESTED') return 'WAITING_FOR_REVIEW'
+  if (plan.phase === 'GAP_REQUESTED') return 'WAITING_FOR_GAP'
+  return plan.phase
+}
+
+function sameStatus(existing, state, detail) {
+  if (!existing) return false
+  const old = parseQualityStatusComment(existing)
+  if (!old) return false
+  const normalize = value => {
+    const clone = { ...value }
+    delete clone.updatedAt
+    return clone
+  }
+  const oldDetail = existing.body.split('\n').slice(2).join('\n')
+  return JSON.stringify(normalize(old)) === JSON.stringify(normalize(state)) && oldDetail === detail
+}
+
+function publishStatus(snapshot, phase, plan, detail) {
+  const state = {
+    schema: 'DA-PR-QUALITY-STATE-v1',
+    pr: snapshot.pr, head: snapshot.head, base: snapshot.base,
+    phase, updatedAt: new Date().toISOString(),
+    ...(plan.requestKey ? { requestKey: plan.requestKey } : {}),
+    ...(plan.reportId ? { reportId: plan.reportId } : {}),
+    ...(plan.blockers?.length ? { blockers: plan.blockers } : {})
+  }
+  const current = snapshot.comments
+    .filter(comment => parseQualityStatusComment(comment))
+    .sort((a, b) => Date.parse(b.updated_at ?? b.created_at) - Date.parse(a.updated_at ?? a.created_at))
+  if (sameStatus(current[0], state, detail)) return current[0].id
+  const body = buildQualityStatusComment(state, detail)
+  if (current[0]) {
+    api('repos/' + REPO + '/issues/comments/' + current[0].id, 'PATCH', { body })
+    return current[0].id
+  }
+  const created = api('repos/' + REPO + '/issues/' + snapshot.pr + '/comments', 'POST', { body })
+  return created.id
+}
+
+function createTaskRequest(snapshot, stage) {
+  const requestKey = qualityRequestKey(snapshot, stage)
+  const duplicate = taskRequests(snapshot).some(request =>
+    request.stage === stage && request.requestKey === requestKey)
+  if (duplicate) return false
+  api('repos/' + REPO + '/issues/' + snapshot.pr + '/comments', 'POST', {
+    body: buildQualityRequestComment(snapshot, stage)
+  })
+  return true
+}
+
+function statusDetail(snapshot, plan, derived) {
+  const timeline = [
+    ['CI', derived.input.ciSettled ? 'PASS' : (derived.input.ciFailed ? 'FAILED' : 'WAITING')],
+    ['Independent PR Review', derived.input.reviewPass ? 'PASS' :
+      (plan.phase.startsWith('REVIEW_') || plan.phase === 'WAITING_FOR_REVIEW' ? plan.phase : 'PENDING')],
+    ['Learning checkpoint', derived.input.learningValid ? 'PASS' : 'PENDING'],
+    ['Independent GAP Audit', derived.input.gapPass ? 'PASS' :
+      (plan.phase.startsWith('GAP_') || plan.phase === 'WAITING_FOR_GAP' ? plan.phase : 'PENDING')],
+    ['Final readiness', plan.phase === 'READY' || plan.phase === 'COMPLETE' ? 'PASS' :
+      (plan.blockers?.length ? 'BLOCKED' : 'PENDING')]
+  ]
+  const rows = timeline.map(([name, result]) => '- ' + name + ': **' + result + '**')
+  return [
+    '## PR Quality Process',
+    '',
+    '**Current state:** ' + plan.phase,
+    '**HEAD:** `' + snapshot.head + '`',
+    '**Base:** `' + snapshot.base + '`',
+    '',
+    '### Timeline',
+    ...rows,
+    '',
+    '### Next action',
+    plan.detail ?? 'No further action is currently required.',
+    ...(plan.blockers?.length ? ['', '### Blockers', ...plan.blockers.map(x => '- `' + x + '`')] : []),
+    '',
+    '_This status is updated in place. Codex is optional. Review and GAP are performed by the user or their chosen local/browser agent; posting the requested report automatically advances the process. No workflow dispatch is required._'
+  ].join('\n')
+}
+
+function listOpenPullRequests() {
+  const rows = gh(['pr', 'list', '--repo', REPO, '--state', 'open', '--limit', '1000',
+    '--json', 'number,headRefOid'])
+  return rows.map(pr => ({ number: pr.number, head: { sha: pr.headRefOid } }))
+}
+
+function eventPullRequests() {
+  const eventName = process.env.GITHUB_EVENT_NAME
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+  const open = ['check_run', 'workflow_run'].includes(eventName) ? listOpenPullRequests() : []
+  return selectPullRequestNumbers(eventName, event, open)
+}
+
+function runForPullRequest(pr) {
+  let snapshot = gates.load(pr, { includeCi: true })
+  let derived = derive(snapshot)
+  let plan = deriveQualityPlan(derived.input)
+
+  // The only multi-step transition is REVIEW PASS -> validated learning write
+  // -> GAP request. Every state-changing action is followed by a new live read.
+  if (plan.action === 'REQUEST_REVIEW') {
+    createTaskRequest(snapshot, 'review')
+    plan = { ...plan, phase: 'WAITING_FOR_REVIEW',
+      detail: 'The independent PR Review task was posted once. Waiting for its new structured report comment.' }
+  } else if (plan.action === 'WRITE_LEARNING') {
+    const report = derived.input.reviewReport
+    if (!report?.learningRecord) throw Error('Current Review PASS has no validated learning_record')
+    const learning = { ...report.learningRecord, ...analysisContext(snapshot) }
+    withRecordLock(pr, () => gates.record(pr, learning, 'final', { orchestrated: true }))
+    snapshot = gates.load(pr, { includeCi: true })
+    derived = derive(snapshot)
+    plan = deriveQualityPlan(derived.input)
+    if (plan.action === 'REQUEST_GAP') {
+      createTaskRequest(snapshot, 'gap')
+      plan = { ...plan, phase: 'WAITING_FOR_GAP',
+        detail: 'The final learning checkpoint was written automatically. The independent GAP task was posted once; waiting for its report comment.' }
+    }
+  } else if (plan.action === 'REQUEST_GAP') {
+    createTaskRequest(snapshot, 'gap')
+    plan = { ...plan, phase: 'WAITING_FOR_GAP',
+      detail: 'The independent GAP task was posted once. Waiting for its new structured audit report comment.' }
+  } else if (plan.action === 'MARK_READY') {
+    gh(['pr', 'ready', String(pr), '--repo', REPO])
+    snapshot = gates.load(pr, { includeCi: true })
+    derived = derive(snapshot)
+    plan = deriveQualityPlan(derived.input)
+  }
+
+  const phase = phaseToStatus(plan)
+  const detail = statusDetail(snapshot, plan, derived)
+  publishStatus(snapshot, phase, plan, detail)
+  process.stdout.write(JSON.stringify({
+    pr, head: snapshot.head, base: snapshot.base, phase,
+    action: plan.action, blockers: plan.blockers ?? [],
+    review: derived.reviewDiagnostics.valid ? 'PASS' : derived.reviewDiagnostics.reasonCodes,
+    gap: derived.gapDiagnostics.valid ? 'PASS' : derived.gapDiagnostics.reasonCodes
+  }) + '\n')
+}
+
+function main() {
+  if (process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_REPOSITORY !== REPO ||
+      process.env.GITHUB_REF !== 'refs/heads/main' ||
+      process.env.GITHUB_WORKFLOW_REF !== REPO + '/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main')
+    throw Error('Untrusted event or workflow context; refusing to mutate the PR')
+  const prs = eventPullRequests()
+  for (const pr of prs) runForPullRequest(pr)
+}
+
+try { main() } catch (error) {
+  const message = String(error?.message ?? error).replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')
+  process.stderr.write('PR quality orchestration failed closed: ' + message.slice(0, 800) + '\n')
+  process.exitCode = 1
+}
