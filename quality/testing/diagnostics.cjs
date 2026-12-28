@@ -822,12 +822,42 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const fixturePattern=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g,relevantName=/(?:mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario)/i,fixtureNames=[];
  for(const match of nearby.matchAll(fixturePattern)){if(relevantName.test(match[1])&&!fixtureNames.includes(match[1]))fixtureNames.push(match[1]);if(fixtureNames.length>=30)break;}
  const fixtureDeclarations=[...moduleFixtureDeclarations,...suiteFixtureDeclarations,...setupHookFixtureDeclarations,...testBodyBindings,...callbackParameterBindings].slice(0,240);
- const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>sum+(item.literalProperties?.length||('value'in item?1:0)),0);
+ const parameterizedInputEvidence=testBlock?.tableInputEvidence||[];
+ const bindingSafeLiteralEvidence=fixtureDeclarations.flatMap(binding=>{
+  const direct=binding.safeLiteralValues||[];
+  const fallback=(binding.literalProperties||[]).map(property=>({
+   path:(binding.name||'fixture')+'.'+property.key,
+   kind:'legacy-object-literal-property',value:property.value
+  }));
+  return (direct.length?direct:fallback).map(item=>({
+   ...item,source:'binding:'+binding.scope+':'+binding.name,line:binding.line
+  }));
+ });
+ const callSafeLiteralEvidence=callInputEvidence.flatMap(call=>
+  (call.arguments||[]).flatMap(argument=>{
+   const direct=argument.safeLiteralValues||[];
+   const fallback=(argument.literalProperties||[]).map(property=>({
+    path:'argument['+argument.index+'].'+property.key,
+    kind:'call-object-literal-property',value:property.value
+   }));
+   return (direct.length?direct:fallback).map(item=>({
+    ...item,source:'call:'+call.callee,line:call.line
+   }));
+  })
+ );
+ const safeLiteralInputEvidence=[...bindingSafeLiteralEvidence,...callSafeLiteralEvidence,
+  ...parameterizedInputEvidence.map(item=>({...item,source:'parameterized-case-data',line:testBlock?.line}))
+ ].filter(item=>item&&item.value!=='[REDACTED]').slice(0,240);
+ const safeLiteralInputValueCount=safeLiteralInputEvidence.length;
+ const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>
+  sum+(item.safeLiteralValues?.length||item.literalProperties?.length||('value'in item?1:0)),0);
  const fixtureDeclarationInventory={
   status:!testBlock?'UNRESOLVED':fixtureDeclarations.length?'DECLARATIONS_FOUND':'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES',
   scopesInspected:['module-scope',...suiteBlocks.map(block=>'suite:'+String(block.title||'unnamed suite')),...setupBlocks.map(block=>block.name),'test-body','test-callback-parameter'],
   declarationCount:fixtureDeclarations.length,declarations:fixtureDeclarations,
   scenarioInputEvidenceCount:callInputEvidence.length,
+  safeLiteralInputValueCount,safeLiteralInputEvidence,
+  parameterizedInputValueCount:parameterizedInputEvidence.length,
   noLocalDeclarationsIsValid:fixtureDeclarations.length===0&&Boolean(testBlock)
  };
  const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd(),sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
@@ -846,11 +876,15 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   },suitePath,
   setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
   setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,fixtureDeclarationInventory,
+  callInputEvidence,parameterizedInputEvidence,safeLiteralInputEvidence,safeLiteralInputValueCount,
   nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
   fixtureStateCapture:{
    status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':testBlock?'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES':'SOURCE_IDENTIFIERS_ONLY',
    runtimeValuesCaptured:false,fixtureDeclarationCount:fixtureDeclarations.length,literalFixtureValueCount,
-   reason:'Static source declarations only. An empty inventory means the resolved module, suite, setup and test scopes declare no local fixture variables; runtime lexical values remain separate.'
+   safeLiteralInputValueCount,
+   sourceCallInputLiteralValueCount:callSafeLiteralEvidence.length,
+   parameterizedLiteralInputValueCount:parameterizedInputEvidence.length,
+   reason:'Static source declarations and safe literal call/table inputs are retained. Runtime lexical values remain separate.'
   },
   contextLimitations:'Static source declarations describe fixture construction and scenario operations, not their runtime values. Callback arguments, assertion operands and actual runtime fixtures are recorded separately when available.'
  };
