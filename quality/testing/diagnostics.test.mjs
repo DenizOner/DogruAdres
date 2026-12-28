@@ -930,3 +930,45 @@ test('safe literal inventory captures empty values, undefined, NaN, escaped stri
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('literal inputs from module, suite, setup-hook and test-body bindings share one case inventory', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'source-scope literal binding regression' },
+    inputData: { sourceScopes: ['module-scope', 'suite-scope', 'beforeEach', 'test-body'] },
+    intermediateGateResults: [],
+    expected: { allScopedLiteralsCaptured: true },
+    actual: { allScopedLiteralsCaptured: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.scoped-literal-inputs-'));
+  const file = join(directory, 'scoped-literals.test.mjs');
+  const fixtureSource = [
+    "const moduleEmail = 'module@example.invalid';",
+    "describe('scoped literal capture', () => {",
+    "  const moduleConfig = { region: 'TR', pageSize: 25 };",
+    "  let runtimeMode;",
+    "  beforeEach(() => {",
+    "    runtimeMode = 'test-mode';",
+    "  });",
+    "  test('submits a deterministic payload', () => {",
+    "    const validEmail = 'target@example.invalid';",
+    "    consume(moduleEmail, moduleConfig, runtimeMode, validEmail);",
+    "  });",
+    "});"
+  ].join('\n');
+  writeFileSync(file, fixtureSource, 'utf8');
+
+  try {
+    const line = fixtureSource.split('\n').findIndex(item => item.includes("test('submits a deterministic payload")) + 1;
+    const context = diagnostics.sourceScenarioContext(file, 'submits a deterministic payload', line);
+    const values = context.safeLiteralInputEvidence.map(item => item.value);
+    assert.ok(values.includes('module@example.invalid'));
+    assert.ok(values.includes('TR'));
+    assert.ok(values.includes(25));
+    assert.ok(values.includes('test-mode'));
+    assert.ok(values.includes('target@example.invalid'));
+    assert.equal(context.fixtureStateCapture.runtimeValuesCaptured, false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
