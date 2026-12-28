@@ -301,6 +301,46 @@ test('request retries are bounded per cycle and agent outputs do not mutate feed
   assert.equal(parseQualityRequestComment(maxed), null)
 })
 
+test('stale Review and GAP receipts trigger a fresh exact task instead of freezing orchestration', () => {
+  const feedbackChanged = good()
+  const priorReview = currentReviewReport(feedbackChanged)
+  const priorGap = currentGapReport(feedbackChanged)
+  assert.equal(priorReview?.verdict, 'PASS')
+  assert.equal(priorGap?.verdict, 'GAP PASS')
+  const oldReviewKey = qualityRequestKey(feedbackChanged, 'review')
+  const oldGapKey = qualityRequestKey(feedbackChanged, 'gap')
+
+  feedbackChanged.comments.push(comment('A new human review note requires a fresh independent pass.', 700, late))
+  const newReviewKey = qualityRequestKey(feedbackChanged, 'review')
+  const newGapKey = qualityRequestKey(feedbackChanged, 'gap')
+  assert.notEqual(newReviewKey, oldReviewKey)
+  assert.notEqual(newGapKey, oldGapKey)
+  assert.equal(currentReviewReport(feedbackChanged), null,
+    'the old Review is historical evidence, not a malformed current task')
+  assert.equal(currentGapReport(feedbackChanged), null,
+    'the old GAP receipt is historical evidence, not a malformed current task')
+  assert.equal(hasQualityRequest(feedbackChanged, 'review', newReviewKey), false)
+  ensureRequest(feedbackChanged, 'review', 701)
+  assert.equal(hasQualityRequest(feedbackChanged, 'review', newReviewKey), true)
+  assert.equal(currentReviewReport(feedbackChanged), null,
+    'the process waits for the new report after publishing exactly one new request')
+
+  const ciChanged = good()
+  const oldCiGapKey = qualityRequestKey(ciChanged, 'gap')
+  ciChanged.ci.checks.push({
+    id:99999, app:15368, appSlug:'github-actions', name:'non-required supplemental check',
+    status:'completed', conclusion:'success', started:late, completed:late,
+    headSha:head, externalId:'supplemental-check', checkSuiteId:99999,
+    detailsUrl:'https://github.com/DenizOner/DogruAdres/actions/runs/999/job/99999'
+  })
+  const newCiGapKey = qualityRequestKey(ciChanged, 'gap')
+  assert.notEqual(newCiGapKey, oldCiGapKey)
+  assert.equal(currentGapReport(ciChanged), null,
+    'a new settled-CI fingerprint invalidates the old GAP request without leaving an invalid-report deadlock')
+  ensureRequest(ciChanged, 'gap', 100001)
+  assert.equal(hasQualityRequest(ciChanged, 'gap', newCiGapKey), true)
+})
+
 test('canonical snapshot exposes the same feedbackVersion as its paired feedback inventory', () => {
   const s = snapshot()
   const payload = snapshotPayload(s)
