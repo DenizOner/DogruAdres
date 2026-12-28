@@ -2122,7 +2122,16 @@ export function makeRecord(s, input, phase) {
     // Draft is an operational visibility state, not an audit prerequisite.
     // The orchestrator only marks the PR ready after the final GAP PASS.
     const blockingFailures = failures.filter(id => id !== 'PR-READY-04')
-    if (blockingFailures.length || !ciSettled(s.ci)) throw Error('Final checkpoint requires completed review gates (except final GAP) and settled CI')
+    const settled = ciSettled(s.ci)
+    if (blockingFailures.length || !settled) {
+      const diagnostics = {
+        blockingFailures,
+        review: reviewStateResult(s).diagnostics,
+        ciSettled: settled
+      }
+      throw Error('Final checkpoint requires completed review gates (except final GAP) and settled CI: ' +
+        JSON.stringify(diagnostics))
+    }
   }
   if (phase === 'observation' && s.state !== 'MERGED') throw Error('Post-merge observation requires merged PR')
   if (phase === 'interim' && s.state !== 'OPEN') throw Error('Interim checkpoint requires open PR')
