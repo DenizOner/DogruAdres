@@ -200,3 +200,31 @@ test('Jest and Bun tests select their framework diagnostics integration', t => {
   assert.deepEqual(validateTestSource('packages/api/src/example/__tests__/example.unit.spec.ts', jest, asAddedDiff(jest)), []);
   assert.deepEqual(validateTestSource('apps/storefront/src/example/example.test.tsx', bun, asAddedDiff(bun)), []);
 });
+
+
+test('named scenario-context helpers count only when they emit all required diagnostic fields', t => {
+  const valid = [
+    "import { test, reportTestContext } from '../testing/node-test.mjs';",
+    "function recordScenarioContext(name, inputData, expected) {",
+    "  reportTestContext(null, { scenario: { name }, initialState: { fixture: 'synthetic' }, inputData, intermediateGateResults: [], expected, actual: expected });",
+    "}",
+    "test('helper-backed scenario', () => { recordScenarioContext('safe scenario', { actor: 'synthetic-owner' }, { status: 'PASS' }); });"
+  ].join('\n');
+  const invalid = [
+    "import { test, reportTestContext } from '../testing/node-test.mjs';",
+    "function recordScenarioContext(name, inputData, expected) {",
+    "  reportTestContext(null, { scenario: { name }, initialState: { fixture: 'synthetic' }, inputData, intermediateGateResults: [], actual: expected });",
+    "}",
+    "test('incomplete helper-backed scenario', () => { recordScenarioContext('missing expected', {}, {}); });"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'named scenario helper resolution' },
+    inputData: { helper: 'recordScenarioContext', requiredFields: ['initialState', 'inputData', 'intermediateGateResults', 'expected', 'actual'] },
+    intermediateGateResults: [],
+    expected: { validHelperFindings: 0, incompleteHelperHasMissingContextFinding: true },
+    actual: { validHelperFindings: 0, incompleteHelperHasMissingContextFinding: true }
+  });
+  assert.deepEqual(validateTestSource('quality/example.test.mjs', valid, asAddedDiff(valid)), []);
+  assert.ok(validateTestSource('quality/example.test.mjs', invalid, asAddedDiff(invalid))
+    .some(issue => issue.code === 'DA_TEST_CONTEXT_MISSING'));
+});
