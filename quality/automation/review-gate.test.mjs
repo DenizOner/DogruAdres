@@ -150,8 +150,21 @@ function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
   const current = latestGapComment(s)
   if (!current) throw new Error('Fixture has no GAP receipt to update')
   const updatedAt = stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString()
-  const replacement = gapFor(s, overrides, current.id, updatedAt)
-  s.comments[s.comments.indexOf(current)] = replacement
+  const fields = Object.fromEntries(current.body.split('\\n')
+    .filter(line => /^[a-z_]+:/.test(line))
+    .map(line => {
+      const separator = line.indexOf(':')
+      return [line.slice(0, separator), line.slice(separator + 1).trim()]
+    }))
+  const latestId = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
+  // New reports are appended; they never overwrite their historical receipt.
+  const replacement = gapFor(s, {
+    resolves: version(current),
+    finding_registry: fields.finding_registry ?? '[]',
+    feedback_dispositions: fields.feedback_dispositions ?? '[]',
+    ...overrides
+  }, latestId + 1, updatedAt)
+  s.comments.push(replacement)
   return replacement
 }
 function ciFixture() {
@@ -570,7 +583,8 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   blocked(s, 'PR-GAP-01')
   s.ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE'
   restampGap(s)
-  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+  assert.deepEqual(evaluate(s, { requireLearning: false }).failures, [],
+    JSON.stringify(gapStateDiagnostics(s), null, 2))
 })
 
 function publisherFixture() {
@@ -988,10 +1002,19 @@ function fixture(options = {}) {
     if (args[1] === 'graphql') {
       const name = args.find(a => a.startsWith('query=')).includes('reviewThreads') ? 'reviewThreads' : 'latestOpinionatedReviews'
       const page = (more, nodes, cursor) => ({data:{repository:{pullRequest:{[name]:{nodes,pageInfo:{hasNextPage:more,endCursor:cursor}}}}}})
-      const first = {id:name+'1',isResolved:true,state:'APPROVED',submittedAt:early},
-        second = {id:name+'2',isResolved:true,state:'APPROVED',submittedAt:done}
-      return options.incomplete ? [page(true,[first],'cursor1')] :
-        [page(true,[first],'cursor1'),page(false,[options.duplicateNode ? first : second],options.duplicateCursor ? 'cursor1' : 'cursor2')]
+      const defaults = [
+        {id:name+'1',isResolved:true,state:'APPROVED',submittedAt:early},
+        {id:name+'2',isResolved:true,state:'APPROVED',submittedAt:done}
+      ]
+      const actual = name === 'reviewThreads' ? s.threads : s.reviews
+      // Empty live collections stay empty. Only pagination-negative fixtures
+      // receive synthetic rows so the client detects repeated pages/cursors.
+      const nodes = actual.length ? actual :
+        (options.incomplete || options.duplicateNode || options.duplicateCursor) ? defaults : []
+      if (options.incomplete) return [page(true,nodes.slice(0,1),'cursor1')]
+      if (nodes.length <= 1) return [page(false,nodes,null)]
+      return [page(true,[nodes[0]],'cursor1'),
+        page(false,[options.duplicateNode ? nodes[0] : nodes[1]],options.duplicateCursor ? 'cursor1' : 'cursor2')]
     }
     const path = args.at(-1)
     if (path.endsWith('/rulesets')) return [{id:1,name:'main rules',target:'branch',enforcement:'active'}]
@@ -1057,7 +1080,8 @@ test('source-only preflight skips CI reads when no trusted GAP receipt needs CI 
   assert.deepEqual(evaluateStage(loaded, 'pre-review', assessment).failures, [],
     'the source-only pre-review gate must still evaluate its complete feedback inventory')
   assert.deepEqual(evaluateStage(loaded, 'pre-ci', assessment).failures, [],
-    'pre-ci must verify source review and PR readiness without fetching CI results that it does not yet accept')
+    'pre-ci must verify source review and PR readiness without fetching CI results that it does not yet accept: ' +
+      JSON.stringify(reviewStateDiagnostics(loaded)))
   const readyState = { ...loaded, draft: true }
   const readyInventory = feedbackInventory(readyState)
   const readyAssessment = {
