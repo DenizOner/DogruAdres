@@ -2386,7 +2386,7 @@ function main() {
     const result = validateReviewReportBody(s, readFileSync(phase, 'utf8'))
     if (!result.valid) throw Error(result.errors.join(', '))
     console.log(JSON.stringify({ validation: 'PASS', publishable: true,
-      mergeGateReady: result.gateReady, type: 'REVIEW-PROVENANCE-v2',
+      mergeGateReady: result.gateReady, type: 'REVIEW-PROVENANCE-v3',
       verdict: result.parsed.verdict, pr, head: s.head, base: s.base,
       reviewFingerprint: result.parsed.reviewFingerprint }))
     return
@@ -2395,7 +2395,7 @@ function main() {
     const result = validateGapReportBody(s, readFileSync(phase, 'utf8'))
     if (!result.valid) throw Error(result.errors.join(', '))
     console.log(JSON.stringify({ validation: 'PASS', publishable: true,
-      mergeGateReady: result.gateReady, type: 'TASK-GAP-AUDIT-v3',
+      mergeGateReady: result.gateReady, type: 'TASK-GAP-AUDIT-v4',
       pr, head: s.head, base: s.base, verdict: result.parsed.verdict,
       gapPassAccepted: result.gateReady }))
     return
