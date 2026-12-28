@@ -217,7 +217,7 @@ function sessionIndependenceAnnotation(lines) {
 }
 
 export function parseReview(c) {
-  if (!trusted(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trustedAuditAuthor(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = {}
   for (const name of fields) {
     const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
@@ -253,7 +253,7 @@ export function parseReview(c) {
 // execution descriptions belong in `reviewer_provenance`, never in an ID field.
 // v1/v2 receipts remain historical evidence; only v3 authorizes a new review PASS.
 export function parseReviewV2(c) {
-  if (!trusted(c) || !report2Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trustedAuditAuthor(c) || !report2Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'REVIEW-PROVENANCE-v2' }
   const lines = c.body.split('\n')
   for (const name of fields2) {
@@ -357,7 +357,7 @@ function resolvedFindingLedgersAreContinuous(passes, reports) {
   })
 }
 export function parseReviewV3(c) {
-  if (!trusted(c) || !report3Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trustedAuditAuthor(c) || !report3Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'REVIEW-PROVENANCE-v3' }
   const lines = c.body.split('\n')
   for (const name of fields3) {
@@ -371,6 +371,14 @@ export function parseReviewV3(c) {
   const registry = parseFindingRegistry(r.finding_registry, 'REV')
   if (!registry) return null
   r.findingRegistry = registry
+  r.feedbackDispositions = parseFeedbackDispositions(r.feedback_dispositions)
+  if (!r.feedbackDispositions || !/^[a-f0-9]{64}$/.test(r.feedbackVersion)) return null
+  if (r.learning_record === 'none') r.learningRecord = null
+  else {
+    try { r.learningRecord = JSON.parse(r.learning_record) } catch { return null }
+    if (!validInput(r.learningRecord)) return null
+  }
+  if (r.verdict === 'PASS' && !r.learningRecord) return null
   const identity = sessionIndependenceAnnotation(lines)
   r.writer_session_ids = identity.writerSessionIds
   r.reviewer_session_id = identity.reviewerSessionId
@@ -395,7 +403,8 @@ export function parseReviewV3(c) {
     }
     r.engineering_challenge = value
   }
-  if (r.verdict === 'PASS' && (r.findings !== 'none' || r.findingRegistry.some(x => x.status === 'OPEN'))) return null
+  if (r.verdict === 'PASS' && (r.findings !== 'none' || r.findingRegistry.some(x => x.status === 'OPEN') ||
+      r.feedbackDispositions.some(x => x.status === 'awaiting-independent-confirmation'))) return null
   if (r.findings !== 'none' && !r.findingRegistry.some(x => x.status === 'OPEN')) return null
   return r
 }
@@ -536,7 +545,7 @@ const gapFields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'tra
   'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'independence',
   'read_only', 'resolves', 'verdict']
 export function parseGapReport(c) {
-  if (!trusted(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trustedAuditAuthor(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = {}
   for (const name of gapFields) {
     const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
@@ -550,7 +559,7 @@ export function parseGapReport(c) {
   return r
 }
 export function parseGapReportV2(c) {
-  if (!trusted(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trustedAuditAuthor(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = {}
   for (const name of gap2Fields) {
     const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
@@ -568,7 +577,7 @@ export function parseGapReportV2(c) {
 // (writer_session_ids / reviewer_session_id / reviewer_provenance). v1/v2
 // reports do not authorize a new merge under the v4 gate.
 export function parseGapReportV3(c) {
-  if (!trusted(c) || !gap3Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trustedAuditAuthor(c) || !gap3Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'TASK-GAP-AUDIT-v3' }
   const lines = c.body.split('\n')
   const hasLearningCheckpoint = lines.some(line => line.startsWith('learning_checkpoint:'))
@@ -603,7 +612,7 @@ export function parseGapReportV3(c) {
 }
 
 export function parseGapReportV4(c) {
-  if (!trusted(c) || !gap4Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trustedAuditAuthor(c) || !gap4Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'TASK-GAP-AUDIT-v4' }
   const lines = c.body.split('\n')
   for (const name of gap4Fields) {
@@ -622,6 +631,8 @@ export function parseGapReportV4(c) {
   const registry = parseFindingRegistry(r.finding_registry, 'GAP')
   if (!registry) return null
   r.findingRegistry = registry
+  r.feedbackDispositions = parseFeedbackDispositions(r.feedback_dispositions)
+  if (!r.feedbackDispositions) return null
   const identity = sessionIndependenceAnnotation(lines)
   r.writer_session_ids = identity.writerSessionIds
   r.reviewer_session_id = identity.reviewerSessionId
@@ -631,7 +642,8 @@ export function parseGapReportV4(c) {
   r.reviewerProvenance = identity.reviewerProvenance
   r.independence = identity.independence
   r.independenceNote = identity.independenceNote
-  if (r.verdict === 'GAP PASS' && (r.findings !== 'none' || r.findingRegistry.some(x => x.status === 'OPEN'))) return null
+  if (r.verdict === 'GAP PASS' && (r.findings !== 'none' || r.findingRegistry.some(x => x.status === 'OPEN') ||
+      r.feedbackDispositions.some(x => x.status === 'awaiting-independent-confirmation'))) return null
   if (r.findings !== 'none' && !r.findingRegistry.some(x => x.status === 'OPEN')) return null
   return r
 }
