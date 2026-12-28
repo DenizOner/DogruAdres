@@ -103,7 +103,7 @@ function requestComment(s, stage, id) {
     }),
     attempt:1, issuedAt:early
   }
-  return { id, body: '@codex review\n' + QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->\n\n' +
+  return { id, body: QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->\n\n' +
       'Complete the requested read-only ' + stage + ' audit and post the exact structured receipt as a new PR comment.',
     created_at:early, updated_at:early,
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID }, author_association:'NONE' }
@@ -313,9 +313,11 @@ test('absence of Codex never blocks; unresolved Codex findings stay adverse inve
   // evaluate() no longer has a Codex gate; the finding must be dispositioned as feedback.
   assert.deepEqual(evaluate(withFindings, { requireLearning: false }).failures, [])
   const inv = feedbackInventory(withFindings)
-  assert.equal(inv.items.find(i => i.key === 'conversation:7').adverse, true)
-  stageBlocked(withFindings, 'pre-review',
-    assessmentFor(withFindings, { 'conversation:7': { status: 'informational' } }))
+  const codexItem = inv.items.find(i => i.key === 'conversation:7')
+  assert.equal(codexItem.adverse, false)
+  assert.equal(codexItem.category, 'INFORMATIONAL')
+  assert.equal(codexItem.automaticDisposition.status, 'informational')
+  assert.deepEqual(evaluateStage(withFindings, 'pre-review', assessmentFor(withFindings)).failures, [])
 })
 
 test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
@@ -1281,14 +1283,15 @@ test('new, edited, deleted or reopened feedback, source drift and PR identity in
   stagePass(t, 'pre-review', a)
 })
 
-test('explicit adverse reports and unresolved Codex metadata cannot be classified informational', () => {
+test('adverse independent reports cannot be informational; Codex remains optional', () => {
   const s = { ...snapshot(), draft: true, comments: [
     review({ verdict: 'CHANGES REQUIRED', findings: 'Known defect' }),
     codex({ has_any_findings: true, has_unresolved_findings: true })
   ] }
-  for (const key of ['conversation:1', 'conversation:2']) {
-    stageBlocked(s, 'pre-review', assessmentFor(s, { [key]: { status: 'informational' } }))
-  }
+  stageBlocked(s, 'pre-review', assessmentFor(s, { 'conversation:1': { status: 'informational' } }))
+  const codexItem = feedbackInventory(s).items.find(item => item.key === 'conversation:2')
+  assert.equal(codexItem.category, 'INFORMATIONAL')
+  assert.equal(codexItem.automaticDisposition.status, 'informational')
   stagePass(s, 'pre-review')
   stageBlocked(s, 'pre-ready')
 })
@@ -1414,14 +1417,19 @@ test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
   assert.deepEqual(evaluateStage(s, 'pre-review', assessment).failures, [])
 })
 
-test('feedback inventory fails closed for ambiguous or incomplete metadata', () => {
+test('feedback inventory fails closed on incomplete source surfaces and preserves malformed gate records', () => {
   for (const patch of [
-    { inline: null }, { threads: [{ id: 'x' }] },
-    { reviews: [{ state: 'APPROVED' }] },
+    { inline: null },
     { comments: [comment('duplicate', 7), comment('duplicate', 7)] },
     { comments: [{ id: 5, body: 'missing timestamp' }] },
     { submitted: [{ id: 4, body: 'missing timestamp' }] }
   ]) assert.throws(() => feedbackInventory({ ...snapshot(), ...patch }))
+  const invalidThread = { ...snapshot(), threads: [{ id: 'x' }] }
+  feedbackInventory(invalidThread)
+  assert.ok(evaluate(invalidThread).failures.includes('PR-READY-01'))
+  const invalidReview = { ...snapshot(), reviews: [{ state: 'APPROVED' }] }
+  feedbackInventory(invalidReview)
+  assert.ok(evaluate(invalidReview).failures.includes('PR-READY-02'))
 })
 
 // Parent-task completion remains separate from per-PR gates and uses the same CI test entry point.
