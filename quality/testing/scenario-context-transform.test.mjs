@@ -450,3 +450,56 @@ test('captures synchronous and asynchronous expression-bodied setup hook fixture
   assert.equal(terminal.initialState.fixtureStateCapture.runtimeValuesCaptured, true);
   assert.equal(terminal.initialState.fixtureStateCapture.hookFixtureCaptureCount, 2);
 });
+
+
+test('captures setup hooks when the hook body declares nested arrow callbacks', async t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'nested arrow must not hide the setup hook callback' },
+    inputData: { syntheticCaseId: 'nested-hook-arrow-955' },
+    intermediateGateResults: [],
+    expected: { hookCallbackDetected: true, hookFixtureCaptured: true },
+    actual: { hookCallbackDetected: true, hookFixtureCaptured: true }
+  });
+  const source = [
+    "let fixture;",
+    "beforeEach(() => {",
+    "  const mapFixture = value => value.id;",
+    "  fixture = { id: mapFixture({ id: 'nested-arrow-hook-955' }) };",
+    "});",
+    "test('reads nested-arrow hook fixture', () => fixture.id);"
+  ].join('\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/nested-arrow-hook.test.mjs');
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.hooks, 1);
+  assert.equal(transformed.callbacks, 1);
+  assert.ok(transformed.hookCaptures >= 2);
+
+  const captures = [], hooks = [], registrations = [];
+  const sandbox = {
+    beforeEach(callback) { hooks.push(callback); },
+    test(name, callback) { registrations.push({ name, callback }); },
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: {
+      captureScenarioBindings(metadata, getters) {
+        const bindings = {};
+        for (const [name, getter] of Object.entries(getters)) {
+          try { bindings[name] = getter(); } catch { /* unavailable is captured separately by production adapter */ }
+        }
+        captures.push({ metadata, bindings });
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/nested-arrow-hook.test.mjs' });
+  assert.equal(hooks.length, 1);
+  assert.equal(registrations.length, 1);
+  await hooks[0]();
+  assert.equal(registrations[0].callback(), 'nested-arrow-hook-955');
+  const exit = captures.find(record =>
+    record.metadata.phase === 'HOOK_EXIT' &&
+    record.metadata.hookName === 'beforeEach'
+  );
+  assert.ok(exit, 'the outer beforeEach callback must still be instrumented');
+  assert.equal(exit.bindings.fixture.id, 'nested-arrow-hook-955');
+  assert.equal(typeof exit.bindings.mapFixture, 'function');
+});
