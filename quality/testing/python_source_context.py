@@ -382,9 +382,21 @@ def extract_python_test_context(source: str, test_file: str | None = None) -> di
             for literal in item.get("safeLiteralValues", [])
         ]
         call_evidence = _call_evidence(method)
+        def is_assertion_call(call: dict[str, Any]) -> bool:
+            callee = str(call.get("callee") or "")
+            short_name = callee.rsplit(".", 1)[-1]
+            return (
+                short_name.startswith("assert")
+                or short_name in {
+                    "raises", "fail", "skip", "skipIf", "skipUnless",
+                    "expectedFailure", "subTest", "warning"
+                }
+            )
+
         call_literal_evidence = [
             {**literal, "source": f"call:{call.get('callee')}", "line": call.get("line")}
             for call in call_evidence
+            if not is_assertion_call(call)
             for argument in call.get("arguments", [])
             for literal in argument.get("safeLiteralValues", [])
         ]
