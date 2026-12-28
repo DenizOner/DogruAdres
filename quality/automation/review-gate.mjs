@@ -1944,8 +1944,13 @@ export function feedbackInventory(s, options = {}) {
       // Task-bound malformed replies are retained by the dedicated report
       // history/diagnostics and reconciled by exact receipt version. They are
       // neither source feedback nor duplicate generic feedback records.
+      const trustedReceipt = trustedStructuredAuditReceipt(c)
+      // Valid structured reports must reach the AUDIT_RECORD classifiers below.
+      // Only malformed replies bound to a real task are omitted here; the
+      // dedicated receipt ledger still reconciles them by exact receipt_version.
+      const malformedTaskReply = !trustedReceipt && taskBoundAuditReply(c, s)
       if ((presentationOnlyStatusComment(c) && !codexReviewStatusComment(c)) ||
-          qualityControlComment(c) || taskBoundAuditReply(c, s) || commandOnly) continue
+          qualityControlComment(c) || malformedTaskReply || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
