@@ -73,16 +73,18 @@ if(contextTarget||contextRunner) {
  env.DA_TEST_RUNNER=contextRunner||env.DA_TEST_RUNNER;
  for(const key of ['DA_TEST_CASE_ID','DA_TEST_CASE_NAME','DA_TEST_CASE_FILE','DA_TEST_RUNNER'])process.env[key]=env[key];
 }
+const standaloneTargetFile=contextTarget?resolve(contextTarget):null;
+const standaloneTargetName=contextTarget?basename(contextTarget):[name,...args.slice(0,3)].join(' ');
 const standaloneContextTarget=Boolean(contextTarget&&['node:script','bun:script','semgrep:test','ast-grep:test'].includes(contextRunner));
 if(standaloneContextTarget){
  const scenarioContext=d.createTestContext({
   id:process.env.DA_TEST_CASE_ID,
-  name:targetName,
-  file:targetFile,
+  name:standaloneTargetName,
+  file:standaloneTargetFile,
   runner:contextRunner
  });
  d.reportTestContext(scenarioContext,{
-  scenario:{name:targetName,source:'command-wrapper-explicit-context',file:targetFile},
+  scenario:{name:standaloneTargetName,source:'command-wrapper-explicit-context',file:standaloneTargetFile},
   initialState:{...d.runtimeSnapshot(),captureSource:'command-wrapper-before-child-process'},
   inputData:{cwd:process.cwd(),command:[executable,...safeArgs(finalArgs)].join(' '),arguments:safeArgs(args),argumentCount:args.length},
   intermediateGateResults:[],
