@@ -15,11 +15,13 @@ process.env.DA_TEST_RUN_ID=String(runId);
 process.env.DA_TEST_RUNNER='command-wrapper';
 process.env.DA_TEST_DIAGNOSTICS_FILE=outputFile;
 const executable=command[0],name=basename(executable).toLowerCase().replace(/\.exe$/,''),args=command.slice(1);let finalArgs=args,junit=false;
-if(name==='node'&&args.includes('--test')){const i=args.indexOf('--test'),reporter=join(dirname(fileURLToPath(import.meta.url)),'node-reporter.mjs');
- if(!args.some(x=>x.startsWith('--test-reporter=')))finalArgs=[...args.slice(0,i),'--test-reporter=spec','--test-reporter='+reporter,'--test-reporter-destination=stdout','--test-reporter-destination=stderr','--test',...args.slice(i+1)];
- env.DA_TEST_RUNNER='node:test';}
+if(name==='node'&&args.includes('--test')){const i=args.indexOf('--test'),reporter=join(dirname(fileURLToPath(import.meta.url)),'node-reporter.mjs'),preload=join(dirname(fileURLToPath(import.meta.url)),'node-preload.mjs');
+ finalArgs=[...args.slice(0,i)];
+ if(!args.some(x=>x.startsWith('--import')))finalArgs.push('--import='+preload);
+ if(!args.some(x=>x.startsWith('--test-reporter=')))finalArgs.push('--test-reporter=spec','--test-reporter='+reporter,'--test-reporter-destination=stdout','--test-reporter-destination=stderr');
+ finalArgs.push('--test',...args.slice(i+1));env.DA_TEST_RUNNER='node:test';}
 if(name==='bun'&&args[0]==='run'&&args[1]==='jest')env.DA_TEST_RUNNER='jest';
-if(name==='bun'&&args[0]==='test'){junit=true;const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');finalArgs=[...args,'--preload',preload];if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';}
+if(name==='bun'&&args[0]==='test'){junit=true;const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');finalArgs=['test','--preload',preload,...args.slice(1)];if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';}
 if(name==='python'||name==='python3')env.DA_TEST_RUNNER='python:unittest';
 const started=Date.now(),label=[executable,...safeArgs(finalArgs)].join(' ');
 d.appendRecord('RUN_START',{runId,command:label,rawArguments:safeArgs(args),initialState:d.runtimeSnapshot(),inputData:{cwd:process.cwd(),argumentCount:args.length}});

@@ -70,5 +70,93 @@ class DiagnosticTextTestRunner(unittest.TextTestRunner):
   _append("RUN_FINISH",{"status":"PASS"if result.wasSuccessful()else"FAIL","durationMs":round((time.monotonic()-started)*1000),
    "actual":{"testsRun":result.testsRun,"failures":len(result.failures),"errors":len(result.errors),"skipped":len(result.skipped)},"expected":{"failures":0,"errors":0}})
   return result
+
+_PATCHED_ASSERTIONS = False
+
+def _record_assertion(method, args, status, error=None):
+    actual = args[0] if args else None
+    expected = args[1] if len(args) > 1 and method in {
+        "assertEqual", "assertNotEqual", "assertAlmostEqual", "assertNotAlmostEqual",
+        "assertSequenceEqual", "assertListEqual", "assertTupleEqual",
+        "assertSetEqual", "assertDictEqual", "assertMultiLineEqual",
+    } else None
+    if method in {"assertTrue", "assertIsNotNone"}:
+        expected = True
+    elif method in {"assertFalse", "assertIsNone"}:
+        expected = False if method == "assertFalse" else None
+    fields = {
+        "gate": "assertion:" + method,
+        "status": status,
+        "expected": expected if error is None else getattr(error, "expected", expected),
+        "actual": actual if error is None else getattr(error, "actual", actual),
+    }
+    if error is not None:
+        fields["error"] = {
+            "name": type(error).__name__,
+            "message": _redact(str(error)),
+        }
+    _append("GATE_RESULT", fields)
+
+class _DiagnosticContextManager:
+    def __init__(self, method, delegate, args):
+        self._method = method
+        self._delegate = delegate
+        self._args = args
+
+    def __enter__(self):
+        try:
+            return self._delegate.__enter__()
+        except Exception as error:
+            _record_assertion(self._method, self._args, "FAIL", error)
+            raise
+
+    def __exit__(self, exc_type, exc_value, tb):
+        try:
+            result = self._delegate.__exit__(exc_type, exc_value, tb)
+            if exc_type is not None and result:
+                _record_assertion(self._method, self._args, "PASS")
+            elif exc_type is not None:
+                _record_assertion(self._method, self._args, "FAIL", exc_value)
+            else:
+                _record_assertion(self._method, self._args, "PASS")
+            return result
+        except Exception as error:
+            _record_assertion(self._method, self._args, "FAIL", error)
+            raise
+
+def install_unittest_assertion_diagnostics():
+    """Instrument the built-in TestCase assertion API exactly once."""
+    global _PATCHED_ASSERTIONS
+    if _PATCHED_ASSERTIONS:
+        return
+    _PATCHED_ASSERTIONS = True
+
+    for name in dir(unittest.TestCase):
+        if not name.startswith("assert"):
+            continue
+        original = getattr(unittest.TestCase, name)
+        if not callable(original):
+            continue
+
+        def make_wrapper(method_name, implementation):
+            def wrapped(self, *args, **kwargs):
+                started = time.monotonic()
+                _append("ASSERTION_BEGIN", {
+                    "method": method_name,
+                    "testName": getattr(self, "id", lambda: None)(),
+                    "inputData": {"arguments": args, "keywordNames": sorted(kwargs)},
+                })
+                try:
+                    value = implementation(self, *args, **kwargs)
+                    if hasattr(value, "__enter__") and hasattr(value, "__exit__"):
+                        return _DiagnosticContextManager(method_name, value, args)
+                    _record_assertion(method_name, args, "PASS")
+                    return value
+                except Exception as error:
+                    _record_assertion(method_name, args, "FAIL", error)
+                    raise
+            return wrapped
+        setattr(unittest.TestCase, name, make_wrapper(name, original))
+
 def diagnostic_unittest_main(*,module="__main__",**kwargs):
  kwargs.setdefault("testRunner",DiagnosticTextTestRunner);return unittest.main(module=module,**kwargs)
