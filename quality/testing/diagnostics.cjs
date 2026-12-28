@@ -64,7 +64,13 @@ function createDiagnosticTest(register,options={}){
   return Reflect.apply(registrar,undefined,copy);
  }
  function diagnosticTest(...args){return invoke(register,args);}
- for(const method of ['skip','only','todo'])if(typeof register[method]==='function')diagnosticTest[method]=(...args)=>invoke(register[method],args);
+ for(const method of ['skip','only','todo','concurrent','failing'])if(typeof register[method]==='function')diagnosticTest[method]=(...args)=>invoke(register[method],args);
+ if(typeof register.each==='function')diagnosticTest.each=(...tableArgs)=>{
+  const tableRegistrar=Reflect.apply(register.each,register,tableArgs);
+  return (...testArgs)=>invoke(tableRegistrar,testArgs);
+ };
+ if(typeof register.skipIf==='function')diagnosticTest.skipIf=condition=>condition?diagnosticTest.skip:diagnosticTest;
+ if(typeof register.todoIf==='function')diagnosticTest.todoIf=condition=>condition?diagnosticTest.todo:diagnosticTest;
  return diagnosticTest;
 }
 function reportTestContext(testContext,details={}){

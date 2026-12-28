@@ -1,0 +1,51 @@
+"""Regression tests for shared Python test diagnostics."""
+import unittest
+from unittest.mock import patch
+
+from unittest_diagnostics import (
+    _record_assertion,
+    _snapshot,
+    report_test_context,
+)
+
+class TestUnittestDiagnostics(unittest.TestCase):
+    def test_snapshot_redacts_sensitive_values_and_bounds_nested_data(self):
+        report_test_context(
+            self,
+            initial_state={"fixture": "synthetic"},
+            input_data={"password": "not-for-logs", "attempt": 2},
+            expected={"password": "[REDACTED]"},
+            actual={"password": "[REDACTED]"},
+        )
+        result = _snapshot({
+            "password": "not-for-logs",
+            "nested": {"api_token": "fake-token-value"},
+            "items": list(range(100)),
+        })
+        self.assertEqual(result["password"], "[REDACTED]")
+        self.assertEqual(result["nested"]["api_token"], "[REDACTED]")
+        self.assertEqual(result["items"]["length"], 100)
+        self.assertEqual(len(result["items"]["values"]), 20)
+
+    def test_assertion_gate_records_expected_actual_and_failure_context(self):
+        report_test_context(
+            self,
+            initial_state={"fixture": "assertion-record"},
+            input_data={"assertion": "assertEqual", "actual": 200, "expected": 403},
+            expected={"gateStatus": "FAIL"},
+            actual={"gateStatus": "FAIL"},
+        )
+        records = []
+        synthetic_error = AssertionError("synthetic assertion mismatch")
+        with patch("unittest_diagnostics._append", side_effect=lambda event, fields=None: records.append((event, fields))):
+            _record_assertion("assertEqual", (200, 403), "FAIL", synthetic_error)
+        self.assertEqual(len(records), 1)
+        event, payload = records[0]
+        self.assertEqual(event, "GATE_RESULT")
+        self.assertEqual(payload["expected"], 403)
+        self.assertEqual(payload["actual"], 200)
+        self.assertEqual(payload["status"], "FAIL")
+        self.assertIn("synthetic assertion mismatch", payload["error"]["message"])
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
