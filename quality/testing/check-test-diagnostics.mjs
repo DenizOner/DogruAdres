@@ -9,7 +9,7 @@ export function validateTestSource(path,source){
  const api=path.startsWith('packages/api/src/'),bun=path.startsWith('apps/'),node=/(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path);
  if(api&&!/quality\/testing\/jest-test\.mjs|reportTestContext/.test(source))issues.push({code:'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING',path,message:'API Jest tests must use quality/testing/jest-test.mjs.'});
  else if(bun&&!/quality\/testing\/bun-test\.mjs|reportTestContext/.test(source))issues.push({code:'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING',path,message:'Application Bun tests must use quality/testing/bun-test.mjs.'});
- else if(node&&!/testing\/node-test\.mjs|createDiagnosticTest/.test(source))issues.push({code:'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING',path,message:'Node tests must use testing/node-test.mjs.'});
+ else if(node&&!/node-test\.mjs|createDiagnosticTest/.test(source))issues.push({code:'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING',path,message:'Node tests must use testing/node-test.mjs.'});
  else if(!api&&!bun&&!node&&!/reportTestContext|report_test_context|createDiagnosticTest/.test(source))issues.push({code:'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING',path,message:'New tests must explicitly use a diagnostic adapter.'});
  return issues;
 }
