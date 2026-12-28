@@ -440,6 +440,21 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
       JSON.stringify({ rows:malformedReview.comments.map(c=>({id:c.id,body:c.body.slice(0,100)})),
         request:currentReviewReport(malformedReview) }))
 
+  const correctedReview = reviewFor(malformedReview, {}, 1006, '2026-01-01T00:04:00Z')
+  const correctedReviewData = parseReviewV3(correctedReview)
+  const correctedReviewDispositions = [
+    ...correctedReviewData.feedbackDispositions,
+    { key:'conversation:1003', version:version(malformedReviewReply),
+      status:'not-a-defect', evidence:'The malformed task-bound receipt was inspected and replaced by this complete v3 report.' }
+  ]
+  correctedReview.body = correctedReview.body.split('\n')
+    .map(line => line.startsWith('feedback_dispositions:')
+      ? 'feedback_dispositions: ' + JSON.stringify(correctedReviewDispositions) : line)
+    .join('\n')
+  malformedReview.comments.push(correctedReview)
+  assert.equal(reviewStateDiagnostics(malformedReview).valid, true,
+    'a later valid report may reconcile a malformed task-bound receipt by exact version')
+
   const malformedGap = good()
   const gapRequestKey = ensureRequest(malformedGap, 'gap', 1004)
   assert.equal(hasQualityRequest(malformedGap, 'gap', gapRequestKey), true,
@@ -456,6 +471,21 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'a malformed response bound to an authentic GAP task must not self-invalidate its feedback key')
   assert.equal(currentGapReport(malformedGap)?.verdict, 'INVALID',
     'a malformed current-schema GAP reply after the active request cannot wedge the state machine')
+
+  const correctedGap = gapFor(malformedGap, {}, 1006, '2026-01-01T00:04:00Z')
+  const correctedGapData = parseGapReportV4(correctedGap)
+  const correctedGapDispositions = [
+    ...correctedGapData.feedbackDispositions,
+    { key:'conversation:1005', version:version(malformedGapReply),
+      status:'not-a-defect', evidence:'The malformed task-bound receipt was inspected and replaced by this complete v4 report.' }
+  ]
+  correctedGap.body = correctedGap.body.split('\n')
+    .map(line => line.startsWith('feedback_dispositions:')
+      ? 'feedback_dispositions: ' + JSON.stringify(correctedGapDispositions) : line)
+    .join('\n')
+  malformedGap.comments.push(correctedGap)
+  assert.equal(gapStateDiagnostics(malformedGap).valid, true,
+    'a later valid GAP report may reconcile a malformed task-bound receipt by exact version')
 })
 
 test('canonical snapshot exposes the same feedbackVersion as its paired feedback inventory', () => {
