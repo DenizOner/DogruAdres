@@ -1012,6 +1012,14 @@ function currentLearningCheckpointVersion(s) {
       ? learningCheckpointVersion(s.body) : null
   } catch { return null }
 }
+export function currentFinalLearningCheckpoint(s) {
+  try {
+    const version = currentLearningCheckpointVersion(s)
+    return version ? { version, value: readSlot(s.body).value } : null
+  } catch { return null }
+}
+export function reviewStateReceiptVersions(s) { return reviewState(s) }
+
 export function evidenceVersion(s) {
   // Audit receipts and orchestration comments are validated by their own
   // immutable ledgers. Excluding them avoids a self-referential learning hash.
@@ -1022,7 +1030,9 @@ export function evidenceVersion(s) {
       !presentationOnlyStatusComment(c) && !trigger(c)).map(version).sort(),
     threads: s.threads, reviews: s.reviews, inline: s.inline,
     submitted: s.submitted.filter(c => !reportLike(c) && !gapLike(c)),
-    timeline: triggerEvents(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) })
+    // Ready-for-review is an operational transition, not new engineering evidence.
+    timeline: triggerEvents(s).filter(event => event.event !== 'ready_for_review'),
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) })
 }
 // Feedback identity for GAP binding: everything feedbackInventory sees, minus
 // the GAP reports themselves and events caused solely by posting them, and
@@ -1711,7 +1721,10 @@ export function makeRecord(s, input, phase) {
   if (phase === 'final') {
     // Final learning precedes GAP; the independent GAP report binds the exact checkpoint digest.
     const failures = evaluate(s, { requireLearning: false, requireGap: false }).failures
-    if (failures.length || !ciSettled(s.ci)) throw Error('Final checkpoint requires completed review gates (except final GAP) and settled CI')
+    // Draft is an operational visibility state, not an audit prerequisite.
+    // The orchestrator only marks the PR ready after the final GAP PASS.
+    const blockingFailures = failures.filter(id => id !== 'PR-READY-04')
+    if (blockingFailures.length || !ciSettled(s.ci)) throw Error('Final checkpoint requires completed review gates (except final GAP) and settled CI')
   }
   if (phase === 'observation' && s.state !== 'MERGED') throw Error('Post-merge observation requires merged PR')
   if (phase === 'interim' && s.state !== 'OPEN') throw Error('Interim checkpoint requires open PR')
