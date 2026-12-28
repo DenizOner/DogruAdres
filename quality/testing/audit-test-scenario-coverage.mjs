@@ -123,7 +123,30 @@ function auditFile(head, path, changed) {
     const pythonLines = source.split(/\r?\n/);
     const pythonSourceMappings = methods.map(method => {
       const sourceLine = Number.isInteger(method.line) ? pythonLines[method.line - 1] || '' : '';
-      const methodPattern = new RegExp('^\\s*def\\s+' + method.name.replace(/[.*+?^{}|[\\]\\\\]/g, '\\\\    const sourceContextSupportedCases = methods.filter(method => Number.isInteger(method.line) && method.line > 0).length;
+      const declaredMethodName = sourceLine.match(/^\s*def\s+(test_[A-Za-z0-9_]+)\s*\(/)?.[1] || null;
+      const matched = declaredMethodName === method.name;
+      let className = null;
+      if (matched) {
+        for (let index = method.line - 2; index >= 0; index--) {
+          const classMatch = pythonLines[index].match(/^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b/);
+          if (classMatch) {
+            className = classMatch[2];
+            break;
+          }
+        }
+      }
+      return {
+        methodName: method.name,
+        sourceLine: method.line,
+        sourceLineText: sourceLine.trim(),
+        className,
+        scenarioName: className ? className + '.' + method.name : method.name,
+        matched
+      };
+    });
+    const sourceContextMatchedCases = pythonSourceMappings.filter(mapping => mapping.matched).length;
+    const sourceContextUnavailableCases = methods.length - sourceContextMatchedCases;
+    const sourceContextSupportedCases = sourceContextMatchedCases;
     const declaredInitialStateCases = methods.filter(method => method.hasInitialState).length;') + '\\s*\\(');
       const matched = methodPattern.test(sourceLine);
       let className = null;
