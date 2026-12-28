@@ -63,26 +63,53 @@ function findMatching(masked, start, open, close) {
 function callbackBody(masked, open, close) {
   let depth = 0, callbackStart = -1;
   for (let i = open + 1; i < close; i++) {
-    const c = masked[i];
-    if (c === '(' || c === '[' || c === '{') depth++;
-    else if (c === ')' || c === ']' || c === '}') depth--;
-    else if (c === ',' && depth === 0) { callbackStart = i + 1; break; }
+    const character = masked[i];
+    if (character === '(' || character === '[' || character === '{') depth++;
+    else if (character === ')' || character === ']' || character === '}') depth--;
+    else if (character === ',' && depth === 0) {
+      callbackStart = i + 1;
+      break;
+    }
   }
   if (callbackStart < 0) return null;
-  const args = masked.slice(callbackStart, close);
-  const arrow = args.lastIndexOf('=>');
+  const callbackText = masked.slice(callbackStart, close);
+  const arrow = callbackText.lastIndexOf('=>');
   let bodyStart = -1;
+  let parameterStart = -1;
+  let parameterEnd = -1;
   if (arrow >= 0) {
+    const beforeArrow = callbackText.slice(0, arrow).trimEnd();
+    const openParen = beforeArrow.lastIndexOf('(');
+    if (openParen >= 0 && beforeArrow.endsWith(')')) {
+      parameterStart = callbackStart + openParen + 1;
+      parameterEnd = callbackStart + beforeArrow.length - 1;
+    } else {
+      const simple = beforeArrow.match(/(?:^|\s)([A-Za-z_$][\w$]*)$/);
+      if (simple) {
+        parameterStart = callbackStart + beforeArrow.length - simple[1].length;
+        parameterEnd = parameterStart + simple[1].length;
+      }
+    }
     bodyStart = callbackStart + arrow + 2;
     while (bodyStart < close && /\s/.test(masked[bodyStart])) bodyStart++;
     if (masked[bodyStart] !== '{') return null;
   } else {
-    const functionIndex = args.indexOf('function');
+    const functionIndex = callbackText.indexOf('function');
     if (functionIndex < 0) return null;
-    bodyStart = masked.indexOf('{', callbackStart + functionIndex);
+    const functionOpen = masked.indexOf('(', callbackStart + functionIndex);
+    if (functionOpen < 0 || functionOpen >= close) return null;
+    const functionClose = findMatching(masked, functionOpen, '(', ')');
+    if (functionClose < 0 || functionClose >= close) return null;
+    parameterStart = functionOpen + 1;
+    parameterEnd = functionClose;
+    bodyStart = masked.indexOf('{', functionClose + 1);
   }
   const bodyEnd = findMatching(masked, bodyStart, '{', '}');
-  return bodyStart < 0 || bodyEnd < 0 || bodyEnd > close ? null : { start: bodyStart, end: bodyEnd };
+  if (bodyStart < 0 || bodyEnd < 0 || bodyEnd > close) return null;
+  const parameters = parameterStart >= 0 && parameterEnd >= parameterStart
+    ? patternBindingNames(masked, parameterStart, parameterEnd)
+    : [];
+  return { start: bodyStart, end: bodyEnd, parameters };
 }
 
 function findTestCalls(masked) {
@@ -278,9 +305,12 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
       registrationOffset: call.index
     };
     const outer = nearbyBindings(source, call.index);
+    const callbackParameters = call.body.parameters || [];
+    metadata.outerBindingNames = outer;
+    metadata.callbackParameterNames = callbackParameters;
     insertions.push({
       offset: call.body.start + 1,
-      code: captureCall(outer, metadata, 'CALLBACK_ENTRY', i)
+      code: captureCall([...new Set([...outer, ...callbackParameters])], metadata, 'CALLBACK_ENTRY', i)
     });
     const locals = localDeclarations(masked, call.body);
     for (let j = 0; j < locals.length; j++) {
