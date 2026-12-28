@@ -2703,8 +2703,8 @@ function reportTestContext(testContext,details={}){
  });
  if(typeof testContext?.diagnostic==='function')try{testContext.diagnostic('DA_TEST_CONTEXT:'+JSON.stringify(snapshot(payload)));}catch{/* supplemental */}
 }
-const pendingHookFixtureCaptures=new Map();
-const hookFixtureCapturesByContext=new WeakMap();
+
+
 
 function hookFixtureScopeKey(metadata,scopeId){
  const file=metadata.testFile||metadata.sourceFile||'unknown-test-file';
@@ -3210,7 +3210,7 @@ function currentTestContext() {
  const context = storage.getStore();
  return context ? snapshot(context) : null;
 }
-const instrumentedAssertionLibraries = new WeakSet();
+
 function installDiagnosticAssertions(assertionLibrary, options = {}) {
  if (!assertionLibrary || (typeof assertionLibrary !== 'object' && typeof assertionLibrary !== 'function')) {
   throw new TypeError('An assertion library object is required.');
