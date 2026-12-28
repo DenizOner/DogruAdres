@@ -102,14 +102,20 @@ export function feedbackSourceInventory(s) {
       add(kind, c.id, c, c.state ?? 'COMMENT')
     }
   }
-  for (const t of s.threads) {
-    if (!nonempty(t?.id) || typeof t.isResolved !== 'boolean') throw Error('Incomplete review thread')
-    add('thread', t.id, t, t.isResolved ? 'RESOLVED' : 'UNRESOLVED')
+  for (const [index, t] of s.threads.entries()) {
+    // Preserve malformed GitHub thread data as an actionable identity instead
+    // of crashing the whole gate. PR-READY-01 remains the authoritative block.
+    const id = nonempty(t?.id) ? t.id : 'invalid-' + index + '-' + digest(t).slice(0, 12)
+    const state = typeof t?.isResolved === 'boolean'
+      ? (t.isResolved ? 'RESOLVED' : 'UNRESOLVED') : 'INVALID'
+    add('thread', id, t, state)
   }
-  for (const r of s.reviews) {
-    if (!nonempty(r?.state) || !(nonempty(r.id) || (r.id == null && r.state === 'CHANGES_REQUESTED')))
-      throw Error('Incomplete latest review opinion')
-    add('opinion', r.id ?? 'aggregate', r, r.state)
+  for (const [index, r] of s.reviews.entries()) {
+    // Incomplete opinionated review data is similarly retained; readiness
+    // fails closed through PR-READY-02 rather than an uncaught inventory error.
+    const id = nonempty(r?.id) ? r.id :
+      (r?.state === 'CHANGES_REQUESTED' ? 'aggregate' : 'invalid-' + index + '-' + digest(r).slice(0, 12))
+    add('opinion', id, r, r?.state ?? 'INVALID')
   }
   items.sort((a, b) => a.key.localeCompare(b.key))
   // Feedback identity deliberately excludes operational PR state (draft/ready,
@@ -1525,18 +1531,20 @@ export function feedbackInventory(s, options = {}) {
       add(kind, c.id, c, c.state ?? 'COMMENT', adverse, false, category, automatic)
     }
   }
-  for (const t of s.threads) {
-    if (!nonempty(t?.id) || typeof t.isResolved !== 'boolean') throw Error('Incomplete review thread')
-    add('thread', t.id, t, t.isResolved ? 'RESOLVED' : 'UNRESOLVED', !t.isResolved, !t.isResolved,
-      t.isResolved ? 'AUDIT_RECORD' : 'ACTIONABLE',
-      t.isResolved ? { status: 'informational', evidence: 'GitHub review thread is explicitly resolved.' } : null)
+  for (const [index, t] of s.threads.entries()) {
+    const id = nonempty(t?.id) ? t.id : 'invalid-' + index + '-' + digest(t).slice(0, 12)
+    const valid = typeof t?.isResolved === 'boolean'
+    const resolved = valid && t.isResolved
+    add('thread', id, t, valid ? (resolved ? 'RESOLVED' : 'UNRESOLVED') : 'INVALID',
+      !resolved, !resolved, resolved ? 'AUDIT_RECORD' : 'ACTIONABLE',
+      resolved ? { status: 'informational', evidence: 'GitHub review thread is explicitly resolved.' } : null)
   }
-  for (const r of s.reviews) {
-    if (!nonempty(r?.state) || !(nonempty(r.id) || (r.id == null && r.state === 'CHANGES_REQUESTED')))
-      throw Error('Incomplete latest review opinion')
-    const active = !['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)
-    const recorded = ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)
-    add('opinion', r.id ?? 'aggregate', r, r.state, active, active,
+  for (const [index, r] of s.reviews.entries()) {
+    const id = nonempty(r?.id) ? r.id :
+      (r?.state === 'CHANGES_REQUESTED' ? 'aggregate' : 'invalid-' + index + '-' + digest(r).slice(0, 12))
+    const active = !['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r?.state)
+    const recorded = ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r?.state)
+    add('opinion', id, r, r?.state ?? 'INVALID', active, active,
       recorded ? 'AUDIT_RECORD' : 'ACTIONABLE',
       recorded ? { status: 'informational', evidence: 'GitHub submitted review state is recorded as ' + r.state + '.' } : null)
   }
