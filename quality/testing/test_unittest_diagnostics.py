@@ -63,6 +63,18 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(captured["inputData"]["testFixture"]["organization"]["id"], "synthetic-org")
         self.assertEqual(captured["inputData"]["testFixture"]["organization"]["password"], "[REDACTED]")
         _CONTEXT.pop(id(fixture), None)
+        _FIXTURE_CAPTURED.discard(id(fixture))
+
+        # Explicit scenario inputs must survive while the post-setUp fixture
+        # snapshot is merged into the same inputData object.
+        self.organization = {
+            "id": "synthetic-test-org",
+            "password": "synthetic-test-password",
+        }
+        declared = _ensure_test_context(self)
+        self.assertEqual(declared["inputData"]["scenario"], "test fixture fields captured")
+        self.assertEqual(declared["inputData"]["testFixture"]["organization"]["id"], "synthetic-test-org")
+        self.assertEqual(declared["inputData"]["testFixture"]["organization"]["password"], "[REDACTED]")
 
     def test_assert_raises_context_preserves_exception_attribute(self):
         report_test_context(

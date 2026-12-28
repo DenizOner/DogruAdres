@@ -4,6 +4,7 @@ from pathlib import Path
 _SECRET_KEY=re.compile(r"(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn)",re.I)
 _SECRET_VALUE=re.compile(r"(Bearer\s+[A-Za-z0-9._~+/=-]+|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:https?|postgres(?:ql)?|mysql|redis|mongodb)://[^/@\s:]+:[^/@\s]+@|((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+))",re.I)
 _CONTEXT={}
+_FIXTURE_CAPTURED=set()
 def _redact(value):return _SECRET_VALUE.sub(lambda m:(m.group(2)+"[REDACTED]")if m.group(2)else"[REDACTED]",str(value))
 def _snapshot(value,key="",depth=0,seen=None):
  if _SECRET_KEY.search(str(key)):return"[REDACTED]"
@@ -38,12 +39,29 @@ def _append(event,fields=None):
 def report_test_context(test_case,*,initial_state=None,input_data=None,gate_results=None,expected=None,actual=None,context=None):
  payload={"testName":getattr(test_case,"id",lambda:None)(),"initialState":initial_state or{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
  "inputData":input_data,"intermediateGateResults":gate_results or[],"expected":expected,"actual":actual,"context":context}
- _CONTEXT[id(test_case)]=payload;_append("TEST_CONTEXT",payload)
+ _CONTEXT[id(test_case)]=payload;_FIXTURE_CAPTURED.discard(id(test_case));_append("TEST_CONTEXT",payload)
 def _ensure_test_context(test_case):
-    """Capture fixture state after setUp on the first assertion when no explicit context exists."""
+    """Capture fixture state after setUp while preserving explicitly declared scenario inputs."""
     key = id(test_case)
     existing = _CONTEXT.get(key)
     if existing is not None:
+        if key not in _FIXTURE_CAPTURED:
+            declared_input = existing.get("inputData")
+            if isinstance(declared_input, dict):
+                input_data = declared_input
+            else:
+                input_data = {"declaredInputData": declared_input}
+            input_data["testFixture"] = _snapshot(getattr(test_case, "__dict__", {}))
+            existing["inputData"] = input_data
+            _FIXTURE_CAPTURED.add(key)
+            _append("TEST_FIXTURE_SNAPSHOT", {
+                "testName": existing.get("testName"),
+                "initialState": existing.get("initialState"),
+                "inputData": input_data,
+                "intermediateGateResults": existing.get("intermediateGateResults", []),
+                "expected": existing.get("expected"),
+                "actual": existing.get("actual"),
+            })
         return existing
     payload = {
         "testName": getattr(test_case, "id", lambda: None)(),
@@ -60,6 +78,7 @@ def _ensure_test_context(test_case):
         "actual": {"status": "RUNNING"},
     }
     _CONTEXT[key] = payload
+    _FIXTURE_CAPTURED.add(key)
     _append("TEST_CONTEXT_AUTO", payload)
     return payload
 
@@ -78,7 +97,7 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
    "expected":ctx.get("expected") or {"status":"PASS"},"actual":ctx.get("actual") or {"status":status}}
   if err:
    et,ev,tb=err;fields["error"]={"name":getattr(et,"__name__",str(et)),"message":_redact(str(ev)),"traceback":[_redact(x)for x in traceback.format_exception(et,ev,tb)[-30:]]}
-  _append("TEST_CASE_"+status,fields);_CONTEXT.pop(id(test),None)
+  _append("TEST_CASE_"+status,fields);_CONTEXT.pop(id(test),None);_FIXTURE_CAPTURED.discard(id(test))
  def addSuccess(self,t):super().addSuccess(t);self._finish(t,"PASS")
  def addFailure(self,t,e):super().addFailure(t,e);self._finish(t,"FAIL",e)
  def addError(self,t,e):super().addError(t,e);self._finish(t,"ERROR",e)
