@@ -240,3 +240,59 @@ test('captures beforeEach fixture values and correlates hook-local bindings to t
   );
   assert.ok(terminal.initialState.fixtureStateCapture.hookFixtureCaptureCount >= 1);
 });
+
+
+test('captures beforeEach fixtures when the runner does not pass a test context object', async t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'verify serial setup-hook fixture queue fallback' },
+    inputData: { syntheticCaseId: 'hook-fixture-serial-955' },
+    intermediateGateResults: [],
+    expected: { setupFixture: 'captured' },
+    actual: { setupFixture: 'captured' }
+  });
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the shared runner must configure machine-readable diagnostics');
+
+  const source = [
+    "let actor;",
+    "beforeEach(() => {",
+    "  actor = { id: 'actor-without-context-955', role: 'seller' };",
+    "  const localSetup = { id: 'serial-hook-fixture-955', ready: true };",
+    "});",
+    "test('uses serial setup fixture', () => actor.id);"
+  ].join('\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/hook-fixture-serial.test.mjs');
+  const registrations = [], hooks = [];
+  const diagnosticTest = diagnostics.createDiagnosticTest(
+    (name, callback) => registrations.push({ name, callback }),
+    { runner: 'hook-runtime-serial-regression', testFile: '/repo/hook-fixture-serial.test.mjs' }
+  );
+  const sandbox = {
+    test: diagnosticTest,
+    beforeEach(callback) { hooks.push(callback); },
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: diagnostics
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/hook-fixture-serial.test.mjs' });
+  await hooks[0]();
+  assert.equal(await registrations[0].callback(), 'actor-without-context-955');
+
+  const records = readFileSync(output, 'utf8')
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  const terminal = records.findLast(record =>
+    record.event === 'TEST_CASE_PASS' &&
+    record.runner === 'hook-runtime-serial-regression' &&
+    record.testName === 'uses serial setup fixture'
+  );
+  assert.ok(terminal, 'the testcase must emit a terminal record');
+  assert.ok(terminal.initialState.fixtureBindings.actor.value.id === 'actor-without-context-955');
+  assert.ok(
+    terminal.initialState.hookFixtureBindings.some(item =>
+      item.phase === 'HOOK_EXIT' &&
+      item.capturedBindings.localSetup.value.id === 'serial-hook-fixture-955'
+    ),
+    'a beforeEach-local fixture must be drained from the unambiguous serial hook queue'
+  );
+  assert.equal(terminal.initialState.fixtureStateCapture.hookFixtureCaptureCount, 1);
+});
