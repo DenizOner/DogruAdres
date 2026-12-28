@@ -632,7 +632,7 @@ test('versioned report parsers reject a different schema header', () => {
 })
 
 test('stable finding IDs must survive report-level reconciliation', () => {
-  const badRegistry = JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
+  const badRegistry = JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding missing its evidence references.' }), status:'RESOLVED',
     severity:'P2', summary:'Fixture review finding missing its evidence references.' }])
   assert.equal(parseFindingRegistry('[]', 'REV')?.length, 0)
   assert.equal(parseFindingRegistry(badRegistry, 'REV'), null,
