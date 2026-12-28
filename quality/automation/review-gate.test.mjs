@@ -138,7 +138,7 @@ const restampGap = s => {
     catch { /* unsettled or blocked evidence cannot receive a verified learning attestation */ }
   }
   const checkpointVersion = refreshed ? learningCheckpointVersion(s.body) : null
-  const previousIndex = s.comments.findIndex(c => gapLike(c))
+  const previousIndex = s.comments.findIndex(c => /^TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
   const previous = previousIndex >= 0 ? s.comments[previousIndex] : comment('', 2, done)
   const feedback_dispositions = feedbackSourceInventory(s).items.map(item => ({
     key: item.key, version: item.version, status: item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
