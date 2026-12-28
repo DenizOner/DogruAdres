@@ -21,7 +21,7 @@ if(name==='node'&&args.includes('--test')){const i=args.indexOf('--test'),report
  if(!args.some(x=>x.startsWith('--test-reporter=')))finalArgs.push('--test-reporter=spec','--test-reporter='+reporter,'--test-reporter-destination=stdout','--test-reporter-destination=stderr');
  finalArgs.push('--test',...args.slice(i+1));env.DA_TEST_RUNNER='node:test';}
 if(name==='bun'&&args[0]==='run'&&args[1]==='jest')env.DA_TEST_RUNNER='jest';
-if(name==='bun'&&args[0]==='test'){junit=true;const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');finalArgs=['test','--preload',preload,...args.slice(1)];if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';const testFiles=args.slice(1).filter(value=>!String(value).startsWith('-')&&/\\.(?:test|spec)\\.[cm]?[jt]sx?$/i.test(String(value)));if(testFiles.length===1)env.DA_TEST_FILE=resolve(testFiles[0]);}
+if(name==='bun'&&args[0]==='test'){junit=true;const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');finalArgs=['test','--preload',preload,...args.slice(1)];if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';const testFiles=args.slice(1).filter(value=>!String(value).startsWith('-')&&/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(String(value)));if(testFiles.length===1)env.DA_TEST_FILE=resolve(testFiles[0]);}
 if(name==='python'||name==='python3')env.DA_TEST_RUNNER='python:unittest';
 // Standalone acceptance files are not registered through a test framework.
 // Give the whole command a deterministic synthetic testcase identity so
