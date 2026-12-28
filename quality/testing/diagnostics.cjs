@@ -308,8 +308,7 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
  while(end>start&&/\s/.test(masked[end-1]))end--;
  if(start>=end)return[];
  const raw=source.slice(start,end).trim();
- const code=masked.slice(start,end).trim();
- if(!raw||!code)return[];
+ if(!raw)return[];
  const leftTrim=masked.slice(start,end).length-masked.slice(start,end).trimStart().length;
  const originalStart=start+leftTrim;
  const first=masked[originalStart];
