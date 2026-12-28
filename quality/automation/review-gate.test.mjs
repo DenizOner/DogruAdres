@@ -143,33 +143,35 @@ function wrapTest(name, callback) {
       gateCalls:0,
       gateCallFailures:0
     }
-    emitDiagnostic('TEST_CASE_START', {
-      testFile:'quality/automation/review-gate.test.mjs',
-      runtime:{ node:process.version, platform:process.platform, arch:process.arch },
-      expectation:'Every assertion and gate call below is individually traced.'
+    return diagnosticContext.run(context, async () => {
+      emitDiagnostic('TEST_CASE_START', {
+        testFile:'quality/automation/review-gate.test.mjs',
+        runtime:{ node:process.version, platform:process.platform, arch:process.arch },
+        expectation:'Every assertion and gate call below is individually traced.'
+      })
+      try {
+        const result = await callback(testContext)
+        emitDiagnostic('TEST_CASE_PASS', {
+          durationMs:Date.now() - context.startedAt,
+          assertionCount:context.assertions,
+          assertionFailures:context.assertionFailures,
+          gateCallCount:context.gateCalls,
+          gateCallFailures:context.gateCallFailures
+        })
+        return result
+      } catch (error) {
+        emitDiagnostic('TEST_CASE_FAIL', {
+          durationMs:Date.now() - context.startedAt,
+          assertionCount:context.assertions,
+          assertionFailures:context.assertionFailures,
+          gateCallCount:context.gateCalls,
+          gateCallFailures:context.gateCallFailures,
+          lastAssertion:context.lastAssertion ?? null,
+          error:diagnosticError(error)
+        })
+        throw error
+      }
     })
-    try {
-      const result = await diagnosticContext.run(context, () => callback(testContext))
-      emitDiagnostic('TEST_CASE_PASS', {
-        durationMs:Date.now() - context.startedAt,
-        assertionCount:context.assertions,
-        assertionFailures:context.assertionFailures,
-        gateCallCount:context.gateCalls,
-        gateCallFailures:context.gateCallFailures
-      })
-      return result
-    } catch (error) {
-      emitDiagnostic('TEST_CASE_FAIL', {
-        durationMs:Date.now() - context.startedAt,
-        assertionCount:context.assertions,
-        assertionFailures:context.assertionFailures,
-        gateCallCount:context.gateCalls,
-        gateCallFailures:context.gateCallFailures,
-        lastAssertion:context.lastAssertion ?? null,
-        error:diagnosticError(error)
-      })
-      throw error
-    }
   }
 }
 
@@ -548,6 +550,59 @@ function blocked(s, id) {
     gap: gapStateDiagnostics(s)
   }))
 }
+
+test('valid structured Review/GAP receipts do not mutate source feedback but remain aggregate audit records', () => {
+  const s = snapshot()
+  const reviewComment = s.comments.find(c => String(c.body ?? '').startsWith('REVIEW-PROVENANCE-v3'))
+  const gapComment = s.comments.find(c => String(c.body ?? '').startsWith('TASK-GAP-AUDIT-v4'))
+  assert.ok(reviewComment, 'snapshot fixture must contain its original Review receipt')
+  assert.ok(gapComment, 'snapshot fixture must contain its original GAP receipt')
+  assert.ok(trustedAuditAuthor(reviewComment), 'Review receipt must be authored by a trusted audit actor')
+  assert.ok(trustedAuditAuthor(gapComment), 'GAP receipt must be authored by a trusted audit actor')
+  assert.ok(parseReviewV3(reviewComment), 'Review receipt must be structurally valid before inventory classification')
+  assert.ok(parseGapReportV4(gapComment), 'GAP receipt must be structurally valid before inventory classification')
+
+  const source = feedbackSourceInventory(s)
+  const reviewKey = 'conversation:' + reviewComment.id
+  const gapKey = 'conversation:' + gapComment.id
+  assert.ok(!source.items.some(item => item.key === reviewKey),
+    'a valid Review receipt must not become source feedback or invalidate its own request')
+  assert.ok(!source.items.some(item => item.key === gapKey),
+    'a valid GAP receipt must not become source feedback or invalidate its own request')
+
+  const reviewTask = s.comments.map(c => ({ comment:c, meta:parseQualityRequestComment(c) }))
+    .find(row => row.meta?.stage === 'review')
+  const gapTask = s.comments.map(c => ({ comment:c, meta:parseQualityRequestComment(c) }))
+    .find(row => row.meta?.stage === 'gap')
+  assert.ok(reviewTask, 'the immutable Review task request must remain discoverable')
+  assert.ok(gapTask, 'the immutable GAP task request must remain discoverable')
+  const parsedReview = parseReviewV3(reviewComment)
+  const parsedGap = parseGapReportV4(gapComment)
+  assert.equal(reviewTask.meta.feedbackVersion, source.feedbackVersion,
+    'Review task source-feedback fingerprint must equal the post-GAP source inventory')
+  assert.equal(parsedReview.feedbackVersion, source.feedbackVersion,
+    'Review receipt must remain bound to the unchanged source-feedback fingerprint')
+  assert.equal(reviewTask.meta.requestKey, qualityRequestKey(s, 'review'),
+    'adding a structured GAP receipt must not stale the existing Review request')
+  assert.equal(parsedReview.request_key, reviewTask.meta.requestKey,
+    'Review receipt must answer the exact immutable Review task')
+  assert.equal(parsedGap.feedbackVersion, gapFeedbackVersion(s),
+    'GAP receipt must bind the source-feedback fingerprint without including its own receipt')
+  assert.equal(gapTask.meta.requestKey, qualityRequestKey(s, 'gap'),
+    'GAP task key must remain stable after its structured report is posted')
+  assert.equal(parsedGap.request_key, gapTask.meta.requestKey,
+    'GAP receipt must answer the exact immutable GAP task')
+
+  const aggregate = feedbackInventory(s)
+  const reviewAudit = aggregate.items.find(item => item.key === reviewKey)
+  const gapAudit = aggregate.items.find(item => item.key === gapKey)
+  assert.ok(reviewAudit, 'valid Review receipt must remain visible in aggregate feedback inventory')
+  assert.ok(gapAudit, 'valid GAP receipt must remain visible in aggregate feedback inventory')
+  assert.equal(reviewAudit.category, 'AUDIT_RECORD',
+    'valid Review receipt is audit history, not ordinary actionable feedback')
+  assert.equal(gapAudit.category, 'AUDIT_RECORD',
+    'valid GAP receipt is audit history, not ordinary actionable feedback')
+})
 
 test('feedback dispositions separate source hashes from immutable receipt versions', () => {
   const receiptVersion = '1003:' + 'a'.repeat(64)
