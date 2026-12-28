@@ -112,10 +112,61 @@ function callbackBody(masked, open, close) {
   return { start: bodyStart, end: bodyEnd, parameters };
 }
 
-function findTestCalls(masked) {
-  const calls = [];
-  const seen = new Set();
-  const pattern = /(?<![\w$.])(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+function callbackBodyAtArgument(masked,open,close,argumentIndex) {
+  const args = splitTopLevel(masked, open + 1, close);
+  const selected = args[argumentIndex];
+  if (!selected) return null;
+  const [segmentStart, segmentEnd] = selected;
+  const callbackText = masked.slice(segmentStart, segmentEnd);
+  const arrow = callbackText.lastIndexOf('=>');
+  let bodyStart = -1, parameterStart = -1, parameterEnd = -1;
+  if (arrow >= 0) {
+    const beforeArrow = callbackText.slice(0, arrow).trimEnd();
+    const openParen = beforeArrow.lastIndexOf('(');
+    if (openParen >= 0 && beforeArrow.endsWith(')')) {
+      parameterStart = segmentStart + openParen + 1;
+      parameterEnd = segmentStart + beforeArrow.length - 1;
+    } else {
+      const simple = beforeArrow.match(/(?:^|\s)([A-Za-z_$][\w$]*)$/);
+      if (simple) {
+        parameterStart = segmentStart + beforeArrow.length - simple[1].length;
+        parameterEnd = parameterStart + simple[1].length;
+      }
+    }
+    bodyStart = segmentStart + arrow + 2;
+    while (bodyStart < segmentEnd && /\s/.test(masked[bodyStart])) bodyStart++;
+    if (masked[bodyStart] !== '{') return null;
+  } else {
+    const functionIndex = callbackText.indexOf('function');
+    if (functionIndex < 0) return null;
+    const functionOpen = masked.indexOf('(', segmentStart + functionIndex);
+    if (functionOpen < 0 || functionOpen >= segmentEnd) return null;
+    const functionClose = findMatching(masked, functionOpen, '(', ')');
+    if (functionClose < 0 || functionClose >= segmentEnd) return null;
+    parameterStart = functionOpen + 1;
+    parameterEnd = functionClose;
+    bodyStart = masked.indexOf('{', functionClose + 1);
+  }
+  const bodyEnd = findMatching(masked, bodyStart, '{', '}');
+  if (bodyStart < 0 || bodyEnd < 0 || bodyEnd > segmentEnd) return null;
+  const parameters = parameterStart >= 0 && parameterEnd >= parameterStart
+    ? patternBindingNames(masked, parameterStart, parameterEnd)
+    : [];
+  return { start: bodyStart, end: bodyEnd, parameters };
+}
+
+function literalCallTitle(source, open, close) {
+  const args = splitTopLevel(maskNonCode(source), open + 1, close);
+  const first = args[0];
+  if (!first) return null;
+  const raw = source.slice(first[0], first[1]).trim();
+  const match = raw.match(/^(['"])([\s\S]*)\1$/);
+  return match ? match[2] : null;
+}
+
+function findTestCalls(masked, source) {
+  const calls = [], seen = new Set();
+  const pattern = /(?<![\w$])(?:(?:t|ctx|context)\.)?(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   for (const match of masked.matchAll(pattern)) {
     const open = masked.indexOf('(', match.index);
     const close = findMatching(masked, open, '(', ')');
@@ -130,12 +181,86 @@ function findTestCalls(masked) {
       }
     }
     if (callClose < 0 || seen.has(callOpen)) continue;
-    const body = callbackBody(masked, callOpen, callClose);
+    const body = callbackBodyAtArgument(masked, callOpen, callClose, 1);
     if (!body) continue;
-    calls.push({ index: match.index, body });
+    calls.push({
+      index: match.index, open: callOpen, close: callClose, body,
+      line: masked.slice(0, match.index).split(/\r?\n/).length,
+      title: literalCallTitle(source, callOpen, callClose),
+      name: match[0].slice(0, match[0].lastIndexOf('(')).trim()
+    });
     seen.add(callOpen);
   }
   return calls;
+}
+
+function findSuiteCalls(masked, source) {
+  const calls = [];
+  const pattern = /(?<![\w$.])(?:describe|suite)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  for (const match of masked.matchAll(pattern)) {
+    const open = masked.indexOf('(', match.index);
+    const close = findMatching(masked, open, '(', ')');
+    if (close < 0) continue;
+    const body = callbackBodyAtArgument(masked, open, close, 1);
+    if (!body) continue;
+    calls.push({
+      index: match.index, open, close, body,
+      line: masked.slice(0, match.index).split(/\r?\n/).length,
+      title: literalCallTitle(source, open, close)
+    });
+  }
+  return calls;
+}
+
+function findHookCalls(masked, source) {
+  const calls = [];
+  const pattern = /(?<![\w$.])(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  for (const match of masked.matchAll(pattern)) {
+    const open = masked.indexOf('(', match.index);
+    const close = findMatching(masked, open, '(', ')');
+    if (close < 0) continue;
+    const body = callbackBodyAtArgument(masked, open, close, 0);
+    if (!body) continue;
+    calls.push({
+      index: match.index, open, close, body,
+      name: match[0].slice(0, match[0].lastIndexOf('(')).trim(),
+      line: masked.slice(0, match.index).split(/\r?\n/).length
+    });
+  }
+  return calls;
+}
+
+function suiteScopeIds(suites, offset) {
+  const ancestors = suites
+    .filter(suite => suite.body.start < offset && suite.body.end > offset)
+    .sort((left, right) => left.body.start - right.body.start);
+  if (!ancestors.length) return ['__root__'];
+  const scopes = [];
+  for (let index = 0; index < ancestors.length; index++) {
+    const scope = ancestors.slice(0, index + 1)
+      .map(item => String(item.line) + ':' + String(item.title || 'unnamed-suite'))
+      .join('>');
+    scopes.push(scope);
+  }
+  return scopes;
+}
+
+function declarationBindingNames(masked, body) {
+  const names = new Set();
+  const pattern = /\b(?:const|let|var)\b/g;
+  for (const match of masked.slice(0, body.end).matchAll(pattern)) {
+    const start = match.index;
+    if (start <= body.start || start >= body.end) continue;
+    const patternStart = start + match[0].length;
+    const assignment = findTopLevelAssignment(masked, patternStart, body.end);
+    const declarationEnd = statementEnd(masked, start, body.end);
+    const patternEnd = assignment >= 0 ? assignment : declarationEnd;
+    for (const name of patternBindingNames(masked, patternStart, patternEnd)) {
+      if (RELEVANT_BINDING.test(name)) names.add(name);
+    }
+    pattern.lastIndex = Math.max(patternStart, declarationEnd);
+  }
+  return [...names].slice(0, 40);
 }
 
 function nearbyBindings(source, offset) {
@@ -291,20 +416,50 @@ function captureCall(names, metadata, phase, index) {
 function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
   const source = String(sourceText);
   if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(testFile)) {
-    return { code: source, changed: false, callbacks: 0, localCaptures: 0 };
+    return { code: source, changed: false, callbacks: 0, hooks: 0, localCaptures: 0, hookCaptures: 0 };
   }
   const masked = maskNonCode(source);
-  const calls = findTestCalls(masked);
+  const calls = findTestCalls(masked, source);
+  const suites = findSuiteCalls(masked, source);
+  const hooks = findHookCalls(masked, source);
   const insertions = [];
-  let localCaptures = 0;
-  for (let i = 0; i < calls.length; i++) {
-    const call = calls[i];
+  let localCaptures = 0, hookCaptures = 0;
+
+  const scopeNames = (offset, nearby) => {
+    const names = new Set(nearby);
+    for (const suite of suites.filter(item => item.body.start < offset && item.body.end > offset)) {
+      for (const name of declarationBindingNames(masked, suite.body)) names.add(name);
+    }
+    return [...names].filter(name => RELEVANT_BINDING.test(name)).slice(0, 30);
+  };
+
+  const hookScopes = hooks.map(hook => ({
+    ...hook,
+    suiteScopeIds: suiteScopeIds(suites, hook.index)
+  }));
+  const testsWithScopes = calls.map(call => ({
+    ...call,
+    suiteScopeIds: suiteScopeIds(suites, call.index)
+  }));
+  const beforeEachCounts = new Map();
+  for (const hook of hookScopes) {
+    if (!/^beforeEach(?:\.|$)/.test(hook.name)) continue;
+    const scopeId = hook.suiteScopeIds.at(-1) || '__root__';
+    beforeEachCounts.set(scopeId, (beforeEachCounts.get(scopeId) || 0) + 1);
+  }
+
+  for (let i = 0; i < testsWithScopes.length; i++) {
+    const call = testsWithScopes[i];
     const metadata = {
       testFile: path.resolve(testFile),
-      sourceLine: source.slice(0, call.index).split(/\r?\n/).length,
-      registrationOffset: call.index
+      sourceLine: call.line,
+      registrationOffset: call.index,
+      suiteScopeIds: call.suiteScopeIds,
+      expectedBeforeEachHookCountByScope: Object.fromEntries(
+        call.suiteScopeIds.map(scopeId => [scopeId, beforeEachCounts.get(scopeId) || 0])
+      )
     };
-    const outer = nearbyBindings(source, call.index);
+    const outer = scopeNames(call.index, nearbyBindings(source, call.index));
     const callbackParameters = call.body.parameters || [];
     metadata.outerBindingNames = outer;
     metadata.callbackParameterNames = callbackParameters;
@@ -321,12 +476,51 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
       localCaptures++;
     }
   }
-  if (!insertions.length) return { code: source, changed: false, callbacks: calls.length, localCaptures: 0 };
+
+  for (let i = 0; i < hookScopes.length; i++) {
+    const hook = hookScopes[i];
+    const metadata = {
+      testFile: path.resolve(testFile),
+      sourceLine: hook.line,
+      registrationOffset: hook.index,
+      hookName: hook.name,
+      hookScopeId: hook.suiteScopeIds.at(-1) || '__root__',
+      suiteScopeIds: hook.suiteScopeIds,
+      callbackParameterNames: hook.body.parameters || []
+    };
+    const outer = scopeNames(hook.index, nearbyBindings(source, hook.index));
+    const localNames = [];
+    const entryNames = [...new Set([...outer, ...metadata.callbackParameterNames])];
+    insertions.push({
+      offset: hook.body.start + 1,
+      code: captureCall(entryNames, metadata, 'HOOK_ENTRY', i)
+    });
+    const locals = localDeclarations(masked, hook.body);
+    for (let j = 0; j < locals.length; j++) {
+      localNames.push(...locals[j].names);
+      insertions.push({
+        offset: locals[j].end,
+        code: captureCall([...new Set([...locals[j].names, ...metadata.callbackParameterNames])], metadata, 'HOOK_LOCAL_DECLARATION', j)
+      });
+      hookCaptures++;
+    }
+    if (/^before(?:Each|All)/.test(hook.name)) {
+      insertions.push({
+        offset: hook.body.end - 1,
+        code: captureCall([...new Set([...outer, ...metadata.callbackParameterNames, ...localNames])], metadata, 'HOOK_EXIT', locals.length)
+      });
+      hookCaptures++;
+    }
+  }
+
+  if (!insertions.length) {
+    return { code: source, changed: false, callbacks: calls.length, hooks: hooks.length, localCaptures, hookCaptures };
+  }
   let code = source;
   for (const item of insertions.sort((a, b) => b.offset - a.offset)) {
     code = code.slice(0, item.offset) + item.code + code.slice(item.offset);
   }
-  return { code, changed: true, callbacks: calls.length, localCaptures };
+  return { code, changed: true, callbacks: calls.length, hooks: hooks.length, localCaptures, hookCaptures };
 }
 
-module.exports = { instrumentTestSource, maskNonCode, findMatching, findTestCalls };
+module.exports = { instrumentTestSource, maskNonCode, findMatching, findTestCalls, findHookCalls, findSuiteCalls };
