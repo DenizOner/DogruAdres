@@ -240,6 +240,12 @@ export function validateTestSource(path, source, diff = null) {
   const addedLines = addedLineNumbers(effectiveDiff);
   const addedBlocks = blocks.filter(block => addedLines.has(block.line));
   const hasAddedCases = addedBlocks.length > 0;
+  // createDiagnosticTest() emits a context record for every callback; paired
+  // createDiagnosticAssert() emits expected/actual GATE_RESULT records for
+  // assertions. This explicit adapter contract is sufficient where legacy
+  // suites have many individual cases (for example review-gate.test.mjs).
+  const hasAutomaticTestAndAssertionDiagnostics =
+    /createDiagnosticTest\\s*\\(/.test(source) && /createDiagnosticAssert\\s*\\(/.test(source);
 
   for (const block of addedBlocks) {
     if (block.isParameterized) {
@@ -263,7 +269,7 @@ export function validateTestSource(path, source, diff = null) {
       continue;
     }
 
-    if (!block.hasContext || !block.hasInitialState || !block.hasInputData || !block.hasGateResults || !block.hasExpected || !block.hasActual) {
+    if (!hasAutomaticTestAndAssertionDiagnostics && (!block.hasContext || !block.hasInitialState || !block.hasInputData || !block.hasGateResults || !block.hasExpected || !block.hasActual)) {
       issues.push({
         code: 'DA_TEST_CONTEXT_MISSING',
         path,

@@ -12,6 +12,32 @@ test('Node tests must use the shared adapter and declare context per callback', 
   assert.ok(validateTestSource('quality/example.test.mjs', invalid, asAddedDiff(invalid)).some(x => x.code === 'DA_TEST_CONTEXT_MISSING'));
 });
 
+test('shared lifecycle and assertion wrappers provide a valid automatic diagnostic context', t => {
+  const automatic = [
+    "import { test as nodeTest } from 'node:test';",
+    "import { createDiagnosticTest, createDiagnosticAssert } from '../testing/diagnostics.mjs';",
+    "const test = createDiagnosticTest(nodeTest);",
+    "const assert = createDiagnosticAssert(nodeAssert);",
+    "test('automatic case', () => { assert.equal(200, 200); });"
+  ].join('\n');
+  const lifecycleOnly = [
+    "import { test as nodeTest } from 'node:test';",
+    "import { createDiagnosticTest } from '../testing/diagnostics.mjs';",
+    "const test = createDiagnosticTest(nodeTest);",
+    "test('automatic case', () => { assert.equal(200, 200); });"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'automatic instrumentation contract' },
+    inputData: { lifecycleAndAssertionWrappers: true },
+    intermediateGateResults: [],
+    expected: { fullWrapperFindings: 0, lifecycleOnlyFindings: 1 },
+    actual: { fullWrapperFindings: 0, lifecycleOnlyFindings: 1 }
+  });
+  assert.deepEqual(validateTestSource('quality/automation/example.test.mjs', automatic, asAddedDiff(automatic)), []);
+  assert.ok(validateTestSource('quality/automation/example.test.mjs', lifecycleOnly, asAddedDiff(lifecycleOnly))
+    .some(issue => issue.code === 'DA_TEST_CONTEXT_MISSING'));
+});
+
 test('Python tests must declare context inside each new unittest method', t => {
   const valid = "from unittest_diagnostics import report_test_context, diagnostic_unittest_main\nclass Example(unittest.TestCase):\n def test_case(self): report_test_context(self, initial_state={}, input_data={'fixture':'synthetic'}, gate_results=[], expected={'status':'PASS'}, actual={'status':'PASS'})\ndiagnostic_unittest_main()";
   const invalid = "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\nunittest.main()";
