@@ -635,7 +635,13 @@ function reviewStateResult(s) {
   const reports = reportShaped.filter(c => trustedAuditAuthor(c))
   const target = REPO + ' PR #' + s.pr
   const parsed = reports.map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
-  const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const activeRequestKey = qualityRequestKey(s, 'review')
+  // Preserve the exact-request reply even when it falsely reports another
+  // HEAD/base. Otherwise a wrong-revision answer would be discarded as stale
+  // while an older PASS remained active and the orchestrator could advance.
+  const current = parsed.filter(({ c, r }) => !r || r.target !== target ||
+    (r.HEAD_SHA === s.head && r.base_SHA === s.base) ||
+    (r.schema === 'REVIEW-PROVENANCE-v3' && r.request_key === activeRequestKey))
   const expectedFingerprint = reviewDiffFingerprint(s)
   const expectedFeedbackVersion = feedbackSourceInventory(s).feedbackVersion
   const validPass = candidate => {
@@ -843,7 +849,13 @@ function gapStateResult(s) {
   const mapReport = c => gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
     gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
   const parsed = reports.map(c => ({ c, r: mapReport(c) }))
-  const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const activeRequestKey = qualityRequestKey(s, 'gap')
+  // An answer to the current GAP task must be validated even if it reports a
+  // stale or substituted HEAD/base; only reports from older request keys may
+  // be ignored as historical receipts.
+  const current = parsed.filter(({ c, r }) => !r || r.target !== target ||
+    (r.HEAD_SHA === s.head && r.base_SHA === s.base) ||
+    (r.schema === 'TASK-GAP-AUDIT-v4' && r.request_key === activeRequestKey))
   const validLearningVersion = currentLearningCheckpointVersion(s)
   const ciIsSettled = ciSettled(s.ci)
   const validPass = candidate => {
