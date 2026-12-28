@@ -139,8 +139,33 @@ function sourceLineAt(source, offset) {
   return String(source).slice(0, offset).split(/\r?\n/).length;
 }
 
+function findDiagnosticContextHelpers(masked) {
+  const helpers = new Set();
+  const pattern = /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g;
+  for (const match of masked.matchAll(pattern)) {
+    const name = match[1];
+    const open = masked.indexOf('(', match.index);
+    const close = findMatching(masked, open, '(', ')');
+    if (close < 0) continue;
+    const bodyOpen = masked.indexOf('{', close + 1);
+    if (bodyOpen < 0) continue;
+    const bodyClose = findMatching(masked, bodyOpen, '{', '}');
+    if (bodyClose < 0) continue;
+    const body = masked.slice(bodyOpen + 1, bodyClose);
+    const completeContext = /\breportTestContext\s*\(/.test(body) &&
+      /\binitialState\s*:/.test(body) &&
+      /\binputData\s*:/.test(body) &&
+      /\b(?:intermediateGateResults|gateResults)\s*:/.test(body) &&
+      /\bexpected\s*:/.test(body) &&
+      /\bactual\s*:/.test(body);
+    if (completeContext) helpers.add(name);
+  }
+  return helpers;
+}
+
 export function extractJsTestBlocks(source) {
   const masked = maskNonCode(source);
+  const contextHelpers = findDiagnosticContextHelpers(masked);
   const pattern = /(?<![\w$.])(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   const blocks = [];
   for (const match of masked.matchAll(pattern)) {
@@ -152,17 +177,22 @@ export function extractJsTestBlocks(source) {
     const body = findCallbackBody(masked, open, close);
     const bodyText = body ? masked.slice(body.start, body.end) : '';
     const isParameterized = /\.(?:each|for)\s*\(/.test(masked.slice(match.index, open + 1));
+    const helperName = [...bodyText.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g)]
+      .map(call => call[1])
+      .find(name => contextHelpers.has(name));
+    const hasContextHelper = Boolean(helperName);
     blocks.push({
       title: titleMatch?.[2] ?? null,
       line: sourceLineAt(source, match.index),
       hasCallback: Boolean(body),
       isParameterized,
-      hasContext: /\breportTestContext\s*\(/.test(bodyText),
-      hasInitialState: /\binitialState\s*:/.test(bodyText),
-      hasInputData: /\binputData\s*:/.test(bodyText),
-      hasGateResults: /\b(?:intermediateGateResults|gateResults)\s*:/.test(bodyText),
-      hasExpected: /\bexpected\s*:/.test(bodyText),
-      hasActual: /\bactual\s*:/.test(bodyText)
+      hasContext: hasContextHelper || /\breportTestContext\s*\(/.test(bodyText),
+      hasContextHelper: helperName ?? null,
+      hasInitialState: hasContextHelper || /\binitialState\s*:/.test(bodyText),
+      hasInputData: hasContextHelper || /\binputData\s*:/.test(bodyText),
+      hasGateResults: hasContextHelper || /\b(?:intermediateGateResults|gateResults)\s*:/.test(bodyText),
+      hasExpected: hasContextHelper || /\bexpected\s*:/.test(bodyText),
+      hasActual: hasContextHelper || /\bactual\s*:/.test(bodyText)
     });
     pattern.lastIndex = close + 1;
   }
