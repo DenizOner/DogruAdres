@@ -872,7 +872,8 @@ test('safe static input extraction covers assignments, numeric separators, TypeS
     const firstLine = lines.findIndex(line => line.includes("test('captures numeric")) + 1;
     const first = diagnostics.sourceScenarioContext(file, 'captures numeric, call and typed constructor inputs', firstLine);
     const firstValues = first.safeLiteralInputEvidence.map(item => item.value);
-    assert.ok(firstValues.includes('https://www.dogruadres.net'));
+    // Exact equality avoids a substring-based URL check.
+    assert.equal(firstValues.filter(value => value === 'https://www.dogruadres.net').length, 1);
     assert.ok(firstValues.includes('request'));
     assert.ok(firstValues.includes('Yeni@Example.com'));
     assert.ok(firstValues.includes(1700000040000));
