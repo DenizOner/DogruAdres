@@ -133,7 +133,10 @@ function callbackBodyAtArgument(masked,open,close,argumentIndex) {
   if (!selected) return null;
   const [segmentStart, segmentEnd] = selected;
   const callbackText = masked.slice(segmentStart, segmentEnd);
-  const arrow = callbackText.lastIndexOf('=>');
+  // Select the outer callback arrow only; a nested mapper/predicate inside
+  // the callback body must not replace the setup hook's own callback.
+  const absoluteArrow = findTopLevelArrow(masked, segmentStart, segmentEnd);
+  const arrow = absoluteArrow >= 0 ? absoluteArrow - segmentStart : -1;
   let bodyStart = -1, parameterStart = -1, parameterEnd = -1;
   if (arrow >= 0) {
     const beforeArrow = callbackText.slice(0, arrow).trimEnd();
