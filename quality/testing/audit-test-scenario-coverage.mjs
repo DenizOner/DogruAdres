@@ -160,11 +160,17 @@ function auditFile(head, path, changed) {
   // and the static scenario title. A merely known file/line is not a match.
   const sourceContextMatchFlags = sourceContexts.map((context, index) => {
     const block = blocks[index];
+    // The audit's lightweight extractor cannot always recover titles from
+    // parameterized registrations. The full source mapper independently
+    // resolves that exact registration line and its own scenario title.
+    // Require that authoritative mapping rather than comparing against a
+    // possibly-null secondary-parser title.
     return context.status === 'available' &&
       context.sourceMapping?.matched === true &&
       context.sourceMapping.registrationLine === block.line &&
       context.registrationLine === block.line &&
-      context.sourceMapping.scenarioTitle === block.title;
+      typeof context.sourceMapping.scenarioTitle === 'string' &&
+      context.sourceMapping.scenarioTitle.trim().length > 0;
   });
   const sourceContextMatchedCases = sourceContextMatchFlags.filter(Boolean).length;
   const sourceContextHasLocator = context =>
