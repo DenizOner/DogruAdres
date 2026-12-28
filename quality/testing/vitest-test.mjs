@@ -1,4 +1,4 @@
-import { test as vitestTest, it as vitestIt, describe, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { test as vitestTest, it as vitestIt, describe, expect as nativeExpect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import diagnostics from './diagnostics.cjs';
@@ -25,6 +25,7 @@ export const it = diagnostics.createDiagnosticTest(vitestIt, {
   runner: 'vitest',
   resolveContext: () => ({ testFile: resolveTestFile() })
 });
-export { describe, expect, vi, beforeAll, afterAll, beforeEach, afterEach };
+export { describe, vi, beforeAll, afterAll, beforeEach, afterEach };
+export const expect = diagnostics.createDiagnosticExpect(nativeExpect, { runner: 'vitest' });
 export const reportTestContext = diagnostics.reportTestContext;
 export const reportGateResult = diagnostics.reportGateResult;
