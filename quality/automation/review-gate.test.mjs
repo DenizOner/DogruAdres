@@ -467,6 +467,22 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'a later valid report may reconcile a malformed task-bound receipt by exact version: ' +
       JSON.stringify(reviewStateDiagnostics(malformedReview)))
 
+  // A genuine task response may arrive after the branch has advanced. It
+  // stays in receipt history and cannot mutate the new HEAD's feedback digest.
+  const staleTask = sourceSnapshot()
+  const staleRequestKey = ensureRequest(staleTask, 'review', 1100)
+  staleTask.head = 'c'.repeat(40)
+  const staleFeedbackVersion = feedbackSourceInventory(staleTask).feedbackVersion
+  staleTask.comments.push(comment([
+    'REVIEW-PROVENANCE-v3', 'target: DenizOner/DogruAdres PR #1',
+    'HEAD_SHA: ' + head, 'base_SHA: ' + base,
+    'request_key: ' + staleRequestKey, 'verdict: PASS'
+  ].join('\n'), 1101, late))
+  assert.equal(feedbackSourceInventory(staleTask).feedbackVersion, staleFeedbackVersion,
+    'a response to an authentic older HEAD task remains audit metadata after HEAD advances')
+  assert.equal(currentReviewReport(staleTask), null,
+    'an older task response cannot satisfy the current HEAD Review request')
+
   const malformedGap = good()
   const gapRequestKey = ensureRequest(malformedGap, 'gap', 1004)
   assert.equal(hasQualityRequest(malformedGap, 'gap', gapRequestKey), true,
