@@ -227,11 +227,6 @@ function auditFile(head, path, changed) {
 
   const blocks = extractJsTestBlocks(source);
   const classification = classifyJavaScript(path, source, blocks);
-  const contextBlocks = blocks.filter(block => block.hasContext);
-  const completeDeclaredContextBlocks = blocks.filter(block =>
-    block.hasContext && block.hasInitialState && block.hasInputData &&
-    block.hasGateResults && block.hasExpected && block.hasActual
-  );
   const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
   const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
   const scriptScenarioSupported = isStandaloneCommand;
