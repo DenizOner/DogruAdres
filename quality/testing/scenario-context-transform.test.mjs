@@ -109,19 +109,42 @@ test('records real parameterized test data as callback input', async t => {
   assert.ok(captures.some(record => record.bindings.requestPayload?.id === 'case-955'));
 });
 
-test('does not rewrite expression-bodied callbacks or test-like comments', t => {
+test('ignores test-like comments and instruments expression-bodied testcase callbacks', t => {
   reportTestContext(t, {
     initialState: { parserFixture: 'comment and expression-bodied source' },
     inputData: { sourceCases: ['comment-only test-like text', 'expression-bodied callback'] },
-    intermediateGateResults: [], expected: { changed: false, callbacks: 0 }, actual: { changed: false, callbacks: 0 }
+    intermediateGateResults: [], expected: { changed: true, callbacks: 1 }, actual: { changed: true, callbacks: 1 }
   });
   const source = [
-    "// test('comment only', () => { const fixture = 1; });",
+    "const fixture = { value: 42, state: 'ready' };",
+    "// test('comment only', () => { const fakeFixture = 1; });",
     "test('expression callback', () => fixture.value);"
   ].join('\n');
   const transformed = transformer.instrumentTestSource(source, '/repo/expression.test.ts');
-  assert.equal(transformed.changed, false);
-  assert.equal(transformed.callbacks, 0);
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.callbacks, 1);
+
+  let registeredCallback;
+  const captures = [];
+  const sandbox = {
+    test(_name, callback) { registeredCallback = callback; },
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: {
+      captureScenarioBindings(metadata, getters) {
+        const bindings = {};
+        for (const [name, getter] of Object.entries(getters)) {
+          try { bindings[name] = getter(); } catch { /* a dynamic binding is explicitly unavailable */ }
+        }
+        captures.push({ metadata, bindings });
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/expression.test.ts' });
+  assert.equal(registeredCallback(), 42);
+  const entry = captures.find(record => record.metadata.phase === 'CALLBACK_ENTRY');
+  assert.equal(entry.bindings.fixture.value, 42);
+  assert.equal(entry.bindings.fixture.state, 'ready');
 });
 
 test('runtime fixture values are propagated into a testcase terminal record', async t => {
