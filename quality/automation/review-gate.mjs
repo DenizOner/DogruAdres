@@ -281,7 +281,7 @@ export function parseReviewV3(c) {
     r.engineering_challenge = value
   }
   if (r.verdict === 'PASS' && (r.findings !== 'none' || r.findingRegistry.some(x => x.status === 'OPEN'))) return null
-  if (r.verdict !== 'PASS' && r.findings === 'none' && r.findingRegistry.some(x => x.status === 'OPEN')) return null
+  if (r.findings !== 'none' && !r.findingRegistry.some(x => x.status === 'OPEN')) return null
   return r
 }
 
@@ -515,7 +515,7 @@ export function parseGapReportV4(c) {
   r.independence = identity.independence
   r.independenceNote = identity.independenceNote
   if (r.verdict === 'GAP PASS' && (r.findings !== 'none' || r.findingRegistry.some(x => x.status === 'OPEN'))) return null
-  if (r.verdict !== 'GAP PASS' && r.findings === 'none' && r.findingRegistry.some(x => x.status === 'OPEN')) return null
+  if (r.findings !== 'none' && !r.findingRegistry.some(x => x.status === 'OPEN')) return null
   return r
 }
 const gap2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v2\b/.test(c.body)
