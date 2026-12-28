@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, currentReviewReport, currentGapReport, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, currentReviewReport, currentGapReport, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -122,7 +122,7 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   const requestKey = ensureRequest(s, 'review', id + 1000)
   const inventory = feedbackSourceInventory(s)
   const priorReports = s.comments.filter(c =>
-    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('REVIEW-PROVENANCE'))
+    trustedAuditAuthor(c) && reportLike(c))
   const resolves = priorReports.length ? priorReports.map(version).join(',') : 'none'
   const feedbackDispositions = inventory.items.map(item => ({
     key:item.key, version:item.version, status:'informational',
@@ -140,7 +140,7 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
 function appendReview(s, overrides = {}, stamp = late, detail = '') {
   const id = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
   const receipt = reviewFor(s, overrides, id, stamp)
-  if (detail) receipt.body += '\\n  ' + detail
+  if (detail) receipt.body += '\n  ' + detail
   s.comments.push(receipt)
   return receipt
 }
@@ -155,7 +155,7 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
   const requestKey = ensureRequest(s, 'gap', id + 1000)
   const checkpointVersion = learningCheckpointVersion(s.body)
   const reports = s.comments.filter(c =>
-    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('TASK-GAP-AUDIT'))
+    trustedAuditAuthor(c) && gapLike(c))
   const resolves = reports.length ? reports.map(version).join(',') : 'none'
   // Report receipts and orchestration comments are audit/control metadata.
   // REVIEW/GAP dispositions cover only the canonical source-feedback ledger.
@@ -187,7 +187,7 @@ function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
   if (!current) throw new Error('Fixture has no GAP receipt to update')
   const updatedAt = stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString()
   const reports = s.comments.filter(c =>
-    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('TASK-GAP-AUDIT'))
+    trustedAuditAuthor(c) && gapLike(c))
   const resolves = reports.map(version).join(',')
   const latestId = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
   // New reports are appended; they never overwrite their historical receipt.
@@ -394,12 +394,12 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
 
   const ciChanged = good()
   const oldCiGapKey = qualityRequestKey(ciChanged, 'gap')
-  ciChanged.ci.checks.push({
-    id:99999, app:15368, appSlug:'github-actions', name:'non-required supplemental check',
-    status:'completed', conclusion:'success', started:late, completed:late,
-    headSha:head, externalId:'supplemental-check', checkSuiteId:99999,
-    detailsUrl:'https://github.com/DenizOner/DogruAdres/actions/runs/999/job/99999'
-  })
+  // Mutate a required check's evidence. Supplemental non-required checks are
+  // intentionally excluded from the canonical CI fingerprint.
+  const requiredCheck = ciChanged.ci.checks.find(x => x.name === RULESET_REQUIRED_CONTEXTS[0])
+  assert.ok(requiredCheck, 'the fixture contains the first protected ruleset context')
+  requiredCheck.conclusion = 'neutral'
+  requiredCheck.completed = late
   const newCiGapKey = qualityRequestKey(ciChanged, 'gap')
   assert.notEqual(newCiGapKey, oldCiGapKey)
   assert.equal(currentGapReport(ciChanged), null,
@@ -940,12 +940,12 @@ test('independent proof must be current and explicit', () => {
   assert.equal(reviewStateDiagnostics(unverifiedIdentity).reports.at(-1).independence, 'UNVERIFIED')
 })
 test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
-  const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4, late)
+  const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4, done)
   s.comments.push(negative, review({}, 5, late)); blocked(s, 'PR-READY-03')
   s.comments.push(reviewFor(s, { findings:'none',
     finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
-      resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 6, late))
+      resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 6, '2026-01-01T00:03:00Z'))
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
   negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
 })
