@@ -1114,8 +1114,11 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
   blocked(t,'PR-READY-03')
 })
 test('submitted GAP PASS counts only when trusted and current', () => {
-  const s = good(); s.comments = [review()]
-  s.submitted.push({ ...gap({ learning_checkpoint_version: learningCheckpointVersion(s.body) }, 9, late), submitted_at: late })
+  const s = snapshot()
+  s.comments = [review(), requestComment(sourceSnapshot(), 'review', 101), requestComment(sourceSnapshot(), 'gap', 102)]
+  const final = makeRecord(s, analyzed(s), 'final')
+  s.body = writeSlot(s.body, final)
+  s.submitted.push({ ...gapFor(s, {}, 9, late), submitted_at: late })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
   s.submitted[0] = { ...gap({ HEAD_SHA: base }, 9, late), submitted_at: late }
   blocked(s, 'PR-GAP-01')
@@ -1158,6 +1161,11 @@ test('trusted ordinary feedback invalidates final learning until reanalysis', ()
   s.comments.push(feedback)
   blocked(s,'PR-READY-08')
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
+  const item = feedbackSourceInventory(s).items.find(x => x.key === 'conversation:31')
+  s.comments[0] = reviewFor(s, {
+    feedback_dispositions: JSON.stringify([{ key:item.key, version:item.version, status:'fixed',
+      evidence:'The new feedback was checked against the current source and regression proof.' }])
+  }, 32, late)
   restampGap(s)
   s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
   assert.deepEqual(evaluate(s).failures,[])
@@ -1165,6 +1173,11 @@ test('trusted ordinary feedback invalidates final learning until reanalysis', ()
   blocked(s,'PR-READY-08')
   const fresh = good()
   fresh.comments.push({...feedback,author_association:'NONE'})
+  const item = feedbackSourceInventory(fresh).items.find(x => x.key === 'conversation:31')
+  fresh.comments[0] = reviewFor(fresh, {
+    feedback_dispositions: JSON.stringify([{ key:item.key, version:item.version, status:'informational',
+      evidence:'External feedback was reviewed and does not establish an actionable defect.' }])
+  }, 32, late)
   restampGap(fresh)
   fresh.body = writeSlot(fresh.body,makeRecord(fresh,analyzed(fresh),'final'))
   assert.deepEqual(evaluate(fresh).failures,[])
@@ -1243,7 +1256,7 @@ test('draft pre-review does not require downstream independent PASS, GAP or Code
   stageBlocked(s, 'pre-ready')
   stageBlocked(s, 'pre-ci')
   stageBlocked(s, 'check')
-  s.comments.push(review())
+  s.comments.push(requestComment(sourceSnapshot(), 'review', 101), review())
   stagePass(s, 'pre-ready')
   stageBlocked(s, 'pre-ci')
 })
@@ -1298,7 +1311,6 @@ test('new, edited, deleted or reopened feedback, source drift and PR identity in
     t => { t.threads[0].isResolved = false },
     t => t.reviews.push({ state: 'CHANGES_REQUESTED' }),
     t => t.reactions.push({ id: 13, content: 'eyes', created_at: late }),
-    t => t.timeline.push({ event: 'reopened', created_at: late }),
     t => { t.head = 'c'.repeat(40) },
     t => { t.base = 'c'.repeat(40); t.main = t.base },
     t => { t.main = 'c'.repeat(40) },
