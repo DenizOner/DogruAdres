@@ -2480,7 +2480,7 @@ jobs:
     needs: static
     # This integration suite was previously inventoried but never selected by
     # the API Jest TEST_TYPE globs. Run it against a dedicated disposable DB.
-    if: \${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.static.outputs.docs_only != 'true' }}
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.static.outputs.docs_only != 'true' }}
     name: B14 Audit Timeline — isolated PostgreSQL 16
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -2566,7 +2566,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: da-test-diagnostics-\${{ github.run_id }}-\${{ github.job }}-\${{ github.run_attempt }}
-          path: \${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
           if-no-files-found: ignore
           retention-days: 7
