@@ -659,13 +659,13 @@ export function parseGapReportV4(c) {
 const gap2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v2\b/.test(c.body)
 function gapStateResult(s) {
   const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
-    .filter(c => trusted(c) && gapLike(c))
+    .filter(c => trustedAuditAuthor(c) && gapLike(c))
   const target = REPO + ' PR #' + s.pr
   if (!reports.length) return { versions: null, diagnostics: {
     valid: false, reasonCodes: ['GAP_REPORT_MISSING'], target, head: s.head, base: s.base,
     expectedFeedbackVersion: null, expectedCiEvidenceFingerprint: null, reportCount: 0, reports: []
   }, parsed: [], passes: [] }
-  const expectedFeedback = gapFeedbackVersion(s)
+  const expectedFeedback = feedbackSourceInventory(s).feedbackVersion
   const expectedCi = ciEvidenceFingerprint(s.ci)
   const mapReport = c => gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
     gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
@@ -673,9 +673,12 @@ function gapStateResult(s) {
   const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
   const validLearningVersion = currentLearningCheckpointVersion(s)
   const ciIsSettled = ciSettled(s.ci)
-  const validPass = ({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && r.target === target && r.verdict === 'GAP PASS' &&
+  const validPass = ({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && r.target === target &&
+    r.HEAD_SHA === s.head && r.base_SHA === s.base && r.verdict === 'GAP PASS' &&
     r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === validLearningVersion &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' && r.findingRegistry?.every(f => f.status !== 'OPEN') &&
+    r.feedbackDispositions?.every(x => x.status !== 'awaiting-independent-confirmation') &&
+    feedbackDispositionCoverage(s, r) &&
     r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciIsSettled &&
     r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi
   const passes = current.filter(validPass)
@@ -707,11 +710,15 @@ function gapStateResult(s) {
       if (r.read_only !== 'true') reasonCodes.add('GAP_NOT_READ_ONLY')
     }
     if (!ciIsSettled) reasonCodes.add('GAP_CI_NOT_SETTLED')
+    if (exactSource.some(({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && r.feedbackVersion !== expectedFeedback))
+      reasonCodes.add('GAP_FEEDBACK_VERSION_MISMATCH')
+    if (exactSource.some(({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && !feedbackDispositionCoverage(s, r)))
+      reasonCodes.add('GAP_FEEDBACK_DISPOSITION_INCOMPLETE')
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('GAP_PRIOR_REPORT_UNRESOLVED')
     if (!ledgerContinuous) reasonCodes.add('GAP_FINDING_LEDGER_DISCONTINUITY')
   }
   const diagnosticReports = reports.map(c => {
-    const r = trusted(c) ? mapReport(c) : null
+    const r = trustedAuditAuthor(c) ? mapReport(c) : null
     const resolver = passes.find(({ c: p, r: pr }) => time(c.updated_at) &&
       Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
       resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr))
@@ -919,15 +926,10 @@ export function evidenceVersion(s) {
 // alone does not change this fingerprint. Semantic main/base identity changes
 // still invalidate via HEAD/base equality and final GAP re-evaluation.
 export function gapFeedbackVersion(s) {
-  const withoutGap = { ...s, comments: s.comments.filter(c => !gapLike(c)),
-    inline: (s.inline ?? []).filter(c => !gapLike(c)),
-    submitted: (s.submitted ?? []).filter(c => !gapLike(c)) }
-  // Strip the learning slot so record() writes do not self-invalidate GAP;
-  // any other body change still changes the prefix. A malformed slot throws
-  // in feedbackInventory, so gapFeedbackVersion returns null (fail-closed:
-  // no GAP PASS can match null).
-  try { withoutGap.body = readSlot(s.body).prefix } catch { /* malformed slot: inventory below fails closed to null */ }
-  try { return feedbackInventory(withoutGap, { skipGapEvidence: true }).feedbackVersion } catch { return null }
+  try { return feedbackSourceInventory(s).feedbackVersion } catch { return null }
+}
+export function reviewFeedbackVersion(s) {
+  try { return feedbackSourceInventory(s).feedbackVersion } catch { return null }
 }
 // Deterministic fingerprint over the actual settled CI evidence identities:
 // exact HEAD, the live ruleset required contexts, check-run IDs/apps/head
