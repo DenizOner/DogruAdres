@@ -30,6 +30,22 @@ function getTestLedger(testId,seed={}) {
  }
  return ledger;
 }
+
+function mergeObservedGateInputs(inputData,context){
+ const base=inputData&&typeof inputData==='object'&&!Array.isArray(inputData)
+  ? inputData
+  : (inputData==null?{}:{declaredInput:inputData});
+ const observedGateInputs=(context?.gateResults||[])
+  .filter(gate=>Object.prototype.hasOwnProperty.call(gate,'expected')||Object.prototype.hasOwnProperty.call(gate,'actual'))
+  .slice(-100)
+  .map(gate=>({
+   gate:gate.gate||gate.method||gate.name||'unnamed-gate',
+   status:gate.status||'UNKNOWN',
+   expected:gate.expected,
+   actual:gate.actual
+  }));
+ return {...base,observedGateInputs};
+}
 // Track the callback body of assert.throws()/assert.rejects() separately from
 // the enclosing test context, so expected negative cases are not false FAIL gates.
 const expectedAssertionStorage=new AsyncLocalStorage();
@@ -157,7 +173,7 @@ function appendRecord(event,fields={},options={}){
    ...fields,
    scenario:{...(context.scenario||{}),...(declared.scenario||{})},
    initialState:declared.initialState??context.automaticContext?.initialState??fields.initialState??runtimeSnapshot(),
-   inputData:declared.inputData??context.automaticContext?.inputData??fields.inputData??null,
+   inputData:mergeObservedGateInputs(declared.inputData??context.automaticContext?.inputData??fields.inputData??null,context),
    intermediateGateResults:[...(declared.intermediateGateResults||[]),...(fields.intermediateGateResults||[]),...(context.gateResults||[])],
    expected:fields.expected??declared.expected??context.lastGateResult?.expected??{status:'PASS',assertionCount:(context.gateResults||[]).length},
    actual:fields.actual??declared.actual??context.lastGateResult?.actual??{status:terminalStatus,assertionCount:(context.gateResults||[]).length},
@@ -187,7 +203,7 @@ function appendRecord(event,fields={},options={}){
    ...fields,
    scenario:{...(context.scenario||{}),...(declared.scenario||{})},
    initialState:declared.initialState??context.automaticContext?.initialState??fields.initialState??runtimeSnapshot(),
-   inputData:declared.inputData??context.automaticContext?.inputData??fields.inputData??null,
+   inputData:mergeObservedGateInputs(declared.inputData??context.automaticContext?.inputData??fields.inputData??null,context),
    intermediateGateResults:[...(declared.intermediateGateResults||[]),...(fields.intermediateGateResults||[]),...(context.gateResults||[])]
   };
   Object.assign(record,terminalFields);
