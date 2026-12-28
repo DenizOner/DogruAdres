@@ -309,7 +309,7 @@ function appendRecord(event,fields={},options={}){
 function createDiagnosticTest(register,options={}){
  if(register?.[DIAGNOSTIC_ADAPTER])return register;
  if(typeof register!=='function')throw new TypeError('A test registration function is required');
- function invoke(registrar,args){
+ function invoke(registrar,args,registrationOptions={}){
   const copy=[...args];
   // Some runners accept options/timeout after the callback. Locate the last
   // callable argument instead of assuming that the callback is always last.
@@ -318,27 +318,77 @@ function createDiagnosticTest(register,options={}){
    if(typeof copy[candidate]==='function'){index=candidate;break;}
   }
   const callback=index>=0?copy[index]:null;
-  if(typeof callback!=='function'){appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);return Reflect.apply(registrar,undefined,copy);}
-  const resolvedContext=typeof options.resolveContext==='function'?options.resolveContext(copy[0],callback)||{}:{};
-  const testName=redactString(copy[0]??callback.name??'anonymous test');
-  const testFile=options.testFile||options.file||resolvedContext.testFile||null;
-  const testLine=resolvedContext.line??null;
-  const sourceContext=sourceScenarioContext(testFile,testName,testLine);
-  const context={
-   id:typeof options.testId==='function'?options.testId(copy[0],callback,resolvedContext):stableTestId(testFile,testName,testLine),
-   name:testName,file:testFile,line:testLine,runner:options.runner||'unknown',
-   reportedContext:false,startedAt:Date.now(),gateResults:[],lastGateResult:null,declaredContext:null,
-   sourceContext,
-   scenario:{name:testName,source:'test-registration-title-and-source-index',file:testFile,line:testLine,sourceContext}
+  if(typeof callback!=='function'){
+   appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);
+   return Reflect.apply(registrar,undefined,copy);
+  }
+  const registrationContext=typeof options.resolveContext==='function'?options.resolveContext(copy[0],callback)||{}:{};
+  const baseTestName=redactString(copy[0]??callback.name??'anonymous test');
+  const testFile=options.testFile||options.file||registrationContext.testFile||null;
+  const testLine=registrationContext.line??null;
+  let invocationCount=0;
+
+  copy[index]=async function(...callbackArgs){
+   invocationCount++;
+   // A parameterized registration may execute the same wrapped callback for
+   // many rows. Allocate a fresh identity and gate ledger per invocation so
+   // evidence from different rows can never bleed into one testcase.
+   const parameterizedCaseIndex=registrationOptions.parameterized?invocationCount:null;
+   const testName=parameterizedCaseIndex===null
+    ? baseTestName
+    : redactString(baseTestName+' [case '+parameterizedCaseIndex+']');
+   const sourceContext=sourceScenarioContext(testFile,testName,testLine);
+   const context={
+    id:typeof options.testId==='function'
+      ? options.testId(testName,callback,registrationContext,callbackArgs,parameterizedCaseIndex)
+      : stableTestId(testFile,testName,testLine),
+    name:testName,file:testFile,line:testLine,runner:options.runner||'unknown',
+    reportedContext:false,startedAt:Date.now(),gateResults:[],lastGateResult:null,declaredContext:null,
+    sourceContext,parameterizedCaseIndex,
+    scenario:{
+     name:testName,
+     source:parameterizedCaseIndex===null?'test-registration-title-and-source-index':'parameterized-test-row-and-source-index',
+     file:testFile,line:testLine,sourceContext,
+     ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
+    }
+   };
+   const started=Date.now();
+   return storage.run(context,async()=>{
+    const automaticContext={
+     scenario:context.scenario,
+     initialState:{...runtimeSnapshot(),sourceContext},
+     inputData:{
+      scenarioName:context.name,testName:context.name,testFile:context.file,sourceLine:context.line,
+      sourceContext,callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false,
+      ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
+     },
+     intermediateGateResults:[],
+     expected:{status:'PASS',source:'test-completion-contract'},
+     actual:{status:'RUNNING'}
+    };
+    context.automaticContext=automaticContext;
+    appendRecord('TEST_CONTEXT_AUTO',automaticContext,options);
+    appendRecord('TEST_CASE_START',{...automaticContext},options);
+    try{
+     const result=await Reflect.apply(callback,this,callbackArgs);
+     appendRecord('TEST_CASE_PASS',{
+      status:'PASS',durationMs:Date.now()-started,
+      expected:context.declaredContext?.expected??context.lastGateResult?.expected??{status:'PASS',assertionCount:context.gateResults.length},
+      actual:context.declaredContext?.actual??context.lastGateResult?.actual??{status:'PASS',assertionCount:context.gateResults.length},
+      contextReported:context.reportedContext
+     },options);
+     return result;
+    }catch(error){
+     appendRecord('TEST_CASE_FAIL',{
+      status:'FAIL',durationMs:Date.now()-started,
+      expected:error?.expected??context.lastGateResult?.expected??{status:'PASS'},
+      actual:error?.actual??context.lastGateResult?.actual??{status:'FAIL'},
+      contextReported:context.reportedContext,error:serializeError(error)
+     },options);
+     throw error;
+    }
+   });
   };
-  copy[index]=async function(...callbackArgs){const started=Date.now();return storage.run(context,async()=>{
-   const automaticContext={scenario:context.scenario,initialState:{...runtimeSnapshot(),sourceContext:context.sourceContext},inputData:{scenarioName:context.name,testName:context.name,testFile:context.file,sourceLine:context.line,sourceContext:context.sourceContext,callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false},intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}};
-   context.automaticContext=automaticContext;
-   appendRecord('TEST_CONTEXT_AUTO',automaticContext,options);
-   appendRecord('TEST_CASE_START',{...automaticContext},options);
-   try{const result=await Reflect.apply(callback,this,callbackArgs);appendRecord('TEST_CASE_PASS',{status:'PASS',durationMs:Date.now()-started,expected:context.declaredContext?.expected??context.lastGateResult?.expected??{status:'PASS',assertionCount:context.gateResults.length},actual:context.declaredContext?.actual??context.lastGateResult?.actual??{status:'PASS',assertionCount:context.gateResults.length},contextReported:context.reportedContext},options);return result;}
-   catch(error){appendRecord('TEST_CASE_FAIL',{status:'FAIL',durationMs:Date.now()-started,expected:error?.expected??context.lastGateResult?.expected??{status:'PASS'},actual:error?.actual??context.lastGateResult?.actual??{status:'FAIL'},contextReported:context.reportedContext,error:serializeError(error)},options);throw error;}
-  });};
   return Reflect.apply(registrar,undefined,copy);
  }
  function diagnosticTest(...args){return invoke(register,args);}
@@ -352,13 +402,21 @@ function createDiagnosticTest(register,options={}){
   if(typeof nativeMethod==='function')diagnosticTest[method]=(...args)=>invoke(nativeMethod,args);
  }
  diagnosticTest.only=(...args)=>invoke(register.only,args);
- try{
-  const each=register.each;
-  if(typeof each==='function')diagnosticTest.each=(...tableArgs)=>{
-   const tableRegistrar=Reflect.apply(each,register,tableArgs);
-   return (...testArgs)=>invoke(tableRegistrar,testArgs);
-  };
- }catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method:'each',reason:redactString(error?.message||error)},options);}
+ // Wrap both table-style APIs. Frameworks expand the table into independent
+ // callback invocations; invoke() creates a distinct identity for every row.
+ for(const method of ['each','for']){
+  try{
+   const nativeMethod=register[method];
+   if(typeof nativeMethod==='function'){
+    diagnosticTest[method]=(...tableArgs)=>{
+     const tableRegistrar=Reflect.apply(nativeMethod,register,tableArgs);
+     return(...testArgs)=>invoke(tableRegistrar,testArgs,{parameterized:true,method});
+    };
+   }
+  }catch(error){
+   appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method,reason:redactString(error?.message||error)},options);
+  }
+ }
  try{
   const skipIf=register.skipIf;
   if(typeof skipIf==='function')diagnosticTest.skipIf=condition=>condition?diagnosticTest.skip:diagnosticTest;
@@ -370,6 +428,7 @@ function createDiagnosticTest(register,options={}){
  Object.defineProperty(diagnosticTest,DIAGNOSTIC_ADAPTER,{value:true});
  return diagnosticTest;
 }
+
 function setTestContextResolver(resolver){
  if(resolver!==null&&typeof resolver!=='function')throw new TypeError('The test context resolver must be a function or null.');
  defaultTestContextResolver=resolver;
