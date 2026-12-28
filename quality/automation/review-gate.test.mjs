@@ -7,12 +7,12 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
 import { validateDispatchEnvelope, buildCheckRunPayload } from './publish-pr-feedback-check.mjs'
-import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
+import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -22,9 +22,9 @@ const reviewFp = reviewDiffFingerprint({ prFiles: [] })
 const review = (overrides = {}, id = 1, stamp = early) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'source',
-    coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
+    coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none', finding_registry: '[]',
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
-  return comment(['REVIEW-PROVENANCE-v2', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
+  return comment(['REVIEW-PROVENANCE-v3', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
 // v1-format review report: used only by the legacy parseReview() transition tests
 // (R1-R12). v1 reports do NOT authorize a new merge under the v2 gate.
@@ -48,11 +48,11 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     feedbackVersion: gapFeedbackVersion(baseSnap), ciEvidenceFingerprint: ciEvidenceFingerprint(baseSnap.ci),
     writer_session_ids: 'writer-session', reviewer_session_id: 'gap-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'complete diff',
-    coverage: 'requirements traced end to end', evidence: 'executed tests and CI',
+    coverage: 'requirements traced end to end', evidence: 'executed tests and CI', finding_registry: '[]',
     learning_checkpoint: 'VERIFIED', learning_checkpoint_version: '0'.repeat(64), findings: 'none',
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
     verdict: 'GAP PASS', ...overrides }
-  return comment(['TASK-GAP-AUDIT-v3', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
+  return comment(['TASK-GAP-AUDIT-v4', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
 function planFixture(decisions = {}) {
   const jobs = {}
@@ -63,8 +63,9 @@ function planFixture(decisions = {}) {
     reason: 'impact_classified', jobs }
 }
 function ciFixture() {
-  const contexts = REQUIRED_CHECKS.map(r => r.context)
-  const checks = contexts.map((name, i) => ({ id: 100 + i,
+  const contexts = RULESET_REQUIRED_CONTEXTS
+  const checkNames = [...new Set([...REQUIRED_CHECKS.map(r => r.context), ...RULESET_REQUIRED_CONTEXTS])]
+  const checks = checkNames.map((name, i) => ({ id: 100 + i,
     app: name === 'codecov/patch' ? 254 : 15368,
     appSlug: name === 'codecov/patch' ? 'codecov' : 'github-actions', name,
     status: 'completed', conclusion: 'success', started: early, completed: done, headSha: head,
@@ -77,8 +78,8 @@ function ciFixture() {
     { id: 700, workflow: 12345, workflowPath: '.github/workflows/codeql.yml', workflowName: 'CodeQL',
       event: 'pull_request', headSha: head, attempt: 1, status: 'completed', conclusion: 'success', updated: done }]
   return { pr: 1, headSha: head, mergeTreeId: 'e'.repeat(40), requiredContexts: contexts,
-    requiredCheckPublishers: contexts.map(context => ({
-      context, integration_id: context === 'codecov/patch' ? 254 : null
+    requiredCheckPublishers: RULESET_REQUIRED_CHECKS.map(rule => ({
+      context: rule.context, integration_id: rule.integrationId
     })), checks, runs, statuses: [], plan: planFixture(), proofVerifications: {} }
 }
 const input = {
@@ -324,7 +325,7 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
     targetJob: ci => { ci.checks.find(x => x.name === apiContext).detailsUrl = 'https://github.com/DenizOner/DogruAdres/actions/runs/500/job/999' },
     workflowPath: ci => { ci.runs[0].workflowPath = '.github/workflows/other.yml' },
     disposition: ci => { ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE' },
-    requiredPublisher: ci => { ci.requiredCheckPublishers.find(x => x.context === 'codecov/patch').integration_id = 255 }
+    requiredPublisher: ci => { ci.checks.find(x => x.name === 'codecov/patch').app = 255 }
   }
   for (const [label, mutate] of Object.entries(variants)) {
     const ci = structuredClone(s0.ci); mutate(ci)
@@ -381,8 +382,8 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   wrongPublisher.checks.find(x => x.name === 'codecov/patch').app = 15368
   assert.equal(ciSettled(wrongPublisher), false, 'same context from a different App cannot satisfy the ruleset')
   const wrongContextPublisher = structuredClone(s0.ci)
-  wrongContextPublisher.requiredCheckPublishers.find(x => x.context === 'codecov/patch').integration_id = 15368
-  assert.equal(ciSettled(wrongContextPublisher), false, 'ruleset publisher mismatch blocks')
+  wrongContextPublisher.requiredCheckPublishers.push({ context: 'codecov/patch', integration_id: 15368 })
+  assert.equal(ciSettled(wrongContextPublisher), false, 'an extra non-ruleset publisher cannot masquerade as a protected context')
   // Skipped required check without planner justification blocks the GAP gate itself.
   const s = good()
   s.ci.checks.find(x => x.name === apiContext).conclusion = 'skipped'
@@ -953,7 +954,7 @@ test('trusted CI classification and validation precede PR-authored review code',
 // Proactive preflight tests use the existing gate predicates and exact feedback inventory.
 const assessmentFor = (s, statuses = {}, mode = 'normal') => {
   const { pr, head, base, feedbackVersion, items } = feedbackInventory(s)
-  return { pr, head, base, feedbackVersion, mode, dispositions: items.map(x => ({
+  return { pr, head, base, feedbackVersion, mode, dispositions: items.filter(x => !x.automaticDisposition).map(x => ({
     key: x.key, version: x.version, status: x.adverse ? 'fixed' : 'informational',
     evidence: 'Fixture: reviewed source and applicable regression proof', ...statuses[x.key]
   })) }
@@ -999,7 +1000,7 @@ test('every feedback surface including ordinary and untrusted comments requires 
     inline: [comment('Inline finding', 6)], submitted: [{ ...comment('Review body finding', 7), state: 'COMMENTED' }],
     threads: [{ id: 'closed', isResolved: true }], reviews: [{ id: 'approval', state: 'APPROVED' }] }
   const a = assessmentFor(s)
-  assert.equal(a.dispositions.length, 6)
+  assert.equal(a.dispositions.length, 4)
   stagePass(s, 'pre-review', a)
   for (let i = 0; i < a.dispositions.length; i++) {
     stageBlocked(s, 'pre-review', { ...a, dispositions: a.dispositions.filter((_, j) => j !== i) })
