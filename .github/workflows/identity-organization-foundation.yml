@@ -2546,7 +2546,7 @@ jobs:
           done
           cursor_key="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
           echo "::add-mask::$cursor_key"
-          printf 'DOGRUADRES_AUDIT_CURSOR_KEY=%s\\n' "$cursor_key" >> "$GITHUB_ENV"
+          printf 'DOGRUADRES_AUDIT_CURSOR_KEY=%s\n' "$cursor_key" >> "$GITHUB_ENV"
       - name: Migrate the task-owned disposable PostgreSQL 16 database
         working-directory: packages/api
         timeout-minutes: 12
