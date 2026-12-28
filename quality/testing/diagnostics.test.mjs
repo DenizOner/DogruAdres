@@ -31,7 +31,7 @@ test('Node assertion adapter records expected and actual values without changing
  assert.equal(assertionLibrary.strictEqual(7,7),true);
  assert.throws(()=>assertionLibrary.strictEqual(200,403),/synthetic strict equality failure/);
  await assert.rejects(async()=>assertionLibrary.strictEqual(503,404),/synthetic strict equality failure/);
- const records=readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE,'utf8').trim().split('\\n').map(line=>JSON.parse(line));
+ const records=readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
  const expectedThrows=records.filter(record=>record.event==='ASSERTION_EXPECTED_THROW'&&record.method==='strictEqual');
  assert.ok(expectedThrows.length>=2,'both assert.throws and assert.rejects must be identified as expected negative assertions');
  const failedGates=records.filter(record=>record.event==='GATE_RESULT'&&record.gate==='assertion:strictEqual'&&record.status==='FAIL');
