@@ -23,8 +23,8 @@ const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, u
 // ambiguous equal-timestamp versions.
 function nextReceiptTimestamp(s, kind, requested = late) {
   const isTarget = kind === 'review'
-    ? c => /^(?:#{1,6}\\s+)?REVIEW-PROVENANCE(?:-v\\d+)?\\b/.test(String(c.body ?? ''))
-    : c => /^(?:#{1,6}\\s+)?TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? ''))
+    ? c => /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(String(c.body ?? ''))
+    : c => /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? ''))
   const prior = s.comments.filter(isTarget).map(c => Date.parse(c.updated_at ?? c.created_at ?? 0))
     .filter(Number.isFinite)
   return new Date(Math.max(Date.parse(requested), ...prior.map(value => value + 1000))).toISOString()
@@ -165,7 +165,7 @@ function appendReview(s, overrides = {}, stamp = late, detail = '') {
 }
 function latestReviewComment(s) {
   return [...s.comments]
-    .filter(c => trustedAuditAuthor(c) && String(c.body ?? '').startsWith('REVIEW-PROVENANCE'))
+    .filter(c => trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(String(c.body ?? '')))
     .sort((a, b) => Date.parse(a.updated_at ?? a.created_at ?? 0) -
       Date.parse(b.updated_at ?? b.created_at ?? 0))
     .at(-1) ?? null
@@ -200,7 +200,7 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
 }
 function latestGapComment(s) {
   return [...(s.comments ?? [])]
-    .filter(c => /^TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
+    .filter(c => /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
     .sort((a, b) => Date.parse(a.updated_at ?? a.created_at ?? 0) -
       Date.parse(b.updated_at ?? b.created_at ?? 0))
     .at(-1) ?? null
@@ -211,7 +211,7 @@ function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
   const updatedAt = nextReceiptTimestamp(s, 'gap',
     stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString())
   const reports = s.comments.filter(c =>
-    trustedAuditAuthor(c) && /^(?:#{1,6}\\s+)?TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+    trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
   const resolves = reports.map(version).join(',')
   const latestId = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
   // New reports are appended; they never overwrite their historical receipt.
@@ -283,7 +283,7 @@ const restampGap = s => {
   }
   const checkpointVersion = refreshed ? learningCheckpointVersion(s.body) : null
   const previousReports = s.comments
-    .filter(c => /^TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
+    .filter(c => /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
     .sort((a, b) => Date.parse(a.updated_at ?? 0) - Date.parse(b.updated_at ?? 0))
   const previous = previousReports.at(-1) ?? null
   const previousRegistry = previous?.body.split('\n')
