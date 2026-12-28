@@ -148,7 +148,8 @@ const SECRET_VALUE=[
  /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
  /(?:(?:https?|postgres(?:ql)?|mysql|redis|mongodb):\/\/)[^/@\s:]+:[^/@\s]+@/gi,
- /((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi
+ /((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+ /([?&](?:access_token|refresh_token|token|code|secret|api[_-]?key|signature|sig)=)[^&#\s]+/gi
 ];
 function redactString(value){let out=String(value);for(const re of SECRET_VALUE)out=out.replace(re,(m,p)=>p?p+'[REDACTED]':'[REDACTED]');return out.length>4000?out.slice(0,4000)+'…[truncated '+(out.length-4000)+' chars]':out;}
 
@@ -377,6 +378,9 @@ function contextDescribeLiteral(raw,key){
   }catch{return undefined;}
  }
  if(value==='true')return true;if(value==='false')return false;if(value==='null')return null;
+ if(value==='undefined')return'[undefined]';
+ if(value==='NaN'||value==='Infinity'||value==='+Infinity'||value==='-Infinity')return value.replace(/^\+/,'');
+ if(/^-?\d[\d_]*n$/.test(value))return value.replace(/_/g,'');
  return undefined;
 }
 function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0){
@@ -411,18 +415,63 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   results.push({path:pathName||inputPath,kind,value,sourceRange:sourceRange(from,to)});
  };
  const decodeQuoted=value=>{
-  const inner=value.slice(1,-1);
-  // Escaped string literals are omitted rather than decoded by assumption.
-  if(inner.includes(slash))return undefined;
   if(value[0]==='"'){
    try{return JSON.parse(value);}catch{return undefined;}
   }
-  return redactString(inner);
+  const inner=value.slice(1,-1);
+  let output='';
+  for(let index=0;index<inner.length;index++){
+   const character=inner[index];
+   if(character!==slash){output+=character;continue;}
+   if(index+1>=inner.length)return undefined;
+   const escape=inner[++index];
+   switch(escape){
+    case 'n': output+='\n';break;
+    case 'r': output+='\r';break;
+    case 't': output+='\t';break;
+    case 'b': output+='\b';break;
+    case 'f': output+='\f';break;
+    case 'v': output+='\v';break;
+    case '0': output+='\0';break;
+    case '\\': output+='\\';break;
+    case "'": output+="'";break;
+    case '"': output+='"';break;
+    case '\n': break;
+    case '\r': if(inner[index+1]==='\n')index++;break;
+    case 'x': {
+     const hex=inner.slice(index+1,index+3);
+     if(!/^[0-9a-f]{2}$/i.test(hex))return undefined;
+     output+=String.fromCharCode(parseInt(hex,16));index+=2;break;
+    }
+    case 'u': {
+     if(inner[index+1]==='{'){
+      const close=inner.indexOf('}',index+2);
+      if(close<0)return undefined;
+      const hex=inner.slice(index+2,close);
+      if(!/^[0-9a-f]{1,6}$/i.test(hex))return undefined;
+      const codePoint=parseInt(hex,16);
+      if(codePoint>0x10ffff)return undefined;
+      output+=String.fromCodePoint(codePoint);index=close;break;
+     }
+     const hex=inner.slice(index+1,index+5);
+     if(!/^[0-9a-f]{4}$/i.test(hex))return undefined;
+     output+=String.fromCharCode(parseInt(hex,16));index+=4;break;
+    }
+    default: return undefined;
+   }
+  }
+  return redactString(output);
  };
  if(first==='{'){
   const close=contextMatchingDelimiter(masked,originalStart,'{','}');
   if(close<0||close>=end)return[];
-  for(const segment of contextTopLevelSegments(masked,originalStart+1,close)){
+  const objectSegments=contextTopLevelSegments(masked,originalStart+1,close)
+   .filter(segment=>source.slice(segment.start,segment.end).trim());
+  if(!objectSegments.length){
+   append({},inputPath,'empty-object-literal');
+   return results;
+  }
+  for(const segment of objectSegments){
    const colon=contextFindTopLevelChar(masked,segment.start,segment.end,':');
    if(colon<0)continue;
    let key=source.slice(segment.start,colon).trim();
@@ -438,9 +487,14 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
  if(first==='['){
   const close=contextMatchingDelimiter(masked,originalStart,'[',']');
   if(close<0||close>=end)return[];
+  const arraySegments=contextTopLevelSegments(masked,originalStart+1,close)
+   .filter(segment=>source.slice(segment.start,segment.end).trim());
+  if(!arraySegments.length){
+   append([],inputPath,'empty-array-literal');
+   return results;
+  }
   let index=0;
-  for(const segment of contextTopLevelSegments(masked,originalStart+1,close)){
-   if(!source.slice(segment.start,segment.end).trim())continue;
+  for(const segment of arraySegments){
    results.push(...contextSafeLiteralEvidence(
     source,masked,segment.start,segment.end,inputPath+'['+index+']',depth+1
    ));
@@ -452,14 +506,14 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
  const tick=String.fromCharCode(96);
  if(rawFirst===tick&&raw.at(-1)===tick){
   const inner=raw.slice(1,-1),hasInterpolation=inner.includes('$'+'{');
-  if(!inner.includes(slash)&&!hasInterpolation){
-   append(redactString(inner),inputPath,'template-literal');
-  }else if(hasInterpolation){
+  if(!hasInterpolation){
+   const value=decodeQuoted('"'+inner.replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"');
+   if(value!==undefined)append(value,inputPath,'template-literal');
+  }else{
    const staticParts=inner.split(/\$\{[\s\S]*?\}/g).filter(Boolean);
    for(let index=0;index<staticParts.length&&results.length<80;index++){
-    if(staticParts[index].includes(slash))continue;
-    const value=redactString(staticParts[index]);
-    if(value!=='[REDACTED]')append(value,inputPath+'.static['+index+']','template-static-segment');
+    const value=decodeQuoted('"'+staticParts[index].replace(/\\/g,'\\\\').replace(/"/g,'\\"')+'"');
+    if(value!==undefined&&value!=='')append(value,inputPath+'.static['+index+']','template-static-segment');
    }
   }
   return results;
