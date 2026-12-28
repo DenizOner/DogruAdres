@@ -171,6 +171,16 @@ function auditFile(head, path, changed) {
     const sourceLiteralFixtureEvidenceCases = contexts.filter(context =>
       (context?.fixtureStateCapture?.literalFixtureValueCount || 0) > 0
     ).length;
+    const safeLiteralInputEvidenceCases = contexts.filter(context =>
+      (context?.safeLiteralInputValueCount || 0) > 0
+    ).length;
+    const safeLiteralInputValueCount = contexts.reduce((sum, context) =>
+      sum + (context?.safeLiteralInputValueCount || 0), 0);
+    const safeLiteralInputScannedCases = contexts.filter(context =>
+      context?.sourceMapping?.matched === true &&
+      context?.fixtureDeclarationInventory?.status &&
+      ['DECLARATIONS_FOUND', 'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES'].includes(context.fixtureDeclarationInventory.status)
+    ).length;
     const sourceSetupHookFixtureCases = contexts.filter(context =>
       (context?.setupHookFixtureDeclarations?.length || 0) > 0
     ).length;
@@ -233,6 +243,9 @@ function auditFile(head, path, changed) {
       sourceFixtureInventoryStatusCounts: inventoryStatusCounts,
       sourceFixtureDeclarationCases,
       sourceLiteralFixtureEvidenceCases,
+      safeLiteralInputEvidenceCases,
+      safeLiteralInputValueCount,
+      safeLiteralInputScannedCases,
       sourceSetupHookFixtureCases,
       sourceTestBodyEvidenceCases,
       sourceFixtureDeclarationCount,
@@ -290,6 +303,13 @@ function auditFile(head, path, changed) {
   const sourceLiteralFixtureEvidenceCases = sourceContexts.filter(context =>
     (context.fixtureStateCapture?.literalFixtureValueCount || 0) > 0
   ).length + (standaloneInventoryIsResolved && (standaloneSourceContext.fixtureStateCapture?.literalFixtureValueCount || 0) > 0 ? 1 : 0);
+  const safeLiteralInputEvidenceCases = sourceContexts.filter(context =>
+    (context.safeLiteralInputValueCount || 0) > 0
+  ).length + (standaloneInventoryIsResolved && (standaloneSourceContext.safeLiteralInputValueCount || 0) > 0 ? 1 : 0);
+  const safeLiteralInputValueCount = sourceContexts.reduce((sum, context) =>
+    sum + (context.safeLiteralInputValueCount || 0), 0
+  ) + (standaloneInventoryIsResolved ? (standaloneSourceContext.safeLiteralInputValueCount || 0) : 0);
+  const safeLiteralInputScannedCases = sourceContextMatchedCases + (scriptScenarioSupported ? 1 : 0);
   const sourceSetupHookFixtureCases = sourceContexts.filter(context =>
     (context.setupHookFixtureDeclarations?.length || 0) > 0
   ).length;
@@ -361,6 +381,9 @@ function auditFile(head, path, changed) {
     sourceFixtureInventoryStatusCounts,
     sourceFixtureDeclarationCases,
     sourceLiteralFixtureEvidenceCases,
+    safeLiteralInputEvidenceCases,
+    safeLiteralInputValueCount,
+    safeLiteralInputScannedCases,
     sourceSetupHookFixtureCases,
     javascriptTestCaseRegistrations,
     sourceTestBodyEvidenceCases,
@@ -395,6 +418,9 @@ function summarize(files, baseCount, changedCount) {
   const javascriptTestCaseRegistrations = files.reduce((sum, file) => sum + (file.javascriptTestCaseRegistrations || 0), 0);
   const sourceFixtureDeclarationCases = files.reduce((sum, file) => sum + (file.sourceFixtureDeclarationCases || 0), 0);
   const sourceLiteralFixtureEvidenceCases = files.reduce((sum, file) => sum + (file.sourceLiteralFixtureEvidenceCases || 0), 0);
+  const safeLiteralInputEvidenceCases = files.reduce((sum, file) => sum + (file.safeLiteralInputEvidenceCases || 0), 0);
+  const safeLiteralInputValueCount = files.reduce((sum, file) => sum + (file.safeLiteralInputValueCount || 0), 0);
+  const safeLiteralInputScannedCases = files.reduce((sum, file) => sum + (file.safeLiteralInputScannedCases || 0), 0);
   const sourceSetupHookFixtureCases = files.reduce((sum, file) => sum + (file.sourceSetupHookFixtureCases || 0), 0);
   const sourceTestBodyEvidenceCases = files.reduce((sum, file) => sum + (file.sourceTestBodyEvidenceCases || 0), 0);
   const sourceFixtureDeclarationCount = files.reduce((sum, file) => sum + (file.sourceFixtureDeclarationCount || 0), 0);
@@ -454,6 +480,19 @@ function summarize(files, baseCount, changedCount) {
     sourceLiteralFixtureEvidenceCoveragePercent: registrations
       ? Number((sourceLiteralFixtureEvidenceCases / registrations * 100).toFixed(1))
       : 100,
+    safeLiteralInputEvidenceCases,
+    safeLiteralInputEvidenceAvailabilityPercent: registrations
+      ? Number((safeLiteralInputEvidenceCases / registrations * 100).toFixed(1))
+      : 100,
+    safeLiteralInputValueCount,
+    safeLiteralInputScannedCases,
+    safeLiteralInputScanCoveragePercent: registrations
+      ? Number((safeLiteralInputScannedCases / registrations * 100).toFixed(1))
+      : 100,
+    safeLiteralInputExtractionCoveragePercent: safeLiteralInputScannedCases
+      ? Number((safeLiteralInputEvidenceCases / safeLiteralInputEvidenceCases * 100).toFixed(1))
+      : 100,
+    safeLiteralInputNoValueCases: Math.max(0, safeLiteralInputScannedCases - safeLiteralInputEvidenceCases),
     sourceSetupHookFixtureCases,
     sourceTestBodyEvidenceCases,
     sourceFixtureDeclarationCount,
