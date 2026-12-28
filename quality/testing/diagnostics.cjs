@@ -525,8 +525,21 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
  }
  const literal=contextDescribeLiteral(raw,inputPath.split(/[.[]/).at(-1));
  if(literal!==undefined){
-  append(literal,inputPath,typeof literal==='string'?'string-literal':'primitive-literal');
+  const kind=literal==='[undefined]'?'undefined-literal':
+   ['NaN','Infinity','-Infinity'].includes(literal)?'special-number-literal':
+   typeof literal==='string'?'string-literal':'primitive-literal';
+  append(literal,inputPath,kind);
   return results;
+ }
+ // A repeated string literal is deterministic when the repetition count is
+ // itself a safe integer literal. This covers common test.each table inputs.
+ const repeatedString=raw.match(/^("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\.repeat\(\s*(\d{1,4})\s*\)$/);
+ if(repeatedString){
+  const base=decodeQuoted(repeatedString[1]),count=Number(repeatedString[2]);
+  if(base!==undefined&&count<=1024){
+   append(base.repeat(count),inputPath,'repeated-string-literal');
+   return results;
+  }
  }
  // Factory/constructor calls are not evaluated. Their direct argument
  // expressions are traversed so nested literal request/config values remain
