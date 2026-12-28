@@ -37,10 +37,18 @@ try {
               if (importerPath.startsWith('file:')) importerPath = fileURLToPath(importerPath);
               else importerPath = resolve(importerPath);
             } catch { /* leave unresolved importer text for the suffix check */ }
-            if (importerPath === bunTestAdapterPath || importerPath.endsWith('/quality/testing/bun-test.mjs')) {
+            const importerWithoutQuery = importerPath.split('?')[0];
+            if (importerWithoutQuery === bunTestAdapterPath ||
+                importerWithoutQuery.endsWith('/quality/testing/bun-test.mjs')) {
               return;
             }
-            return { path: bunTestAdapterPath };
+            // A query suffix gives each importing test file its own adapter
+            // instance, preserving the importer path even when Bun does not
+            // expose the source file in its test callback stack.
+            const testFile = importerPath.startsWith('file:')
+              ? importerPath
+              : resolve(importerPath);
+            return { path: bunTestAdapterPath + '?da_test_file=' + encodeURIComponent(testFile) };
           }
         );
       }
