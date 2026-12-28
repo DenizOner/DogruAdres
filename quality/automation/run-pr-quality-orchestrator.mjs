@@ -230,7 +230,11 @@ function runForPullRequest(pr) {
     plan = { ...plan, phase: 'WAITING_FOR_GAP',
       detail: 'The independent GAP task was posted once. Waiting for its new structured audit report comment.' }
   } else if (plan.action === 'MARK_READY') {
-    gh(['pr', 'ready', String(pr), '--repo', REPO])
+    const details = api('repos/' + REPO + '/pulls/' + pr)
+    if (!details?.node_id) throw Error('GitHub did not return a pull-request node ID for Ready transition')
+    gh(['api', 'graphql', '-f',
+      'query=mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{id isDraft}}}',
+      '-f', 'pullRequestId=' + details.node_id])
     snapshot = gates.load(pr, { includeCi: true })
     derived = derive(snapshot)
     plan = deriveQualityPlan(derived.input)
