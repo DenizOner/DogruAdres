@@ -122,3 +122,34 @@ test('matcher gate evidence is attached to the owning testcase summary', async t
   assert.deepEqual(matcherGate.actual, { status: 'succeeded' });
   assert.equal(terminal.diagnosticSummary.assertionCount, terminal.intermediateGateResults.length);
 });
+
+
+test('legacy default node:test imports keep assertion evidence in their testcase', t => {
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the shared runner must configure the JSONL output path');
+  reportTestContext(t, {
+    initialState: { fixture: 'synthetic default node:test import' },
+    inputData: { operation: 'assert.equal', actual: 123, expected: 123 },
+    intermediateGateResults: [],
+    expected: { testcaseIdentity: true },
+    actual: { testcaseIdentity: true }
+  });
+
+  assert.equal(123, 123);
+  const records = readFileSync(output, 'utf8')
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  const rewrite = records.find(record =>
+    record.event === 'NODE_TEST_DEFAULT_IMPORT_REWRITE' &&
+    record.testFile?.endsWith('diagnostics.test.mjs')
+  );
+  assert.ok(rewrite, 'the preload must rewrite the legacy default import');
+
+  const gate = records.findLast(record =>
+    record.event === 'GATE_RESULT' &&
+    record.gate === 'assertion:equal' &&
+    record.actual === 123 &&
+    record.expected === 123
+  );
+  assert.ok(gate?.testId, 'the assertion gate must carry the testcase identity');
+  assert.equal(gate.testName, 'legacy default node:test imports keep assertion evidence in their testcase');
+});
