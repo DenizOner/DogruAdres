@@ -143,13 +143,13 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
   const reports = s.comments.filter(c =>
     trustedAuditAuthor(c) && String(c.body ?? '').startsWith('TASK-GAP-AUDIT'))
   const resolves = reports.length ? reports.map(version).join(',') : 'none'
-  const dispositions = feedbackInventory(s).items
-    .filter(item => !item.automaticDisposition)
-    .map(item => ({
-      key:item.key, version:item.version,
-      status:item.adverse ? 'fixed' : 'informational',
-      evidence:'Fixture: exact feedback and historical audit receipt independently reconciled.'
-    }))
+  // Report receipts and orchestration comments are audit/control metadata.
+  // REVIEW/GAP dispositions cover only the canonical source-feedback ledger.
+  const dispositions = feedbackSourceInventory(s).items.map(item => ({
+    key:item.key, version:item.version,
+    status:item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
+    evidence:'Fixture: exact source feedback was independently inspected and adjudicated.'
+  }))
   return gap({
     feedbackVersion: gapFeedbackVersion(s),
     ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
@@ -229,13 +229,13 @@ const restampGap = s => {
   const previousRegistry = previous?.body.split('\n')
     .find(line => line.startsWith('finding_registry:'))?.slice('finding_registry:'.length).trim() ?? '[]'
   const resolves = previousReports.length ? previousReports.map(version).join(',') : 'none'
-  const feedback_dispositions = feedbackInventory(s).items
-    .filter(item => !item.automaticDisposition)
-    .map(item => ({
-      key: item.key, version: item.version,
-      status: item.adverse ? 'fixed' : 'informational',
-      evidence: 'Fixture: exact source feedback and historical audit receipt were inspected and adjudicated.'
-    }))
+  // Keep report receipts and status/request comments out of the source
+  // feedback ledger to avoid self-referential or extra disposition entries.
+  const feedback_dispositions = feedbackSourceInventory(s).items.map(item => ({
+    key: item.key, version: item.version,
+    status: item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
+    evidence: 'Fixture: exact source feedback was independently inspected and adjudicated.'
+  }))
   const latestId = Math.max(100, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
   const requestKey = qualityRequestKey(s, 'gap')
   if (!hasQualityRequest(s, 'gap', requestKey))
@@ -2027,8 +2027,14 @@ test('R11 invalid transition configuration fails closed at module initialization
     writeFileSync(join(dir, 'gate.mjs'), source)
     writeFileSync(join(dir, 'run.mjs'), "import './gate.mjs'\nconsole.log('IMPORTED_OK')\n")
     let status = 0, stdout = ''
-    try { stdout = execFileSync(process.execPath, [join(dir, 'run.mjs')], { encoding: 'utf8' }) }
-    catch (e) { status = e.status; stdout = String(e.stdout ?? '') }
+    try {
+      stdout = execFileSync(process.execPath, [join(dir, 'run.mjs')], {
+        encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe']
+      })
+    } catch (e) {
+      status = e.status
+      stdout = String(e.stdout ?? '') + String(e.stderr ?? '')
+    }
     assert.notEqual(status, 0)
     assert.ok(!stdout.includes('IMPORTED_OK'))
   } finally { rmSync(dir, { recursive: true, force: true }) }
