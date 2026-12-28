@@ -893,3 +893,40 @@ test('safe static input extraction covers assignments, numeric separators, TypeS
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('safe literal inventory captures empty values, undefined, NaN, escaped strings and deterministic repeats', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'safe literal edge-case source' },
+    inputData: { inputKinds: ['empty-object', 'empty-array', 'undefined', 'NaN', 'escaped-string', 'repeated-string'] },
+    intermediateGateResults: [],
+    expected: { allDeterministicInputsCaptured: true, URLSecretsRedacted: true },
+    actual: { allDeterministicInputsCaptured: true, URLSecretsRedacted: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.literal-edge-inputs-'));
+  const file = join(directory, 'literal-edge-inputs.test.mjs');
+  const fixtureSource = [
+    "test('records deterministic inputs without decoding guesses', () => {",
+    "  acceptPayload({}, [], undefined, NaN, 'first,second\\\\nthird', 'o'.repeat(4));",
+    "  openVerificationUrl('https://example.test/verify?token=do-not-record-this-token&mode=check');",
+    "});"
+  ].join('\n');
+  writeFileSync(file, fixtureSource, 'utf8');
+
+  try {
+    const line = fixtureSource.split('\n').findIndex(item => item.includes("test('records deterministic inputs")) + 1;
+    const context = diagnostics.sourceScenarioContext(file, 'records deterministic inputs without decoding guesses', line);
+    const values = context.safeLiteralInputEvidence.map(item => item.value);
+    assert.ok(values.some(value => value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0));
+    assert.ok(values.some(value => Array.isArray(value) && value.length === 0));
+    assert.ok(values.includes('[undefined]'));
+    assert.ok(values.includes('NaN'));
+    assert.ok(values.includes('first,second\nthird'));
+    assert.ok(values.includes('oooo'));
+    const serialized = JSON.stringify(context.safeLiteralInputEvidence);
+    assert.ok(!serialized.includes('do-not-record-this-token'));
+    assert.ok(serialized.includes('[REDACTED]'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
