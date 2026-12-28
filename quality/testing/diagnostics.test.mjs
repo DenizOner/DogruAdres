@@ -1017,3 +1017,44 @@ test('safe literal inputs flow through locally called fixture and source helpers
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('safe literal inventory resolves imported named constants and callback return fixtures', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'imported constants and injected callback return values' },
+    inputData: { importedConstant: 'CACHE_TAGS.products', callback: 'persistAudit' },
+    intermediateGateResults: [],
+    expected: { importedAndCallbackValuesCaptured: true },
+    actual: { importedAndCallbackValuesCaptured: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.imported-constant-inputs-'));
+  const file = join(directory, 'imported-inputs.test.ts');
+  writeFileSync(join(directory, 'cache-constants.ts'), [
+    "export const CACHE_TAGS = {",
+    "  products: 'products',",
+    "  categories: 'categories',",
+    "  apiToken: 'never-capture-this-imported-token'",
+    "} as const;"
+  ].join('\n'), 'utf8');
+  const fixtureSource = [
+    "import { CACHE_TAGS } from './cache-constants';",
+    "test('uses an imported cache tag and fixed callback fixture', () => {",
+    "  const persistAudit = async () => [{ id: 'daaud_callback_fixture' }];",
+    "  const operations = new PlatformStaffOperations(persistAudit);",
+    "  return getGlobalCacheOptions(CACHE_TAGS.products);",
+    "});"
+  ].join('\n');
+  writeFileSync(file, fixtureSource, 'utf8');
+  try {
+    const line = fixtureSource.split('\n').findIndex(item => item.includes("test('uses an imported cache tag")) + 1;
+    const context = diagnostics.sourceScenarioContext(file, 'uses an imported cache tag and fixed callback fixture', line);
+    const values = context.safeLiteralInputEvidence.map(item => item.value);
+    assert.ok(values.includes('products'));
+    assert.ok(values.includes('daaud_callback_fixture'));
+    assert.ok(context.safeLiteralInputEvidence.some(item => item.source === 'static-imported-constant:CACHE_TAGS'));
+    assert.ok(context.safeLiteralInputEvidence.some(item => item.source === 'local-helper-return:persistAudit'));
+    assert.ok(!JSON.stringify(context.safeLiteralInputEvidence).includes('never-capture-this-imported-token'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
