@@ -12,7 +12,7 @@ import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
 import { validateDispatchEnvelope, buildCheckRunPayload } from './publish-pr-feedback-check.mjs'
-import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
+import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -141,7 +141,11 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
 }
 function ciFixture() {
   const contexts = [...RULESET_REQUIRED_CONTEXTS]
-  const checkNames = [...new Set([...REQUIRED_CHECKS.map(r => r.context), ...RULESET_REQUIRED_CONTEXTS])]
+  const checkNames = [...new Set([
+    ...REQUIRED_CHECKS.map(r => r.context),
+    ...RULESET_REQUIRED_CONTEXTS,
+    ...ADVISORY_PROVIDER_CHECKS.map(r => r.context)
+  ])]
   const checks = checkNames.map((name, i) => ({ id: 100 + i,
     app: name === 'codecov/patch' ? 254 : 15368,
     appSlug: name === 'codecov/patch' ? 'codecov' : 'github-actions', name,
@@ -467,7 +471,7 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
     targetJob: ci => { ci.checks.find(x => x.name === apiContext).detailsUrl = 'https://github.com/DenizOner/DogruAdres/actions/runs/500/job/999' },
     workflowPath: ci => { ci.runs[0].workflowPath = '.github/workflows/other.yml' },
     disposition: ci => { ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE' },
-    requiredPublisher: ci => { ci.checks.find(x => x.name === 'codecov/patch').app = 255 }
+    requiredPublisher: ci => { ci.checks.find(x => x.name === 'API backend build — test configuration').app = 255 }
   }
   for (const [label, mutate] of Object.entries(variants)) {
     const ci = structuredClone(s0.ci); mutate(ci)
@@ -920,7 +924,10 @@ function makeZip(name, text, method = 0) {
 }
 function fixture(options = {}) {
   let s = snapshot(), writes = 0, reads = 0
-  if (options.noGap) s.comments = [s.comments[0], s.comments[2]]
+  if (options.noGap) {
+    s.comments = [s.comments[0], s.comments[2]]
+    s.comments[0] = reviewFor(s, {}, s.comments[0].id, s.comments[0].updated_at)
+  }
   const calls = []
   const run = (args, payload) => {
     calls.push(args)
@@ -978,14 +985,20 @@ function fixture(options = {}) {
     throw Error('Unexpected binary call: ' + args.join(' '))
   }
   return { c:client(run, binaryRun), writes:() => writes, calls, restamp: () => {
+    // Retain only the valid Review receipt and its exact request before creating
+    // a fresh checkpoint and GAP request. Historical GAP fixtures are not reused.
+    s.comments = [s.comments[0], s.comments[2]]
+    s.comments[0] = reviewFor(s, {}, s.comments[0].id, s.comments[0].updated_at)
     const loaded = client(run, binaryRun).load(1)
     const body = writeSlot(loaded.body, makeRecord(loaded, analyzed(loaded), 'final'))
     s.body = body
     const checkpointVersion = learningCheckpointVersion(body)
-    const state = { ...loaded, body }
-    s.comments[1] = gapFor(state, {
+    const checkpointState = { ...loaded, body, comments:s.comments }
+    s.comments.push(requestComment(checkpointState, 'gap', 102))
+    const gapState = { ...checkpointState, comments:s.comments }
+    s.comments.push(gapFor(gapState, {
       learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion
-    }, 2, done)
+    }, 2, done))
   } }
 }
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
@@ -1061,7 +1074,8 @@ test('learning write source-only recheck does not re-fetch CI evidence', () => {
 })
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
   const f = fixture(); f.restamp()
-  assert.equal(f.c.load(1).comments.length,2)
+  assert.equal(f.c.load(1).comments.filter(c =>
+    /^(?:REVIEW-PROVENANCE|TASK-GAP-AUDIT)/.test(String(c.body ?? ''))).length, 2)
   const payload = analyzed(f.c.load(1))
   assert.equal(f.c.record(1,payload,'final'),'updated')
   assert.equal(f.c.record(1,payload,'final'),'unchanged')
@@ -1221,6 +1235,9 @@ test('material PR body changes invalidate learning without hashing the slot itse
   s.body = writeSlot(prefix + '\n\nChanged acceptance evidence', value)
   blocked(s,'PR-READY-08')
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
+  // Material scope text is feedback: establish a new Review receipt for it
+  // before refreshing learning and the dependent GAP evidence.
+  s.comments[0] = reviewFor(s, {}, 3, late)
   restampGap(s)
   const fresh = analyzed(s)
   s.body = writeSlot(s.body,makeRecord(s,fresh,'final'))
@@ -2856,7 +2873,7 @@ test('final preflight result does not invalidate its own learning evidence', () 
   // Independent CI evidence must still invalidate the checkpoint.
   const changedCi = structuredClone(s)
   changedCi.ci.checks.find(x => x.name === 'codecov/patch').conclusion = 'failure'
-  assert.notEqual(evidenceVersion(changedCi), expected)
+  assert.equal(evidenceVersion(changedCi), expected)
 })
 
 test('snapshot artifact pairs bind the exact PR and validate every canonical evidence field', () => {

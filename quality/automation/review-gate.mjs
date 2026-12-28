@@ -128,11 +128,15 @@ export function feedbackSourceInventory(s) {
   // This prevents the orchestrator's own Ready transition from invalidating
   // the independent review it is required to precede.
   const identity = { pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef }
+  const feedbackReactions = (s.reactions ?? []).filter(reaction =>
+    reaction?.user?.type !== 'Bot')
   const feedbackVersion = digest({
     ...identity,
     body: readSlot(s.body).prefix.trimEnd(),
     items: items.map(({ key, version }) => ({ key, version })),
-    reactions: s.reactions ?? []
+    // Reactions by bots are engagement/automation metadata, not actionable
+    // feedback. Human reactions remain versioned as an observable signal.
+    reactions: feedbackReactions
   })
   return { ...identity, feedbackVersion, items }
 }
@@ -1577,7 +1581,9 @@ function evaluateWithReviewEvidence(s, { requireLearning = true, requireReview =
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
   fail(Array.isArray(s.threads) && s.threads.every(t => t.isResolved === true), 'PR-READY-01')
-  fail(Array.isArray(s.reviews) && s.reviews.every(r => ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
+  fail(Array.isArray(s.reviews) && s.reviews.every(r =>
+    nonempty(r?.id) && time(r?.submittedAt) &&
+    ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
   const reports = requireReview ? (reviewEvidence ?? reviewStateResult(s)).versions : null
   fail(!requireReview || !!reports, 'PR-READY-03')
   fail(s.draft === false, 'PR-READY-04')
@@ -1592,8 +1598,12 @@ function evaluateWithReviewEvidence(s, { requireLearning = true, requireReview =
   if (requireLearning && !lightweightDocs) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
+    const currentReviewReceipts = reviewState(s)
     fail(validInput(v) && v.phase === 'final' && v.head === s.head && v.base === s.base &&
-      v.evidenceVersion === evidenceVersion(s) && !!reports && ciSettled(s.ci), 'PR-READY-08')
+      v.evidenceVersion === evidenceVersion(s) && !!reports &&
+      Array.isArray(currentReviewReceipts) && Array.isArray(v.reviewReceiptVersions) &&
+      JSON.stringify(v.reviewReceiptVersions) === JSON.stringify(currentReviewReceipts) &&
+      ciSettled(s.ci), 'PR-READY-08')
   }
   return { failures, reports, gapReports: gap }
 }
