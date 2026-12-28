@@ -101,5 +101,4 @@ jobs:
           fail_ci_if_error: false
           flags: dogruadres
           name: dogruadres-main-baseline
-          fail_ci_if_error: false
           version: v11.3.2
