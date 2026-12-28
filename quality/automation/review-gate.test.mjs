@@ -210,9 +210,31 @@ function ciFixture() {
 }
 const input = learningInput()
 const ci = ciFixture
-const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
-  reviewDecision: '', draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
-  comments: [review(), gap(), requestComment(sourceSnapshot(), 'review', 101), requestComment(sourceSnapshot(), 'gap', 102)], timeline: [], ci:ci(), prFiles: [], createdAt: early, author: user.login, body: 'Scope' })
+const snapshot = () => {
+  const s = { pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
+    reviewDecision: '', draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
+    comments: [], timeline: [], ci:ci(), prFiles: [], createdAt: early, author: user.login, body: 'Scope' }
+
+  // Build task requests from this exact snapshot first, then bind each immutable
+  // receipt to those requests. This models the real event-driven task handoff
+  // rather than transplanting a receipt created against an empty sourceSnapshot.
+  const reviewRequest = requestComment(s, 'review', 101)
+  s.comments.push(reviewRequest)
+  const reviewReceipt = reviewFor(s, {}, 1, early)
+  s.comments.push(reviewReceipt)
+
+  const gapRequest = requestComment(s, 'gap', 102)
+  s.comments.push(gapRequest)
+  const initialGapReceipt = gapFor(s, {
+    learning_checkpoint: 'INCOMPLETE',
+    learning_checkpoint_version: 'NONE'
+  }, 2, done)
+
+  // Preserve the legacy fixture indexes used by parser tests while keeping the
+  // reports and their task requests bound to the same exact source snapshot.
+  s.comments = [reviewReceipt, initialGapReceipt, reviewRequest, gapRequest]
+  return s
+}
 const analyzed = s => ({ ...input, ...analysisContext(s) })
 const restampGap = s => {
   const prior = readSlot(s.body).value
