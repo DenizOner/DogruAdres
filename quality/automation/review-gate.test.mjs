@@ -431,7 +431,10 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + reviewRequestKey, 'verdict: PASS'
   ].join('\n'), 1003, late)
+  const reviewFeedbackBeforeReply = feedbackSourceInventory(malformedReview).feedbackVersion
   malformedReview.comments.push(malformedReviewReply)
+  assert.equal(feedbackSourceInventory(malformedReview).feedbackVersion, reviewFeedbackBeforeReply,
+    'a malformed response bound to an authentic task must not self-invalidate its feedback key')
   assert.equal(currentReviewReport(malformedReview)?.verdict, 'INVALID',
     'a malformed current-schema reply after the active request is surfaced, not silently ignored: ' +
       JSON.stringify({ rows:malformedReview.comments.map(c=>({id:c.id,body:c.body.slice(0,100)})),
@@ -442,11 +445,15 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   assert.equal(hasQualityRequest(malformedGap, 'gap', gapRequestKey), true,
     'the active GAP request must satisfy the exact CI/checkpoint/feedback binding: ' +
       JSON.stringify(gapStateDiagnostics(malformedGap).requestCandidates))
-  malformedGap.comments.push(comment([
+  const malformedGapReply = comment([
     'TASK-GAP-AUDIT-v4', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + gapRequestKey, 'verdict: GAP PASS'
-  ].join('\n'), 1005, late))
+  ].join('\n'), 1005, late)
+  const gapFeedbackBeforeReply = feedbackSourceInventory(malformedGap).feedbackVersion
+  malformedGap.comments.push(malformedGapReply)
+  assert.equal(feedbackSourceInventory(malformedGap).feedbackVersion, gapFeedbackBeforeReply,
+    'a malformed response bound to an authentic GAP task must not self-invalidate its feedback key')
   assert.equal(currentGapReport(malformedGap)?.verdict, 'INVALID',
     'a malformed current-schema GAP reply after the active request cannot wedge the state machine')
 })
