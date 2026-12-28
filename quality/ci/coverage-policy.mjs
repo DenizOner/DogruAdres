@@ -121,7 +121,7 @@ export function validateCodecovPolicy(text) {
   const lists = parsed.lists
   const expectedValues = [
     ["codecov.strict_yaml_branch", POLICY.trustedYamlBranch, "trusted YAML branch"],
-    ["coverage.status.patch.default.target", POLICY.patch.targetPercent + "%", "blocking patch target"],
+    ["coverage.status.patch.default.target", POLICY.patch.targetPercent + "%", "advisory patch target"],
     ["coverage.status.patch.default.threshold", POLICY.patch.thresholdPercent + "%", "patch threshold"],
     ["coverage.status.patch.default.if_not_found", POLICY.patch.ifNotFound, "missing optional HEAD report behavior"],
     ["coverage.status.patch.default.informational", POLICY.patch.informational, "advisory patch status"],

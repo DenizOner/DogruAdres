@@ -12,8 +12,8 @@ export const TOOLCHAIN_FINGERPRINT = "node24.22.1-bun1.4.2-pg16.15-ubuntu24.04";
 export const DECISIONS = ["RUN", "REUSED", "NOT_APPLICABLE", "FULL_FALLBACK"];
 
 // All CI and branch-protection context names live in one reviewed catalog.
-// Provider checks can be merge-evidence requirements without being branch-ruleset
-// contexts (for example Codecov's patch status).
+// Required native checks and optional provider outputs (for example Codecov)
+// remain explicitly separated so provider availability cannot block delivery.
 const CHECK_CATALOG = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"));
 if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" ||
     !Array.isArray(CHECK_CATALOG.branchRulesetRequiredContexts) ||
