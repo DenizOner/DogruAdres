@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, currentReviewReport, currentGapReport, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, currentReviewReport, currentGapReport, currentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -99,7 +99,7 @@ function requestComment(s, stage, id) {
     feedbackItems:source.items.map(({key,version})=>({key,version})),
     ...(stage === 'review' ? { reviewFingerprint:reviewDiffFingerprint(s) } : {
       ciEvidenceFingerprint:ciEvidenceFingerprint(s.ci),
-      learningCheckpointVersion:learningCheckpointVersion(s.body) ?? 'NONE'
+      learningCheckpointVersion:currentFinalLearningCheckpoint(s)?.version ?? 'NONE'
     }),
     attempt:1, issuedAt:early
   }
@@ -938,13 +938,31 @@ test('GAP is required only at final check stage, not pre-ci/pre-ready', () => {
 })
 
 test('independent proof must be current and explicit', () => {
-  for (const r of [review({ verdict:'BLOCKED' }), review({ verdict:'CHANGES REQUIRED' }),
-    review({ HEAD_SHA:head.slice(0,7) }), review({ HEAD_SHA:base }), review({ base_SHA:head }),
-    review({ required_proof:'INCOMPLETE' }), review({ findings:'Open defect' }),
-    comment(review().body.replace('coverage: tested scenarios\n', '')),
-    { ...review(), author_association:'NONE' }]) {
+  const invalidReports = [
+    s => reviewFor(s, { verdict:'BLOCKED' }),
+    s => reviewFor(s, { verdict:'CHANGES REQUIRED' }),
+    s => reviewFor(s, { HEAD_SHA:head.slice(0,7) }),
+    s => reviewFor(s, { HEAD_SHA:base }),
+    s => reviewFor(s, { base_SHA:head }),
+    s => reviewFor(s, { required_proof:'INCOMPLETE' }),
+    s => reviewFor(s, { findings:'Open defect' }),
+    s => {
+      const report = reviewFor(s)
+      report.body = report.body.replace('coverage: tested scenarios\n', '')
+      return report
+    },
+    s => {
+      const report = reviewFor(s)
+      report.author_association = 'NONE'
+      return report
+    }
+  ]
+  for (const build of invalidReports) {
     const s = good()
-    s.comments.push({...r, id:Math.max(...s.comments.map(c => c.id)) + 1, updated_at:late})
+    const report = build(s)
+    report.id = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
+    report.updated_at = late
+    s.comments.push(report)
     blocked(s, 'PR-READY-03')
   }
   const unverifiedIdentity = good()
