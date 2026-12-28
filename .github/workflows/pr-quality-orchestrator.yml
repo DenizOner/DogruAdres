@@ -1,0 +1,84 @@
+name: PR Quality Orchestrator
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited, closed]
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
+  check_run:
+    types: [completed]
+  workflow_run:
+    workflows:
+      - Identity Organization Foundation
+      - CI Workflow & Secret Hygiene
+      - CodeQL
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: read
+  statuses: read
+  actions: read
+
+# Same-PR events are serialized. No cancellation means a completed report event
+# cannot be discarded behind a synchronize/check_run event.
+concurrency:
+  group: pr-quality-orchestrator-${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.head_sha || github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  orchestrate:
+    if: ${{ github.repository == 'DenizOner/DogruAdres' && github.ref == 'refs/heads/main' }}
+    name: PR Quality Orchestrator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      # pull_request_target is privileged: only execute trusted base-branch code.
+      # Never checkout, install or execute code from the PR head.
+      - name: Checkout trusted workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify trusted checkout
+        env:
+          EXPECTED_WORKFLOW_SHA: ${{ github.workflow_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [[ ! "$EXPECTED_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ || "$actual" != "$EXPECTED_WORKFLOW_SHA" ]]; then
+            echo "::error::Workflow code is not from the trusted event revision."
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Evaluate live PR evidence and advance one quality stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_ACTIONS: 'true'
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: node quality/automation/run-pr-quality-orchestrator.mjs
