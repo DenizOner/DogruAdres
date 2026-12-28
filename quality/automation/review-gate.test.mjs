@@ -632,7 +632,7 @@ test('versioned report parsers reject a different schema header', () => {
 })
 
 test('stable finding IDs must survive report-level reconciliation', () => {
-  const badRegistry = JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
+  const badRegistry = JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
     severity:'P2', summary:'Fixture review finding missing its evidence references.' }])
   assert.equal(parseFindingRegistry('[]', 'REV')?.length, 0)
   assert.equal(parseFindingRegistry(badRegistry, 'REV'), null,
@@ -651,7 +651,7 @@ test('stable finding IDs must survive report-level reconciliation', () => {
   s.comments.push(reportOnlyResolution)
   blocked(s, 'PR-READY-03')
   const stableResolution = review({ resolves:version(negative), findings:'none',
-    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
+    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
       resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
         'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 42,
@@ -676,7 +676,7 @@ test('stable finding IDs must survive report-level reconciliation', () => {
   }]) }, 43, '2026-01-01T00:05:00Z')
   s.comments.push(closedPrior)
   const omitted = review({ resolves:version(negative)+','+version(closedPrior),
-    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
+    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
       resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
         'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 44, '2026-01-01T00:06:00Z')
@@ -684,11 +684,11 @@ test('stable finding IDs must survive report-level reconciliation', () => {
   blocked(s, 'PR-READY-03')
   const preserved = review({ resolves:version(negative)+','+version(closedPrior),
     finding_registry: JSON.stringify([
-      { id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED', severity:'P2',
+      { id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED', severity:'P2',
         summary:'Fixture review finding that requires tracked resolution.',
         resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
           'quality/automation/review-gate.test.mjs: regression test passes'] },
-      { id:'REV-OLDER', fingerprint:'c'.repeat(64), status:'RESOLVED', severity:'P3',
+      { id:'REV-OLDER', fingerprint:findingFingerprint({ id:'REV-OLDER', severity:'P3', summary:'Earlier closed review finding remains in the audit ledger.' }), status:'RESOLVED', severity:'P3',
         summary:'Earlier closed review finding remains in the audit ledger.',
         resolutionEvidence:['src/older.ts: previous change', 'src/older.test.ts: prior regression proof'] }
     ]) }, 45, '2026-01-01T00:07:00Z')
