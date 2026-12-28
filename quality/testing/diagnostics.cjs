@@ -202,14 +202,24 @@ function appendRecord(event,fields={},options={}){
     file:fields.testFile||null,
     line:fields.testLine??fields.line??null,
     runner:options.runner||fields.runner||process.env.DA_TEST_RUNNER||'unknown',
-    scenario:fields.scenario||{name:fields.testName||'unnamed test',source:'framework-test-reporter',file:fields.testFile||null},
+    sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null),
+    scenario:fields.scenario||{
+     name:fields.testName||'unnamed test',source:'framework-test-reporter-and-source-index',
+     file:fields.testFile||null,sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null)
+    },
     gateResults:[],
     lastGateResult:null,
     reportedContext:false,
     automaticContext:{
-     scenario:fields.scenario||{name:fields.testName||'unnamed test',source:'framework-test-reporter',file:fields.testFile||null},
-     initialState:fields.initialState||runtimeSnapshot(),
-     inputData:fields.inputData||{testName:fields.testName||'unnamed test',testFile:fields.testFile||null,captureSource:'framework-test-reporter'},
+     scenario:fields.scenario||{
+      name:fields.testName||'unnamed test',source:'framework-test-reporter-and-source-index',
+      file:fields.testFile||null,sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null)
+     },
+     initialState:{...runtimeSnapshot(),sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null)},
+     inputData:{
+      ...(fields.inputData||{testName:fields.testName||'unnamed test',testFile:fields.testFile||null,captureSource:'framework-test-reporter'}),
+      sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null)
+     },
      intermediateGateResults:[],
      expected:{status:'PASS'},
      actual:{status:'RUNNING'}
@@ -315,7 +325,7 @@ function createDiagnosticTest(register,options={}){
   const testLine=resolvedContext.line??null;
   const sourceContext=sourceScenarioContext(testFile,testName,testLine);
   const context={
-   id:typeof options.testId==='function'?options.testId(copy[0],callback,resolvedContext):crypto.randomUUID(),
+   id:typeof options.testId==='function'?options.testId(copy[0],callback,resolvedContext):stableTestId(testFile,testName,testLine),
    name:testName,file:testFile,line:testLine,runner:options.runner||'unknown',
    reportedContext:false,startedAt:Date.now(),gateResults:[],lastGateResult:null,declaredContext:null,
    sourceContext,
@@ -530,12 +540,13 @@ function createDiagnosticExpect(expectationFactory,options={}){
    const file=resolved.testFile||inherited?.file||process.env.DA_TEST_CASE_FILE||null;
    const testId=resolved.testId||inherited?.id||process.env.DA_TEST_CASE_ID||stableTestId(file,name,resolved.line??null);
    const useInherited=inherited&&(!resolved.testId||String(inherited.id||'')===String(resolved.testId));
+   const sourceContext=sourceScenarioContext(file,name,resolved.line??null);
    const seed=useInherited?inherited:{
-    id:testId,name:redactString(name),file,line:resolved.line??null,
-    runner:options.runner||'unknown',scenario:{name:redactString(name),source:'framework-test-name',file,line:resolved.line??null},
+    id:testId,name:redactString(name),file,line:resolved.line??null,sourceContext,
+    runner:options.runner||'unknown',scenario:{name:redactString(name),source:'framework-test-name-and-source-index',file,line:resolved.line??null,sourceContext},
     gateResults:[],lastGateResult:null,reportedContext:false,
-    automaticContext:{scenario:{name:redactString(name),source:'framework-test-name',file},initialState:runtimeSnapshot(),
-     inputData:{scenarioName:redactString(name),testName:redactString(name),testFile:file,captureSource:'framework-test-state',declared:false},
+    automaticContext:{scenario:{name:redactString(name),source:'framework-test-name-and-source-index',file,line:resolved.line??null,sourceContext},initialState:{...runtimeSnapshot(),sourceContext},
+     inputData:{scenarioName:redactString(name),testName:redactString(name),testFile:file,sourceContext,captureSource:'framework-test-state',declared:false},
      intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}}
    };
    const context=getTestLedger(testId,seed);
