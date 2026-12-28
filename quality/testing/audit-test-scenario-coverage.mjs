@@ -122,6 +122,32 @@ function classifyJavaScript(path, source, blocks) {
  * This is a static transformability check, not proof that a test ran. Runtime
  * execution is evidenced separately by TEST_SOURCE_TRANSFORM / testcase JSONL.
  */
+
+export function countDeclaredSetupHookCalls(maskedSource) {
+  const pattern = /(?<![\w$])(?:[A-Za-z_$][\w$]*\.)*(?:beforeEach|beforeAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  let count = 0;
+  for (const match of String(maskedSource).matchAll(pattern)) {
+    const open = match.index + match[0].lastIndexOf('(');
+    let depth = 0;
+    let close = -1;
+    for (let index = open; index < maskedSource.length; index++) {
+      const char = maskedSource[index];
+      if (char === '(') depth++;
+      else if (char === ')' && --depth === 0) { close = index; break; }
+    }
+    if (close < 0) { count++; continue; }
+    let next = close + 1;
+    while (next < maskedSource.length && /\s/.test(maskedSource[next])) next++;
+    // Object/class method declarations have the same name/parameter shape as
+    // hook calls but are definitions, not registrations: beforeEach(cb) { ... }.
+    if (maskedSource[next] === '{') continue;
+    const tail = maskedSource.slice(next, Math.min(maskedSource.length, next + 120));
+    if (/^:\s*[\w$.[\]<>|&?, ]+\s*\{/.test(tail)) continue;
+    count++;
+  }
+  return count;
+}
+
 export function assessSourceTransformPreview(path, source, registrationCount, classification) {
   const count = Math.max(0, Number(registrationCount) || 0);
   const adapter = String(classification?.adapter || '');
@@ -140,7 +166,7 @@ export function assessSourceTransformPreview(path, source, registrationCount, cl
   // them with hooks for which the transformer can actually find an inline body.
   const masked = maskNonCode(source);
   const setupHookPattern = /(?<![\w$])(?:[A-Za-z_$][\w$]*\.)*(?:beforeEach|beforeAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
-  const declaredSetupHooks = [...masked.matchAll(setupHookPattern)].length;
+  const declaredSetupHooks = countDeclaredSetupHookCalls(masked);
   const detectedSetupHooks = findHookCalls(masked, source).filter(hook =>
     /(?:^|\.)before(?:Each|All)(?:\.|$)/.test(String(hook.name || ''))
   ).length;

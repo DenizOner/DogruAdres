@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process"
 import { createRequire } from "node:module"
 import { dirname, resolve } from "node:path"
 import { realpathSync } from "node:fs"
-import { test } from "node:test"
+import { test, reportTestContext } from "../../../../quality/testing/node-test.mjs"
 
 const authorizedDatabase = "g10k_20261017125120_7d460ec3"
 const apiUrl = process.env.DOGRUADRES_TEST_API_URL ?? "http://127.0.0.1:19040"
@@ -60,6 +60,36 @@ async function request(method, path, bearer, body) {
 }
 
 test("DogruAdres Organization authorization, invitation, and audit HTTP regressions", async (t) => {
+  reportTestContext(t, {
+    initialState: {
+      runtime: "isolated-node-test",
+      environment: { nodeEnv: process.env.NODE_ENV, databaseConfigured: Boolean(databaseUrl), redisConfigured: Boolean(process.env.REDIS_URL) },
+      database: { name: authorizedDatabase, host: "127.0.0.1", port: 55437 },
+      apiOrigin: new URL(apiUrl).origin,
+      services: ["run-scoped PostgreSQL container", "run-scoped Redis container"],
+      fixtureState: "two synthetic user accounts will be provisioned inside this case"
+    },
+    inputData: {
+      workflow: "G1-0b organization authorization",
+      credentials: "generated-per-run synthetic users; secret values excluded",
+      operations: ["unauthorized organization read", "invitation authorization", "audit evidence"],
+      apiOrigin: new URL(apiUrl).origin
+    },
+    intermediateGateResults: [
+      { gate: "required-test-environment", expected: ["DATABASE_URL", "REDIS_URL"], actual: missingInputs.length === 0 ? "present" : "missing", status: missingInputs.length === 0 ? "PASS" : "FAIL" },
+      { gate: "test-runtime", expected: "NODE_ENV=test", actual: process.env.NODE_ENV, status: process.env.NODE_ENV === "test" ? "PASS" : "FAIL" }
+    ],
+    expected: {
+      isolatedDatabase: authorizedDatabase,
+      databaseHost: "127.0.0.1",
+      databasePort: 55437,
+      apiOrigin: "http://127.0.0.1:19040",
+      authorization: "deny cross-organization access",
+      audit: "record successful and rejected authorization events"
+    },
+    actual: { status: "RUNNING" }
+  })
+
   assert.equal(missingInputs.length, 0, `Missing test-only environment: ${missingInputs.join(", ")}`)
   assert.equal(process.env.NODE_ENV, "test")
   const database = new URL(databaseUrl)

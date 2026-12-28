@@ -167,3 +167,39 @@ test('source transform preview does not treat the Vitest wrapper as a source tra
   assert.equal(preview.sourceTransformPreviewStatus, 'UNSUPPORTED');
 });
 
+
+
+test('does not count mock hook methods as actual setup registrations', t => {
+  reportTestContext(t, {
+    initialState: { audit: 'setup-hook-call-classifier', fixture: 'synthetic source' },
+    inputData: {
+      mockMethod: 'beforeEach(callback) { ... }',
+      realHook: 'beforeEach(() => { ... })'
+    },
+    intermediateGateResults: [
+      { gate: 'hook-registration-classification', expected: 1, actual: 1, status: 'PASS' }
+    ],
+    expected: { setupHooks: 1, detected: 1, unresolved: 0 },
+    actual: { setupHooks: 1, detected: 1, unresolved: 0 }
+  });
+
+  const source = [
+    "import { test, beforeEach } from 'node:test';",
+    "const mockedHooks = { beforeEach(callback) { return callback; } };",
+    "let fixture;",
+    "beforeEach(() => { fixture = { id: 'synthetic-fixture' }; });",
+    "test('reads setup fixture', () => fixture.id);"
+  ].join('\n');
+  const preview = assessSourceTransformPreview(
+    'quality/setup-hook-mock-method.test.mjs',
+    source,
+    1,
+    { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' }
+  );
+
+  assert.equal(preview.setupHookTransformPreviewCases, 1);
+  assert.equal(preview.setupHookTransformPreviewDetectedCases, 1);
+  assert.equal(preview.setupHookTransformPreviewCapturedCases, 1);
+  assert.equal(preview.setupHookTransformPreviewUnresolvedCases, 0);
+  assert.equal(preview.sourceTransformPreviewStatus, 'PREVIEW_COMPLETE');
+});
