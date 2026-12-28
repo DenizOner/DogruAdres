@@ -271,6 +271,7 @@ export function pythonMethods(source) {
     }
     methods.push({
       name: match[2],
+      line: index + 1,
       hasContext: /report_test_context\s*\(/.test(lines.slice(index, end).join('\n')),
       hasInitialState: /initial_state\s*=/.test(lines.slice(index, end).join('\n')),
       hasInputData: /input_data\s*=/.test(lines.slice(index, end).join('\n')),
