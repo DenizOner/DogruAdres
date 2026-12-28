@@ -1376,8 +1376,10 @@ test('final preflight preserves every original readiness condition and requires 
     stageBlocked({ ...s, ...patch }, 'check')
   }
   // Missing GAP blocks only the final check, never pre-ci (GAP runs after CI settles).
-  stagePass({ ...s, comments: [review()] }, 'pre-ci')
-  stageBlocked({ ...s, comments: [review()] }, 'check')
+  const sourceOnly = { ...s, comments: [review()] }
+  sourceOnly.comments.push(requestComment(sourceOnly, 'review', 101))
+  stagePass(sourceOnly, 'pre-ci')
+  stageBlocked(sourceOnly, 'check')
 })
 
 test('presentation-only status comments do not churn feedback/evidence; substantive bot comments remain inventoried', () => {
