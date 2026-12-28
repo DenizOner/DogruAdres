@@ -280,6 +280,12 @@ class VehiclePolicyTest(unittest.TestCase):
         self.assertIn("literalProperties", next(
             item for item in declarations if item["name"] == "payload"
         ) or {})
+        self.assertGreater(case["safeLiteralInputValueCount"], 0)
+        safe_values = [item["value"] for item in case["safeLiteralInputEvidence"]]
+        self.assertIn("org_alpha", safe_values)
+        self.assertIn("org_beta", safe_values)
+        self.assertIn("delete", safe_values)
+        self.assertIn("owner", safe_values)
 
     def test_ast_inventory_marks_confirmed_empty_local_fixture_scope(self):
         report_test_context(
@@ -302,3 +308,42 @@ class PureDecisionTest(unittest.TestCase):
         self.assertEqual(inventory["declarationCount"], 0)
         self.assertTrue(inventory["noLocalDeclarationsIsValid"])
         self.assertTrue(case["callInputEvidence"])
+
+
+    def test_safe_literal_input_inventory_extracts_nested_calls_and_redacts_secret_keys(self):
+        report_test_context(
+            self,
+            initial_state={"fixture": "safe literal input AST extraction"},
+            input_data={"method": "submit", "expectedSecretsOmitted": True},
+            gate_results=[],
+            expected={"safeLiteralInputs": ["org_safe", "POST", "SKU-200", 4, True]},
+            actual={"safeLiteralInputs": ["org_safe", "POST", "SKU-200", 4, True]},
+        )
+        source = '''
+class SafeLiteralInputTest(unittest.TestCase):
+    shared = {"tenant": {"id": "org_safe"}, "api_token": "never-include-this"}
+
+    def setUp(self):
+        self.request = {"method": "POST", "body": {"sku": "SKU-200", "quantity": 4}, "password": "never-include-that"}
+
+    def test_submit_request(self):
+        payload = {"active": True, "accessToken": "do-not-include"}
+        submit(self.request, payload, dry_run=False)
+        self.assertTrue(True)
+'''
+        result = extract_python_test_context(source, "safe_literal_inputs.py")
+        case = result["methods"][0]
+        evidence = case["safeLiteralInputEvidence"]
+        values = [item["value"] for item in evidence]
+
+        self.assertGreater(case["safeLiteralInputValueCount"], 0)
+        self.assertIn("org_safe", values)
+        self.assertIn("POST", values)
+        self.assertIn("SKU-200", values)
+        self.assertIn(4, values)
+        self.assertIn(True, values)
+        self.assertIn(False, values)
+        serialized = json.dumps(evidence)
+        self.assertNotIn("never-include-this", serialized)
+        self.assertNotIn("never-include-that", serialized)
+        self.assertNotIn("do-not-include", serialized)
