@@ -82,8 +82,23 @@ function buildScenarioReport(fields = {}, event = 'TEST_CASE_PASS', context = nu
  const automatic = context?.automaticContext || {};
  const testName = fields.testName || context?.name || 'unnamed test scenario';
  const testFile = fields.testFile || context?.file || null;
- const scenario = fields.scenario || declared.scenario || automatic.scenario ||
-  { name: redactString(testName), source: 'terminal-scenario-report', file: testFile };
+ const scenarioCandidates=[
+  fields.scenario,
+  declared.scenario,
+  automatic.scenario,
+  context?.scenario
+ ];
+ // Empty objects are truthy in JavaScript but are not usable scenario
+ // records. Select the first candidate with a non-empty scenario name.
+ const scenario=scenarioCandidates.find(candidate=>
+  isDiagnosticObject(candidate)&&
+  typeof candidate.name==='string'&&
+  candidate.name.trim().length>0
+ )||{
+  name:redactString(testName),
+  source:'terminal-scenario-report',
+  file:testFile
+ };
  const initialState = fields.initialState ?? declared.initialState ?? automatic.initialState ??
   { captureSource: 'terminal-scenario-report-runtime', ...runtimeSnapshot() };
  const inputData = fields.inputData ?? declared.inputData ?? automatic.inputData ?? {};
