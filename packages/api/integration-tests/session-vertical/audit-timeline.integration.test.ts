@@ -1,9 +1,9 @@
 import { Client } from '@medusajs/framework/pg';
 import diagnostics from '../../../../quality/testing/diagnostics.cjs';
 const { reportTestContext } = diagnostics;
-import { randomBytes, randomUUID } from 'node:crypto';
-import { validateAuditIndexEnvelope, projectFoundationAuditEvent, matchesAuditIndexProjection } from '../../src/modules/dogruadres-audit-index/envelope';
-import { cursorKey, pagination, encodeCursor, decodeCursor, timelinePage, TimelineError } from '../../src/infrastructure/http/audit-timeline';
+import { randomBytes } from 'node:crypto';
+import { projectFoundationAuditEvent, matchesAuditIndexProjection } from '../../src/modules/dogruadres-audit-index/envelope';
+import { decodeCursor, timelinePage, TimelineError } from '../../src/infrastructure/http/audit-timeline';
 import { requireOrganizationAccess } from '../../src/infrastructure/http/authorization';
 import {
   claimAuditDelivery,
@@ -26,9 +26,19 @@ if (!DB_URL) {
 const CURSOR_KEY = process.env.DOGRUADRES_AUDIT_CURSOR_KEY || 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
 
+type AccessRequest = Parameters<typeof requireOrganizationAccess>[0];
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorField(error: unknown, field: string): unknown {
+  return typeof error === 'object' && error !== null ? Reflect.get(error, field) : undefined;
+}
+
 function createDeliveryManager(client: InstanceType<typeof Client>): DeliveryManager {
   return {
-    async execute(query: string, parameters: unknown[] = []): Promise<Record<string, any>[]> {
+    async execute(query: string, parameters: unknown[] = []) {
       let paramIdx = 1;
       const pgSql = query.replace(/\?/g, () => `$${paramIdx++}`);
       const res = await client.query(pgSql, parameters);
@@ -173,7 +183,7 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
         'INSERT INTO da_audit_event(id, actor_person_id, actor_type, actor_id, role_context, organization_id, action, module, resource, target_id, occurred_at, created_at, updated_at) VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW(), NOW())',
         [initEventId, ownerPersonId, 'user', 'usr_' + testRunId, 'owner', orgId, 'organization.provisioned', 'dogruadres-access', 'organization', orgId]
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('BEFORE ALL FAILED:', err);
       throw err;
     }
@@ -194,7 +204,7 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
     const triggers = await db.query(
       "SELECT tgname FROM pg_trigger WHERE tgrelid = 'da_audit_event'::regclass AND NOT tgisinternal ORDER BY tgname"
     );
-    const triggerNames = triggers.rows.map((r: any) => r.tgname);
+    const triggerNames = triggers.rows.map(r => r.tgname);
     expect(triggerNames).toContain('da_audit_event_append_only_rows');
     expect(triggerNames).toContain('da_audit_event_append_only_truncate');
 
@@ -202,9 +212,9 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
     let updateFailed = false;
     try {
       await db.query("UPDATE da_audit_event SET action = 'tampered' WHERE id = $1", [initEventId]);
-    } catch (e: any) {
+    } catch (e: unknown) {
       updateFailed = true;
-      expect(e.message).toContain('append-only');
+      expect(errorMessage(e)).toContain('append-only');
     }
     expect(updateFailed).toBe(true);
 
@@ -212,9 +222,9 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
     let deleteFailed = false;
     try {
       await db.query('DELETE FROM da_audit_event WHERE id = $1', [initEventId]);
-    } catch (e: any) {
+    } catch (e: unknown) {
       deleteFailed = true;
-      expect(e.message).toContain('append-only');
+      expect(errorMessage(e)).toContain('append-only');
     }
     expect(deleteFailed).toBe(true);
   });
@@ -367,9 +377,9 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
         'INSERT INTO da_audit_index_entry(id, source_module, source_event_id, envelope_version, organization_id, actor_person_id, actor_type, actor_id, action, resource, target_id, occurred_at, indexed_at, envelope, created_at, updated_at) VALUES($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW(), $11, NOW(), NOW())',
         ['da_idx_dup_' + testRunId, 'dogruadres-access', eventId, orgId, ownerPersonId, 'user', 'usr_x', 'organization.provisioned', 'organization', orgId, '{}']
       );
-    } catch (e: any) {
+    } catch (e: unknown) {
       duplicateRejected = true;
-      expect(e.message).toContain('unique');
+      expect(errorMessage(e)).toContain('unique');
     }
     expect(duplicateRejected).toBe(true);
 
@@ -435,14 +445,14 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
       async () => ({ organizationId: orgId, personId: ownerPersonId }),
       async (organizationId, limit, boundary) => {
         let sql = 'SELECT * FROM da_audit_index_entry WHERE organization_id = $1 AND deleted_at IS NULL';
-        const params: any[] = [organizationId];
+        const params: Array<string | number | Date> = [organizationId];
         if (boundary) {
           sql += ' AND (occurred_at < $2 OR (occurred_at = $2 AND id < $3))';
           params.push(new Date(boundary.occurred_at), boundary.id);
         }
         sql += ' ORDER BY occurred_at DESC, id DESC LIMIT ' + (limit + 1);
         const rows = await db.query(sql, params);
-        return rows.rows.map((r: any) => ({
+        return rows.rows.map((r) => ({
           id: r.id,
           source_module: r.source_module,
           source_event_id: r.source_event_id,
@@ -484,14 +494,14 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
       async () => ({ organizationId: orgId, personId: ownerPersonId }),
       async (organizationId, limit, boundary) => {
         let sql = 'SELECT * FROM da_audit_index_entry WHERE organization_id = $1 AND deleted_at IS NULL';
-        const params: any[] = [organizationId];
+        const params: Array<string | number | Date> = [organizationId];
         if (boundary) {
           sql += ' AND (occurred_at < $2 OR (occurred_at = $2 AND id < $3))';
           params.push(new Date(boundary.occurred_at), boundary.id);
         }
         sql += ' ORDER BY occurred_at DESC, id DESC LIMIT ' + (limit + 1);
         const rows = await db.query(sql, params);
-        return rows.rows.map((r: any) => ({
+        return rows.rows.map((r) => ({
           id: r.id,
           source_module: r.source_module,
           source_event_id: r.source_event_id,
@@ -531,7 +541,7 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
           getOrganization: async () => ({ id: orgId, status: 'active' }),
         })
       }
-    } as any);
+    } as unknown as AccessRequest);
 
     // Owner allowed
     const ownerRes = await requireOrganizationAccess(createReq('owner_1', 'owner'), orgId, 'audit.timeline.read');
@@ -545,9 +555,9 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
     let memberFailed = false;
     try {
       await requireOrganizationAccess(createReq('member_1', 'member'), orgId, 'audit.timeline.read');
-    } catch (e: any) {
+    } catch (e: unknown) {
       memberFailed = true;
-      expect(e.type).toBe('forbidden');
+      expect(errorField(e, 'type')).toBe('forbidden');
     }
     expect(memberFailed).toBe(true);
 
@@ -555,7 +565,7 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
     let revokedFailed = false;
     try {
       await requireOrganizationAccess(createReq('revoked_1', 'owner', 'revoked'), orgId, 'audit.timeline.read');
-    } catch (e: any) {
+    } catch {
       revokedFailed = true;
     }
     expect(revokedFailed).toBe(true);
@@ -593,11 +603,11 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
         },
         () => CURSOR_KEY
       );
-    } catch (e: any) {
+    } catch (e: unknown) {
       outageCaught = true;
       expect(e).toBeInstanceOf(TimelineError);
-      expect(e.status).toBe(503);
-      expect(e.message).toBe('Audit timeline unavailable');
+      expect(errorField(e, 'status')).toBe(503);
+      expect(errorMessage(e)).toBe('Audit timeline unavailable');
     }
     expect(outageCaught).toBe(true);
   });
