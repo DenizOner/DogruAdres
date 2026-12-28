@@ -28,7 +28,8 @@ class TestUnittestDiagnostics(unittest.TestCase):
         })
         self.assertEqual(result["password"], "[REDACTED]")
         self.assertEqual(_snapshot("password=secret-value").split("=")[-1], "[REDACTED]")
-        self.assertNotIn("secret-value", _snapshot("postgres://synthetic:secret-value@localhost/test"))
+        for scheme in ("postgres", "postgresql", "mysql", "redis", "mongodb", "https"):
+            self.assertNotIn("secret-value", _snapshot(f"{scheme}://synthetic:secret-value@localhost/test"))
         self.assertEqual(result["nested"]["api_token"], "[REDACTED]")
         self.assertEqual(result["items"]["length"], 100)
         self.assertEqual(len(result["items"]["values"]), 20)
