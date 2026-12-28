@@ -177,20 +177,34 @@ const restampGap = s => {
     catch { /* unsettled or blocked evidence cannot receive a verified learning attestation */ }
   }
   const checkpointVersion = refreshed ? learningCheckpointVersion(s.body) : null
-  const previousIndex = s.comments.findIndex(c => /^TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
-  const previous = previousIndex >= 0 ? s.comments[previousIndex] : comment('', 2, done)
-  const feedback_dispositions = feedbackSourceInventory(s).items.map(item => ({
-    key: item.key, version: item.version, status: item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
-    evidence: 'Fixture: exact source feedback was inspected and adjudicated.'
-  }))
-  const currentRequestKey = qualityRequestKey(s, 'gap')
-  const gapReport = gap({ feedbackVersion: gapFeedbackVersion(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
-    feedback_dispositions: JSON.stringify(feedback_dispositions), request_key: currentRequestKey,
+  const previous = s.comments
+    .filter(c => /^TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
+    .sort((a, b) => Date.parse(a.updated_at ?? 0) - Date.parse(b.updated_at ?? 0))
+    .at(-1) ?? null
+  const previousRegistry = previous?.body.split('\n')
+    .find(line => line.startsWith('finding_registry:'))?.slice('finding_registry:'.length).trim() ?? '[]'
+  const feedback_dispositions = feedbackSourceInventory(s).items
+    .filter(item => !item.automaticDisposition)
+    .map(item => ({
+      key: item.key, version: item.version,
+      status: item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
+      evidence: 'Fixture: exact source feedback was inspected and adjudicated.'
+    }))
+  const latestId = Math.max(100, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
+  const requestKey = qualityRequestKey(s, 'gap')
+  if (!hasQualityRequest(s, 'gap', requestKey))
+    s.comments.push(requestComment(s, 'gap', latestId + 1))
+  const laterThanPrevious = previous && Date.parse(previous.updated_at) >= Date.parse(late)
+    ? new Date(Date.parse(previous.updated_at) + 1000).toISOString() : late
+  const gapReport = gapFor(s, {
+    feedback_dispositions: JSON.stringify(feedback_dispositions),
+    resolves: previous ? version(previous) : 'none',
+    finding_registry: previousRegistry,
     learning_checkpoint: checkpointVersion ? 'VERIFIED' : 'INCOMPLETE',
-    learning_checkpoint_version: checkpointVersion ?? 'NONE' }, previous.id, previous.updated_at)
-  if (previousIndex >= 0) s.comments[previousIndex] = gapReport
-  else s.comments.push(gapReport)
-  if (!hasQualityRequest(s, 'gap', currentRequestKey)) s.comments.push(requestComment(s, 'gap', 103))
+    learning_checkpoint_version: checkpointVersion ?? 'NONE'
+  }, latestId + 2, laterThanPrevious)
+  // Historical receipts remain byte-for-byte intact; the new receipt is appended.
+  s.comments.push(gapReport)
   return s
 }
 const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return restampGap(s) }
@@ -774,20 +788,25 @@ test('stable finding IDs must survive report-level reconciliation', () => {
   assert.equal(parseFindingRegistry(JSON.stringify([{ ...validFingerprint, summary:'Changed meaning without changing fingerprint.' }]), 'REV'), null,
     'fingerprint must bind the stable ID, severity and canonical summary')
   const s = good()
-  const negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 40, late)
+  const negative = reviewFor(s, { verdict:'CHANGES REQUIRED', findings:'Defect' }, 40, late)
   s.comments.push(negative)
-  const reportOnlyResolution = review({ resolves:version(negative), findings:'none', finding_registry:'[]' }, 41,
-    '2026-01-01T00:03:00Z')
+  const reportOnlyResolution = reviewFor(s, {
+    resolves:version(negative), findings:'none', finding_registry:'[]'
+  }, 41, '2026-01-01T00:03:00Z')
   s.comments.push(reportOnlyResolution)
   blocked(s, 'PR-READY-03')
-  const stableResolution = review({ resolves:version(negative), findings:'none',
+  const stableResolution = reviewFor(s, {
+    resolves:version(negative)+','+version(reportOnlyResolution), findings:'none',
     finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
       resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
-        'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 42,
-    '2026-01-01T00:04:00Z')
+        'quality/automation/review-gate.test.mjs: regression test passes'] }])
+  }, 42, '2026-01-01T00:04:00Z')
   s.comments.push(stableResolution)
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  // New receipts change the exact checkpoint receipt-set binding; re-analyze
+  // only after the complete immutable audit history is reconciled.
+  s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final'))
   const inventory = feedbackInventory(s)
   const oldReceipt = inventory.items.find(item => item.key === 'conversation:40')
   const oldFinding = inventory.items.find(item => item.key === 'finding:conversation:40:REV-FIXTURE')
@@ -880,7 +899,7 @@ test('all readiness constraints remain fail closed', () => {
     [{ behind:1 },'PR-READY-06'], [{ state:'MERGED' },'PR-READY-06']]) blocked({ ...good(), ...patch }, id)
 })
 test('learning follows review feedback; GAP separately binds the checkpoint digest', () => {
-  for (const change of [s => s.comments.push(review({}, 3, late)), s => s.comments[0].updated_at = late,
+  for (const change of [s => s.comments.push(reviewFor(s, {}, 3, late)), s => s.comments[0].updated_at = late,
     s => s.inline.push({id:5, body:'New material finding'}), s => s.threads.push({id:'x', isResolved:true}),
     s => s.submitted.push({id:6, body:'New review'})]) {
     const s = good(); change(s); blocked(s, 'PR-READY-08')
@@ -1181,26 +1200,30 @@ test('response lost after successful write: fresh retry leaves one unchanged slo
 test('trusted ordinary feedback invalidates final learning until reanalysis', () => {
   const s = good(), old = analyzed(s)
   const feedback = comment('Material finding requires reconsideration', 31, late)
+  const priorReview = s.comments[0]
   s.comments.push(feedback)
   blocked(s,'PR-READY-08')
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
   const item = feedbackSourceInventory(s).items.find(x => x.key === 'conversation:31')
-  s.comments[0] = reviewFor(s, {
+  s.comments.push(reviewFor(s, {
+    resolves:version(priorReview),
     feedback_dispositions: JSON.stringify([{ key:item.key, version:item.version, status:'fixed',
       evidence:'The new feedback was checked against the current source and regression proof.' }])
-  }, 32, late)
+  }, 32, late))
   restampGap(s)
   s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
   assert.deepEqual(evaluate(s).failures,[])
   feedback.body = 'Updated finding disposition'
   blocked(s,'PR-READY-08')
   const fresh = good()
+  const priorReview = fresh.comments[0]
   fresh.comments.push({...feedback,author_association:'NONE'})
   const externalItem = feedbackSourceInventory(fresh).items.find(x => x.key === 'conversation:31')
-  fresh.comments[0] = reviewFor(fresh, {
+  fresh.comments.push(reviewFor(fresh, {
+    resolves:version(priorReview),
     feedback_dispositions: JSON.stringify([{ key:externalItem.key, version:externalItem.version, status:'informational',
       evidence:'External feedback was reviewed and does not establish an actionable defect.' }])
-  }, 32, late)
+  }, 32, late))
   restampGap(fresh)
   fresh.body = writeSlot(fresh.body,makeRecord(fresh,analyzed(fresh),'final'))
   assert.deepEqual(evaluate(fresh).failures,[])
@@ -3186,7 +3209,7 @@ test('aggregate feedbackVersion makes per-item hashes optional without allowing 
   assert.ok(evaluateStage(s, 'pre-review', staleAggregate).failures.includes('PR-FEEDBACK-IDENTITY'))
 
   const changed = structuredClone(s)
-  changed.comments[0].body += '\\nA newly added reviewer detail.'
+  changed.comments.find(c => c.id === 30).body += '\\nA newly added reviewer detail.'
   assert.ok(evaluateStage(changed, 'pre-review', compact).failures.includes('PR-FEEDBACK-IDENTITY'))
 
   const wrongItemVersion = structuredClone(compact)
