@@ -275,18 +275,18 @@ export function validateTestSource(path, source, diff = null) {
   }
 
   const apiJest = path.startsWith('packages/api/src/');
-  const usesVitest = /from\\s+['"]vitest['"]/.test(source) || /vitest-test\\.mjs/.test(source);
-  const usesBun = /from\\s+['"]bun:test['"]/.test(source) || /\\.bun\\.test\\./i.test(path);
-  const usesNode = /from\\s+['"]node:test['"]/.test(source);
-  const nodeTest = usesNode || /(?:quality\\/|packages\\/api\\/integration-tests\\/|packages\\/api\\/scripts\\/)/.test(path);
-  if (hasAddedCases && apiJest && !/jest-test\\.mjs|reportTestContext/.test(source)) {
+  const usesVitest = /from\s+['"]vitest['"]/.test(source) || /vitest-test\.mjs/.test(source);
+  const usesBun = /from\s+['"]bun:test['"]/.test(source) || /\.bun\.test\./i.test(path);
+  const usesNode = /from\s+['"]node:test['"]/.test(source);
+  const nodeTest = usesNode || /(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path);
+  if (hasAddedCases && apiJest && !/jest-test\.mjs|reportTestContext/.test(source)) {
     // Jest diagnostics are guaranteed globally by packages/api/jest.config.js.
     // Explicit reportTestContext remains mandatory in the new callback above.
-  } else if (hasAddedCases && usesVitest && !/vitest-test\\.mjs/.test(source)) {
+  } else if (hasAddedCases && usesVitest && !/vitest-test\.mjs/.test(source)) {
     issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Vitest tests must use quality/testing/vitest-test.mjs and declare reportTestContext() inside each callback.' });
-  } else if (hasAddedCases && usesBun && !/bun-test\\.mjs/.test(source)) {
+  } else if (hasAddedCases && usesBun && !/bun-test\.mjs/.test(source)) {
     issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Bun tests must use quality/testing/bun-test.mjs and declare reportTestContext() inside each callback.' });
-  } else if (hasAddedCases && nodeTest && !/node-test\\.mjs|createDiagnosticTest/.test(source)) {
+  } else if (hasAddedCases && nodeTest && !/node-test\.mjs|createDiagnosticTest/.test(source)) {
     issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Node tests must use the shared testing/node-test.mjs adapter.' });
   }
   return issues;
