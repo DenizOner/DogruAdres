@@ -4,11 +4,11 @@ DoğruAdres testleri ortak da-test-diagnostic-v1 şemasını kullanır. CI test 
 
 ## Kapsam
 
-- Node node:test: runner `--import` ile node-preload.mjs yükler; bütün `node:assert` / `node:assert/strict` çağrıları GATE_RESULT üretir. node-test.mjs adaptörü ek test bağlamını, özel reporter test-vakası başlangıç ve bitişini kaydeder.
-- Vitest: `vitest-test.mjs` wraps `test` / `it` callbacks in the shared AsyncLocalStorage context and records each case start, completion, file, callback inputs and matcher gate.
-- Jest: jest-diagnostics-setup.cjs her test başlangıcını, `expect()` matcher sarmalayıcısı her matcher kararını ve jest-diagnostics-reporter.cjs test-vakası bitişi/hata ayrıntılarını toplar. API Jest config'i setup ve reporter'ı varsayılan reporter yanında çalıştırır.
+- Node node:test: runner `--import` ile node-preload.mjs yükler; hem `node:assert` / `node:assert/strict` assertion'larını hem de doğrudan `node:test` named `test` / `it` kayıtlarını sarmalar. Böylece eski dosyalar da callback girdileri, test başlığı, kaynak dosya/satır, assertion gate'leri ve test kimliğiyle ilişkilendirilir. Açık `node-test.mjs` adaptörü aynı mekanizmayı yeni testler için sunar.
+- Vitest: `vitest-test.mjs` wraps `test` / `it` callbacks in the shared AsyncLocalStorage context; `expect()` matcher'ları da ortak adaptörle sarılır. Her matcher'ın beklenen/gerçek değerleri ve PASS/FAIL gate kaydı aynı test vakasının bağlamında tutulur.
+- Jest: jest-diagnostics-setup.cjs test adından ve dosyasından deterministik vaka kimliği üretir; `expect()` matcher sarmalayıcısı bu kimliği reporter ile paylaşır. jest-diagnostics-reporter.cjs vaka bitişi, fixture/hata bağlamı ve sonuçları aynı kimlikle toplar. API Jest config'i setup ve reporter'ı varsayılan reporter yanında çalıştırır.
 - Bun test: runner.mjs her test komutuna `bun-preload.mjs` ekler. Pinned Bun 1.4.2'de `beforeEach` / `afterEach` hook'ları test kimliğini sağlamadığı için lifecycle kaydı `bun-test.mjs` içindeki `createDiagnosticTest()` wrapper'ında üretilir; gerçek test adı, kaynak dosya, başlangıç durumu, callback girdisi, süre, PASS/FAIL ve hata bağlamı kaydedilir. Preload matcher sonuçlarını AsyncLocalStorage test kimliğine bağlar. Adapter kullanmayan eski native Bun testleri JUnit raporundan test adı, dosya, satır, süre, beklenen/gerçek ve nihai durum alanlarıyla ortak kayda dönüştürülür; bu kayıtlar `native-junit-fallback` olarak açıkça işaretlenir. JUnit raporu oluşmazsa veya testcase içermiyorsa başarılı exit kodu verilmez.
-- Python unittest: unittest_diagnostics.py başlangıç/sonuç ve traceback'i yazar; `TestCase.assert*` çağrıları otomatik GATE_RESULT üretir. `assertRaises` / `assertLogs` gibi context manager assertion'ları da çıkışta kaydedilir.
+- Python unittest: unittest_diagnostics.py başlangıç/sonuç ve traceback'i yazar; `TestCase.assert*` çağrıları otomatik GATE_RESULT üretir. Fixture snapshot'ı ve her assertion gate'i aktif testin testId/testName/testFile kimliği altında tutulur. `assertRaises` / `assertLogs` gibi context manager assertion'ları da çıkışta kaydedilir.
 - Tekil gerçek kabul komutları (PostgreSQL, browser, k6, Stryker vb.): komut/ortam, terminal PASS/FAIL/BLOCKED/SKIP gate satırları, gerçek exit code ve stdout/stderr hata bağlamı toplanır. Bu kayıtlar gerçek kabul kanıtının yerine geçmez.
 
 ## Yeni test yazma kuralı
@@ -28,6 +28,16 @@ test('expired invitation is rejected', async t => {
   reportGateResult('expired-invitation-response', { httpStatus: 410 }, { httpStatus: 410 });
 });
 ~~~
+
+## Tüm depo senaryo bağlamı envanteri
+
+`audit-test-scenario-coverage.mjs <base-sha> <head-sha>` exact iki commit ağacındaki bütün takip edilen test dosyalarını okur. Her dosya için test kaydı/metot sayısını, açık senaryo bağlamı bildirimlerini, parametreli kayıtları, kullanılan otomatik adaptörü ve kapsam derecesini raporlar:
+
+- `FULL_AUTO`: test-vaka kimliği ve yaşam döngüsü yanında matcher/assertion gate'leri de aynı vaka bağlamına bağlanır.
+- `PARTIAL`: test adı/sonucu kaydedilir; ancak assertion veya senaryo bağının tamamı garanti edilmez.
+- `UNVERIFIED`: dosyanın kullandığı framework/runner için ortak bağlamlandırma doğrulanamamıştır.
+
+Rapor `repo-scenario-audit.json` olarak üretilir ve Foundation CI artifact'ine eklenir. Bu envanter kaynak koddan statik bir değerlendirmedir; bir testin o CI koşusunda gerçekten çalıştırıldığını kanıtlamaz. Çalıştırma kanıtı RUN_START/RUN_FINISH ve test-vaka kayıtlarıyla ayrıca değerlendirilir.
 
 ## JSONL ve güvenlik
 
