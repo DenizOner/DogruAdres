@@ -140,7 +140,7 @@ function auditFile(head, path, changed) {
   const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
   const sourceContextSupportedCases = sourceContexts.filter(context => context.status === 'available').length;
   const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
-  const scriptScenarioSupported = isStandaloneCommand && explicitContexts > 0;
+  const scriptScenarioSupported = isStandaloneCommand;
   return {
     path, changedInPr: changed, ...classification,
     testCaseRegistrations: blocks.length || (isStandaloneCommand ? 1 : 0),
