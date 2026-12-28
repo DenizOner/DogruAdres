@@ -51,9 +51,17 @@ const codexUsageLimitComment = c => c?.user?.type === 'Bot' &&
   c?.user?.login === 'chatgpt-codex-connector[bot]' &&
   /^You have reached your Codex usage limits for code reviews\. You can see your limits in the \[Codex usage dashboard\]\(https:\/\/chatgpt\.com\/codex\/cloud\/settings\/usage\)\.$/.test(String(c.body ?? '').trim())
 const codexReviewStatusComment = c => bot(c) && marked(c, CODEX)
-export const qualityControlComment = c => typeof c?.body === 'string' &&
-  (c.body.startsWith(QUALITY_STATUS_MARKER) ||
-    c.body.split('\n').some(line => line.startsWith(QUALITY_REQUEST_MARKER)))
+export const qualityControlComment = c => {
+  // Only comments authored by the genuine GitHub Actions App may be treated as
+  // orchestration metadata. A maintainer must never lose a comment merely by
+  // copying a hidden marker into ordinary feedback.
+  if (c?.user?.type !== 'Bot' || c?.user?.login !== 'github-actions[bot]' ||
+      c?.user?.id !== GITHUB_ACTIONS_BOT_ID || typeof c.body !== 'string') return false
+  const lines = c.body.split(/\r?\n/)
+  const requestMarkers = lines.filter(line =>
+    line.startsWith(QUALITY_REQUEST_MARKER) && line.endsWith(' -->'))
+  return lines[0] === QUALITY_STATUS_MARKER || requestMarkers.length === 1
+}
 const presentationOnlyStatusComment = c =>
   codecovStatusComment(c) || codexUsageLimitComment(c) ||
   codexReviewStatusComment(c) || qualityControlComment(c)
@@ -1175,7 +1183,7 @@ export function qualityAssessmentFromAuditReports(s) {
       ...(chosen.issue === undefined ? {} : { issue: chosen.issue }),
       ...(chosen.owner === undefined ? {} : { owner: chosen.owner }) })
   }
-  return { pr: inventory.pr, head: inventory.head, base: inventory.base,
+  return { pr: inventory.pr, head: inventory.head, base: inventory.base, main: inventory.main,
     feedbackVersion: inventory.feedbackVersion, mode: 'normal', dispositions }
 }
 export function buildQualityRequestComment(s, stage) {
@@ -1877,7 +1885,7 @@ export function evaluateStage(s, stage, assessment) {
   const a = assessment
   const mode = a?.mode
   fail(a?.pr === inventory.pr && a?.head === inventory.head && a?.base === inventory.base &&
-    a?.feedbackVersion === inventory.feedbackVersion, 'PR-FEEDBACK-IDENTITY')
+    a?.main === inventory.main && a?.feedbackVersion === inventory.feedbackVersion, 'PR-FEEDBACK-IDENTITY')
   fail(mode === 'normal' || (stage === 'pre-review' && mode === 'reconcile'), 'PR-FEEDBACK-MODE')
   const entries = Array.isArray(a?.dispositions) ? a.dispositions : []
   const byKey = new Map()
@@ -1937,7 +1945,7 @@ export function evaluateStage(s, stage, assessment) {
   }
   if (stage === 'pre-ready') fail(s.draft === true, 'PR-FEEDBACK-READY-REQUIRES-DRAFT')
   return { failures, mode: reconciliation ? 'reconcile' : 'normal', pr: inventory.pr,
-    head: inventory.head, base: inventory.base, feedbackVersion: inventory.feedbackVersion }
+    head: inventory.head, base: inventory.base, main: inventory.main, feedbackVersion: inventory.feedbackVersion }
 }
 
 export function makeRecord(s, input, phase) {
