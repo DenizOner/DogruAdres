@@ -403,11 +403,14 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
    if(testBlock)matchMethod='DUPLICATE_TITLE_DISAMBIGUATED_BY_SOURCE_LINE';
   }
  }
- let registrationLine=testBlock?.line??(Number.isInteger(sourceLine)?sourceLine:null);
- let registrationLineSource=testBlock
+ const reportedLine=Number.isInteger(sourceLine)&&sourceLine>0&&sourceLine<=lines.length?sourceLine:null;
+ const registrationLine=testBlock?.line??null;
+ const contextLine=registrationLine??reportedLine;
+ const registrationLineSource=testBlock
   ? (matchMethod==='EXACT_REGISTRATION_LINE'?'framework-registration-location':'source-context-resolution')
-  : 'unresolved';
- const lineIndex=registrationLine?registrationLine-1:lines.length-1,registrationOffset=testBlock?.open??(registrationLine?original.split(/\r?\n/).slice(0,lineIndex).join('\n').length:-1);
+  : reportedLine!==null?'reported-source-line-unmatched':'unresolved';
+ const lineIndex=contextLine?contextLine-1:lines.length-1;
+ const registrationOffset=testBlock?.open??(contextLine?sourceOffsetForLine(contextLine):-1);
  const suiteBlocks=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.bodyEnd>registrationOffset&&block.bodyStart<registrationOffset).sort((a,b)=>a.bodyStart-b.bodyStart);
  const suitePath=suiteBlocks.map(block=>({name:block.title||'unnamed suite',line:block.line}));
  const setupBlocks=allBlocks.filter(block=>
@@ -449,9 +452,9 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const fingerprintStart=Math.max(0,lineIndex-100),fingerprintEnd=Math.min(lines.length,lineIndex+140);
  const sourceFingerprint=crypto.createHash('sha256').update(lines.slice(fingerprintStart,fingerprintEnd).join('\n')).digest('hex').slice(0,16);
  return{
-  status:testBlock?'available':'unavailable',sourceFile,
-  testName:redactString(testName||''),registrationLine,registrationLineSource,
-  sourceMapping:{matched:Boolean(testBlock),matchMethod,reportedLine:Number.isInteger(sourceLine)?sourceLine:null,registrationLine:testBlock?.line??null,scenarioTitle:testBlock?.title??null,scenarioName:redactString(testName||'')},suitePath,
+  status:testBlock?'available':reportedLine!==null?'partial':'unavailable',sourceFile,
+  testName:redactString(testName||''),registrationLine,reportedLine,registrationLineSource,
+  sourceMapping:{matched:Boolean(testBlock),matchMethod,reportedLine,registrationLine:testBlock?.line??null,scenarioTitle:testBlock?.title??null,scenarioName:redactString(testName||'')},suitePath,
   setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
   setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,
   nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
