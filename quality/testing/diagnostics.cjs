@@ -891,6 +891,87 @@ function contextImportedJsonEvidence(source,testFile,testBlock){
  }
  return imported.slice(0,240);
 }
+function contextLocalHelperDefinitions(source,masked){
+ const definitions=[],seen=new Set();
+ const add=(name,line,start,end,kind)=>{
+  if(!name||start<0||end<=start||seen.has(name))return;
+  seen.add(name);
+  definitions.push({name,line,start,end,kind});
+ };
+ const functions=/\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g;
+ for(const match of masked.matchAll(functions)){
+  const open=masked.indexOf('(',match.index),close=contextMatchingDelimiter(masked,open,'(',')');
+  if(close<0)continue;
+  let brace=close+1;
+  while(brace<masked.length&&/\s/.test(masked[brace]))brace++;
+  if(masked[brace]!== '{'){
+   while(brace<masked.length&&masked[brace]!=='{'&&masked[brace]!==';')brace++;
+  }
+  if(masked[brace]!=='{')continue;
+  const bodyEnd=contextMatchingDelimiter(masked,brace,'{','}');
+  if(bodyEnd<0)continue;
+  add(match[1],source.slice(0,match.index).split(/\r?\n/).length,brace+1,bodyEnd,'function-declaration');
+ }
+ const variables=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g;
+ for(const match of masked.matchAll(variables)){
+  const name=match[1];
+  if(seen.has(name))continue;
+  const expressionStart=match.index+match[0].length;
+  const statementEnd=contextStatementEnd(masked,expressionStart,masked.length);
+  const region=masked.slice(expressionStart,statementEnd);
+  const arrow=region.indexOf('=>');
+  if(arrow<0)continue;
+  let bodyStart=expressionStart+arrow+2;
+  while(bodyStart<statementEnd&&/\s/.test(masked[bodyStart]))bodyStart++;
+  if(masked[bodyStart]==='{'){
+   const bodyEnd=contextMatchingDelimiter(masked,bodyStart,'{','}');
+   if(bodyEnd>bodyStart)add(name,source.slice(0,match.index).split(/\r?\n/).length,bodyStart+1,bodyEnd,'arrow-function');
+  }else{
+   add(name,source.slice(0,match.index).split(/\r?\n/).length,bodyStart,statementEnd,'arrow-expression');
+  }
+ }
+ return definitions;
+}
+function contextHelperReturnEvidence(source,masked,testBlock,callInputEvidence){
+ if(!testBlock||testBlock.bodyStart<0||testBlock.bodyEnd<=testBlock.bodyStart)return[];
+ const definitions=contextLocalHelperDefinitions(source,masked);
+ if(!definitions.length)return[];
+ const byName=new Map(definitions.map(item=>[item.name,item]));
+ const pending=(callInputEvidence||[]).map(item=>item.callee.split('.').at(-1)).filter(Boolean);
+ const visited=new Set(),results=[];
+ while(pending.length&&visited.size<24&&results.length<240){
+  const name=pending.shift();
+  if(visited.has(name))continue;
+  visited.add(name);
+  const definition=byName.get(name);
+  if(!definition)continue;
+  const region=masked.slice(definition.start,definition.end);
+  const returnPattern=/\breturn\b/g;
+  for(const match of region.matchAll(returnPattern)){
+   let start=definition.start+match.index+match[0].length;
+   while(start<definition.end&&/\s/.test(source[start]))start++;
+   if(start>=definition.end)continue;
+   const end=contextStatementEnd(masked,start,definition.end);
+   if(end<=start)continue;
+   const evidence=contextSafeLiteralEvidence(source,masked,start,end,'helper-return:'+name);
+   for(const item of evidence){
+    results.push({...item,source:'local-helper-return:'+name,line:source.slice(0,start).split(/\r?\n/).length});
+    if(results.length>=240)break;
+   }
+   const returnedCalls=contextCallInputEvidence(source,masked,start,end);
+   for(const call of returnedCalls){
+    const nested=call.callee.split('.').at(-1);
+    if(byName.has(nested)&&!visited.has(nested)&&pending.length<24)pending.push(nested);
+   }
+   if(results.length>=240)break;
+  }
+  if(definition.kind==='arrow-expression'&&!/\breturn\b/.test(region)){
+   const evidence=contextSafeLiteralEvidence(source,masked,definition.start,definition.end,'helper-return:'+name);
+   for(const item of evidence)results.push({...item,source:'local-helper-return:'+name,line:definition.line});
+  }
+ }
+ return results.slice(0,240);
+}
 function sourceScenarioContext(testFile,testName,sourceLine=null){
  const fallback={
   status:'unavailable',sourceFile:testFile?redactString(testFile):null,registrationLine:null,
@@ -983,6 +1064,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   name,line:testBlock.line,scope:'test-callback-parameter',declarationKind:'callback-parameter',kind:'callback-parameter'
  }));
  const callInputEvidence=testBlock&&testBlock.bodyStart>=0?contextCallInputEvidence(original,masked,testBlock.bodyStart,testBlock.bodyEnd):[];
+ const helperReturnInputEvidence=contextHelperReturnEvidence(original,masked,testBlock,callInputEvidence);
  const testBodyEvidence=testBlock?{
   title:testBlock.title??testBlock.titleExpression?.display??null,
   titleDynamic:Boolean(!testBlock.title),titleExpression:testBlock.titleExpression??null,
@@ -1030,7 +1112,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  );
  const safeLiteralInputEvidence=[...bindingSafeLiteralEvidence,...callSafeLiteralEvidence,
   ...parameterizedInputEvidence.map(item=>({...item,source:'parameterized-case-data',line:testBlock?.line})),
-  ...importedJsonInputEvidence
+  ...importedJsonInputEvidence,...helperReturnInputEvidence
  ].filter(item=>item&&item.value!=='[REDACTED]').slice(0,240);
  const safeLiteralInputValueCount=safeLiteralInputEvidence.length;
  const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>
@@ -1061,7 +1143,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
   setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,fixtureDeclarationInventory,
   callInputEvidence,parameterizedInputEvidence,importedJsonInputEvidence,
-  safeLiteralInputEvidence,safeLiteralInputValueCount,
+  helperReturnInputEvidence,safeLiteralInputEvidence,safeLiteralInputValueCount,
   nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
   fixtureStateCapture:{
    status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':testBlock?'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES':'SOURCE_IDENTIFIERS_ONLY',
