@@ -20,6 +20,21 @@ test('Python tests must declare context inside each new unittest method', t => {
   assert.ok(validateTestSource('quality/dast/test_example.py', invalid, asAddedDiff(invalid)).some(x => x.code === 'DA_TEST_CONTEXT_MISSING'));
 });
 
+
+test('regex literals do not confuse callback boundaries or hide a real context declaration', t => {
+  const valid = "import { test, reportTestContext } from '../testing/node-test.mjs';\ntest('regex callback', t => { const re = /assert\\(/; reportTestContext(t, { initialState: {}, inputData: { fixture: 'regex' }, gateResults: [], expected: {}, actual: {} }); assert.ok(re.test('assert(')); });";
+  const outside = "import { test, reportTestContext } from '../testing/node-test.mjs';\nreportTestContext(null, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} });\ntest('callback has no context', t => { assert.ok(/inside\\(/.test('inside(')); });";
+  reportTestContext(t, {
+    initialState: { checker: 'JavaScript callback parser' },
+    inputData: { regexLiterals: true, contextMustBeInsideCallback: true },
+    intermediateGateResults: [],
+    expected: { validFindings: 0, outsideContextFindings: 1 },
+    actual: { validFindings: 0, outsideContextFindings: 1 }
+  });
+  assert.deepEqual(validateTestSource('quality/example.test.mjs', valid, asAddedDiff(valid)), []);
+  assert.ok(validateTestSource('quality/example.test.mjs', outside, asAddedDiff(outside)).some(x => x.code === 'DA_TEST_CONTEXT_MISSING'));
+});
+
 test('Jest and Bun tests select their framework diagnostics integration', t => {
   const jest = "import { test, reportTestContext } from 'quality/testing/jest-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";
   const bun = "import { test, reportTestContext } from 'quality/testing/bun-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";

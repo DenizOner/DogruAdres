@@ -10,6 +10,15 @@ export function isTestPath(path) { return TEST_PATH.test(path); }
 // Mask literals and comments while preserving offsets and line breaks.
 // A documentation sample or fixture string can therefore never count as a
 // real reportTestContext() call.
+function regexCanStart(chars, index) {
+  let previous = index - 1;
+  while (previous >= 0 && /\s/.test(chars[previous])) previous--;
+  if (previous < 0) return true;
+  if ("=(:,[!&|?;{}>".includes(chars[previous])) return true;
+  const prefix = chars.slice(Math.max(0, previous - 24), previous + 1).join('');
+  return /\b(?:return|throw|case|delete|void|typeof|instanceof|in|of|yield|await)\s*$/.test(prefix);
+}
+
 function maskNonCode(source) {
   const chars = String(source).split('');
   let state = 'code', quote = '';
@@ -18,6 +27,7 @@ function maskNonCode(source) {
     if (state === 'code') {
       if (c === '/' && next === '/') { chars[i] = chars[i + 1] = ' '; i++; state = 'line'; }
       else if (c === '/' && next === '*') { chars[i] = chars[i + 1] = ' '; i++; state = 'block'; }
+      else if (c === '/' && regexCanStart(chars, i)) { chars[i] = ' '; state = 'regex'; }
       else if (c === '"' || c === "'" || c.charCodeAt(0) === 96) { quote = c; chars[i] = ' '; state = 'string'; }
     } else if (state === 'line') {
       if (c === '\n') state = 'code'; else chars[i] = ' ';
@@ -31,6 +41,21 @@ function maskNonCode(source) {
       } else if (c === quote) {
         chars[i] = ' '; state = 'code';
       } else if (c !== '\n') chars[i] = ' ';
+    } else if (state === 'regex' || state === 'regex-class') {
+      if (c === '\\') {
+        chars[i] = ' ';
+        if (next !== undefined && next !== '\n') chars[++i] = ' ';
+      } else if (state === 'regex' && c === '[') {
+        chars[i] = ' '; state = 'regex-class';
+      } else if (state === 'regex-class' && c === ']') {
+        chars[i] = ' '; state = 'regex';
+      } else if (state === 'regex' && c === '/') {
+        chars[i] = ' '; state = 'code';
+      } else if (c !== '\n') {
+        chars[i] = ' ';
+      } else {
+        state = 'code';
+      }
     }
   }
   return chars.join('');

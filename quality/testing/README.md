@@ -12,7 +12,7 @@ DoğruAdres testleri ortak da-test-diagnostic-v1 şemasını kullanır. CI test 
 
 ## Yeni test yazma kuralı
 
-Node testlerinde node-test.mjs, Jest testlerinde jest-test.mjs, Bun testlerinde bun-test.mjs içinden test/it içe aktarın. **Eklenen her test vakası** kendi callback'i içinde reportTestContext() çağırmalı; Python unittest testlerinde her yeni test metodu report_test_context() çağırmalıdır. CI PR sözleşmesi eklenen test ve bağlam çağrılarının sayısını karşılaştırır. initialState başlangıç fixture/bağımlılık durumunu, inputData sentetik senaryo girdilerini, intermediateGateResults ara kararları, expected ve actual ise kontrol edilen sonucu içermelidir. Assertion sonuçları da GATE_RESULT kayıtlarına dönüştürülür. Girdiler sentetik ve hassasiyetsiz olmalıdır.
+Node testlerinde node-test.mjs, Jest testlerinde jest-test.mjs, Bun testlerinde bun-test.mjs içinden test/it içe aktarın. **Eklenen her test vakası** kendi callback'i içinde reportTestContext() çağırmalı; Python unittest testlerinde her yeni test metodu report_test_context() çağırmalıdır. CI PR sözleşmesi her eklenen test callback'ini ayrı bulur ve bağlam çağrısının callback'in içinde olduğunu; başlangıç durumu, senaryo girdisi, ara gate listesi ve beklenen/gerçek sonuç alanlarının tamamını içerdiğini doğrular. initialState başlangıç fixture/bağımlılık durumunu, inputData sentetik senaryo girdilerini, intermediateGateResults ara kararları, expected ve actual ise kontrol edilen sonucu içermelidir. Assertion sonuçları da GATE_RESULT kayıtlarına dönüştürülür. Girdiler sentetik ve hassasiyetsiz olmalıdır.
 
 ~~~js
 import { test, reportTestContext, reportGateResult } from '../testing/node-test.mjs';
