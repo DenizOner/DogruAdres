@@ -319,6 +319,15 @@ test('orchestration request and single status receipts are authenticated and exa
   assert.equal(parseQualityStatusComment({ ...commentRecord, body:body.replace(status.head, 'c'.repeat(40)) })?.head, 'c'.repeat(40))
   assert.equal(qualityControlComment(commentRecord), true)
   assert.equal(qualityControlComment(request), true)
+  assert.equal(qualityControlComment({ ...request,
+    body: request.body.replace(QUALITY_REQUEST_MARKER, '') }), false)
+  assert.equal(qualityControlComment({ ...request, user:{ login:'maintainer', type:'User' } }), false)
+  assert.equal(qualityControlComment({ ...request, user:{ login:'github-actions[bot]', type:'Bot', id:1 } }), false)
+  const source = sourceSnapshot()
+  const baseFeedback = feedbackSourceInventory(source).feedbackVersion
+  source.comments.push(request)
+  assert.equal(feedbackSourceInventory(source).feedbackVersion, baseFeedback,
+    'a valid trailing request marker is control metadata, not source feedback')
 })
 
 test('request retries are bounded per cycle and agent outputs do not mutate feedback identity', () => {
@@ -1193,7 +1202,7 @@ test('source-only preflight skips CI reads when no trusted GAP receipt needs CI 
   assert.equal(loaded.ci, null)
   const inventory = feedbackInventory(loaded)
   const assessment = {
-    pr: inventory.pr, head: inventory.head, base: inventory.base,
+    pr: inventory.pr, head: inventory.head, base: inventory.base, main: inventory.main,
     feedbackVersion: inventory.feedbackVersion, mode: 'normal',
     dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key, version: item.version, status: 'informational',
@@ -1208,7 +1217,7 @@ test('source-only preflight skips CI reads when no trusted GAP receipt needs CI 
   const readyState = { ...loaded, draft: true }
   const readyInventory = feedbackInventory(readyState)
   const readyAssessment = {
-    pr: readyInventory.pr, head: readyInventory.head, base: readyInventory.base,
+    pr: readyInventory.pr, head: readyInventory.head, base: readyInventory.base, main: readyInventory.main,
     feedbackVersion: readyInventory.feedbackVersion, mode: 'normal',
     dispositions: readyInventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key, version: item.version, status: 'informational',
@@ -1699,6 +1708,7 @@ test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
     pr: inventory.pr,
     head: inventory.head,
     base: inventory.base,
+    main: inventory.main,
     feedbackVersion: inventory.feedbackVersion,
     mode: 'normal',
     dispositions: inventory.items.filter(entry => !entry.automaticDisposition).map(entry => ({
@@ -2410,6 +2420,7 @@ test('final check accepts UNVERIFIED review and GAP identity; confirmed same-exe
     pr: inventory.pr,
     head: inventory.head,
     base: inventory.base,
+    main: inventory.main,
     feedbackVersion: inventory.feedbackVersion,
     mode: 'normal',
     dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
@@ -3415,6 +3426,7 @@ test('feedback dispositions require exact item versions and aggregate identity r
     pr: inventory.pr,
     head: inventory.head,
     base: inventory.base,
+    main: inventory.main,
     feedbackVersion: inventory.feedbackVersion,
     mode: 'normal',
     dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
@@ -3454,7 +3466,7 @@ test('assessment validation contract uses status, not learning disposition', () 
   const s = snapshot()
   const inventory = feedbackInventory(s)
   const assessment = {
-    pr: s.pr, head: s.head, base: s.base, feedbackVersion: inventory.feedbackVersion,
+    pr: s.pr, head: s.head, base: s.base, main: s.main, feedbackVersion: inventory.feedbackVersion,
     mode: 'normal',
     dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key, version: item.version, status: 'not-a-defect',
