@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync}from'node:fs';import{tmpdir}from'node:os';
-import{basename,dirname,join}from'node:path';import{fileURLToPath}from'node:url';import{createHash,randomUUID}from'node:crypto';
+import{basename,dirname,join,resolve}from'node:path';import{fileURLToPath}from'node:url';import{createHash,randomUUID}from'node:crypto';
 import d from'./diagnostics.cjs';import{recordJUnit}from'./junit.mjs';
 const raw=process.argv.slice(2),command=raw[0]==='--'?raw.slice(1):raw;
 if(!command.length){process.stderr.write('Usage: node quality/testing/runner.mjs -- <test-command> [args...]\n');process.exit(2);}
