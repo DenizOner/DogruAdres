@@ -113,6 +113,32 @@ function sourceSnapshot() {
     mergeable:'MERGEABLE', reviews:[], threads:[], inline:[], submitted:[], comments:[], timeline:[],
     reactions:[], ci:ciFixture(), createdAt:early, author:user.login, body:'Scope', prFiles:[] }
 }
+function ensureRequest(s, stage, id = stage === 'review' ? 201 : 202) {
+  const key = qualityRequestKey(s, stage)
+  if (!hasQualityRequest(s, stage, key)) s.comments.push(requestComment(s, stage, id))
+  return key
+}
+function reviewFor(s, overrides = {}, id = 1, stamp = early) {
+  const requestKey = ensureRequest(s, 'review', id + 1000)
+  return review({
+    feedbackVersion: feedbackSourceInventory(s).feedbackVersion,
+    reviewFingerprint: reviewDiffFingerprint(s),
+    request_key: requestKey,
+    ...overrides
+  }, id, stamp)
+}
+function gapFor(s, overrides = {}, id = 2, stamp = done) {
+  const requestKey = ensureRequest(s, 'gap', id + 1000)
+  const checkpointVersion = learningCheckpointVersion(s.body)
+  return gap({
+    feedbackVersion: gapFeedbackVersion(s),
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    learning_checkpoint: checkpointVersion ? 'VERIFIED' : 'INCOMPLETE',
+    learning_checkpoint_version: checkpointVersion ?? 'NONE',
+    request_key: requestKey,
+    ...overrides
+  }, id, stamp)
+}
 function ciFixture() {
   const contexts = [...RULESET_REQUIRED_CONTEXTS]
   const checkNames = [...new Set([...REQUIRED_CHECKS.map(r => r.context), ...RULESET_REQUIRED_CONTEXTS])]
@@ -341,10 +367,10 @@ test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
     { ...gap(), author_association: 'NONE' },
     comment('TASK-GAP-AUDIT-v2\ntarget: malformed', 2, done)
   ]) {
-    const s = good(); s.comments = [review(), bad]
+    const s = good(); s.comments = [review(), bad, requestComment(sourceSnapshot(), 'review', 101)]
     blocked(s, 'PR-GAP-01')
   }
-  const noGap = good(); noGap.comments = [review()]
+  const noGap = good(); noGap.comments = [review(), requestComment(sourceSnapshot(), 'review', 101)]
   blocked(noGap, 'PR-GAP-01')
 })
 
@@ -660,7 +686,7 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   const s = good()
   s.prFiles = [{ filename: 'src/example.ts', status: 'modified', sha: 'd'.repeat(40) }]
   const expected = reviewDiffFingerprint(s)
-  const stale = review({ reviewFingerprint: '0'.repeat(64) }, 10, early)
+  const stale = reviewFor(s, { reviewFingerprint: '0'.repeat(64) }, 10, early)
   s.comments[0] = stale
 
   const blockedState = reviewStateDiagnostics(s)
@@ -671,7 +697,7 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   assert.equal(blockedState.reports.find(r => r.commentId === 10).fingerprintMatches, false)
   blocked(s, 'PR-READY-03')
 
-  const corrected = review({ reviewFingerprint: expected, resolves: version(stale) }, 11, late)
+  const corrected = reviewFor(s, { reviewFingerprint: expected, resolves: version(stale) }, 11, late)
   s.comments.splice(1, 0, corrected)
   const acceptedState = reviewStateDiagnostics(s)
   assert.equal(acceptedState.valid, true)
@@ -680,20 +706,22 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
 })
 
 test('adverse GAP reports require later resolving GAP PASS; edits invalidate resolution', () => {
-  const adverse = gap({ verdict: 'GAP FINDINGS', findings: 'Missing journey' }, 4, early)
-  const s = good(); s.comments.push(adverse)
+  const s = good()
+  const adverse = gapFor(s, { verdict: 'GAP FINDINGS', findings: 'Missing journey' }, 4, early)
+  s.comments.push(adverse)
   blocked(s, 'PR-GAP-01')
-  s.comments[3] = gap({ resolves: version(adverse), learning_checkpoint_version: learningCheckpointVersion(s.body),
+  const resolver = gapFor(s, { resolves: version(adverse),
     finding_registry: JSON.stringify([{ id:'GAP-FIXTURE', fingerprint:findingFingerprint({ id:'GAP-FIXTURE', severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.',
       resolutionEvidence:['B22 browser acceptance: journey now succeeds', 'packages/api/src/example.test.ts: regression test passes'] }]) }, 5, late)
+  s.comments.push(resolver)
   assert.ok(!evaluate(s).failures.includes('PR-GAP-01'))
   adverse.body += '\n  New evidence'
   blocked(s, 'PR-GAP-01')
 })
 
 test('GAP is required only at final check stage, not pre-ci/pre-ready', () => {
-  const s = snapshot(); s.comments = [review()]
+  const s = snapshot(); s.comments = [review(), requestComment(sourceSnapshot(), 'review', 101)]
   stagePass(s, 'pre-ci')
   stageBlocked(s, 'check')
 })
@@ -883,7 +911,7 @@ function makeZip(name, text, method = 0) {
 }
 function fixture(options = {}) {
   let s = snapshot(), writes = 0, reads = 0
-  if (options.noGap) s.comments = [s.comments[0]]
+  if (options.noGap) s.comments = [s.comments[0], s.comments[2]]
   const calls = []
   const run = (args, payload) => {
     calls.push(args)
@@ -943,9 +971,12 @@ function fixture(options = {}) {
   return { c:client(run, binaryRun), writes:() => writes, calls, restamp: () => {
     const loaded = client(run, binaryRun).load(1)
     const body = writeSlot(loaded.body, makeRecord(loaded, analyzed(loaded), 'final'))
+    s.body = body
     const checkpointVersion = learningCheckpointVersion(body)
-    s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(loaded), ciEvidenceFingerprint: ciEvidenceFingerprint(loaded.ci),
-      learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion })
+    const state = { ...loaded, body }
+    s.comments[1] = gapFor(state, {
+      learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion
+    }, 2, done)
   } }
 }
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
@@ -1068,7 +1099,7 @@ test('local writer lock prevents concurrent mutation and releases after failure'
 
 test('invalid PASS can be reconciled; unauthorized report-shaped comments have no authority', () => {
   const s = snapshot(), bad = review({required_proof:'INCOMPLETE'},7,early)
-  s.comments = [bad,codex()]
+  s.comments = [bad,codex(),requestComment(sourceSnapshot(),'review',101)]
   blocked(s,'PR-READY-03')
   s.comments.push(review({resolves:version(bad)},8,late))
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
