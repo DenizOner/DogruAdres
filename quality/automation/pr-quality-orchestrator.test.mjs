@@ -1,5 +1,6 @@
-import { test, reportTestContext, createDiagnosticAssert } from '../testing/node-test.mjs'import nodeAssert from 'node:assert/strict'
-const assert = createDiagnosticAssert(nodeAssert)import {
+import { test, reportTestContext } from '../testing/node-test.mjs'
+import assert from 'node:assert/strict'
+import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext
 } from './pr-quality-orchestrator.mjs'
 

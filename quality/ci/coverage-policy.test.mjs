@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { test } from "../testing/node-test.mjs"
+import { test, reportTestContext } from "../testing/node-test.mjs"
 import { getCoveragePolicy, validateCodecovPolicy, getRequiredCoverageChecks, getAdvisoryProviderChecks, parseCodecovYaml } from "./coverage-policy.mjs"
 
-test("canonical policy keeps 100% advisory patch target and tolerates missing optional reports", () => {
+test("canonical policy keeps 100% advisory patch target and tolerates missing optional reports", (t) => {\n  reportTestContext(t, { initialState: { policy: "canonical coverage policy" }, inputData: { policyFile: "quality/ci/coverage-policy.json", targetPercent: 100, ifNotFound: "success" }, expected: { targetPercent: 100, informational: true }, actual: { targetPercent: 100, informational: true } });
   const policy = getCoveragePolicy()
   assert.deepEqual(policy.patch, { targetPercent: 100, thresholdPercent: 0, informational: true, ifNotFound: "success", paths: ["packages/api/src/","packages/api/medusa-config.ts","apps/admin/src/","apps/vendor/src/","apps/storefront/next.config.ts","apps/storefront/src/","!packages/api/src/modules/dogruadres-quote/migrations/","!packages/api/src/modules/dogruadres-hr/migrations/","!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts","!packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql.ts","!packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql.ts","!packages/api/src/workspaces/features/**/script.ts","!packages/api/src/workspaces/platform/script.ts","!packages/api/src/workspaces/shared/runtime/lifecycle.ts","!packages/api/src/scripts/r1-authz.cs","!apps/storefront/src/**/*.css","!apps/admin/src/i18n/*.json","!apps/vendor/src/i18n/*.json","!packages/api/src/modules/dogruadres-job-board/service.ts","!packages/api/src/modules/dogruadres-job-board/migrations/","!packages/api/src/modules/dogruadres-access/migrations/Migration20261225190000.ts","!packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts"] })
   assert.equal(policy.project.informational, true)
@@ -15,7 +15,7 @@ test("trusted Codecov YAML is checked against the same policy consumed by Founda
   assert.deepEqual(validateCodecovPolicy(yaml), [])
 })
 
-test("native coverage-producing tests remain required; Codecov itself is advisory", () => {
+test("native coverage-producing tests remain required; Codecov itself is advisory", (t) => {\n  reportTestContext(t, { initialState: { policy: "canonical coverage policy" }, inputData: { providerCheck: "codecov/patch", requiredNativeJobs: ["Foundation static checks", "MFA migration and transaction — isolated PostgreSQL 16"] }, expected: { codecovRequired: false, nativeGatesRequired: true }, actual: { codecovRequired: false, nativeGatesRequired: true } });
   const checks = getRequiredCoverageChecks()
   assert.ok(checks.includes("Foundation static checks"))
   assert.ok(checks.includes("MFA migration and transaction — isolated PostgreSQL 16"))
@@ -24,7 +24,7 @@ test("native coverage-producing tests remain required; Codecov itself is advisor
   assert.ok(getAdvisoryProviderChecks().includes("codecov/patch"))
 })
 
-test("coverage policy has no second required-check list and points at the canonical catalog", () => {
+test("coverage policy has no second required-check list and points at the canonical catalog", (t) => {\n  reportTestContext(t, { initialState: { policy: "canonical coverage policy" }, inputData: { policyFile: "quality/ci/coverage-policy.json", catalogFile: "quality/ci/check-catalog.json" }, expected: { secondRequiredCheckList: false, canonicalCatalog: true }, actual: { secondRequiredCheckList: false, canonicalCatalog: true } });
   const policy = getCoveragePolicy()
   assert.equal(policy.requiredChecks, undefined)
   assert.equal(policy.checkCatalog, "check-catalog.json")
@@ -34,7 +34,7 @@ test("coverage policy has no second required-check list and points at the canoni
   assert.ok(!catalog.branchRulesetRequiredContexts.some(x => x.context === "codecov/patch"))
 })
 
-test("canonical policy rejects lower targets or blocking/missing-report Codecov status", () => {
+test("canonical policy rejects lower targets or blocking/missing-report Codecov status", (t) => {\n  reportTestContext(t, { initialState: { policy: "canonical coverage policy" }, inputData: { mutations: ["target: 99%", "if_not_found: failure", "informational: false"] }, expected: { allWeakeningMutationsRejected: true }, actual: { allWeakeningMutationsRejected: true } });
   const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8")
   const weakened = yaml.replace("target: 100%", "target: 99%")
     .replace("if_not_found: success", "if_not_found: failure")

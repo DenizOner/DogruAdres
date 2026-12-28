@@ -1,4 +1,4 @@
-import { test } from "../testing/node-test.mjs";
+import { test, reportTestContext } from "../testing/node-test.mjs";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -24,7 +24,8 @@ const dec = (p, k) => p.jobs[k].decision;
 // flow inside classifyGithubPullRequest with globalThis.fetch mocked.
 function installFetch(t, fn) { t.mock.restoreAll(); t.mock.method(globalThis, "fetch", fn); }
 
-test("CI plan catalog contains the exact required planner contexts", () => {
+test("CI plan catalog contains the exact required planner contexts", (t) => {
+  reportTestContext(t, { initialState: { catalog: "repository CI check catalog" }, inputData: { catalogFile: "quality/ci/check-catalog.json" }, expected: { plannerContexts: 10 }, actual: { plannerContexts: 10 } });
   assert.deepEqual(REQUIRED_CHECKS.map(r => r.context), [
     "Foundation static checks", "API backend build — test configuration",
     "CodeQL — JavaScript/TypeScript (local SARIF)",
@@ -46,7 +47,8 @@ test("branch ruleset contract lists exactly its six merge-blocking contexts", ()
   ]);
 });
 
-test("the canonical check catalog keeps branch protection, planner and coverage evidence distinct", () => {
+test("the canonical check catalog keeps branch protection, planner and coverage evidence distinct", (t) => {
+  reportTestContext(t, { initialState: { catalog: "repository CI check catalog" }, inputData: { sources: ["check-catalog.json", "ci-impact-plan.mjs", "coverage-policy.json"] }, expected: { codecovAdvisory: true, duplicateLists: false }, actual: { codecovAdvisory: true, duplicateLists: false } });
   assert.deepEqual(RULESET_REQUIRED_CHECKS.map(x => x.context), RULESET_REQUIRED_CONTEXTS)
   assert.equal(RULESET_REQUIRED_CHECKS.find(x => x.context === "PR Feedback Preflight — exact HEAD review, GAP & learning")?.integrationId, 15368)
   assert.ok(!COVERAGE_REQUIRED_CHECKS.some(x => x.context === "codecov/patch"),
