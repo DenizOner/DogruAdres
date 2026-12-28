@@ -37,6 +37,8 @@ test("Bun shared adapter records a real testcase identity and matcher gates", (t
     );
   expect(assertionGate).toBeDefined();
   expect(assertionGate.status).toBe("PASS");
+  expect(assertionGate.expected).toBe(42);
+  expect(assertionGate.actual).toBe(42);
 
   const matcherGate = readFileSync(output, "utf8").split(/\r?\n/)
     .filter(Boolean).map((line) => JSON.parse(line))
@@ -47,6 +49,8 @@ test("Bun shared adapter records a real testcase identity and matcher gates", (t
     );
   expect(matcherGate).toBeDefined();
   expect(matcherGate.status).toBe("PASS");
+  expect(matcherGate.expected).toBe(42);
+  expect(matcherGate.actual).toBe(42);
 });
 
 test("Bun shared adapter writes the completed testcase after its callback returns", (t) => {
@@ -99,4 +103,6 @@ nativeTest("legacy direct bun:test imports use shared testcase diagnostics", (t)
   nativeExpect(adapter).toBeDefined();
   nativeExpect(start?.testId).toBeDefined();
   nativeExpect(gate?.testId).toBe(start?.testId);
+  nativeExpect(gate?.expected).toEqual({ status: "ready" });
+  nativeExpect(gate?.actual).toEqual({ status: "ready" });
 });
