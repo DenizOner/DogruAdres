@@ -44,7 +44,11 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
    "inputData":ctx.get("inputData"),"intermediateGateResults":ctx.get("intermediateGateResults",[]),"expected":ctx.get("expected"),"actual":ctx.get("actual")})
  def _finish(self,test,status,err=None):
   ctx=_CONTEXT.get(id(test),{});fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":test.__class__.__module__,"status":status,
-   "durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),"expected":ctx.get("expected"),"actual":ctx.get("actual")}
+   "durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),
+   "initialState":ctx.get("initialState") or {"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
+   "inputData":ctx.get("inputData") or {"testName":test.id()},
+   "intermediateGateResults":ctx.get("intermediateGateResults") or [],
+   "expected":ctx.get("expected") or {"status":"PASS"},"actual":ctx.get("actual") or {"status":status}}
   if err:
    et,ev,tb=err;fields["error"]={"name":getattr(et,"__name__",str(et)),"message":_redact(str(ev)),"traceback":[_redact(x)for x in traceback.format_exception(et,ev,tb)[-30:]]}
   _append("TEST_CASE_"+status,fields);_CONTEXT.pop(id(test),None)
