@@ -120,22 +120,44 @@ function ensureRequest(s, stage, id = stage === 'review' ? 201 : 202) {
 }
 function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   const requestKey = ensureRequest(s, 'review', id + 1000)
+  const inventory = feedbackSourceInventory(s)
+  const priorReports = s.comments.filter(c =>
+    /^REVIEW-PROVENANCE(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+  const resolves = priorReports.length ? priorReports.map(version).join(',') : 'none'
+  const feedbackDispositions = inventory.items.map(item => ({
+    key:item.key, version:item.version, status:'informational',
+    evidence:'Fixture: exact feedback record independently reviewed and adjudicated.'
+  }))
   return review({
-    feedbackVersion: feedbackSourceInventory(s).feedbackVersion,
+    feedbackVersion: inventory.feedbackVersion,
     reviewFingerprint: reviewDiffFingerprint(s),
     request_key: requestKey,
+    resolves,
+    feedback_dispositions:JSON.stringify(feedbackDispositions),
     ...overrides
   }, id, stamp)
 }
 function gapFor(s, overrides = {}, id = 2, stamp = done) {
   const requestKey = ensureRequest(s, 'gap', id + 1000)
   const checkpointVersion = learningCheckpointVersion(s.body)
+  const reports = s.comments.filter(c =>
+    /^TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+  const resolves = reports.length ? reports.map(version).join(',') : 'none'
+  const dispositions = feedbackInventory(s).items
+    .filter(item => !item.automaticDisposition)
+    .map(item => ({
+      key:item.key, version:item.version,
+      status:item.adverse ? 'fixed' : 'informational',
+      evidence:'Fixture: exact feedback and historical audit receipt independently reconciled.'
+    }))
   return gap({
     feedbackVersion: gapFeedbackVersion(s),
     ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
     learning_checkpoint: checkpointVersion ? 'VERIFIED' : 'INCOMPLETE',
     learning_checkpoint_version: checkpointVersion ?? 'NONE',
     request_key: requestKey,
+    resolves,
+    feedback_dispositions:JSON.stringify(dispositions),
     ...overrides
   }, id, stamp)
 }
@@ -150,18 +172,13 @@ function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
   const current = latestGapComment(s)
   if (!current) throw new Error('Fixture has no GAP receipt to update')
   const updatedAt = stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString()
-  const fields = Object.fromEntries(current.body.split('\\n')
-    .filter(line => /^[a-z_]+:/.test(line))
-    .map(line => {
-      const separator = line.indexOf(':')
-      return [line.slice(0, separator), line.slice(separator + 1).trim()]
-    }))
+  const reports = s.comments.filter(c =>
+    /^TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+  const resolves = reports.map(version).join(',')
   const latestId = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
   // New reports are appended; they never overwrite their historical receipt.
   const replacement = gapFor(s, {
-    resolves: version(current),
-    finding_registry: fields.finding_registry ?? '[]',
-    feedback_dispositions: fields.feedback_dispositions ?? '[]',
+    resolves,
     ...overrides
   }, latestId + 1, updatedAt)
   s.comments.push(replacement)
@@ -205,18 +222,19 @@ const restampGap = s => {
     catch { /* unsettled or blocked evidence cannot receive a verified learning attestation */ }
   }
   const checkpointVersion = refreshed ? learningCheckpointVersion(s.body) : null
-  const previous = s.comments
+  const previousReports = s.comments
     .filter(c => /^TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
     .sort((a, b) => Date.parse(a.updated_at ?? 0) - Date.parse(b.updated_at ?? 0))
-    .at(-1) ?? null
+  const previous = previousReports.at(-1) ?? null
   const previousRegistry = previous?.body.split('\n')
     .find(line => line.startsWith('finding_registry:'))?.slice('finding_registry:'.length).trim() ?? '[]'
-  const feedback_dispositions = feedbackSourceInventory(s).items
+  const resolves = previousReports.length ? previousReports.map(version).join(',') : 'none'
+  const feedback_dispositions = feedbackInventory(s).items
     .filter(item => !item.automaticDisposition)
     .map(item => ({
       key: item.key, version: item.version,
-      status: item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
-      evidence: 'Fixture: exact source feedback was inspected and adjudicated.'
+      status: item.adverse ? 'fixed' : 'informational',
+      evidence: 'Fixture: exact source feedback and historical audit receipt were inspected and adjudicated.'
     }))
   const latestId = Math.max(100, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
   const requestKey = qualityRequestKey(s, 'gap')
@@ -226,7 +244,7 @@ const restampGap = s => {
     ? new Date(Date.parse(previous.updated_at) + 1000).toISOString() : late
   const gapReport = gapFor(s, {
     feedback_dispositions: JSON.stringify(feedback_dispositions),
-    resolves: previous ? version(previous) : 'none',
+    resolves,
     finding_registry: previousRegistry,
     learning_checkpoint: checkpointVersion ? 'VERIFIED' : 'INCOMPLETE',
     learning_checkpoint_version: checkpointVersion ?? 'NONE'
@@ -1048,20 +1066,27 @@ function fixture(options = {}) {
     throw Error('Unexpected binary call: ' + args.join(' '))
   }
   return { c:client(run, binaryRun), writes:() => writes, calls, restamp: () => {
-    // Retain only the valid Review receipt and its exact request before creating
-    // a fresh checkpoint and GAP request. Historical GAP fixtures are not reused.
-    s.comments = [s.comments[0], s.comments[2]]
-    s.comments[0] = reviewFor(s, {}, s.comments[0].id, s.comments[0].updated_at)
+    // Preserve every earlier immutable receipt and its exact task request.
     const loaded = client(run, binaryRun).load(1)
     const body = writeSlot(loaded.body, makeRecord(loaded, analyzed(loaded), 'final'))
     s.body = body
     const checkpointVersion = learningCheckpointVersion(body)
     const checkpointState = { ...loaded, body, comments:s.comments }
-    s.comments.push(requestComment(checkpointState, 'gap', 102))
+    const latestId = Math.max(100, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
+    const gapRequest = requestComment(checkpointState, 'gap', latestId + 1)
+    s.comments.push(gapRequest)
     const gapState = { ...checkpointState, comments:s.comments }
+    const gapFeedbackDispositions = feedbackInventory(gapState).items
+      .filter(item => !item.automaticDisposition)
+      .map(item => ({
+        key:item.key, version:item.version,
+        status:item.adverse ? 'fixed' : 'informational',
+        evidence:'Fixture: exact feedback and historical audit receipts were independently reconciled.'
+      }))
     s.comments.push(gapFor(gapState, {
+      feedback_dispositions:JSON.stringify(gapFeedbackDispositions),
       learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion
-    }, 2, done))
+    }, latestId + 2, done))
   } }
 }
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
@@ -1142,10 +1167,12 @@ test('CLI adapter paginates, writes one slot, rereads, and retries without mutat
   const f = fixture(); f.restamp()
   assert.equal(f.c.load(1).comments.filter(c =>
     /^(?:REVIEW-PROVENANCE|TASK-GAP-AUDIT)/.test(String(c.body ?? ''))).length, 2)
-  const payload = analyzed(f.c.load(1))
+  const payload = {...analyzed(f.c.load(1)),
+    summary:'A separately validated learning summary used to exercise the adapter write path.'}
   assert.equal(f.c.record(1,payload,'final'),'updated')
   assert.equal(f.c.record(1,payload,'final'),'unchanged')
   assert.equal(f.writes(),1)
+  f.restamp()
   assert.deepEqual(evaluate(f.c.load(1)).failures,[])
   assert.ok(f.calls.some(a => a.includes('--paginate') && a.includes('--slurp')))
 })
@@ -1153,8 +1180,13 @@ test('CLI adapter fails closed on partial pagination, drift or API failure', () 
   assert.throws(() => fixture({incomplete:true}).c.load(1),/pagination/)
   assert.throws(() => fixture({drift:true}).c.load(1),/changed/)
   const f = fixture({writeError:true}); f.restamp()
-  assert.throws(() => f.c.record(1,analyzed(f.c.load(1)),'final'),/API error/)
-  blocked(f.c.load(1),'PR-READY-08')
+  const before = f.c.load(1)
+  const payload = {...analyzed(before),
+    summary:'A separately validated learning summary whose write is intentionally rejected.'}
+  assert.throws(() => f.c.record(1,payload,'final'),/API error/)
+  // The existing checkpoint is still valid because this failed write changed no
+  // GitHub state; the API error must not be mistaken for a source/gate mutation.
+  assert.deepEqual(evaluate(f.c.load(1)).failures,[])
 })
 
 test('Codex activity alone never blocks the gate; only evidence gaps do', () => {
@@ -1195,7 +1227,17 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
   bad.body += '\n  Changed proof'
   blocked(s,'PR-READY-03')
   const t = good()
-  t.comments.push({...review({verdict:'BLOCKED'},9,late),author_association:'NONE'})
+  const previousReview = t.comments.find(c =>
+    /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? '')))
+  const forged = {...review({verdict:'BLOCKED'},9,late),author_association:'NONE'}
+  t.comments.push(forged)
+  const forgedItem = feedbackSourceInventory(t).items.find(item => item.key === 'conversation:9')
+  const nextReviewId = Math.max(...t.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
+  t.comments.push(reviewFor(t, {
+    resolves:version(previousReview),
+    feedback_dispositions:JSON.stringify([{key:forgedItem.key,version:forgedItem.version,
+      status:'informational',evidence:'Untrusted report-shaped content has no audit authority and was independently assessed.'}])
+  }, nextReviewId, late))
   restampGap(t)
   t.body = writeSlot(t.body,makeRecord(t,analyzed(t),'final'))
   assert.deepEqual(evaluate(t).failures,[])
@@ -1237,10 +1279,13 @@ test('pagination rejects repeated cursors, repeated nodes and incomplete totals'
 })
 test('response lost after successful write: fresh retry leaves one unchanged slot', () => {
   const f = fixture({lostResponse:true}); f.restamp()
-  const payload = analyzed(f.c.load(1))
+  const before = f.c.load(1)
+  const payload = {...analyzed(before),
+    summary:'A separately validated learning summary whose first write response is lost.'}
   assert.throws(() => f.c.record(1,payload,'final'),/Response lost/)
   assert.equal(f.c.record(1,payload,'final'),'unchanged')
   assert.equal(f.writes(),1)
+  f.restamp()
   assert.deepEqual(evaluate(f.c.load(1)).failures,[])
 })
 
@@ -1307,7 +1352,9 @@ test('material PR body changes invalidate learning without hashing the slot itse
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
   // Material scope text is feedback: establish a new Review receipt for it
   // before refreshing learning and the dependent GAP evidence.
-  s.comments[0] = reviewFor(s, {}, 3, late)
+  const priorReview = s.comments.find(c =>
+    /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? '')))
+  s.comments.push(reviewFor(s, {resolves:version(priorReview)}, 3, late))
   restampGap(s)
   const fresh = analyzed(s)
   s.body = writeSlot(s.body,makeRecord(s,fresh,'final'))
@@ -1404,8 +1451,8 @@ test('new, edited or deleted feedback, source drift and PR identity invalidate t
     t => t.comments.push(comment('New defect', 10, late)),
     t => { t.comments[0].body += '\nNew concern' },
     t => t.comments.pop(),
-    t => t.inline.push(comment('New inline', 11)),
-    t => t.submitted.push({ ...comment('New review', 12), state: 'COMMENTED' }),
+    t => t.inline.push(comment('New inline', 11, late)),
+    t => t.submitted.push({ ...comment('New review', 12, late), state: 'COMMENTED', submitted_at:late }),
     t => { t.threads[0].isResolved = false },
     t => t.reviews.push({ id:'review-new', state: 'CHANGES_REQUESTED', submittedAt:late }),
     t => t.reactions.push({ id: 13, content: 'eyes', created_at: late }),
