@@ -81,7 +81,7 @@ function planFixture(decisions = {}) {
     reason: 'impact_classified', jobs }
 }
 function ciFixture() {
-  const contexts = RULESET_REQUIRED_CONTEXTS
+  const contexts = [...RULESET_REQUIRED_CONTEXTS]
   const checkNames = [...new Set([...REQUIRED_CHECKS.map(r => r.context), ...RULESET_REQUIRED_CONTEXTS])]
   const checks = checkNames.map((name, i) => ({ id: 100 + i,
     app: name === 'codecov/patch' ? 254 : 15368,
