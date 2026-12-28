@@ -153,3 +153,74 @@ test('legacy default node:test imports keep assertion evidence in their testcase
   assert.ok(gate?.testId, 'the assertion gate must carry the testcase identity');
   assert.equal(gate.testName, 'legacy default node:test imports keep assertion evidence in their testcase');
 });
+
+
+test('framework matcher gates are merged into reporter-owned terminal testcase records', t => {
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the shared runner must configure the JSONL output path');
+  reportTestContext(t, {
+    scenario: { name: 'Jest reporter and matcher identity join', source: 'synthetic-regression' },
+    initialState: { reporter: 'TEST_CASE_START emitted', matcher: 'not yet invoked' },
+    inputData: { actual: { status: 'ready' }, expected: { status: 'ready' } },
+    intermediateGateResults: [],
+    expected: { terminalGateCount: 1 },
+    actual: { terminalGateCount: 1 }
+  });
+
+  const testId = 'jest-ledger-regression-' + Date.now();
+  const testName = 'framework matcher gates are merged into reporter-owned terminal testcase records';
+  diagnostics.appendRecord('TEST_CASE_START', {
+    runner: 'jest',
+    testId,
+    testName,
+    testFile: 'synthetic-jest-ledger.test.mjs',
+    initialState: { fixture: 'synthetic reporter testcase' },
+    inputData: { scenario: testName },
+    intermediateGateResults: [],
+    expected: { status: 'PASS' },
+    actual: { status: 'RUNNING' }
+  }, { runner: 'jest' });
+
+  const fakeExpect = actual => ({
+    toEqual(expected) {
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+        throw new Error('Synthetic matcher expected and actual values differ');
+      }
+      return true;
+    }
+  });
+  const jestExpect = diagnostics.createDiagnosticExpect(fakeExpect, {
+    runner: 'jest',
+    resolveContext: () => ({
+      testId,
+      testName,
+      testFile: 'synthetic-jest-ledger.test.mjs'
+    })
+  });
+  jestExpect({ status: 'ready' }).toEqual({ status: 'ready' });
+
+  diagnostics.appendRecord('TEST_CASE_PASS', {
+    runner: 'jest',
+    testId,
+    testName,
+    testFile: 'synthetic-jest-ledger.test.mjs',
+    status: 'PASS',
+    expected: { status: 'PASS' },
+    actual: { status: 'PASS' },
+    intermediateGateResults: [{ gate: 'jest-testcase-result', status: 'PASS' }]
+  }, { runner: 'jest' });
+
+  const records = readFileSync(output, 'utf8')
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  const terminal = records.findLast(record =>
+    record.event === 'TEST_CASE_PASS' && record.testId === testId
+  );
+  assert.ok(terminal, 'the reporter terminal testcase record must exist');
+  const gate = terminal.intermediateGateResults.find(item =>
+    item.gate === 'assertion:toEqual'
+  );
+  assert.ok(gate, 'the testcase terminal summary must include its earlier matcher gate');
+  assert.deepEqual(gate.expected, { status: 'ready' });
+  assert.deepEqual(gate.actual, { status: 'ready' });
+  assert.equal(terminal.diagnosticSummary.assertionCount, 1);
+});
