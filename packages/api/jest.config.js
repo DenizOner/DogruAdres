@@ -7,7 +7,7 @@ module.exports = {
     "node_modules[\\\\/].*core-flows[\\\\/]dist[\\\\/](cart|order|payment)[\\\\/].*\\.js$":
       "@mercurjs/core/patches/jest-transformer",
     "^.+\\.[jt]s$": [
-      "@swc/jest",
+      "<rootDir>/../../quality/testing/jest-diagnostics-transformer.cjs",
       {
         jsc: {
           parser: { syntax: "typescript", decorators: true },
