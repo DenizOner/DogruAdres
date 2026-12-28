@@ -49,7 +49,8 @@ const codexUsageLimitComment = c => c?.user?.type === 'Bot' &&
   /^You have reached your Codex usage limits for code reviews\. You can see your limits in the \[Codex usage dashboard\]\(https:\/\/chatgpt\.com\/codex\/cloud\/settings\/usage\)\.$/.test(String(c.body ?? '').trim())
 const codexReviewStatusComment = c => bot(c) && marked(c, CODEX)
 export const qualityControlComment = c => typeof c?.body === 'string' &&
-  (c.body.startsWith(QUALITY_STATUS_MARKER) || c.body.startsWith(QUALITY_REQUEST_MARKER))
+  (c.body.startsWith(QUALITY_STATUS_MARKER) ||
+    c.body.split('\n').some(line => line.startsWith(QUALITY_REQUEST_MARKER)))
 const presentationOnlyStatusComment = c =>
   codecovStatusComment(c) || codexUsageLimitComment(c) ||
   codexReviewStatusComment(c) || qualityControlComment(c)
@@ -94,7 +95,7 @@ export function feedbackSourceInventory(s) {
     for (const c of records) {
       const body = String(c?.body ?? '')
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(body)
-      if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
+      if (bot(c) || presentationOnlyStatusComment(c) || qualityControlComment(c) ||
           reportLike(c) || gapLike(c) || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
@@ -184,10 +185,12 @@ export function parseQualityRequestComment(comment) {
   if (comment?.user?.type !== 'Bot' || comment?.user?.login !== 'github-actions[bot]' ||
       !Number.isSafeInteger(comment.id) || !time(timestamp(comment)) ||
       typeof comment.body !== 'string') return null
-  const first = comment.body.split('\n', 1)[0]
-  if (!first.startsWith(QUALITY_REQUEST_MARKER) || !first.endsWith(' -->')) return null
+  const markerLines = comment.body.split('\n').filter(line =>
+    line.startsWith(QUALITY_REQUEST_MARKER) && line.endsWith(' -->'))
+  if (markerLines.length !== 1) return null
+  const markerLine = markerLines[0]
   try {
-    const meta = JSON.parse(first.slice(QUALITY_REQUEST_MARKER.length, -4))
+    const meta = JSON.parse(markerLine.slice(QUALITY_REQUEST_MARKER.length, -4))
     if (meta?.schema !== QUALITY_REQUEST_SCHEMA || !['review','gap'].includes(meta.stage) ||
         !Number.isSafeInteger(meta.pr) || meta.pr < 1 || !sha(meta.head) || !sha(meta.base) ||
         !/^[a-f0-9]{64}$/.test(meta.requestKey) ||
