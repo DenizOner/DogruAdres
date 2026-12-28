@@ -552,10 +552,10 @@ function appendRecord(event,fields={},options={}){
    actual,
    scenarioContextCompleteness:{
     initialState:context.fixtureStateDeclared?'EXPLICIT_FIXTURE_STATE':(context.sourceContext?.fixtureStateCapture?.status||'RUNTIME_AND_SOURCE_IDENTIFIERS_ONLY'),
-    inputData:context.inputDataDeclared?'EXPLICIT_INPUTS_PLUS_OBSERVED_GATES':'CALLBACK_ARGUMENTS_PLUS_OBSERVED_GATES',
+    inputData:context.inputDataDeclared?'EXPLICIT_INPUTS_PLUS_OBSERVED_GATES':(context.fixtureStateRuntimeCaptured?'CALLBACK_ARGUMENTS_PLUS_RUNTIME_FIXTURE_BINDINGS_AND_GATES':'CALLBACK_ARGUMENTS_PLUS_OBSERVED_GATES'),
     intermediateGateResults:gateSummary.omitted?'BOUNDED_WITH_OMISSIONS':(gateSummary.total?'CAPTURED':'NO_ASSERTION_GATES_OBSERVED'),
     expectedActual:(context.expectedDeclared&&context.actualDeclared)?'EXPLICIT':'AGGREGATED_TEST_RESULT_AND_GATE_SUMMARY',
-    domainFixtureValues:context.fixtureStateDeclared?'DECLARED':'NOT_CAPTURED_BY_JAVASCRIPT_RUNNER'
+    domainFixtureValues:context.fixtureStateDeclared?'DECLARED':(context.fixtureStateRuntimeCaptured?'RUNTIME_CAPTURED':'NOT_CAPTURED_BY_JAVASCRIPT_RUNNER')
    },
    diagnosticSummary:{
     assertionCount:gateSummary.total,
@@ -798,6 +798,92 @@ function reportTestContext(testContext,details={}){
  });
  if(typeof testContext?.diagnostic==='function')try{testContext.diagnostic('DA_TEST_CONTEXT:'+JSON.stringify(snapshot(payload)));}catch{/* supplemental */}
 }
+function captureScenarioBindings(metadata={},bindingGetters={}){
+ const phase=metadata.phase||'CALLBACK_ENTRY';
+ let context=storage.getStore(),resolved={};
+ if(!context&&typeof defaultTestContextResolver==='function'){
+  try{resolved=defaultTestContextResolver()||{};}catch(error){
+   appendRecord('TEST_CONTEXT_RESOLVER_ERROR',{status:'WARN',error:serializeError(error)});
+  }
+ }
+ if(!context&&!resolved.testId&&process.env.DA_TEST_CASE_ID){
+  resolved={testId:process.env.DA_TEST_CASE_ID,testName:process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario',testFile:process.env.DA_TEST_CASE_FILE||null};
+ }
+ if(!context&&resolved.testId){
+  const sourceContext=resolved.sourceContext||sourceScenarioContext(resolved.testFile,resolved.testName,metadata.sourceLine);
+  context=getTestLedger(resolved.testId,{
+   id:resolved.testId,name:redactString(resolved.testName||'unnamed test'),
+   file:resolved.testFile||metadata.testFile||null,line:metadata.sourceLine??resolved.line??null,
+   runner:process.env.DA_TEST_RUNNER||'jest',sourceContext,
+   scenario:{name:redactString(resolved.testName||'unnamed test'),source:'runtime-lexical-binding-capture',sourceContext},
+   gateResults:[],lastGateResult:null,reportedContext:false,
+   automaticContext:{
+    scenario:{name:redactString(resolved.testName||'unnamed test'),source:'runtime-lexical-binding-capture',sourceContext},
+    initialState:{...runtimeSnapshot(),sourceContext,fixtureStateCapture:sourceContext.fixtureStateCapture},
+    inputData:{testName:resolved.testName||null,testFile:resolved.testFile||metadata.testFile||null,sourceContext,captureSource:'runtime-lexical-binding-scope'},
+    intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}
+   }
+  });
+ }
+ if(!context)return {captured:0,unavailable:Object.keys(bindingGetters||{}).length,correlated:false};
+ if(!context.automaticContext){
+  context.automaticContext={
+   scenario:context.scenario,
+   initialState:{...runtimeSnapshot(),sourceContext:context.sourceContext},
+   inputData:{testName:context.name,testFile:context.file,sourceContext:context.sourceContext,captureSource:'runtime-lexical-binding-scope'},
+   intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}
+  };
+ }
+ const capturedBindings={},unavailableBindings=[];
+ for(const [name,getter] of Object.entries(bindingGetters||{}).slice(0,30)){
+  try{
+   const value=typeof getter==='function'?getter():getter;
+   capturedBindings[name]={available:true,value:value===undefined?{$type:'undefined'}:snapshot(value)};
+  }catch(error){
+   unavailableBindings.push({name,error:typeof error?.name==='string'?error.name:'UNAVAILABLE'});
+  }
+ }
+ const initial=context.automaticContext.initialState||
+  (context.automaticContext.initialState={...runtimeSnapshot()});
+ const input=context.automaticContext.inputData||
+  (context.automaticContext.inputData={});
+ if(phase==='CALLBACK_ENTRY'){
+  initial.fixtureBindings=capturedBindings;
+  initial.fixtureStateCapture={
+   ...(initial.fixtureStateCapture||context.sourceContext?.fixtureStateCapture||{}),
+   status:Object.keys(capturedBindings).length?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
+   runtimeValuesCaptured:Object.keys(capturedBindings).length>0,
+   capturedBindingCount:Object.keys(capturedBindings).length,
+   unavailableBindingCount:unavailableBindings.length,
+   sourceLine:metadata.sourceLine
+  };
+  input.fixtureBindings=capturedBindings;
+  input.fixtureBindingCapture={phase,sourceLine:metadata.sourceLine,unavailableBindings};
+  if(context.sourceContext?.fixtureStateCapture){
+   context.sourceContext.fixtureStateCapture={
+    ...context.sourceContext.fixtureStateCapture,
+    status:Object.keys(capturedBindings).length?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
+    runtimeValuesCaptured:Object.keys(capturedBindings).length>0,
+    capturedBindingCount:Object.keys(capturedBindings).length,
+    unavailableBindingCount:unavailableBindings.length
+   };
+  }
+  context.fixtureStateRuntimeCaptured=Object.keys(capturedBindings).length>0;
+ }else{
+  const checkpoints=initial.fixtureBindingCheckpoints||(initial.fixtureBindingCheckpoints=[]);
+  if(checkpoints.length<25)checkpoints.push({phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,bindings:capturedBindings,unavailableBindings});
+  else initial.fixtureBindingCheckpointsOmitted=(initial.fixtureBindingCheckpointsOmitted||0)+1;
+  const inputCheckpoints=input.fixtureBindingCheckpoints||(input.fixtureBindingCheckpoints=[]);
+  if(inputCheckpoints.length<25)inputCheckpoints.push({phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,bindings:capturedBindings,unavailableBindings});
+  else input.fixtureBindingCheckpointsOmitted=(input.fixtureBindingCheckpointsOmitted||0)+1;
+ }
+ appendRecord('TEST_FIXTURE_BINDINGS',{
+  testId:context.id,testName:context.name,testFile:context.file||metadata.testFile||null,
+  runner:context.runner,phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,
+  capturedBindings,unavailableBindings,capturedBindingCount:Object.keys(capturedBindings).length
+ },{runner:context.runner||process.env.DA_TEST_RUNNER||'unknown'});
+ return {captured:Object.keys(capturedBindings).length,unavailable:unavailableBindings.length,correlated:true};
+}
 function reportGateResult(gate,expected,actual,details={}){
  const status=details.status?String(details.status).toUpperCase():(Object.is(expected,actual)?'PASS':'FAIL');
  return appendRecord('GATE_RESULT',{gate,status,expected,actual,reason:details.reason||null,evidence:details.evidence||null,durationMs:details.durationMs??null,error:details.error?serializeError(details.error):null});
@@ -1019,4 +1105,4 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  return assertionLibrary;
 }
 
-module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,sourceScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
+module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,sourceScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions,captureScenarioBindings};
