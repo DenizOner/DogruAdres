@@ -302,18 +302,45 @@ function contextDescribeLiteral(raw,key){
 }
 function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0){
  if(depth>8||start<0||end<=start)return[];
+ // Trim whitespace using the masked source so strings/comments are not parsed
+ // as syntax, but retain the original source range for literal extraction.
  while(start<end&&/\s/.test(masked[start]))start++;
  while(end>start&&/\s/.test(masked[end-1]))end--;
  if(start>=end)return[];
- const text=source.slice(start,end).trim(),code=masked.slice(start,end).trim();
- if(!text)return[];
- const originalStart=start+(masked.slice(start,end).length-masked.slice(start,end).trimStart().length);
+ const raw=source.slice(start,end).trim();
+ const code=masked.slice(start,end).trim();
+ if(!raw||!code)return[];
+ const leftTrim=masked.slice(start,end).length-masked.slice(start,end).trimStart().length;
+ const originalStart=start+leftTrim;
  const first=masked[originalStart];
+ const rawFirst=raw[0];
  const results=[];
- const append=(value,path,kind,from,to)=>{
+ const inputPath=basePath||'$input';
+ const sourceRange=(from,to)=>({
+  startLine:source.slice(0,from).split(/\r?\n/).length,
+  endLine:source.slice(0,to).split(/\r?\n/).length
+ });
+ const append=(value,pathName,kind,from=start,to=end)=>{
   if(value===undefined||value==='[REDACTED]')return;
-  results.push({path:path||'$input',kind,value,sourceRange:{startLine:source.slice(0,from).split(/\r?\n/).length,endLine:source.slice(0,to).split(/\r?\n/).length}});
+  results.push({path:pathName||inputPath,kind,value,sourceRange:sourceRange(from,to)});
  };
+ const parseQuotedString=value=>{
+  const quote=value[0];
+  if(value.length<2||value.at(-1)!==quote)return undefined;
+  const inner=value.slice(1,-1);
+  if(quote==='"'){
+   try{return JSON.parse(value);}catch{return redactString(inner);}
+  }
+  // Single-quoted JS strings are common in test fixtures. Decode only the
+  // standard escapes we can represent without evaluating source code.
+  return redactString(inner
+   .replace(/\\'/g,"'")
+   .replace(/\\\\/g,"\\")
+   .replace(/\\n/g,"\n")
+   .replace(/\\r/g,"\r")
+   .replace(/\\t/g,"\t"));
+ };
+
  if(first==='{'){
   const close=contextMatchingDelimiter(masked,originalStart,'{','}');
   if(close<0||close>=end)return[];
@@ -321,12 +348,14 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   for(const segment of segments){
    const partStart=segment.start,partEnd=segment.end;
    const colon=contextFindTopLevelChar(masked,partStart,partEnd,':');
-   if(colon<0)continue; // shorthand/computed/spread values are not statically resolved.
+   // Shorthand, computed and spread fields need runtime resolution; do not
+   // invent values for them from nearby identifiers.
+   if(colon<0)continue;
    let key=source.slice(partStart,colon).trim();
    if((key.startsWith('"')&&key.endsWith('"'))||(key.startsWith("'")&&key.endsWith("'")))key=key.slice(1,-1);
    if(!key||SECRET_KEY.test(key))continue;
-   const path=basePath?basePath+'.'+key:key;
-   results.push(...contextSafeLiteralEvidence(source,masked,colon+1,partEnd,path,depth+1));
+   const pathName=inputPath?inputPath+'.'+key:key;
+   results.push(...contextSafeLiteralEvidence(source,masked,colon+1,partEnd,pathName,depth+1));
    if(results.length>=80)return results.slice(0,80);
   }
   return results;
@@ -338,15 +367,43 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   let index=0;
   for(const segment of segments){
    if(!masked.slice(segment.start,segment.end).trim())continue;
-   results.push(...contextSafeLiteralEvidence(source,masked,segment.start,segment.end,
-     (basePath||'$input')+'['+index+']',depth+1));
+   results.push(...contextSafeLiteralEvidence(
+    source,masked,segment.start,segment.end,inputPath+'['+index+']',depth+1
+   ));
    index++;
    if(results.length>=80)return results.slice(0,80);
   }
   return results;
  }
+
  const tick=String.fromCharCode(96);
- if(text[0]===tick&&text.at(-1)===tick&&!text.slice(1,-1).includes('
+ if(rawFirst===tick&&raw.at(-1)===tick){
+  const inner=raw.slice(1,-1);
+  const interpolation=/\$\{[\s\S]*?\}/g;
+  if(!interpolation.test(inner)){
+   append(redactString(inner),inputPath,'template-literal');
+  }else{
+   // Only static sections are safe source evidence. Interpolated expressions
+   // are deliberately not evaluated or recorded as literal values.
+   const parts=inner.split(/\$\{[\s\S]*?\}/g).filter(Boolean);
+   for(let index=0;index<parts.length&&results.length<80;index++)
+    append(redactString(parts[index]),inputPath+'.static['+index+']','template-static-segment');
+  }
+  return results;
+ }
+ if((rawFirst==='"'||rawFirst==="'")&&raw.at(-1)===rawFirst){
+  const value=parseQuotedString(raw);
+  if(value!==undefined)append(value,inputPath,'string-literal');
+  return results;
+ }
+ const literal=contextDescribeLiteral(raw,inputPath.split(/[.[]/).at(-1));
+ if(literal!==undefined){
+  append(literal,inputPath,typeof literal==='string'?'string-literal':'primitive-literal');
+  return results;
+ }
+ return results;
+}
+
 function contextDescribeExpression(raw,masked){
  const text=String(raw||'').trim(),code=String(masked||'').trim();
  if(!text)return{kind:'empty'};
