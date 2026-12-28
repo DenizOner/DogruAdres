@@ -37,7 +37,7 @@
   "baselineWorkflow": ".github/workflows/coverage-main-baseline.yml",
   "guardrails": {
     "missingHeadReport": "ADVISORY",
-    "missingBaseReport": "NO_SUBSTITUTION; require a report uploaded from the actual trusted main commit",
+    "missingBaseReport": "REQUIRE_TRUSTED_MAIN_LCOV_ARTIFACT; never substitute a PR report or provider status",
     "ignoreOrExclusionDirectives": false,
     "mergeRule": "Native required status contexts remain required; optional provider statuses are not merge requirements.",
     "patchPathSemantics": "Codecov patch status measures LCOV/AST sources only. Alternative-evidence sources remain blocking through Foundation's source matrix and their named PG16, Chrome, Node or native checks."

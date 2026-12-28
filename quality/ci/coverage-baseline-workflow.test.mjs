@@ -18,13 +18,15 @@ test("main baseline executes locked source suites and requires all normalized re
   }
 })
 
-test("main baseline preserves exact-SHA LCOV artifacts and fails upload errors", () => {
+test("main baseline preserves the native exact-SHA LCOV artifact and tolerates optional Codecov failures", () => {
   for (const part of [
     "dogruadres-main-baseline-",
     "retention-days: 90",
     "if-no-files-found: error",
-    "fail_ci_if_error: true",
-  ]) assert.ok(workflow.includes(part), "missing exact-main baseline evidence: " + part)
+    "fail_ci_if_error: false",
+  ]) assert.ok(workflow.includes(part), "missing native baseline or optional-provider contract: " + part)
+  assert.equal(workflow.includes("fail_ci_if_error: true"), false,
+    "Codecov upload errors must not fail the trusted-main baseline run")
 })
 
 test("Foundation fetches immutable base and head commits before baseline diff", () => {
