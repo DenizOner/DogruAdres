@@ -181,7 +181,11 @@ function findTestCalls(masked, source) {
       }
     }
     if (callClose < 0 || seen.has(callOpen)) continue;
-    const body = callbackBodyAtArgument(masked, callOpen, callClose, 1);
+    const argumentCount = splitTopLevel(masked, callOpen + 1, callClose).length;
+    let body = null;
+    for (let argumentIndex = argumentCount - 1; argumentIndex >= 1 && !body; argumentIndex--) {
+      body = callbackBodyAtArgument(masked, callOpen, callClose, argumentIndex);
+    }
     if (!body) continue;
     calls.push({
       index: match.index, open: callOpen, close: callClose, body,
@@ -234,8 +238,7 @@ function suiteScopeIds(suites, offset) {
   const ancestors = suites
     .filter(suite => suite.body.start < offset && suite.body.end > offset)
     .sort((left, right) => left.body.start - right.body.start);
-  if (!ancestors.length) return ['__root__'];
-  const scopes = [];
+  const scopes = ['__root__'];
   for (let index = 0; index < ancestors.length; index++) {
     const scope = ancestors.slice(0, index + 1)
       .map(item => String(item.line) + ':' + String(item.title || 'unnamed-suite'))
