@@ -85,7 +85,7 @@ const gap4Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v4(?:\r?\n|
 // source feedback. Keep it out of the digest so it cannot invalidate the very
 // request it is supposed to answer; the active-report selector below still
 // surfaces it as INVALID and keeps the state machine fail-closed.
-function taskBoundAuditReply(c, s) {
+function taskBoundAuditReply(c, s, expectedStage = null) {
   if (!trustedAuditAuthor(c) || !Number.isSafeInteger(c?.id) ||
       !time(timestamp(c)) || !(reportLike(c) || gapLike(c))) return false
   const lines = String(c.body ?? '').split(/\r?\n/)
@@ -93,6 +93,7 @@ function taskBoundAuditReply(c, s) {
   if (keys.length !== 1) return false
   const requestKey = keys[0].slice('request_key: '.length)
   const stage = reportLike(c) ? 'review' : 'gap'
+  if (expectedStage && stage !== expectedStage) return false
   const responseAt = Date.parse(timestamp(c))
   return (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
@@ -204,10 +205,27 @@ export function feedbackDispositionCoverage(s, report) {
   if (!Array.isArray(report?.feedbackDispositions)) return false
   const source = feedbackSourceInventory(s).items
   const received = new Map(report.feedbackDispositions.map(x => [x.key, x]))
-  if (received.size !== source.length) return false
-  return source.every(item => {
+  const sourceKeys = new Set(source.map(item => item.key))
+  if (!source.every(item => {
     const disposition = received.get(item.key)
     return !!disposition && disposition.version === item.version
+  })) return false
+
+  // A malformed response bound to a genuine task is excluded from source
+  // feedback to keep the request digest stable, but remains an immutable audit
+  // receipt. A later report may carry its exact comment ID/version as an extra
+  // disposition, but only for the same audit stage.
+  const stage = String(report.schema ?? '').startsWith('REVIEW-PROVENANCE') ? 'review' :
+    String(report.schema ?? '').startsWith('TASK-GAP-AUDIT') ? 'gap' : null
+  const records = [
+    ...(s.comments ?? []).map(c => ({ key:'conversation:' + c.id, c })),
+    ...(s.inline ?? []).map(c => ({ key:'inline:' + c.id, c })),
+    ...(s.submitted ?? []).map(c => ({ key:'submitted:' + c.id, c:{ ...c, updated_at:timestamp(c) } }))
+  ]
+  return [...received.values()].filter(item => !sourceKeys.has(item.key)).every(item => {
+    const record = records.find(x => x.key === item.key)
+    return !!stage && !!record && version(record.c) === item.version &&
+      taskBoundAuditReply(record.c, s, stage)
   })
 }
 export const QUALITY_REQUEST_SCHEMA = 'DA-PR-QUALITY-REQUEST-v2'
@@ -540,14 +558,16 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
       priorFindingCount:prior.r.findingRegistry?.length ?? null,
       registryCovered:findingRegistryCovers(prior.r, r)
     }
-    const source = sourceItems.find(item =>
-      item.key === 'conversation:' + prior.c.id || item.key === 'submitted:' + prior.c.id)
-    const disposition = source && r.feedbackDispositions?.find(entry =>
-      entry.key === source.key && entry.version === source.version)
+    const stage = String(r.schema ?? '').startsWith('REVIEW-PROVENANCE') ? 'review' :
+      String(r.schema ?? '').startsWith('TASK-GAP-AUDIT') ? 'gap' : null
+    const key = (s.comments ?? []).some(x => x.id === prior.c.id)
+      ? 'conversation:' + prior.c.id
+      : 'submitted:' + prior.c.id
+    const disposition = taskBoundAuditReply(prior.c, s, stage) &&
+      r.feedbackDispositions?.find(entry => entry.key === key && entry.version === receiptVersion)
     return {
       receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
-      priorSchema:null, sourceFeedbackKey:source?.key ?? null,
-      sourceFeedbackVersion:source?.version ?? null,
+      priorSchema:null, sourceFeedbackKey:key,
       dispositionStatus:disposition?.status ?? null,
       registryCovered:!!disposition && disposition.status !== 'awaiting-independent-confirmation'
     }
