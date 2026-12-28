@@ -829,7 +829,19 @@ function fixture(options = {}) {
     if (path.includes('/rulesets/')) return {rules:[{type:'required_status_checks',parameters:{required_status_checks:RULESET_REQUIRED_CHECKS.map(r=>({context:r.context,integration_id:r.integrationId}))}}]}
     if (path.endsWith('/pulls/1')) return {merge_commit_sha:'e'.repeat(40)}
     if (path.includes('/actions/artifacts?name=')) return {artifacts:[{id:77,name:'ci-impact-plan-'+'e'.repeat(40),expired:false}]}
-    if (path.includes('/check-runs?')) return [{total_count:options.badTotal?2:REQUIRED_CHECKS.length,check_runs:REQUIRED_CHECKS.map((r,i)=>({id:100+i,app:{id:15368,slug:'github-actions'},name:r.context,status:'completed',conclusion:'success',started_at:early,completed_at:done,head_sha:head,external_id:'external-'+(100+i),check_suite:{id:900+i},details_url:'https://github.com/DenizOner/DogruAdres/actions/runs/'+(500+i)+'/job/'+(100+i)}))}]
+    if (path.includes('/check-runs?')) {
+      // The mock must mirror the full union of planner, live branch-ruleset and
+      // coverage-evidence contexts, not just the planner producer list.
+      const expectedChecks = [...new Map(
+        [...REQUIRED_CHECKS, ...RULESET_REQUIRED_CHECKS].map(r => [r.context, r])
+      ).values()]
+      return [{total_count:options.badTotal?expectedChecks.length+1:expectedChecks.length,
+        check_runs:expectedChecks.map((r,i)=>({id:100+i,
+          app:{id:r.context==='codecov/patch'?254:15368,slug:r.context==='codecov/patch'?'codecov':'github-actions'},
+          name:r.context,status:'completed',conclusion:'success',started_at:early,completed_at:done,head_sha:head,
+          external_id:'external-'+(100+i),check_suite:{id:900+i},
+          details_url:'https://github.com/DenizOner/DogruAdres/actions/runs/'+(500+i)+'/job/'+(100+i)}))}]
+    }
     if (path.includes('/actions/runs?')) return [{total_count:2,workflow_runs:[{id:500,workflow_id:FOUNDATION_WORKFLOW_ID,path:FOUNDATION_WORKFLOW_PATH,name:FOUNDATION_WORKFLOW_NAME,event:'pull_request',head_sha:head,run_attempt:1,status:'completed',conclusion:'success',updated_at:done},{id:700,workflow_id:12345,path:'.github/workflows/codeql.yml',name:'CodeQL',event:'pull_request',head_sha:head,run_attempt:1,status:'completed',conclusion:'success',updated_at:done}]}]
     if (path.includes('/statuses?')) return [[]]
     if (path.includes('/issues/') && path.includes('/comments')) return [s.comments.slice(0,1),s.comments.slice(1)]
