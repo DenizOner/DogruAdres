@@ -5,6 +5,10 @@ _SECRET_KEY=re.compile(r"(password|passwd|secret|token|authorization|cookie|cred
 _SECRET_VALUE=re.compile(r"(Bearer\s+[A-Za-z0-9._~+/=-]+|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:https?|postgres(?:ql)?|mysql|redis|mongodb)://[^/@\s:]+:[^/@\s]+@|((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+))",re.I)
 _CONTEXT={}
 _FIXTURE_CAPTURED=set()
+_ACTIVE_TEST_KEY=None
+_ACTIVE_TEST_ID=None
+_ACTIVE_TEST_NAME=None
+_ACTIVE_TEST_FILE=None
 def _redact(value):return _SECRET_VALUE.sub(lambda m:(m.group(2)+"[REDACTED]")if m.group(2)else"[REDACTED]",str(value))
 def _snapshot(value,key="",depth=0,seen=None):
  if _SECRET_KEY.search(str(key)):return"[REDACTED]"
@@ -84,9 +88,11 @@ def _ensure_test_context(test_case):
 
 class DiagnosticTextTestResult(unittest.TextTestResult):
  def startTest(self,test):
+  global _ACTIVE_TEST_KEY,_ACTIVE_TEST_ID,_ACTIVE_TEST_NAME,_ACTIVE_TEST_FILE
   super().startTest(test);self._started=time.monotonic();self._id=str(uuid.uuid4());ctx=_CONTEXT.get(id(test),{})
   try:self._test_file=str(Path(inspect.getfile(test.__class__)).resolve())
   except (TypeError,OSError):self._test_file=test.__class__.__module__
+  _ACTIVE_TEST_KEY=id(test);_ACTIVE_TEST_ID=self._id;_ACTIVE_TEST_NAME=test.id();_ACTIVE_TEST_FILE=self._test_file
   _append("TEST_CASE_START",{"testId":self._id,"testName":test.id(),"testFile":self._test_file,
    "initialState":ctx.get("initialState",{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()}),
    "inputData":ctx.get("inputData") or {"testName":test.id()},"intermediateGateResults":ctx.get("intermediateGateResults",[]),"expected":ctx.get("expected") or {"status":"PASS"},"actual":ctx.get("actual") or {"status":"RUNNING"}})
@@ -96,10 +102,13 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
    "initialState":ctx.get("initialState") or {"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
    "inputData":ctx.get("inputData") or {"testName":test.id()},
    "intermediateGateResults":ctx.get("intermediateGateResults") or [],
-   "expected":ctx.get("expected") or {"status":"PASS"},"actual":ctx.get("actual") or {"status":status}}
+   "expected":ctx.get("expected") or {"status":"PASS","assertionCount":len(ctx.get("intermediateGateResults") or [])},
+   "actual":ctx.get("actual") or {"status":status,"assertionCount":len(ctx.get("intermediateGateResults") or [])}}
   if err:
    et,ev,tb=err;fields["error"]={"name":getattr(et,"__name__",str(et)),"message":_redact(str(ev)),"traceback":[_redact(x)for x in traceback.format_exception(et,ev,tb)[-30:]]}
   _append("TEST_CASE_"+status,fields);_CONTEXT.pop(id(test),None);_FIXTURE_CAPTURED.discard(id(test))
+  global _ACTIVE_TEST_KEY,_ACTIVE_TEST_ID,_ACTIVE_TEST_NAME,_ACTIVE_TEST_FILE
+  _ACTIVE_TEST_KEY=None;_ACTIVE_TEST_ID=None;_ACTIVE_TEST_NAME=None;_ACTIVE_TEST_FILE=None
  def addSuccess(self,t):super().addSuccess(t);self._finish(t,"PASS")
  def addFailure(self,t,e):super().addFailure(t,e);self._finish(t,"FAIL",e)
  def addError(self,t,e):super().addError(t,e);self._finish(t,"ERROR",e)
@@ -141,6 +150,16 @@ def _record_assertion(method, args, status, error=None):
             "name": type(error).__name__,
             "message": _redact(str(error)),
         }
+    active = _CONTEXT.get(_ACTIVE_TEST_KEY) if _ACTIVE_TEST_KEY is not None else None
+    if active is not None:
+        active.setdefault("intermediateGateResults", []).append(_snapshot(fields))
+        active["expected"] = fields.get("expected")
+        active["actual"] = fields.get("actual")
+        fields.update({
+            "testId": _ACTIVE_TEST_ID,
+            "testName": _ACTIVE_TEST_NAME,
+            "testFile": _ACTIVE_TEST_FILE,
+        })
     _append("GATE_RESULT", fields)
 
 class _DiagnosticContextManager:
