@@ -1,4 +1,6 @@
 """Regression tests for shared Python test diagnostics."""
+import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -109,6 +111,36 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(payload["actual"], 200)
         self.assertEqual(payload["status"], "FAIL")
         self.assertIn("synthetic assertion mismatch", payload["error"]["message"])
+
+
+    def test_assertion_gate_is_correlated_with_active_testcase_identity(self):
+        report_test_context(
+            self,
+            initial_state={"fixture": "active unittest diagnostic case"},
+            input_data={"scenario": "synthetic identity correlation", "actual": 200, "expected": 200},
+            gate_results=[],
+            expected={"status": "PASS", "value": 200},
+            actual={"status": "PASS", "value": 200},
+        )
+
+        self.assertEqual(200, 200)
+        diagnostics_path = os.environ.get("DA_TEST_DIAGNOSTICS_FILE")
+        self.assertTrue(diagnostics_path, "the shared test runner must configure the JSONL output path")
+
+        with open(diagnostics_path, encoding="utf-8") as handle:
+            records = [json.loads(line) for line in handle if line.strip()]
+
+        gate = next(
+            record for record in reversed(records)
+            if record.get("event") == "GATE_RESULT"
+            and record.get("testName") == self.id()
+            and record.get("gate") == "assertion:assertEqual"
+            and record.get("actual") == 200
+        )
+        self.assertTrue(gate.get("testId"))
+        self.assertEqual(gate.get("testFile"), __file__ if os.path.isabs(__file__) else os.path.abspath(__file__))
+        self.assertEqual(gate.get("expected"), 200)
+        self.assertEqual(gate.get("status"), "PASS")
 
 if __name__ == "__main__":
     diagnostic_unittest_main(verbosity=2)
