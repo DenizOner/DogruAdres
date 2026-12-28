@@ -15,12 +15,12 @@ if (assertModule.strict) {
 // Wrap named Node test registrations before test modules load. This includes
 // legacy tests that import directly from node:test instead of node-test.mjs.
 function registrationLocation() {
-  const stack = String(new Error().stack || '').split(/\\r?\\n/);
+  const stack = String(new Error().stack || '').split(/\r?\n/);
   for (const line of stack) {
     if (line.includes('node-preload.mjs') || line.includes('diagnostics.cjs')) continue;
-    const match = line.match(/(.*\\.(?:test|spec)\\.[cm]?[jt]sx?):(\\d+):(\\d+)/i);
+    const match = line.match(/(.*\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):(\d+)/i);
     if (match) {
-      const location = match[1].replace(/^\\s*at\\s+/, '');
+      const location = match[1].replace(/^\s*at\s+/, '');
       let testFile = location;
       try { if (location.startsWith('file:')) testFile = fileURLToPath(location); } catch { /* keep source URL */ }
       return { testFile, line: Number(match[2]) };
