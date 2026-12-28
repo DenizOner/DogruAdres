@@ -387,15 +387,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Run trusted classifier contract tests on real Actions Node
+        # Keep protected-base trust tests outside the PR-provided runner/preload chain.
         if: ${{ hashFiles('.ci_trusted_base/quality/ci/docs-only-classifier.test.mjs') != '' || hashFiles('.ci_trusted_base/quality/ci/ci-impact-plan.test.mjs') != '' }}
         shell: bash
         run: |
           set -euo pipefail
           if test -f .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs; then
-            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs
+            node --test .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs
           fi
           if test -f .ci_trusted_base/quality/ci/ci-impact-plan.test.mjs; then
-            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test .ci_trusted_base/quality/ci/ci-impact-plan.test.mjs
+            node --test .ci_trusted_base/quality/ci/ci-impact-plan.test.mjs
           fi
       - name: Verify Markdown diff (document-only)
         if: steps.docs_classify.outputs.docs_only == 'true'
