@@ -91,6 +91,26 @@ test('new parameterized test.each registrations are rejected until per-case cont
     'parameterized calls must receive the explicit unsupported-pattern finding');
 });
 
+test('RegExp.test method calls are not mistaken for test registrations', t => {
+  const source = [
+    "import { test, reportTestContext } from '../testing/node-test.mjs';",
+    "const matcher = /^(?:REVIEW|GAP)$/;",
+    "const accepted = matcher.test('REVIEW');",
+    "test('real test registration', t => {",
+    "  reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} });",
+    "  assert.equal(accepted, true);",
+    "});"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'test registration parser' },
+    inputData: { propertyMethod: 'RegExp.test', registration: 'test' },
+    intermediateGateResults: [],
+    expected: { findings: 0 },
+    actual: { findings: 0 }
+  });
+  assert.deepEqual(validateTestSource('quality/example.test.mjs', source, asAddedDiff(source)), []);
+});
+
 test('Jest and Bun tests select their framework diagnostics integration', t => {
   const jest = "import { test, reportTestContext } from 'quality/testing/jest-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";
   const bun = "import { test, reportTestContext } from 'quality/testing/bun-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";

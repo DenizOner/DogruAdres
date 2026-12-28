@@ -141,7 +141,7 @@ function sourceLineAt(source, offset) {
 
 function extractJsTestBlocks(source) {
   const masked = maskNonCode(source);
-  const pattern = /\b(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  const pattern = /(?<![\w$.])(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   const blocks = [];
   for (const match of masked.matchAll(pattern)) {
     const open = masked.indexOf('(', match.index);
@@ -293,7 +293,7 @@ function git(args) {
   return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 function addedTestCode(diff) {
-  return /^\+[^+].*\b(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/m.test(String(diff)) ||
+  return /^\+[^+].*(?<![\w$.])(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/m.test(String(diff)) ||
     addedPythonMethods(diff).length > 0 ||
     /^\+[^+].*\bclass\s+\w*Test\w*/m.test(diff);
 }
