@@ -237,7 +237,7 @@ function findingRegistryCovers(prior, passing) {
   const next = new Map((passing?.findingRegistry ?? []).map(f => [f.id, f]))
   return prior.findingRegistry.every(old => {
     const replacement = next.get(old.id)
-    if (!replacement) return old.status !== 'OPEN'
+    if (!replacement) return false
     if (replacement.fingerprint !== old.fingerprint) return false
     if (old.status !== 'OPEN') return replacement.status !== 'OPEN'
     return ['RESOLVED','NOT_A_FINDING','ACCEPTED'].includes(replacement.status)
@@ -709,17 +709,18 @@ export function validateGapReportBody(s, body, updatedAt) {
       ? currentCheckpoint !== null && parsed.learning_checkpoint_version === currentCheckpoint
       : currentCheckpoint === null && parsed.learning_checkpoint_version === reportedCheckpointVersion
     if (!checkpointMatches) errors.push('GAP_LEARNING_CHECKPOINT_MISMATCH')
-    // Findings/blocked receipts are useful evidence even before CI settles or
-    // before a valid final checkpoint exists. A PASS remains strict: it needs
-    // the verified checkpoint, settled CI and full acceptance by gapState().
-    if (parsed.verdict === 'GAP PASS') {
-      if (!ciSettled(s.ci)) errors.push('GAP_CI_NOT_SETTLED')
-      if (!gapState({ ...s, comments: [...(s.comments ?? []), candidate] }))
-        errors.push('GAP_PASS_NOT_ACCEPTED_BY_GATE')
-    }
   }
-  const gateReady = parsed?.verdict === 'GAP PASS' && errors.length === 0
-  return { valid: errors.length === 0, gateReady, errors: [...new Set(errors)], parsed }
+  // Evaluate the complete report set once and expose the same diagnostics the
+  // final gate uses. This replaces the old opaque GAP_PASS_NOT_ACCEPTED error.
+  const evaluated = gapStateResult({ ...s, comments: [...(s.comments ?? []), candidate] })
+  // Findings/blocked receipts remain publishable evidence even before CI and
+  // checkpoint settlement; only a proposed PASS must clear the complete gate.
+  if (parsed?.verdict === 'GAP PASS' && !evaluated.versions)
+    errors.push(...(evaluated.diagnostics.reasonCodes.length
+      ? evaluated.diagnostics.reasonCodes : ['GAP_PASS_NOT_ACCEPTED_BY_GATE']))
+  const gateReady = parsed?.verdict === 'GAP PASS' && errors.length === 0 && !!evaluated.versions
+  return { valid: errors.length === 0, gateReady, errors: [...new Set(errors)], parsed,
+    diagnostics: evaluated.diagnostics }
 }
 
 
