@@ -1348,6 +1348,7 @@ export function feedbackInventory(s, options = {}) {
     throw Error('Incomplete PR feedback metadata')
   const items = []
   const keys = new Set()
+  const sourceInventory = feedbackSourceInventory(s)
   // Valid receipt state allows the gate to derive a disposition for the audit
   // record itself. Its underlying open findings remain individual actionable
   // feedback items until an exact later PASS reconciles their stable IDs.
@@ -1407,14 +1408,14 @@ export function feedbackInventory(s, options = {}) {
   }
   function isAdverse(c) {
     if (c.state === 'CHANGES_REQUESTED') return true
-    if (trusted(c) && reportLike(c)) {
+    if (trustedAuditAuthor(c) && reportLike(c)) {
       const r = reportParser({ ...c, updated_at: timestamp(c) })
       return !r || r.target !== target || r.verdict !== 'PASS' ||
         r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
         (Array.isArray(r.findingRegistry) && r.findingRegistry.some(x => x.status === 'OPEN')) ||
         r.reviewFingerprint !== reviewDiffFingerprint(s) || r.independence === 'NOT_INDEPENDENT'
     }
-    if (trusted(c) && gapLike(c)) {
+    if (trustedAuditAuthor(c) && gapLike(c)) {
       const r = gapParser({ ...c, updated_at: timestamp(c) })
       return !r || r.target !== target || r.verdict !== 'GAP PASS' ||
         r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
@@ -1438,12 +1439,13 @@ export function feedbackInventory(s, options = {}) {
     for (const c of records) {
       // Provider status comments have authoritative check-run sources; the
       // exact Codex quota notice is delivery metadata, not review evidence.
-      if (kind === 'conversation' && presentationOnlyStatusComment(c)) continue
+      const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(String(c?.body ?? ''))
+      if (presentationOnlyStatusComment(c) || qualityControlComment(c) || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
       const adverse = isAdverse(c)
-      if (trusted(c) && reportLike(c)) {
+      if (trustedAuditAuthor(c) && reportLike(c)) {
         const r = reportParser({ ...c, updated_at: timestamp(c) })
         const resolver = r ? matchingResolver(c, r, reviewEvidence) : null
         const currentPass = r && currentPassingReceipt(c, r, reviewEvidence, 'REVIEW-PROVENANCE-v3')
@@ -1458,7 +1460,7 @@ export function feedbackInventory(s, options = {}) {
         }
         continue
       }
-      if (trusted(c) && gapLike(c)) {
+      if (trustedAuditAuthor(c) && gapLike(c)) {
         const r = gapParser({ ...c, updated_at: timestamp(c) })
         const resolver = r ? matchingResolver(c, r, gapEvidence) : null
         const currentPass = r && currentPassingReceipt(c, r, gapEvidence, 'TASK-GAP-AUDIT-v4')
@@ -1498,8 +1500,33 @@ export function feedbackInventory(s, options = {}) {
   items.sort((a, b) => a.key.localeCompare(b.key))
   const identity = { pr: s.pr, head: s.head, base: s.base, main: s.main, baseRef: s.baseRef,
     behind: s.behind, state: s.state, draft: s.draft, mergeable: s.mergeable }
-  const feedbackVersion = digest({ ...identity, body: readSlot(s.body).prefix.trimEnd(),
-    items, timeline: triggerEvents(s), reactions: s.reactions })
+  const feedbackVersion = sourceInventory.feedbackVersion
+  const sourceByKey = new Map(sourceInventory.items.map(item => [item.key, item]))
+  const receiptCandidates = [
+    ...(gapEvidence?.passes ?? []),
+    ...(reviewEvidence?.passes ?? [])
+  ].sort((a, b) => Date.parse(b.c.updated_at) - Date.parse(a.c.updated_at))
+  for (const item of items) {
+    const sourceItem = sourceByKey.get(item.key)
+    if (!sourceItem || item.automaticDisposition) continue
+    const matches = receiptCandidates.map(({ r }) =>
+      r.feedbackDispositions?.find(x => x.key === sourceItem.key && x.version === sourceItem.version)
+    ).filter(Boolean)
+    if (!matches.length) continue
+    const signatures = new Set(matches.map(x => JSON.stringify([
+      x.status, x.evidence, x.issue ?? null, x.owner ?? null
+    ])))
+    // Conflicting independent dispositions require human reconciliation; never
+    // choose one merely because its report happened to arrive last.
+    if (signatures.size !== 1) continue
+    const chosen = matches[0]
+    if (item.adverse && chosen.status === 'informational') continue
+    item.automaticDisposition = {
+      status: chosen.status, evidence: chosen.evidence,
+      ...(chosen.issue === undefined ? {} : { issue: chosen.issue }),
+      ...(chosen.owner === undefined ? {} : { owner: chosen.owner })
+    }
+  }
   return { ...identity, feedbackVersion, items }
 }
 
