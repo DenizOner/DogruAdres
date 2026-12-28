@@ -693,3 +693,29 @@ test('captures only outer lexical fixtures and excludes sibling testcase locals'
   assert.equal(secondEntry.bindings.moduleFixture.id, 'module-fixture-955');
   assert.equal(Object.hasOwn(secondEntry.bindings, 'siblingOnly'), false);
 });
+
+
+test('object methods named beforeEach are not treated as lifecycle registrations', t => {
+  const source = [
+    "const sandbox = {",
+    "  beforeEach(callback) { hooks.push(callback); },",
+    "  beforeAll(callback) { hooks.push(callback); }",
+    "};",
+    "test('uses the sandbox', () => sandbox.beforeEach(() => {}));"
+  ].join('\n');
+  const result = instrumentTestSource(source, 'quality/object-hook-methods.test.mjs');
+  reportTestContext(t, {
+    initialState: { transformer: 'hook-registration-classifier', fixture: 'object methods' },
+    inputData: { methodDefinitions: 2, realLifecycleRegistrations: 0 },
+    intermediateGateResults: [{
+      gate: 'method-definition-exclusion',
+      expected: 0,
+      actual: result.hooks,
+      status: result.hooks === 0 ? 'PASS' : 'FAIL'
+    }],
+    expected: { hooks: 0, changed: true },
+    actual: { hooks: result.hooks, changed: result.changed }
+  });
+  assert.equal(result.hooks, 0);
+  assert.equal(result.changed, true);
+});

@@ -310,7 +310,7 @@ test('fixture import strings cannot satisfy the shared adapter contract', t => {
     "import { test, reportTestContext } from '../testing/node-test.mjs';",
     "test('fixture import strings do not change framework classification', t => {",
     "  reportTestContext(t, { initialState: {}, inputData: {}, intermediateGateResults: [], expected: {}, actual: {} });",
-    "  const fixture = \\"import { test } from 'vitest';\\";",
+    "  const fixture = \"import { test } from 'vitest';\";",
     "});"
   ].join('\n');
   const findings = validateTestSource('quality/example.test.mjs', source, asAddedDiff(source));

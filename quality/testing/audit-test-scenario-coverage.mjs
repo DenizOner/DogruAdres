@@ -71,31 +71,78 @@ function classifyPython(path, source, methods) {
 
 
 // Resolve module specifiers from executable import/require syntax, excluding string/comment fixtures.
-export function executableModuleSpecifiers(source) {
-  const original = String(source), masked = maskNonCode(original), modules = [];
-  const patterns = [
-    { regex: /\bimport\s+(?!\()([\s\S]{0,400}?)\bfrom\s*(['"])([^'"]+)\2/g, group: 3 },
-    { regex: /\bimport\s*(['"])([^'"]+)\1/g, group: 2 },
-    { regex: /\brequire\s*\(\s*(['"])([^'"]+)\1\s*\)/g, group: 2 }
-  ];
-  for (const { regex, group } of patterns) {
-    for (const match of original.matchAll(regex)) {
-      const executable = masked.slice(match.index, match.index + match[0].length);
-      if (/\bimport\b/.test(executable) || /\brequire\b/.test(executable)) {
-        const value = match[group];
-        if (value && !modules.includes(value)) modules.push(value);
-      }
+export function readModuleLiteral(source, offset) {
+  let index = offset;
+  while (index < source.length && /\s/.test(source[index])) index++;
+  const quote = source[index];
+  if (quote !== '"' && quote !== "'") return null;
+  let value = '';
+  for (index++; index < source.length; index++) {
+    const character = source[index];
+    if (character === '\\') {
+      index++;
+      if (index >= source.length) return null;
+      value += source[index];
+    } else if (character === quote) {
+      return { value, end: index + 1 };
+    } else {
+      value += character;
     }
+  }
+  return null;
+}
+
+function findImportFromKeyword(masked, start) {
+  let braces = 0, brackets = 0, parentheses = 0;
+  const limit = Math.min(masked.length, start + 500);
+  for (let index = start; index < limit; index++) {
+    const character = masked[index];
+    if (character === '{') braces++;
+    else if (character === '}') braces = Math.max(0, braces - 1);
+    else if (character === '[') brackets++;
+    else if (character === ']') brackets = Math.max(0, brackets - 1);
+    else if (character === '(') parentheses++;
+    else if (character === ')') parentheses = Math.max(0, parentheses - 1);
+    else if (character === ';' && braces === 0 && brackets === 0 && parentheses === 0) break;
+    if (braces === 0 && brackets === 0 && parentheses === 0 &&
+        masked.startsWith('from', index) &&
+        !/[\w$]/.test(masked[index - 1] || '') &&
+        !/[\w$]/.test(masked[index + 4] || '')) return index + 4;
+  }
+  return -1;
+}
+
+export function executableModuleSpecifiers(source) {
+  const original = String(source);
+  const masked = maskNonCode(original);
+  const modules = [];
+  for (const match of masked.matchAll(/\bimport\s*(?!\()/g)) {
+    let cursor = match.index + match[0].length;
+    while (cursor < original.length && /\s/.test(original[cursor])) cursor++;
+    let literal = readModuleLiteral(original, cursor);
+    if (!literal) {
+      const fromEnd = findImportFromKeyword(masked, cursor);
+      if (fromEnd < 0) continue;
+      literal = readModuleLiteral(original, fromEnd);
+    }
+    if (literal?.value && !modules.includes(literal.value)) modules.push(literal.value);
+  }
+  for (const match of masked.matchAll(/\brequire\s*\(/g)) {
+    const literal = readModuleLiteral(original, match.index + match[0].length);
+    if (literal?.value && !modules.includes(literal.value)) modules.push(literal.value);
   }
   return modules;
 }
+
 export function hasExecutableDefaultImport(source, moduleName) {
-  const original = String(source), masked = maskNonCode(original);
-  const pattern = /\bimport\s+([A-Za-z_$][\w$]*)\s+from\s*(['"])([^'"]+)\2/g;
-  return [...original.matchAll(pattern)].some(match => {
-    const executable = masked.slice(match.index, match.index + match[0].length);
-    return match[3] === moduleName && /\bimport\b/.test(executable) && /\bfrom\b/.test(executable);
-  });
+  const original = String(source);
+  const masked = maskNonCode(original);
+  const pattern = /\bimport\s+([A-Za-z_$][\w$]*)[\s\S]{0,400}?\bfrom\b/g;
+  for (const match of masked.matchAll(pattern)) {
+    const literal = readModuleLiteral(original, match.index + match[0].length);
+    if (literal?.value === moduleName) return true;
+  }
+  return false;
 }
 
 export function classifyJavaScript(path, source, blocks) {

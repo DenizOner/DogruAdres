@@ -257,6 +257,12 @@ function findHookCalls(masked, source) {
     const open = masked.indexOf('(', match.index);
     const close = findMatching(masked, open, '(', ')');
     if (close < 0) continue;
+    let afterCall = close + 1;
+    while (afterCall < masked.length && /\s/.test(masked[afterCall])) afterCall++;
+    // A method declaration has a body block immediately after its parameters.
+    if (masked[afterCall] === '{') continue;
+    const methodTail = masked.slice(afterCall, Math.min(masked.length, afterCall + 120));
+    if (/^:\s*[\w$.[\]<>|&?, ]+\s*\{/.test(methodTail)) continue;
     let body = callbackBodyAtArgument(masked, open, close, 0);
     let expressionBody = false, expressionStart = -1, expressionEnd = -1;
     let parameters = body?.parameters || [];
