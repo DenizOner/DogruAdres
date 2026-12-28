@@ -10,7 +10,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appendRecord, sourceScenarioContext } from './diagnostics.cjs';
+import diagnostics from './diagnostics.cjs';
+const { appendRecord, sourceScenarioContext } = diagnostics;
 import { extractJsTestBlocks, pythonMethods, isTestPath } from './check-test-diagnostics.mjs';
 
 const TEST_FILE = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py)$/i;
