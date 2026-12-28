@@ -12,6 +12,10 @@ export const REPO = 'DenizOner/DogruAdres'
 export const PR_GATE_FRESHNESS_CONTEXT = 'PR Feedback Gate — Live Freshness'
 export const PR_FEEDBACK_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD review, GAP & learning'
 export const PR_FEEDBACK_GATE_APP_ID = 15368
+// Pinned identity observed on this repository's Codex review summaries.
+export const CODEX_REVIEW_BOT_ID = 199175422
+export const QUALITY_STATUS_MARKER = '<!-- da-pr-quality-status:v1 -->'
+export const QUALITY_REQUEST_MARKER = '<!-- da-pr-quality-request:v1 '
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
 const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE', GAP = 'TASK-GAP-AUDIT'
 const marked = (c, marker) => typeof c?.body === 'string' && (
@@ -29,7 +33,10 @@ const nonempty = v => typeof v === 'string' && v.trim().length > 0
 // author_association. gh pr view is metadata-only here; its author.login-only
 // projection is not a trusted-author substitute.
 const trusted = c => c.user?.type === 'User' && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
-const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.type === 'Bot'
+const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' &&
+  c.user?.type === 'Bot' && c.user?.id === CODEX_REVIEW_BOT_ID
+// Only this exact Codex App identity may author structured audit receipts.
+export const trustedAuditAuthor = c => trusted(c) || bot(c)
 // Codecov's mutable PR summary is a rendering of the required codecov/patch
 // check, not independent human feedback. Its check-run identity and publisher
 // remain bound by ciEvidenceFingerprint; the comment is only presentation.
@@ -40,8 +47,12 @@ const codecovStatusComment = c => c?.user?.type === 'Bot' && c?.user?.login === 
 const codexUsageLimitComment = c => c?.user?.type === 'Bot' &&
   c?.user?.login === 'chatgpt-codex-connector[bot]' &&
   /^You have reached your Codex usage limits for code reviews\. You can see your limits in the \[Codex usage dashboard\]\(https:\/\/chatgpt\.com\/codex\/cloud\/settings\/usage\)\.$/.test(String(c.body ?? '').trim())
+const codexReviewStatusComment = c => bot(c) && marked(c, CODEX)
+export const qualityControlComment = c => typeof c?.body === 'string' &&
+  (c.body.startsWith(QUALITY_STATUS_MARKER) || c.body.startsWith(QUALITY_REQUEST_MARKER))
 const presentationOnlyStatusComment = c =>
-  codecovStatusComment(c) || codexUsageLimitComment(c)
+  codecovStatusComment(c) || codexUsageLimitComment(c) ||
+  codexReviewStatusComment(c) || qualityControlComment(c)
 
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
@@ -62,14 +73,14 @@ const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
-const fields3 = [...fields2, 'finding_registry']
+const fields3 = [...fields2, 'finding_registry', 'feedbackVersion', 'feedback_dispositions', 'learning_record']
 const gap2Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
   'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 const gap3Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
   'transport', 'inspected', 'coverage', 'evidence', 'learning_checkpoint', 'learning_checkpoint_version', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
-const gap4Fields = [...gap3Fields, 'finding_registry']
+const gap4Fields = [...gap3Fields, 'finding_registry', 'feedback_dispositions']
 export { fields2, fields3, gap2Fields, gap3Fields, gap4Fields }
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
 // Compatibility contract: reviews with updated_at >= CHALLENGE_REQUIRED_FROM
