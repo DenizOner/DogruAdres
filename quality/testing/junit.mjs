@@ -63,7 +63,7 @@ export function recordJUnit(xml,meta={}) {
    d.appendRecord('TEST_CONTEXT_AUTO',{
     ...fields,
     actual:{status:'COMPLETED_FROM_JUNIT',junitStatus:x.status,expected:x.expected,actual:x.actual}
-   },{runner:'bun:test'});
+   },{runner:'bun:test',isolateTestContext:true});
    const event=x.status==='FAIL'?'TEST_CASE_FAIL':x.status==='SKIP'?'TEST_CASE_SKIP':x.status==='TODO'?'TEST_CASE_TODO':'TEST_CASE_PASS';
    d.appendRecord(event,fields,{runner:'bun:test'});
   } else {
@@ -78,6 +78,6 @@ export function recordJUnit(xml,meta={}) {
   passed:cases.filter(x=>x.status==='PASS').length,
   failed:cases.filter(x=>x.status==='FAIL').length,
   skipped:cases.filter(x=>x.status==='SKIP').length
- });
+ },{runner:'bun:test',isolateTestContext:true});
  return cases;
 }

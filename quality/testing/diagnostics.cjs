@@ -76,7 +76,7 @@ function stableTestId(testFile,testName,sourceLine=null){
  ].join('\\0')).digest('hex').slice(0,32);
 }
 function appendRecord(event,fields={},options={}){
- const context=storage.getStore() || (process.env.DA_TEST_CASE_ID ? (commandContextCache ||= {
+ const context=options.isolateTestContext ? null : (storage.getStore() || (process.env.DA_TEST_CASE_ID ? (commandContextCache ||= {
   id:process.env.DA_TEST_CASE_ID,
   name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),
   file:process.env.DA_TEST_CASE_FILE||null,
@@ -85,7 +85,7 @@ function appendRecord(event,fields={},options={}){
   scenario:{name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),source:'runner-command-context',file:process.env.DA_TEST_CASE_FILE||null},
   gateResults:[],lastGateResult:null,reportedContext:false,
   automaticContext:{initialState:runtimeSnapshot(),inputData:{script:process.env.DA_TEST_CASE_FILE||null,arguments:snapshot(process.argv.slice(1)),captureSource:'runner-command-context'},intermediateGateResults:[],expected:{exitCode:0},actual:{status:'RUNNING'}}
- }) : null);
+ }) : null));
  // Keep a bounded, per-test ledger so terminal records carry the exact
  // assertion/gate path that led to PASS or FAIL, not just the final status.
  if(context&&['GATE_RESULT','GATE_CALL_RESULT','GATE_CALL_THROW'].includes(event)&&Array.isArray(context.gateResults)){
@@ -108,10 +108,16 @@ function appendRecord(event,fields={},options={}){
    diagnosticSummary:{assertionCount:(context.gateResults||[]).length,failedAssertions:(context.gateResults||[]).filter(x=>x.status==='FAIL').length}
   };
  }
+ const safeFields=snapshot(fields);
+ // Keep per-test gate sequences as JSON arrays so consumers can iterate them.
+ if(Array.isArray(fields.intermediateGateResults)){
+  safeFields.intermediateGateResults=fields.intermediateGateResults.slice(0,500).map(item=>snapshot(item));
+  if(fields.intermediateGateResults.length>500)safeFields.intermediateGateResultsOmitted=fields.intermediateGateResults.length-500;
+ }
  const record={schema:'da-test-diagnostic-v1',recordId:crypto.randomUUID(),
  runId:process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+process.pid),timestamp:new Date().toISOString(),
  runner:options.runner||process.env.DA_TEST_RUNNER||'unknown',event,
- ...(context?{testId:context.id,testName:context.name,testFile:context.file||null,testLine:context.line??null,scenario:context.scenario||{name:context.name,source:'test-registration-title'}}:{}),...snapshot(fields)};
+ ...(context?{testId:context.id,testName:context.name,testFile:context.file||null,testLine:context.line??null,scenario:context.scenario||{name:context.name,source:'test-registration-title'}}:{}),...safeFields};
  const line=JSON.stringify(record)+'\n',target=process.env.DA_TEST_DIAGNOSTICS_FILE;
  if(target){fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,line,{flag:'a',mode:0o600});}
  else try{process.stderr.write('[DA_TEST_DIAG] '+line);}catch{/* never mask the original test result */}
