@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import{test,reportTestContext,reportGateResult}from'./node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
@@ -14,7 +15,7 @@ test('diagnostic error serialization preserves expected and actual values',t=>{
  const result=serializeError(error);assert.deepEqual(result.actual,{status:200});assert.deepEqual(result.expected,{status:403});assert.match(result.message,/synthetic assertion/);
 });
 
-test('Node assertion adapter records expected and actual values without changing assertion behavior',t=>{
+test('Node assertion adapter records expected and actual values without changing assertion behavior',async t=>{
  reportTestContext(t,{initialState:{fixture:'isolated assertion library'},inputData:{actual:200,expected:403},intermediateGateResults:[],expected:{passingAssertionPreserved:true,failingAssertionThrows:true},actual:{passingAssertionPreserved:true,failingAssertionThrows:true}});
  const records=[];
  const assertionLibrary={
@@ -29,4 +30,10 @@ test('Node assertion adapter records expected and actual values without changing
  installDiagnosticAssertions(assertionLibrary,{runner:'diagnostic-self-test'});
  assert.equal(assertionLibrary.strictEqual(7,7),true);
  assert.throws(()=>assertionLibrary.strictEqual(200,403),/synthetic strict equality failure/);
+ await assert.rejects(async()=>assertionLibrary.strictEqual(503,404),/synthetic strict equality failure/);
+ const records=readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE,'utf8').trim().split('\\n').map(line=>JSON.parse(line));
+ const expectedThrows=records.filter(record=>record.event==='ASSERTION_EXPECTED_THROW'&&record.method==='strictEqual');
+ assert.ok(expectedThrows.length>=2,'both assert.throws and assert.rejects must be identified as expected negative assertions');
+ const failedGates=records.filter(record=>record.event==='GATE_RESULT'&&record.gate==='assertion:strictEqual'&&record.status==='FAIL');
+ assert.equal(failedGates.length,0,'expected assertion failures must not become failed gates');
 });

@@ -2,6 +2,9 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks');
 const storage=new AsyncLocalStorage();
+// Track the callback body of assert.throws()/assert.rejects() separately from
+// the enclosing test context, so expected negative cases are not false FAIL gates.
+const expectedAssertionStorage=new AsyncLocalStorage();
 const SECRET_KEY=/(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn)/i;
 const SECRET_VALUE=[
  /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi,
@@ -11,6 +14,32 @@ const SECRET_VALUE=[
  /((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi
 ];
 function redactString(value){let out=String(value);for(const re of SECRET_VALUE)out=out.replace(re,(m,p)=>p?p+'[REDACTED]':'[REDACTED]');return out.length>4000?out.slice(0,4000)+'…[truncated '+(out.length-4000)+' chars]':out;}
+
+function withExpectedAssertionCallback(method,args){
+ if(!['throws','rejects'].includes(String(method))||typeof args[0]!=='function')return args;
+ const wrapped=[...args],callback=wrapped[0];
+ wrapped[0]=function(...callbackArgs){
+  return expectedAssertionStorage.run({method:String(method)},()=>Reflect.apply(callback,this,callbackArgs));
+ };
+ return wrapped;
+}
+function recordExpectedAssertionThrow(method,args,error,options={},started=null){
+ const serialized=serializeError(error),context=expectedAssertionStorage.getStore();
+ appendRecord('ASSERTION_EXPECTED_THROW',{
+  method:String(method),
+  durationMs:started===null?null:Date.now()-started,
+  expected:{outcome:'throw',assertion:context?.method||'throws'},
+  actual:{outcome:'thrown',name:error?.name||'Error',message:redactString(error?.message||error)},
+  error:serialized
+ },options);
+ appendRecord('GATE_RESULT',{
+  gate:'assertion:'+String(method),
+  status:'PASS',
+  expected:{throwExpected:true,assertion:context?.method||'throws'},
+  actual:{thrown:true,name:error?.name||'Error',message:redactString(error?.message||error)},
+  error:serialized
+ },options);
+}
 function serializeError(error,depth=0,seen=new WeakSet()){
  if(!error||typeof error!=='object')return{message:redactString(error)};
  if(seen.has(error))return{name:'Error',message:'[Circular cause]'};seen.add(error);
@@ -151,14 +180,19 @@ function createDiagnosticAssert(assertionLibrary, options = {}) {
           actual: args[0],
           arguments: args
         }, options);
+        const callArgs = withExpectedAssertionCallback(String(property), args);
         try {
-          const result = Reflect.apply(implementation, target, args);
+          const result = Reflect.apply(implementation, target, callArgs);
           if (result && typeof result.then === 'function') {
             return result.then(value => {
               appendRecord('ASSERTION_PASS', { method: String(property), durationMs: Date.now() - started }, options);
               recordGate(String(property), args, 'PASS', null);
               return value;
             }, error => {
+              if (expectedAssertionStorage.getStore()) {
+                recordExpectedAssertionThrow(String(property), args, error, options, started);
+                throw error;
+              }
               appendRecord('ASSERTION_FAIL', {
                 method: String(property), durationMs: Date.now() - started,
                 expected: error && error.expected, actual: error && error.actual,
@@ -172,6 +206,10 @@ function createDiagnosticAssert(assertionLibrary, options = {}) {
           recordGate(String(property), args, 'PASS', null);
           return result;
         } catch (error) {
+          if (expectedAssertionStorage.getStore()) {
+            recordExpectedAssertionThrow(String(property), args, error, options, started);
+            throw error;
+          }
           appendRecord('ASSERTION_FAIL', {
             method: String(property), durationMs: Date.now() - started,
             expected: error && error.expected, actual: error && error.actual,
@@ -231,10 +269,21 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
     appendRecord('GATE_RESULT',{gate:'assertion:'+method,status:'FAIL',expected:error?.expected??expected,actual:error?.actual??actual,error:serializeError(error)},options);
     throw error;
    };
+   const callArgs=withExpectedAssertionCallback(method,args);
    try {
-    const result = Reflect.apply(original, assertionLibrary, args);
-    return result && typeof result.then === 'function' ? result.then(pass,fail) : pass(result);
+    const result = Reflect.apply(original, assertionLibrary, callArgs);
+    return result && typeof result.then === 'function' ? result.then(pass,error=>{
+      if(expectedAssertionStorage.getStore()){
+       recordExpectedAssertionThrow(method,args,error,options,started);
+       throw error;
+      }
+      return fail(error);
+    }) : pass(result);
    } catch (error) {
+    if(expectedAssertionStorage.getStore()){
+     recordExpectedAssertionThrow(method,args,error,options,started);
+     throw error;
+    }
     return fail(error);
    }
   };
