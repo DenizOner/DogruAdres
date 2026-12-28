@@ -103,7 +103,7 @@ test('records real parameterized test data as callback input', async t => {
   vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/parameterized.test.mjs' });
   assert.equal(runCase(), true);
   const entry = captures.find(record => record.metadata.phase === 'CALLBACK_ENTRY');
-  assert.deepEqual(entry.metadata.callbackParameterNames, ['id', 'expected']);
+  assert.deepEqual(JSON.parse(JSON.stringify(entry.metadata.callbackParameterNames)), ['id', 'expected']);
   assert.equal(entry.bindings.id, 'case-955');
   assert.equal(entry.bindings.expected, true);
   assert.ok(captures.some(record => record.bindings.requestPayload?.id === 'case-955'));
