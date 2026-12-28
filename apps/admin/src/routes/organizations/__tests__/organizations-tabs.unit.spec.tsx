@@ -1,4 +1,4 @@
-import { describe, test, expect } from "vitest"
+import { describe, test, expect } from '../../../../../../quality/testing/vitest-test.mjs'
 import { filterApps } from "../filter-apps"
 
 type App = { id: string; status: string }

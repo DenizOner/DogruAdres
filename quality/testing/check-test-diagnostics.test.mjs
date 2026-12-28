@@ -111,6 +111,19 @@ test('RegExp.test method calls are not mistaken for test registrations', t => {
   assert.deepEqual(validateTestSource('quality/example.test.mjs', source, asAddedDiff(source)), []);
 });
 
+
+test('Vitest tests use the shared adapter and declare context per callback', t => {
+  const vitest = "import { test, reportTestContext, vi } from 'quality/testing/vitest-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";
+  reportTestContext(t, {
+    initialState: { checker: 'vitest-framework-adapter' },
+    inputData: { framework: 'vitest', addedTestCases: 1 },
+    intermediateGateResults: [],
+    expected: { findings: 0 },
+    actual: { findings: 0 }
+  });
+  assert.deepEqual(validateTestSource('apps/admin/example.test.tsx', vitest, asAddedDiff(vitest)), []);
+});
+
 test('Jest and Bun tests select their framework diagnostics integration', t => {
   const jest = "import { test, reportTestContext } from 'quality/testing/jest-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";
   const bun = "import { test, reportTestContext } from 'quality/testing/bun-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";

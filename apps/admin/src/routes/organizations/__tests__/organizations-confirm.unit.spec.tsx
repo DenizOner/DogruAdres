@@ -1,4 +1,4 @@
-import { describe, test, expect, vi } from "vitest"
+import { describe, test, expect, vi } from '../../../../../../quality/testing/vitest-test.mjs'
 
 // handleDecision/executeDecision state machine mantığı — DOM bağımsız
 type Decision = "approve" | "start_review" | "request_correction" | "reject"
