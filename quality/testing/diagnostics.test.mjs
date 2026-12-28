@@ -273,6 +273,26 @@ test('source scenario context reports source position, setup hooks and fixture i
   assert.match(sourceContext.sourceFingerprint, /^[a-f0-9]{16}$/);
   assert.match(sourceContext.contextLimitations, /live values come from callback arguments and assertion gates/);
   assert.equal(Object.hasOwn(sourceContext, 'fixtureValues'), false);
+
+  const partialContext = diagnostics.sourceScenarioContext(
+    fileURLToPath(import.meta.url),
+    'synthetic title that intentionally does not match a registration',
+    1
+  );
+  assert.equal(partialContext.status, 'partial');
+  assert.ok(partialContext.sourceFile.endsWith('quality/testing/diagnostics.test.mjs'));
+  assert.equal(partialContext.registrationLine, null);
+  assert.equal(partialContext.reportedLine, 1);
+  assert.equal(partialContext.sourceMapping.matched, false);
+  assert.equal(partialContext.testBodyEvidence.status, 'unresolved');
+
+  const unavailableContext = diagnostics.sourceScenarioContext(
+    fileURLToPath(import.meta.url),
+    'synthetic title without a source location'
+  );
+  assert.equal(unavailableContext.status, 'unavailable');
+  assert.equal(unavailableContext.registrationLine, null);
+  assert.equal(unavailableContext.reportedLine, null);
 });
 
 test('parameterized each and for registrations receive isolated testcase identities and gate histories', async () => {
