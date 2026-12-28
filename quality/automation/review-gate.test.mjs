@@ -742,10 +742,10 @@ test('independent proof must be current and explicit', () => {
 test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
   const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4)
   s.comments.push(negative, review({}, 5, late)); blocked(s, 'PR-READY-03')
-  s.comments[3] = review({ resolves:version(negative), findings:'none',
+  s.comments.push(reviewFor(s, { resolves:version(negative), findings:'none',
     finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
-      resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 5, late)
+      resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 5, late))
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
   negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
 })
@@ -782,7 +782,7 @@ test('stable finding IDs must survive report-level reconciliation', () => {
       resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
         'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 42,
     '2026-01-01T00:04:00Z')
-  s.comments[3] = stableResolution
+  s.comments.push(stableResolution)
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
   const inventory = feedbackInventory(s)
   const oldReceipt = inventory.items.find(item => item.key === 'conversation:40')
@@ -795,20 +795,20 @@ test('stable finding IDs must survive report-level reconciliation', () => {
 
   // A closed historical finding is still carried forward, preventing silent
   // disappearance from the immutable finding ledger.
-  const closedPrior = review({ findings:'none', finding_registry: JSON.stringify([{
+  const closedPrior = reviewFor(s, { findings:'none', finding_registry: JSON.stringify([{
     id:'REV-OLDER', fingerprint:findingFingerprint({ id:'REV-OLDER', severity:'P3', summary:'Earlier closed review finding remains in the audit ledger.' }), status:'RESOLVED', severity:'P3',
     summary:'Earlier closed review finding remains in the audit ledger.',
     resolutionEvidence:['src/older.ts: previous change', 'src/older.test.ts: prior regression proof']
   }]) }, 43, '2026-01-01T00:05:00Z')
   s.comments.push(closedPrior)
-  const omitted = review({ resolves:version(negative)+','+version(closedPrior),
+  const omitted = reviewFor(s, { resolves:version(negative)+','+version(closedPrior),
     finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
       resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
         'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 44, '2026-01-01T00:06:00Z')
   s.comments.push(omitted)
   blocked(s, 'PR-READY-03')
-  const preserved = review({ resolves:version(negative)+','+version(closedPrior),
+  const preserved = reviewFor(s, { resolves:version(negative)+','+version(closedPrior),
     finding_registry: JSON.stringify([
       { id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED', severity:'P2',
         summary:'Fixture review finding that requires tracked resolution.',
@@ -857,6 +857,15 @@ test('GAP diagnostics explain each report binding and failure reason', () => {
   assert.equal(failed.reports[0].feedbackMatches, false)
   assert.ok(failed.reports[0].commentId)
   assert.ok(failed.reports[0].version)
+})
+
+test('an unavailable optional Codecov status does not affect settled CI or final audit', () => {
+  const s = good()
+  s.ci.checks.push({ id:9999, app:254, appSlug:'codecov', name:'codecov/patch',
+    status:'completed', conclusion:'failure', started:late, completed:late, headSha:head,
+    externalId:'optional-codecov', checkSuiteId:9999,
+    detailsUrl:'https://app.codecov.io/gh/DenizOner/DogruAdres/pull/955' })
+  assert.deepEqual(evaluate(s).failures, [])
 })
 
 test('all readiness constraints remain fail closed', () => {
@@ -3096,7 +3105,8 @@ test('strict low-risk documentation PRs reuse the scoped review instead of requi
     reason: 'strict_docs_only',
     changedFiles: ['docs/user-guides/account-setup.md']
   }
-  s.comments = [review({ reviewFingerprint: reviewDiffFingerprint(s) })]
+  s.comments = []
+  s.comments.push(reviewFor(s))
   assert.equal(isLowRiskDocumentationChange(s), true)
   assert.deepEqual(evaluate(s).failures, [],
     'the scoped independent document review, normal readiness and applicable CI are still required')
@@ -3131,6 +3141,7 @@ test('strict low-risk documentation PRs reuse the scoped review instead of requi
 
 test('aggregate feedbackVersion makes per-item hashes optional without allowing stale decisions', () => {
   const s = snapshot()
+  s.comments.push(comment('A reviewer note to adjudicate', 30, late))
   const inventory = feedbackInventory(s)
   const compact = {
     pr: inventory.pr,
@@ -3203,12 +3214,7 @@ test('GAP report validator accepts a fully bound current GAP PASS', () => {
   const finalRecord = makeRecord(s, analyzed(s), 'final')
   s.body = writeSlot(s.body, finalRecord)
   const priorGapVersion = version(s.comments[1])
-  const body = gap({
-    feedbackVersion: gapFeedbackVersion(s),
-    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
-    learning_checkpoint_version: learningCheckpointVersion(s.body),
-    resolves: priorGapVersion
-  }, 10, late).body
+  const body = gapFor(s, { resolves: priorGapVersion }, 10, late).body
   const result = validateGapReportBody(s, body, late)
   assert.equal(result.valid, true, JSON.stringify(result.errors))
   assert.equal(result.parsed.verdict, 'GAP PASS')
