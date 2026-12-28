@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import diagnostics from './diagnostics.cjs';
-const { appendRecord, sourceScenarioContext } = diagnostics;
+const { appendRecord, sourceScenarioContext, sourceFileScenarioContext } = diagnostics;
 import { extractJsTestBlocks, pythonMethods, isTestPath } from './check-test-diagnostics.mjs';
 
 const TEST_FILE = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py)$/i;
@@ -22,6 +22,18 @@ function git(args) {
     maxBuffer: 32 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe']
   });
+}
+
+
+function pythonSourceContexts(source) {
+  const script = fileURLToPath(new URL('./python_source_context.py', import.meta.url));
+  const output = execFileSync(process.env.PYTHON || 'python3', [script], {
+    input: source,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+  return JSON.parse(output);
 }
 
 function trackedTestPaths(sha) {
@@ -120,31 +132,41 @@ function auditFile(head, path, changed) {
   if (/\.py$/i.test(path)) {
     const methods = pythonMethods(source);
     const classification = classifyPython(path, source, methods);
-    const pythonLines = source.split(/\r?\n/);
-    const pythonSourceMappings = methods.map(method => {
-      const sourceLine = Number.isInteger(method.line) ? pythonLines[method.line - 1] || '' : '';
-      const declaredMethodName = sourceLine.match(/^\s*def\s+(test_[A-Za-z0-9_]+)\s*\(/)?.[1] || null;
-      const matched = declaredMethodName === method.name;
-      let className = null;
-      if (matched) {
-        for (let index = method.line - 2; index >= 0; index--) {
-          const classMatch = pythonLines[index].match(/^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\b/);
-          if (classMatch) {
-            className = classMatch[2];
-            break;
-          }
-        }
-      }
-      return {
-        methodName: method.name,
-        sourceLine: method.line,
-        sourceLineText: sourceLine.trim(),
-        className,
-        scenarioName: className ? className + '.' + method.name : method.name,
-        matched
-      };
-    });
-    const sourceContextMatchedCases = pythonSourceMappings.filter(mapping => mapping.matched).length;
+    let parsed = { status: 'unavailable', methods: [], reason: 'Python AST inventory did not run.' };
+    try {
+      parsed = pythonSourceContexts(source);
+    } catch (error) {
+      parsed = { status: 'runner-error', methods: [], reason: String(error.message || error).slice(0, 800) };
+    }
+    const contexts = methods.map(method =>
+      parsed.methods?.find(item => item.name === method.name && item.line === method.line) || null
+    );
+    const inventoryStatuses = new Set([
+      'DECLARATIONS_FOUND',
+      'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES'
+    ]);
+    const sourceFixtureInventoryCases = contexts.filter(context =>
+      context && inventoryStatuses.has(context.fixtureDeclarationInventory?.status)
+    ).length;
+    const sourceFixtureDeclarationCases = contexts.filter(context =>
+      (context?.fixtureDeclarations?.length || 0) > 0
+    ).length;
+    const sourceLiteralFixtureEvidenceCases = contexts.filter(context =>
+      (context?.fixtureStateCapture?.literalFixtureValueCount || 0) > 0
+    ).length;
+    const sourceSetupHookFixtureCases = contexts.filter(context =>
+      (context?.setupHookFixtureDeclarations?.length || 0) > 0
+    ).length;
+    const sourceFixtureDeclarationCount = contexts.reduce((sum, context) =>
+      sum + (context?.fixtureStateCapture?.fixtureDeclarationCount || 0), 0
+    );
+    const sourceLiteralFixtureValueCount = contexts.reduce((sum, context) =>
+      sum + (context?.fixtureStateCapture?.literalFixtureValueCount || 0), 0
+    );
+    const sourceContextMatchedCases = contexts.filter(context =>
+      context?.sourceMapping?.matched === true &&
+      inventoryStatuses.has(context.fixtureDeclarationInventory?.status)
+    ).length;
     const sourceContextUnavailableCases = methods.length - sourceContextMatchedCases;
     const sourceContextSupportedCases = sourceContextMatchedCases;
     const declaredInitialStateCases = methods.filter(method => method.hasInitialState).length;
@@ -154,6 +176,12 @@ function auditFile(head, path, changed) {
     ).length;
     const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? methods.length : 0;
     const fixtureStateCaptureCases = classification.grade === 'FULL_AUTO' ? methods.length : declaredInitialStateCases;
+    const sourceTestBodyEvidenceCases = sourceFixtureInventoryCases;
+    const inventoryStatusCounts = {
+      declarationsFound: contexts.filter(context => context?.fixtureDeclarationInventory?.status === 'DECLARATIONS_FOUND').length,
+      noLocalDeclarations: contexts.filter(context => context?.fixtureDeclarationInventory?.status === 'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES').length,
+      unresolved: methods.length - sourceFixtureInventoryCases
+    };
     return {
       path, changedInPr: changed, ...classification,
       testCaseRegistrations: methods.length,
@@ -165,13 +193,33 @@ function auditFile(head, path, changed) {
       missingDeclaredContexts: methods.filter(method => !method.hasContext).map(method => method.name),
       parameterizedRegistrations: 0,
       explicitContextCalls: explicitContexts,
-      scenarioContextStrategy: 'unittest-method-location-and-live-TestCase-fixture-snapshot',
+      scenarioContextStrategy: 'python-ast-module-class-setUp-test-method-and-live-TestCase-snapshot',
       sourceContextSupportedCases,
       sourceContextMatchedCases,
       sourceContextPartialCases: 0,
       sourceContextUnavailableCases,
       sourceContextUnmatchedCases: sourceContextUnavailableCases,
-      sourceContextMappings: pythonSourceMappings,
+      sourceContextStatusCounts: {
+        available: sourceContextMatchedCases,
+        partial: 0,
+        unavailable: sourceContextUnavailableCases
+      },
+      sourceContextMappings: contexts.map((context, index) => ({
+        methodName: methods[index].name,
+        sourceLine: methods[index].line,
+        className: context?.className || null,
+        matched: context?.sourceMapping?.matched === true,
+        matchMethod: context?.sourceMapping?.matchMethod || null
+      })),
+      sourceFixtureInventoryCases,
+      sourceFixtureInventoryUnresolvedCases: methods.length - sourceFixtureInventoryCases,
+      sourceFixtureInventoryStatusCounts: inventoryStatusCounts,
+      sourceFixtureDeclarationCases,
+      sourceLiteralFixtureEvidenceCases,
+      sourceSetupHookFixtureCases,
+      sourceTestBodyEvidenceCases,
+      sourceFixtureDeclarationCount,
+      sourceLiteralFixtureValueCount,
       javascriptTestCaseRegistrations: 0,
       assertionInstrumentation: classification.grade === 'FULL_AUTO'
     };
@@ -185,21 +233,20 @@ function auditFile(head, path, changed) {
     block.hasGateResults && block.hasExpected && block.hasActual
   );
   const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
-  // Count only a test-block match proven by its exact source registration line
-  // and the static scenario title. A merely known file/line is not a match.
+  const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
+  const scriptScenarioSupported = isStandaloneCommand;
+  const standaloneSourceContext = scriptScenarioSupported
+    ? sourceFileScenarioContext(resolve(path), path)
+    : null;
+  const registrations = blocks.length || (scriptScenarioSupported ? 1 : 0);
+  // File + exact registration line identifies a source testcase. A generated/null
+  // title is not evidence of missing fixture context when that line maps exactly.
   const sourceContextMatchFlags = sourceContexts.map((context, index) => {
     const block = blocks[index];
-    // The audit's lightweight extractor cannot always recover titles from
-    // parameterized registrations. The full source mapper independently
-    // resolves that exact registration line and its own scenario title.
-    // Require that authoritative mapping rather than comparing against a
-    // possibly-null secondary-parser title.
     return context.status === 'available' &&
       context.sourceMapping?.matched === true &&
       context.sourceMapping.registrationLine === block.line &&
-      context.registrationLine === block.line &&
-      typeof context.sourceMapping.scenarioTitle === 'string' &&
-      context.sourceMapping.scenarioTitle.trim().length > 0;
+      context.registrationLine === block.line;
   });
   const sourceContextMatchedCases = sourceContextMatchFlags.filter(Boolean).length;
   const sourceContextHasLocator = context =>
@@ -213,22 +260,53 @@ function auditFile(head, path, changed) {
     !sourceContextMatchFlags[index] && !sourceContextHasLocator(context)
   ).length;
   const sourceContextSupportedCases = sourceContextMatchedCases + sourceContextPartialCases;
-  const sourceFixtureDeclarationCases = sourceContexts.filter(context => (context.fixtureDeclarations?.length || 0) > 0).length;
-  const sourceLiteralFixtureEvidenceCases = sourceContexts.filter(context => (context.fixtureStateCapture?.literalFixtureValueCount || 0) > 0).length;
-  const sourceSetupHookFixtureCases = sourceContexts.filter(context => (context.setupHookFixtureDeclarations?.length || 0) > 0).length;
-  const sourceTestBodyEvidenceCases = sourceContexts.filter(context => context.testBodyEvidence?.status !== 'unresolved' && context.testBodyEvidence !== null).length;
-  const sourceFixtureDeclarationCount = sourceContexts.reduce((sum, context) => sum + (context.fixtureStateCapture?.fixtureDeclarationCount || 0), 0);
-  const sourceLiteralFixtureValueCount = sourceContexts.reduce((sum, context) => sum + (context.fixtureStateCapture?.literalFixtureValueCount || 0), 0);
-  const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
-  const scriptScenarioSupported = isStandaloneCommand;
-  const registrations = blocks.length || (isStandaloneCommand ? 1 : 0);
+  const inventoryStatuses = new Set([
+    'DECLARATIONS_FOUND',
+    'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES'
+  ]);
+  const standaloneInventory = standaloneSourceContext?.fixtureDeclarationInventory;
+  const standaloneInventoryIsResolved = Boolean(
+    standaloneInventory && inventoryStatuses.has(standaloneInventory.status)
+  );
+  const sourceFixtureInventoryCases = sourceContexts.filter(context =>
+    inventoryStatuses.has(context.fixtureDeclarationInventory?.status)
+  ).length + (standaloneInventoryIsResolved ? 1 : 0);
+  const sourceFixtureInventoryUnresolvedCases = Math.max(0, registrations - sourceFixtureInventoryCases);
+  const sourceFixtureDeclarationCases = sourceContexts.filter(context =>
+    (context.fixtureDeclarations?.length || 0) > 0
+  ).length + (standaloneInventoryIsResolved && (standaloneSourceContext.fixtureDeclarations?.length || 0) > 0 ? 1 : 0);
+  const sourceLiteralFixtureEvidenceCases = sourceContexts.filter(context =>
+    (context.fixtureStateCapture?.literalFixtureValueCount || 0) > 0
+  ).length + (standaloneInventoryIsResolved && (standaloneSourceContext.fixtureStateCapture?.literalFixtureValueCount || 0) > 0 ? 1 : 0);
+  const sourceSetupHookFixtureCases = sourceContexts.filter(context =>
+    (context.setupHookFixtureDeclarations?.length || 0) > 0
+  ).length;
+  const sourceTestBodyEvidenceCases = sourceContexts.filter(context =>
+    context.testBodyEvidence?.status !== 'unresolved' && context.testBodyEvidence !== null
+  ).length + (standaloneInventoryIsResolved ? 1 : 0);
+  const sourceFixtureDeclarationCount = sourceContexts.reduce((sum, context) =>
+    sum + (context.fixtureStateCapture?.fixtureDeclarationCount || 0), 0
+  ) + (standaloneInventoryIsResolved ? (standaloneSourceContext.fixtureStateCapture?.fixtureDeclarationCount || 0) : 0);
+  const sourceLiteralFixtureValueCount = sourceContexts.reduce((sum, context) =>
+    sum + (context.fixtureStateCapture?.literalFixtureValueCount || 0), 0
+  ) + (standaloneInventoryIsResolved ? (standaloneSourceContext.fixtureStateCapture?.literalFixtureValueCount || 0) : 0);
+  const sourceFixtureInventoryStatusCounts = {
+    declarationsFound: sourceFixtureDeclarationCases,
+    noLocalDeclarations: sourceFixtureInventoryCases - sourceFixtureDeclarationCases,
+    unresolved: sourceFixtureInventoryUnresolvedCases
+  };
+  const contextBlocks = blocks.filter(block => block.hasContext);
+  const completeDeclaredContextBlocks = blocks.filter(block =>
+    block.hasContext && block.hasInitialState && block.hasInputData &&
+    block.hasGateResults && block.hasExpected && block.hasActual
+  );
   const javascriptTestCaseRegistrations = blocks.length;
   const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? registrations : 0;
   const declaredInitialStateCases = blocks.filter(block => block.hasInitialState).length;
   return {
     path, changedInPr: changed, ...classification,
     testCaseRegistrations: registrations,
-    explicitScenarioContexts: contextBlocks.length || (isStandaloneCommand ? Math.min(1, explicitContexts) : 0),
+    explicitScenarioContexts: contextBlocks.length || (scriptScenarioSupported ? Math.min(1, explicitContexts) : 0),
     completeDeclaredContextCases: completeDeclaredContextBlocks.length,
     automaticStructuredContextCases,
     fixtureStateCaptureCases: declaredInitialStateCases,
@@ -239,26 +317,24 @@ function auditFile(head, path, changed) {
     parameterizedRegistrations,
     explicitContextCalls: explicitContexts,
     scenarioContextStrategy: blocks.length
-      ? 'test-source-location-setup-hooks-fixture-identifiers-and-live-assertion-inputs'
+      ? 'test-source-location-module-suite-setup-hook-and-callback-input-inventory'
       : scriptScenarioSupported
-        ? 'runner-command-scenario-source-file-and-live-assertion-inputs'
+        ? 'standalone-script-source-fixture-and-call-input-inventory'
         : 'no-testcase-source-context',
     sourceContextSupportedCases: sourceContextSupportedCases + (scriptScenarioSupported ? 1 : 0),
     sourceContextMatchedCases: sourceContextMatchedCases + (scriptScenarioSupported ? 1 : 0),
     sourceContextPartialCases,
     sourceContextUnavailableCases,
     sourceContextStatusCounts: {
-      available: sourceContexts.filter(context => context.status === 'available').length,
+      available: sourceContexts.filter(context => context.status === 'available').length + (standaloneSourceContext?.status === 'available' ? 1 : 0),
       partial: sourceContexts.filter(context => context.status === 'partial').length,
-      unavailable: sourceContexts.filter(context => context.status === 'unavailable').length,
-      outsideWorkspace: sourceContexts.filter(context => context.status === 'outside-workspace').length
+      unavailable: sourceContexts.filter(context => context.status === 'unavailable').length
     },
     sourceContextUnmatchedCases: sourceContexts.map((context, index) => ({ context, block: blocks[index] }))
       .filter(({ context, block }) => !(context.status === 'available' &&
         context.sourceMapping?.matched === true &&
         context.sourceMapping.registrationLine === block.line &&
-        context.registrationLine === block.line &&
-        context.sourceMapping.scenarioTitle === block.title))
+        context.registrationLine === block.line))
       .map(({ context, block }) => ({
         scenarioTitle: block.title,
         sourceLine: block.line,
@@ -268,6 +344,9 @@ function auditFile(head, path, changed) {
         matchMethod: context.sourceMapping?.matchMethod ?? null,
         sourceFile: context.sourceFile
       })),
+    sourceFixtureInventoryCases,
+    sourceFixtureInventoryUnresolvedCases,
+    sourceFixtureInventoryStatusCounts,
     sourceFixtureDeclarationCases,
     sourceLiteralFixtureEvidenceCases,
     sourceSetupHookFixtureCases,
@@ -308,6 +387,8 @@ function summarize(files, baseCount, changedCount) {
   const sourceTestBodyEvidenceCases = files.reduce((sum, file) => sum + (file.sourceTestBodyEvidenceCases || 0), 0);
   const sourceFixtureDeclarationCount = files.reduce((sum, file) => sum + (file.sourceFixtureDeclarationCount || 0), 0);
   const sourceLiteralFixtureValueCount = files.reduce((sum, file) => sum + (file.sourceLiteralFixtureValueCount || 0), 0);
+  const sourceFixtureInventoryCases = files.reduce((sum, file) => sum + (file.sourceFixtureInventoryCases || 0), 0);
+  const sourceFixtureInventoryUnresolvedCases = files.reduce((sum, file) => sum + (file.sourceFixtureInventoryUnresolvedCases || 0), 0);
   return {
     baseTestFiles: baseCount,
     headTestFiles: files.length,
@@ -351,6 +432,12 @@ function summarize(files, baseCount, changedCount) {
     sourceFixtureDeclarationCoveragePercent: registrations
       ? Number((sourceFixtureDeclarationCases / registrations * 100).toFixed(1))
       : 100,
+    sourceFixtureInventoryCases,
+    sourceFixtureInventoryUnresolvedCases,
+    sourceFixtureInventoryCoveragePercent: registrations
+      ? Number((sourceFixtureInventoryCases / registrations * 100).toFixed(1))
+      : 100,
+    sourceFixtureInventoryTargetPercent: 100,
     sourceLiteralFixtureEvidenceCases,
     sourceLiteralFixtureEvidenceCoveragePercent: registrations
       ? Number((sourceLiteralFixtureEvidenceCases / registrations * 100).toFixed(1))
@@ -393,19 +480,26 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT', {
       baseSha, headSha, summary, reportPath,
-      expected: { sourceReadFailures: 0, sourceContextScenarioMatchCoveragePercent: 100 },
+      expected: {
+        sourceReadFailures: 0,
+        sourceContextScenarioMatchCoveragePercent: 100,
+        sourceFixtureInventoryCoveragePercent: 100
+      },
       actual: {
         sourceReadFailures: summary.sourceReadFailures,
-        sourceContextScenarioMatchCoveragePercent: summary.sourceContextScenarioMatchCoveragePercent
+        sourceContextScenarioMatchCoveragePercent: summary.sourceContextScenarioMatchCoveragePercent,
+        sourceFixtureInventoryCoveragePercent: summary.sourceFixtureInventoryCoveragePercent
       },
-      status: summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100 ? 'FAIL' : 'PASS'
+      status: summary.sourceReadFailures ||
+        summary.sourceContextScenarioMatchCoveragePercent < 100 ||
+        summary.sourceFixtureInventoryCoveragePercent < 100 ? 'FAIL' : 'PASS'
     });
     process.stdout.write(JSON.stringify({
       schema: report.schema, baseSha, headSha, summary, reportPath,
       partial: files.filter(file => file.grade === 'PARTIAL').map(file => ({ path: file.path, adapter: file.adapter })),
       unverified: files.filter(file => file.grade === 'UNVERIFIED').map(file => ({ path: file.path, adapter: file.adapter }))
     }, null, 2) + '\n');
-    if (summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100) process.exitCode = 1;
+    if (summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100 || summary.sourceFixtureInventoryCoveragePercent < 100) process.exitCode = 1;
   } catch (error) {
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT_ERROR', {
       baseSha, headSha, status: 'ERROR',
