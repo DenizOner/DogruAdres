@@ -6,6 +6,8 @@ const require = createRequire(import.meta.url);
 const strictAssert = require('node:assert/strict');
 const assertModule = require('node:assert');
 const nativeTest = require('node:test');
+const scenarioTransformer = require('./scenario-context-transform.cjs');
+globalThis.__DA_TEST_DIAGNOSTICS__ = diagnostics;
 
 diagnostics.installDiagnosticAssertions(strictAssert, { runner: 'node:test' });
 if (assertModule.strict) {
@@ -46,15 +48,24 @@ registerHooks({
       }
     );
 
-    if (!rewrittenImports) return loaded;
-    diagnostics.appendRecord('NODE_TEST_DEFAULT_IMPORT_REWRITE', {
+    const transformed = scenarioTransformer.instrumentTestSource(source, fileURLToPath(url));
+    if (!rewrittenImports && !transformed.changed) return loaded;
+    if (transformed.changed) {
+      diagnostics.appendRecord('NODE_TEST_SOURCE_CONTEXT_INSTRUMENTATION', {
+        status: 'PASS',
+        testFile: fileURLToPath(url),
+        callbacks: transformed.callbacks,
+        localBindingCheckpoints: transformed.localCaptures
+      }, { runner: 'node:test' });
+    }
+    if (rewrittenImports) diagnostics.appendRecord('NODE_TEST_DEFAULT_IMPORT_REWRITE', {
       status: 'PASS',
       testFile: fileURLToPath(url),
       rewrittenDefaultImports: rewrittenImports,
       expected: 'Default node:test registrations route through the shared testcase adapter',
       actual: 'Rewritten to the wrapped named test export'
     }, { runner: 'node:test' });
-    return { ...loaded, source };
+    return { ...loaded, source: transformed.code };
   }
 });
 
