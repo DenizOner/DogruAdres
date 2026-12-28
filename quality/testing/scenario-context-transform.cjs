@@ -109,7 +109,7 @@ function callbackBody(masked, open, close) {
   const parameters = parameterStart >= 0 && parameterEnd >= parameterStart
     ? patternBindingNames(masked, parameterStart, parameterEnd)
     : [];
-  return { start: bodyStart, end: bodyEnd, parameters };
+  return { start: bodyStart, end: bodyEnd, parameters, usesOwnThis: arrow < 0 };
 }
 
 function callbackBodyAtArgument(masked,open,close,argumentIndex) {
@@ -464,11 +464,12 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
     };
     const outer = scopeNames(call.index, nearbyBindings(source, call.index));
     const callbackParameters = call.body.parameters || [];
+    const callbackThis = call.body.usesOwnThis ? ['this'] : [];
     metadata.outerBindingNames = outer;
     metadata.callbackParameterNames = callbackParameters;
     insertions.push({
       offset: call.body.start + 1,
-      code: captureCall([...new Set([...outer, ...callbackParameters])], metadata, 'CALLBACK_ENTRY', i)
+      code: captureCall([...new Set([...outer, ...callbackParameters, ...callbackThis])], metadata, 'CALLBACK_ENTRY', i)
     });
     const locals = localDeclarations(masked, call.body);
     for (let j = 0; j < locals.length; j++) {
