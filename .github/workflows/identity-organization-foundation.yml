@@ -438,6 +438,11 @@ jobs:
             headTestFiles: summary.headTestFiles,
             testRegistrationsOrMethods: summary.testRegistrationsOrMethods,
             explicitScenarioContexts: summary.explicitScenarioContexts,
+            testRegistrationsMissingExplicitScenarioContext: summary.testRegistrationsMissingExplicitScenarioContext,
+            sourceContextSupportedCases: summary.sourceContextSupportedCases,
+            sourceContextUnavailableCases: summary.sourceContextUnavailableCases,
+            sourceContextMetadataCoveragePercent: summary.sourceContextMetadataCoveragePercent,
+            filesWithSourceContextMetadata: summary.filesWithSourceContextMetadata,
             fullAutomaticDiagnosticsFiles: summary.fullAutomaticDiagnosticsFiles,
             partialDiagnosticsFiles: summary.partialDiagnosticsFiles,
             unverifiedDiagnosticsFiles: summary.unverifiedDiagnosticsFiles,
@@ -446,6 +451,10 @@ jobs:
           }, null, 2));
           if (gaps.length !== 0) {
             console.error('Every tracked test file must resolve to a full automatic diagnostics adapter.');
+            process.exit(1);
+          }
+          if (summary.sourceContextUnavailableCases !== 0 || summary.sourceContextMetadataCoveragePercent !== 100) {
+            console.error('Every registered test case must resolve to source-derived scenario context metadata.');
             process.exit(1);
           }
           NODE
