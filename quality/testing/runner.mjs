@@ -95,7 +95,7 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
  const status=finalCode===0?'PASS':'FAIL';
  let gateEvidence=[];
  try {
-  gateEvidence=readFileSync(outputFile,'utf8').split(/\\r?\\n/).filter(Boolean).map(line=>JSON.parse(line))
+  gateEvidence=readFileSync(outputFile,'utf8').split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line))
    .filter(record=>record.event==='GATE_RESULT');
  } catch(error) {
   d.appendRecord('DIAGNOSTIC_AGGREGATION_ERROR',{status:'WARN',error:d.serializeError(error),diagnosticFile:outputFile});

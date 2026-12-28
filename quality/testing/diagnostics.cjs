@@ -239,7 +239,7 @@ function setTestContextResolver(resolver){
  defaultTestContextResolver=resolver;
 }
 function reportTestContext(testContext,details={}){
- const payload={initialState:details.initialState??runtimeSnapshot(),inputData:details.inputData??null,
+ const payload={scenario:details.scenario??null,initialState:details.initialState??runtimeSnapshot(),inputData:details.inputData??null,
  intermediateGateResults:details.intermediateGateResults||details.gateResults||[],expected:details.expected??null,actual:details.actual??null,context:details.context||null};
  const active=storage.getStore();
  let resolved={};
