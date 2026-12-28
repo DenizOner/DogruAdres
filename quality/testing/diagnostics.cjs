@@ -3,6 +3,7 @@ const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),cryp
 const {AsyncLocalStorage}=require('node:async_hooks');
 const storage=new AsyncLocalStorage();
 const DIAGNOSTIC_ADAPTER=Symbol.for('dogruadres.test.diagnosticAdapter');
+let commandContextCache=null;
 // Track the callback body of assert.throws()/assert.rejects() separately from
 // the enclosing test context, so expected negative cases are not false FAIL gates.
 const expectedAssertionStorage=new AsyncLocalStorage();
@@ -75,7 +76,16 @@ function stableTestId(testFile,testName,sourceLine=null){
  ].join('\\0')).digest('hex').slice(0,32);
 }
 function appendRecord(event,fields={},options={}){
- const context=storage.getStore();
+ const context=storage.getStore() || (process.env.DA_TEST_CASE_ID ? (commandContextCache ||= {
+  id:process.env.DA_TEST_CASE_ID,
+  name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),
+  file:process.env.DA_TEST_CASE_FILE||null,
+  line:null,
+  runner:process.env.DA_TEST_RUNNER||'command-wrapper',
+  scenario:{name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),source:'runner-command-context',file:process.env.DA_TEST_CASE_FILE||null},
+  gateResults:[],lastGateResult:null,reportedContext:false,
+  automaticContext:{initialState:runtimeSnapshot(),inputData:{script:process.env.DA_TEST_CASE_FILE||null,arguments:snapshot(process.argv.slice(1)),captureSource:'runner-command-context'},intermediateGateResults:[],expected:{exitCode:0},actual:{status:'RUNNING'}}
+ }) : null);
  // Keep a bounded, per-test ledger so terminal records carry the exact
  // assertion/gate path that led to PASS or FAIL, not just the final status.
  if(context&&['GATE_RESULT','GATE_CALL_RESULT','GATE_CALL_THROW'].includes(event)&&Array.isArray(context.gateResults)){
@@ -294,10 +304,10 @@ function createDiagnosticExpect(expectationFactory,options={}){
  return new Proxy(expectationFactory,{
   apply(target,thisArg,args){
    const inherited=storage.getStore(),resolved=typeof options.resolveContext==='function'?options.resolveContext():{};
-   const name=resolved.testName||inherited?.name||'unnamed test';
-   const file=resolved.testFile||inherited?.file||null;
+   const name=resolved.testName||inherited?.name||process.env.DA_TEST_CASE_NAME||'unnamed test';
+   const file=resolved.testFile||inherited?.file||process.env.DA_TEST_CASE_FILE||null;
    const context=inherited||{
-    id:resolved.testId||stableTestId(file,name,resolved.line??null),name:redactString(name),file,line:resolved.line??null,
+    id:resolved.testId||inherited?.id||process.env.DA_TEST_CASE_ID||stableTestId(file,name,resolved.line??null),name:redactString(name),file,line:resolved.line??null,
     runner:options.runner||'unknown',scenario:{name:redactString(name),source:'framework-test-name',file,line:resolved.line??null},
     gateResults:[],lastGateResult:null,reportedContext:false,
     automaticContext:{scenario:{name:redactString(name),source:'framework-test-name',file},initialState:runtimeSnapshot(),
