@@ -22,7 +22,7 @@ registerHooks({
   load(url, context, nextLoad) {
     const loaded = nextLoad(url, context);
     if (loaded.format !== 'module' || !url.startsWith('file:') ||
-        !/\\.(?:test|spec)\\.[cm]?[jt]sx?(?:\\?|$)/i.test(url) ||
+        !/\.(?:test|spec)\.[cm]?[jt]sx?(?:\?|$)/i.test(url) ||
         loaded.source == null) return loaded;
 
     const original = typeof loaded.source === 'string'
@@ -32,14 +32,14 @@ registerHooks({
     let source = original;
 
     source = source.replace(
-      /(\\bimport\\s+)([A-Za-z_$][\\w$]*)(\\s+from\\s*['"]node:test['"])/g,
+      /(\bimport\s+)([A-Za-z_$][\w$]*)(\s+from\s*['"]node:test['"])/g,
       (_match, prefix, localName, suffix) => {
         rewrittenImports++;
         return prefix + '{ test as ' + localName + ' }' + suffix;
       }
     );
     source = source.replace(
-      /(\\bimport\\s+)([A-Za-z_$][\\w$]*)(\\s*,\\s*)\\{([^}]*)\\}(\\s+from\\s*['"]node:test['"])/g,
+      /(\bimport\s+)([A-Za-z_$][\w$]*)(\s*,\s*)\{([^}]*)\}(\s+from\s*['"]node:test['"])/g,
       (_match, prefix, localName, comma, namedImports, suffix) => {
         rewrittenImports++;
         return prefix + '{ test as ' + localName + ', ' + namedImports.trim() + ' }' + suffix;
