@@ -557,7 +557,6 @@ export function summarize(files, baseCount, changedCount, adapterContracts) {
       ? Number((explicitContexts / contextCoverageDenominator * 100).toFixed(1))
       : 100,
     automaticStructuredContextCases,
-    testRegistrationsMissingExplicitScenarioContext: missingContexts,
     sourceMissingExplicitContexts,
     automaticStructuredContextCoveragePercent: registrations
       ? Number((automaticStructuredContextCases / registrations * 100).toFixed(1))
