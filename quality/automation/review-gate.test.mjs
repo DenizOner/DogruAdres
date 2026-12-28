@@ -322,6 +322,28 @@ function blocked(s, id) {
   }))
 }
 
+test('feedback dispositions separate source hashes from immutable receipt versions', () => {
+  const receiptVersion = '1003:' + 'a'.repeat(64)
+  const receiptEntry = {
+    key:'conversation:1003', receipt_version:receiptVersion,
+    status:'not-a-defect', evidence:'The malformed task-bound receipt was independently inspected and corrected.'
+  }
+  assert.deepEqual(parseFeedbackDispositions(JSON.stringify([receiptEntry])), [receiptEntry])
+  assert.equal(parseFeedbackDispositions(JSON.stringify([{
+    ...receiptEntry, key:'conversation:1004'
+  }])), null, 'the receipt ID prefix must match its inventory key')
+  assert.equal(parseFeedbackDispositions(JSON.stringify([{
+    ...receiptEntry, receipt_version:'1003:NOT_A_SHA'
+  }])), null, 'receipt version must carry an exact SHA-256 digest')
+  assert.equal(parseFeedbackDispositions(JSON.stringify([{
+    ...receiptEntry, version:'b'.repeat(64)
+  }])), null, 'a receipt entry cannot mix source version and receipt version')
+  assert.equal(parseFeedbackDispositions(JSON.stringify([{
+    key:'conversation:1003', version:receiptVersion,
+    status:'not-a-defect', evidence:'Invalid source version format.'
+  }])), null, 'normal source feedback versions remain 64-hex only')
+})
+
 test('orchestration request and single status receipts are authenticated and exact-HEAD bound', () => {
   const s = sourceSnapshot()
   const reviewKey = qualityRequestKey(s, 'review')
