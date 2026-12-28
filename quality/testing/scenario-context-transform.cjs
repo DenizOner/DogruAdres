@@ -482,7 +482,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
     const outer = scopeNames(call.index, nearbyBindings(source, call.index));
     const callbackParameters = call.body.parameters || [];
     const callbackThis = call.body.usesOwnThis ? ['this'] : [];
-    metadata.outerBindingNames = outer;
+    metadata.outerBindingNames = [...new Set([...outer, ...callbackThis])];
     metadata.callbackParameterNames = callbackParameters;
     insertions.push({
       offset: call.body.start + 1,
