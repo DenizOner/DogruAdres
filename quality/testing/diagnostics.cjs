@@ -2,6 +2,7 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks');
 const storage=new AsyncLocalStorage();
+const DIAGNOSTIC_ADAPTER=Symbol.for('dogruadres.test.diagnosticAdapter');
 // Track the callback body of assert.throws()/assert.rejects() separately from
 // the enclosing test context, so expected negative cases are not false FAIL gates.
 const expectedAssertionStorage=new AsyncLocalStorage();
@@ -106,6 +107,7 @@ function appendRecord(event,fields={},options={}){
  return record;
 }
 function createDiagnosticTest(register,options={}){
+ if(register?.[DIAGNOSTIC_ADAPTER])return register;
  if(typeof register!=='function')throw new TypeError('A test registration function is required');
  function invoke(registrar,args){
   const copy=[...args];
@@ -155,6 +157,7 @@ function createDiagnosticTest(register,options={}){
   const todoIf=register.todoIf;
   if(typeof todoIf==='function')diagnosticTest.todoIf=condition=>condition?diagnosticTest.todo:diagnosticTest;
  }catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method:'todoIf',reason:redactString(error?.message||error)},options);}
+ Object.defineProperty(diagnosticTest,DIAGNOSTIC_ADAPTER,{value:true});
  return diagnosticTest;
 }
 function reportTestContext(testContext,details={}){
