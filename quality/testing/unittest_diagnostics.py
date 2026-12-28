@@ -41,8 +41,21 @@ def _snapshot(value,key="",depth=0,seen=None):
   return result
  return _redact(repr(value))
 def _append(event,fields=None):
+ safe_fields=_snapshot(fields or{})
+ original_fields=fields or{}
+ # Keep the shared machine-readable gate lists as JSON arrays. Other nested
+ # collections remain bounded snapshot summaries to cap diagnostic size.
+ if isinstance(original_fields.get("intermediateGateResults"),list):
+  safe_fields["intermediateGateResults"]=[_snapshot(item) for item in original_fields["intermediateGateResults"][:500]]
+  if len(original_fields["intermediateGateResults"])>500:
+   safe_fields["intermediateGateResultsOmitted"]=len(original_fields["intermediateGateResults"])-500
+ input_data=original_fields.get("inputData")
+ if isinstance(input_data,dict) and isinstance(input_data.get("observedGateInputs"),list):
+  safe_fields.setdefault("inputData",{})["observedGateInputs"]=[_snapshot(item) for item in input_data["observedGateInputs"][:100]]
+  if len(input_data["observedGateInputs"])>100:
+   safe_fields["inputData"]["observedGateInputsOmitted"]=len(input_data["observedGateInputs"])-100
  record={"schema":"da-test-diagnostic-v1","recordId":str(uuid.uuid4()),"runId":os.environ.get("DA_TEST_RUN_ID")or os.environ.get("GITHUB_RUN_ID")or"local-python",
- "timestamp":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"runner":"python:unittest","event":event,**_snapshot(fields or{})}
+ "timestamp":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"runner":"python:unittest","event":event,**safe_fields}
  line=json.dumps(record,ensure_ascii=False,separators=(",",":"))+"\n";target=os.environ.get("DA_TEST_DIAGNOSTICS_FILE")
  if target:
   Path(target).parent.mkdir(parents=True,exist_ok=True)
