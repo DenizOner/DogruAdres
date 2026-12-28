@@ -285,15 +285,28 @@ export function validateTestSource(path, source, diff = null) {
   const usesBun = /bun-test\.mjs/.test(source) || /from\s+['"]bun:test['"]/.test(source) || /\.bun\.test\./i.test(path);
   const usesNode = /from\s+['"]node:test['"]/.test(source);
   const nodeTest = usesNode || /(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path);
-  if (hasAddedCases && apiJest && !/jest-test\.mjs|reportTestContext/.test(source)) {
-    // Jest diagnostics are guaranteed globally by packages/api/jest.config.js.
-    // Explicit reportTestContext remains mandatory in the new callback above.
-  } else if (hasAddedCases && usesVitest && !/vitest-test\.mjs/.test(source)) {
-    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Vitest tests must use quality/testing/vitest-test.mjs and declare reportTestContext() inside each callback.' });
-  } else if (hasAddedCases && usesBun && !/bun-test\.mjs/.test(source)) {
-    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Bun tests must use quality/testing/bun-test.mjs and declare reportTestContext() inside each callback.' });
-  } else if (hasAddedCases && nodeTest && !/node-test\.mjs|createDiagnosticTest/.test(source)) {
-    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Node tests must use the shared testing/node-test.mjs adapter.' });
+  if (hasAddedCases) {
+    // Resolve the framework once, then validate exactly that framework's
+    // adapter. A satisfied adapter must not fall through into the Node branch
+    // just because its file also lives below quality/.
+    if (apiJest) {
+      // Jest lifecycle and matchers are globally instrumented by the API
+      // Jest setup/reporter configured in packages/api/jest.config.js.
+    } else if (usesVitest) {
+      if (!/vitest-test\.mjs/.test(source)) {
+        issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Vitest tests must use quality/testing/vitest-test.mjs.' });
+      }
+    } else if (usesBun) {
+      if (!/bun-test\.mjs/.test(source)) {
+        issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Bun tests must use quality/testing/bun-test.mjs.' });
+      }
+    } else if (nodeTest) {
+      if (!/node-test\.mjs|createDiagnosticTest/.test(source)) {
+        issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Node tests must use the shared testing/node-test.mjs adapter.' });
+      }
+    } else {
+      issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New tests must use a framework-specific diagnostics adapter.' });
+    }
   }
   return issues;
 }

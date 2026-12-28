@@ -150,6 +150,32 @@ test('Vitest tests use the shared adapter and declare context per callback', t =
   assert.deepEqual(validateTestSource('apps/admin/example.test.tsx', vitest, asAddedDiff(vitest)), []);
 });
 
+test('framework adapters inside quality/ do not fall through to the Node adapter check', t => {
+  const vitest = [
+    "import { test, reportTestContext } from './vitest-test.mjs';",
+    "test('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });"
+  ].join('\n');
+  const bun = [
+    "import { test, reportTestContext } from './bun-test.mjs';",
+    "test('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });"
+  ].join('\n');
+  const nodeMissingAdapter = [
+    "import { test } from 'node:test';",
+    "test('case', t => { assert.ok(true); });"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'framework resolution before adapter validation' },
+    inputData: { pathPrefix: 'quality/testing/', frameworks: ['vitest', 'bun', 'node'] },
+    intermediateGateResults: [],
+    expected: { validFrameworkAdapters: 2, nodeMissingAdapterFindings: 1 },
+    actual: { validFrameworkAdapters: 2, nodeMissingAdapterFindings: 1 }
+  });
+  assert.deepEqual(validateTestSource('quality/testing/example.test.mjs', vitest, asAddedDiff(vitest)), []);
+  assert.deepEqual(validateTestSource('quality/testing/example.bun.test.tsx', bun, asAddedDiff(bun)), []);
+  assert.ok(validateTestSource('quality/testing/example.test.mjs', nodeMissingAdapter, asAddedDiff(nodeMissingAdapter))
+    .some(issue => issue.code === 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING'));
+});
+
 test('relative Bun adapter imports are recognized as a framework adapter', t => {
   const source = [
     "import { test, reportTestContext } from './bun-test.mjs';",
