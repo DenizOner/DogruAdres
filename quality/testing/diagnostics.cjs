@@ -302,19 +302,14 @@ function contextDescribeLiteral(raw,key){
 }
 function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0){
  if(depth>8||start<0||end<=start)return[];
- // Trim whitespace using the masked source so strings/comments are not parsed
- // as syntax, but retain the original source range for literal extraction.
  while(start<end&&/\s/.test(masked[start]))start++;
  while(end>start&&/\s/.test(masked[end-1]))end--;
  if(start>=end)return[];
- const raw=source.slice(start,end).trim();
- if(!raw)return[];
+ const raw=source.slice(start,end).trim(),code=masked.slice(start,end).trim();
+ if(!raw||!code)return[];
  const leftTrim=masked.slice(start,end).length-masked.slice(start,end).trimStart().length;
- const originalStart=start+leftTrim;
- const first=masked[originalStart];
- const rawFirst=raw[0];
- const results=[];
- const inputPath=basePath||'$input';
+ const originalStart=start+leftTrim,rawFirst=raw[0],first=masked[originalStart];
+ const results=[],inputPath=basePath||'$input',slash=String.fromCharCode(92);
  const sourceRange=(from,to)=>({
   startLine:source.slice(0,from).split(/\r?\n/).length,
   endLine:source.slice(0,to).split(/\r?\n/).length
@@ -323,76 +318,65 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   if(value===undefined||value==='[REDACTED]')return;
   results.push({path:pathName||inputPath,kind,value,sourceRange:sourceRange(from,to)});
  };
- const parseQuotedString=value=>{
-  const quote=value[0];
-  if(value.length<2||value.at(-1)!==quote)return undefined;
-  const inner=value.slice(1,-1);
-  if(quote==='"'){
-   try{return JSON.parse(value);}catch{return redactString(inner);}
+ const decodeQuoted=value=>{
+  if(value[0]==='"'){
+   try{return JSON.parse(value);}catch{return undefined;}
   }
-  // Single-quoted JS strings are common in test fixtures. Decode only the
-  // standard escapes we can represent without evaluating source code.
+  const inner=value.slice(1,-1);
   return redactString(inner
-   .replace(/\\'/g,"'")
-   .replace(/\\\\/g,"\\")
-   .replace(/\\n/g,"\n")
-   .replace(/\\r/g,"\r")
-   .replace(/\\t/g,"\t"));
+   .replace(new RegExp(slash+slash+"'","g"),"'")
+   .replace(new RegExp(slash+slash+slash+slash,"g"),slash)
+   .replace(new RegExp(slash+slash+"n","g"),"\n")
+   .replace(new RegExp(slash+slash+"r","g"),"\r")
+   .replace(new RegExp(slash+slash+"t","g"),"\t"));
  };
-
  if(first==='{'){
   const close=contextMatchingDelimiter(masked,originalStart,'{','}');
   if(close<0||close>=end)return[];
-  const segments=contextTopLevelSegments(masked,originalStart+1,close);
-  for(const segment of segments){
-   const partStart=segment.start,partEnd=segment.end;
-   const colon=contextFindTopLevelChar(masked,partStart,partEnd,':');
-   // Shorthand, computed and spread fields need runtime resolution; do not
-   // invent values for them from nearby identifiers.
+  for(const segment of contextTopLevelSegments(masked,originalStart+1,close)){
+   const colon=contextFindTopLevelChar(masked,segment.start,segment.end,':');
    if(colon<0)continue;
-   let key=source.slice(partStart,colon).trim();
+   let key=source.slice(segment.start,colon).trim();
    if((key.startsWith('"')&&key.endsWith('"'))||(key.startsWith("'")&&key.endsWith("'")))key=key.slice(1,-1);
    if(!key||SECRET_KEY.test(key))continue;
-   const pathName=inputPath?inputPath+'.'+key:key;
-   results.push(...contextSafeLiteralEvidence(source,masked,colon+1,partEnd,pathName,depth+1));
-   if(results.length>=80)return results.slice(0,80);
+   results.push(...contextSafeLiteralEvidence(
+    source,masked,colon+1,segment.end,inputPath+'.'+key,depth+1
+   ));
+   if(results.length>=240)return results.slice(0,240);
   }
   return results;
  }
  if(first==='['){
   const close=contextMatchingDelimiter(masked,originalStart,'[',']');
   if(close<0||close>=end)return[];
-  const segments=contextTopLevelSegments(masked,originalStart+1,close);
   let index=0;
-  for(const segment of segments){
+  for(const segment of contextTopLevelSegments(masked,originalStart+1,close)){
    if(!masked.slice(segment.start,segment.end).trim())continue;
    results.push(...contextSafeLiteralEvidence(
     source,masked,segment.start,segment.end,inputPath+'['+index+']',depth+1
    ));
    index++;
-   if(results.length>=80)return results.slice(0,80);
+   if(results.length>=240)return results.slice(0,240);
   }
   return results;
  }
-
  const tick=String.fromCharCode(96);
  if(rawFirst===tick&&raw.at(-1)===tick){
-  const inner=raw.slice(1,-1);
-  const interpolation=/\$\{[\s\S]*?\}/g;
-  if(!interpolation.test(inner)){
+  const inner=raw.slice(1,-1),hasInterpolation=inner.includes('$'+'{');
+  if(!hasInterpolation){
    append(redactString(inner),inputPath,'template-literal');
   }else{
-   // Only static sections are safe source evidence. Interpolated expressions
-   // are deliberately not evaluated or recorded as literal values.
-   const parts=inner.split(/\$\{[\s\S]*?\}/g).filter(Boolean);
-   for(let index=0;index<parts.length&&results.length<80;index++)
-    append(redactString(parts[index]),inputPath+'.static['+index+']','template-static-segment');
+   const staticParts=inner.split(/\$\{[\s\S]*?\}/g).filter(Boolean);
+   for(let index=0;index<staticParts.length&&results.length<80;index++){
+    const value=redactString(staticParts[index]);
+    if(value!=='[REDACTED]')append(value,inputPath+'.static['+index+']','template-static-segment');
+   }
   }
   return results;
  }
  if((rawFirst==='"'||rawFirst==="'")&&raw.at(-1)===rawFirst){
-  const value=parseQuotedString(raw);
-  if(value!==undefined)append(value,inputPath,'string-literal');
+  const value=decodeQuoted(raw);
+  if(value!==undefined)append(redactString(value),inputPath,'string-literal');
   return results;
  }
  const literal=contextDescribeLiteral(raw,inputPath.split(/[.[]/).at(-1));
@@ -400,26 +384,23 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   append(literal,inputPath,typeof literal==='string'?'string-literal':'primitive-literal');
   return results;
  }
- // A binding may be initialized by a factory call. Preserve any nested
- // literal arguments as source evidence without evaluating the call itself.
+ // Factory/constructor calls are not evaluated. Their direct argument
+ // expressions are traversed so nested literal request/config values remain
+ // available as source evidence.
  const call=code.match(/^(?:new\s+)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*\(/);
  if(call){
-  const open=masked.indexOf('(',originalStart);
-  const close=contextMatchingDelimiter(masked,open,'(',')');
+  const open=masked.indexOf('(',originalStart),close=contextMatchingDelimiter(masked,open,'(',')');
   if(close>open&&close<end){
-   const args=contextTopLevelSegments(masked,open+1,close);
-   for(let index=0;index<args.length;index++){
+   for(const [index,segment] of contextTopLevelSegments(masked,open+1,close).entries()){
     results.push(...contextSafeLiteralEvidence(
-     source,masked,args[index].start,args[index].end,
-     inputPath+'.argument['+index+']',depth+1
+     source,masked,segment.start,segment.end,inputPath+'.argument['+index+']',depth+1
     ));
-    if(results.length>=80)return results.slice(0,80);
+    if(results.length>=240)return results.slice(0,240);
    }
   }
  }
  return results;
 }
-
 function contextDescribeExpression(raw,masked){
  const text=String(raw||'').trim(),code=String(masked||'').trim();
  if(!text)return{kind:'empty'};
@@ -2637,6 +2618,9 @@ function createDiagnosticTest(register,options={}){
       moduleFixtureDeclarations:snapshot(sourceContext?.moduleFixtureDeclarations||[]),
       suiteFixtureDeclarations:snapshot(sourceContext?.suiteFixtureDeclarations||[]),
       callInputEvidence:snapshot(sourceContext?.testBodyEvidence?.callInputEvidence||[]),
+      safeLiteralInputEvidence:snapshot(sourceContext?.safeLiteralInputEvidence||[]),
+      safeLiteralInputValueCount:sourceContext?.safeLiteralInputValueCount||0,
+      parameterizedInputEvidence:snapshot(sourceContext?.parameterizedInputEvidence||[]),
       suitePath:snapshot(sourceContext?.suitePath||[]),
       setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
       setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
