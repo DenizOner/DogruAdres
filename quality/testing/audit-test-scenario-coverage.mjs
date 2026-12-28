@@ -259,7 +259,7 @@ function summarize(files, baseCount, changedCount) {
   const fixtureStateCaptureCases = files.reduce((sum, file) => sum + (file.fixtureStateCaptureCases || 0), 0);
   const sourceOnlyFixtureStateCases = Math.max(0, automaticStructuredContextCases - fixtureStateCaptureCases);
   const sourceContextSupportedCases = files.reduce((sum, file) => sum + (file.sourceContextSupportedCases || 0), 0);
-  const sourceContextMatchedCases = files.reduce((sum, file) => sum + (file.sourceContextMatchedCases || file.sourceContextSupportedCases || 0), 0);
+  const sourceContextMatchedCases = files.reduce((sum, file) => sum + (Number.isFinite(file.sourceContextMatchedCases) ? file.sourceContextMatchedCases : (file.sourceContextSupportedCases || 0)), 0);
   const sourceContextPartialCases = files.reduce((sum, file) => sum + (file.sourceContextPartialCases || 0), 0);
   const sourceContextUnavailableCases = files.reduce((sum, file) => sum + (file.sourceContextUnavailableCases || 0), 0);
   const sourceContextDenominator = sourceContextSupportedCases + sourceContextUnavailableCases;
