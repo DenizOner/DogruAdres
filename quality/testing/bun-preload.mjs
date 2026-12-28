@@ -31,7 +31,17 @@ diagnostics.appendRecord('BUN_RUNTIME_START', {
 // null test identity here; their case identity is restored from JUnit later.
 function currentContext() {
   try {
-    return diagnostics.currentTestContext?.() || {};
+    const active = diagnostics.currentTestContext?.();
+    if (active) return active;
+    if (process.env.DA_TEST_CASE_ID) {
+      return {
+        id: process.env.DA_TEST_CASE_ID,
+        name: process.env.DA_TEST_CASE_NAME || 'script-level acceptance scenario',
+        file: process.env.DA_TEST_CASE_FILE || null,
+        runner: process.env.DA_TEST_RUNNER || 'bun:script'
+      };
+    }
+    return {};
   } catch {
     return {};
   }
