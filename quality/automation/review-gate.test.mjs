@@ -128,7 +128,7 @@ const input = learningInput()
 const ci = ciFixture
 const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
   draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
-  comments: [requestComment(sourceSnapshot(), 'review', 101), review(), requestComment(sourceSnapshot(), 'gap', 102), gap()], timeline: [], ci:ci(), prFiles: [], createdAt: early, author: user.login, body: 'Scope' })
+  comments: [review(), gap(), requestComment(sourceSnapshot(), 'review', 101), requestComment(sourceSnapshot(), 'gap', 102)], timeline: [], ci:ci(), prFiles: [], createdAt: early, author: user.login, body: 'Scope' })
 const analyzed = s => ({ ...input, ...analysisContext(s) })
 const restampGap = s => {
   const prior = readSlot(s.body).value
