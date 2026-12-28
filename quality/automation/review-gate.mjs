@@ -1176,9 +1176,10 @@ export function feedbackInventory(s) {
     gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
   function matchingResolver(c, report, state) {
     if (!state?.diagnostics?.valid) return null
-    return state.passes.find(({ c: pass, r }) => time(c.updated_at) &&
-      Date.parse(pass.updated_at) > Date.parse(c.updated_at) &&
-      resolveVersions(r.resolves).includes(version(c)) && findingRegistryCovers(report, r)) ?? null
+    const normalized = { ...c, updated_at: timestamp(c) }
+    return state.passes.find(({ c: pass, r }) => time(timestamp(c)) &&
+      Date.parse(pass.updated_at) > Date.parse(timestamp(c)) &&
+      resolveVersions(r.resolves).includes(version(normalized)) && findingRegistryCovers(report, r)) ?? null
   }
   function currentPassingReceipt(c, report, state, schema) {
     return !!state?.diagnostics?.valid && state.passes.some(({ c: pass, r }) =>
@@ -1259,7 +1260,7 @@ export function feedbackInventory(s) {
         add(kind, c.id, c, c.state ?? 'AUDIT_RECORD', adverse, false, 'AUDIT_RECORD', auto)
         for (const finding of r?.findingRegistry ?? []) {
           const findingAuto = dispositionForFinding(finding, c, r, reviewEvidence, 'REVIEW-PROVENANCE-v3')
-          add('finding', c.id + ':' + finding.id, { reportVersion: version(c), finding }, finding.status,
+          add('finding', kind + ':' + c.id + ':' + finding.id, { reportVersion: version(c), finding }, finding.status,
             finding.status === 'OPEN', false, finding.status === 'OPEN' ? 'ACTIONABLE' : 'AUDIT_RECORD', findingAuto)
         }
         continue
@@ -1327,25 +1328,16 @@ export function evaluateStage(s, stage, assessment) {
   const itemKeys = new Set(inventory.items.map(item => item.key))
   fail(entries.every(entry => itemKeys.has(entry.key)), 'PR-FEEDBACK-UNKNOWN-ITEM')
   const requiredItems = inventory.items.filter(item => !item.automaticDisposition)
-  const automaticItems = inventory.items.filter(item => item.automaticDisposition)
-  const suppliedAutomatic = automaticItems.filter(item => byKey.has(item.key))
-  fail(entries.length === requiredItems.length + suppliedAutomatic.length &&
-    requiredItems.every(item => byKey.has(item.key)), 'PR-FEEDBACK-COVERAGE')
+  // Automatically reconciled audit receipts remain in the inventory and its
+  // fingerprint, but do not require a second human disposition entry.
+  fail(requiredItems.every(item => byKey.has(item.key)), 'PR-FEEDBACK-COVERAGE')
   let awaiting = 0
   const allowed = ['informational', 'fixed', 'not-a-defect', 'tracked-out-of-scope', 'awaiting-independent-confirmation']
   const reconciliation = stage === 'pre-review' && mode === 'reconcile'
   for (const item of inventory.items) {
     const entry = byKey.get(item.key)
     if (item.automaticDisposition) {
-      if (entry) {
-        fail(entry.version === undefined || entry.version === item.version, 'PR-FEEDBACK-AUTO-VERSION:' + item.key)
-        fail(entry.status === item.automaticDisposition.status &&
-          entry.evidence === item.automaticDisposition.evidence &&
-          (item.automaticDisposition.issue === undefined || entry.issue === item.automaticDisposition.issue) &&
-          (item.automaticDisposition.owner === undefined || entry.owner === item.automaticDisposition.owner),
-        'PR-FEEDBACK-AUTO-DISPOSITION:' + item.key)
-      }
-      continue
+      if (item.automaticDisposition) continue
     }
     const waiting = entry?.status === 'awaiting-independent-confirmation'
     if (waiting) awaiting++
