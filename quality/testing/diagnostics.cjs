@@ -830,6 +830,54 @@ function reportTestContext(testContext,details={}){
  });
  if(typeof testContext?.diagnostic==='function')try{testContext.diagnostic('DA_TEST_CONTEXT:'+JSON.stringify(snapshot(payload)));}catch{/* supplemental */}
 }
+const pendingHookFixtureCaptures=new Map();
+const hookFixtureCapturesByContext=new WeakMap();
+
+function hookFixtureScopeKey(metadata,scopeId){
+ const file=metadata.testFile||metadata.sourceFile||'unknown-test-file';
+ return path.resolve(file)+'::'+String(scopeId||'__root__');
+}
+function pushBounded(list,item,limit=80){
+ list.push(item);
+ if(list.length>limit)list.splice(0,list.length-limit);
+}
+function attachHookFixture(context,item){
+ if(!context?.automaticContext)return false;
+ const initial=context.automaticContext.initialState||
+  (context.automaticContext.initialState={...runtimeSnapshot()});
+ const input=context.automaticContext.inputData||
+  (context.automaticContext.inputData={});
+ const fixtures=initial.hookFixtureBindings||(initial.hookFixtureBindings=[]);
+ const inputs=input.hookFixtureBindings||(input.hookFixtureBindings=[]);
+ pushBounded(fixtures,item);
+ pushBounded(inputs,item);
+ context.hookFixtureCaptureCount=(context.hookFixtureCaptureCount||0)+1;
+ context.fixtureStateRuntimeCaptured=true;
+ return true;
+}
+function takePendingHookFixtures(metadata){
+ const result=[],ambiguous=[],scopeIds=metadata.suiteScopeIds||['__root__'];
+ for(const scopeId of scopeIds){
+  const key=hookFixtureScopeKey(metadata,scopeId);
+  const pending=pendingHookFixtureCaptures.get(key);
+  if(!pending)continue;
+  for(const item of pending.beforeAll)result.push({...item,correlation:'PERSISTENT_SUITE_SETUP'});
+  const expected=Number(metadata.expectedBeforeEachHookCountByScope?.[scopeId]||0);
+  if(expected>0){
+   if(pending.beforeEach.length===expected){
+    for(const item of pending.beforeEach.splice(0,expected))result.push({...item,correlation:'SERIAL_HOOK_ORDER'});
+   }else if(pending.beforeEach.length){
+    ambiguous.push({
+     scopeId,expectedHookCaptures:expected,observedPendingHookCaptures:pending.beforeEach.length,
+     reason:'Concurrent or incomplete setup-hook execution could not be mapped to one test without risking cross-test attribution.'
+    });
+    if(pending.beforeEach.length>Math.max(expected*4,20))pending.beforeEach.splice(0,pending.beforeEach.length-Math.max(expected*2,10));
+   }
+  }
+  if(!pending.beforeAll.length&&!pending.beforeEach.length)pendingHookFixtureCaptures.delete(key);
+ }
+ return {fixtures:result,ambiguous};
+}
 function captureScenarioBindings(metadata={},bindingGetters={}){
  const phase=metadata.phase||'CALLBACK_ENTRY';
  let context=storage.getStore(),resolved={};
@@ -842,7 +890,7 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
   resolved={testId:process.env.DA_TEST_CASE_ID,testName:process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario',testFile:process.env.DA_TEST_CASE_FILE||null};
  }
  if(!context&&resolved.testId){
-  const sourceContext=resolved.sourceContext||sourceScenarioContext(resolved.testFile,resolved.testName,metadata.sourceLine);
+  const sourceContext=resolved.sourceContext||sourceScenarioContext(resolved.testFile||metadata.testFile,resolved.testName,metadata.sourceLine);
   context=getTestLedger(resolved.testId,{
    id:resolved.testId,name:redactString(resolved.testName||'unnamed test'),
    file:resolved.testFile||metadata.testFile||null,line:metadata.sourceLine??resolved.line??null,
@@ -857,7 +905,100 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
    }
   });
  }
- if(!context)return {captured:0,unavailable:Object.keys(bindingGetters||{}).length,correlated:false};
+
+ const capturedBindings={},unavailableBindings=[],rawValues={};
+ const parameterNames=new Set(metadata.callbackParameterNames||[]);
+ for(const [name,getter] of Object.entries(bindingGetters||{}).slice(0,40)){
+  try{
+   const value=typeof getter==='function'?getter():getter;
+   rawValues[name]=value;
+   capturedBindings[name]={
+    available:true,
+    value:value===undefined?{$type:'undefined'}:snapshot(value)
+   };
+  }catch(error){
+   unavailableBindings.push({name,error:typeof error?.name==='string'?error.name:'UNAVAILABLE'});
+  }
+ }
+ const contextParameter=(metadata.callbackParameterNames||[])
+  .map(name=>rawValues[name])
+  .find(value=>value&&typeof value==='object')||null;
+
+ if(phase.startsWith('HOOK_')){
+  const item={
+   testFile:metadata.testFile||context?.file||null,
+   runner:context?.runner||process.env.DA_TEST_RUNNER||'unknown',
+   hookName:metadata.hookName||'unknown-hook',
+   hookScopeId:metadata.hookScopeId||'__root__',
+   suiteScopeIds:metadata.suiteScopeIds||['__root__'],
+   sourceLine:metadata.sourceLine,captureId:metadata.captureId,phase,
+   capturedBindings,unavailableBindings,
+   capturedBindingCount:Object.keys(capturedBindings).length
+  };
+  if(context){
+   if(!context.automaticContext){
+    context.automaticContext={
+     scenario:context.scenario,initialState:{...runtimeSnapshot(),sourceContext:context.sourceContext},
+     inputData:{testName:context.name,testFile:context.file,sourceContext:context.sourceContext},
+     intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}
+    };
+   }
+   const initial=context.automaticContext.initialState||
+    (context.automaticContext.initialState={...runtimeSnapshot()});
+   const input=context.automaticContext.inputData||
+    (context.automaticContext.inputData={});
+   if(phase==='HOOK_EXIT'&&/^beforeAll(?:\.|$)/.test(item.hookName)){
+    attachHookFixture(context,{...item,correlation:'ACTIVE_TEST_CONTEXT'});
+   }else if(phase==='HOOK_EXIT'&&/^beforeEach(?:\.|$)/.test(item.hookName)){
+    attachHookFixture(context,{...item,correlation:'ACTIVE_TEST_CONTEXT'});
+   }else{
+    const checkpoints=initial.fixtureBindingCheckpoints||(initial.fixtureBindingCheckpoints=[]);
+    const inputCheckpoints=input.fixtureBindingCheckpoints||(input.fixtureBindingCheckpoints=[]);
+    if(checkpoints.length<25)checkpoints.push(item);
+    else initial.fixtureBindingCheckpointsOmitted=(initial.fixtureBindingCheckpointsOmitted||0)+1;
+    if(inputCheckpoints.length<25)inputCheckpoints.push(item);
+    else input.fixtureBindingCheckpointsOmitted=(input.fixtureBindingCheckpointsOmitted||0)+1;
+   }
+  }else{
+   // Setup hooks normally execute before the testcase callback. Retain a
+   // framework context object when one is supplied, otherwise use a bounded
+   // per-file/suite queue that is consumed only when the expected hook count
+   // matches exactly. Ambiguous concurrent runs are never cross-attributed.
+   if(contextParameter){
+    const existing=hookFixtureCapturesByContext.get(contextParameter)||[];
+    pushBounded(existing,item);
+    hookFixtureCapturesByContext.set(contextParameter,existing);
+   }
+   if(phase==='HOOK_EXIT'&&/^before(?:Each|All)(?:\.|$)/.test(item.hookName)){
+    const scopeId=item.hookScopeId||'__root__';
+    const key=hookFixtureScopeKey(metadata,scopeId);
+    const pending=pendingHookFixtureCaptures.get(key)||{beforeAll:[],beforeEach:[]};
+    if(/^beforeAll/.test(item.hookName))pushBounded(pending.beforeAll,item);
+    else pushBounded(pending.beforeEach,item);
+    pendingHookFixtureCaptures.set(key,pending);
+    if(pendingHookFixtureCaptures.size>500){
+     const oldest=pendingHookFixtureCaptures.keys().next().value;
+     if(oldest!==key)pendingHookFixtureCaptures.delete(oldest);
+    }
+   }
+  }
+  appendRecord('TEST_FIXTURE_BINDINGS',{
+   ...(context?{testId:context.id,testName:context.name}:{}),
+   ...item,correlated:Boolean(context),
+   correlationStatus:context?'ACTIVE_TEST_CONTEXT':(contextParameter?'TEST_CONTEXT_OBJECT_PENDING':'FILE_AND_SUITE_SCOPE_PENDING')
+  },{runner:item.runner});
+  return {captured:Object.keys(capturedBindings).length,unavailable:unavailableBindings.length,correlated:Boolean(context)};
+ }
+
+ if(!context){
+  appendRecord('TEST_FIXTURE_BINDINGS',{
+   testFile:metadata.testFile||null,runner:process.env.DA_TEST_RUNNER||'unknown',
+   phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,
+   capturedBindings,unavailableBindings,capturedBindingCount:Object.keys(capturedBindings).length,
+   correlated:false,correlationStatus:'NO_ACTIVE_TEST_CONTEXT'
+  });
+  return {captured:Object.keys(capturedBindings).length,unavailable:unavailableBindings.length,correlated:false};
+ }
  if(!context.automaticContext){
   context.automaticContext={
    scenario:context.scenario,
@@ -866,52 +1007,65 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
    intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}
   };
  }
- const capturedBindings={},unavailableBindings=[];
- for(const [name,getter] of Object.entries(bindingGetters||{}).slice(0,30)){
-  try{
-   const value=typeof getter==='function'?getter():getter;
-   capturedBindings[name]={available:true,value:value===undefined?{$type:'undefined'}:snapshot(value)};
-  }catch(error){
-   unavailableBindings.push({name,error:typeof error?.name==='string'?error.name:'UNAVAILABLE'});
-  }
- }
  const initial=context.automaticContext.initialState||
   (context.automaticContext.initialState={...runtimeSnapshot()});
  const input=context.automaticContext.inputData||
   (context.automaticContext.inputData={});
  if(phase==='CALLBACK_ENTRY'){
+  // Bind framework hook-local snapshots to this test only when the framework
+  // passes the same context object or the per-suite hook queue is unambiguous.
+  const correlatedHooks=[];
+  if(contextParameter){
+   const fromContext=hookFixtureCapturesByContext.get(contextParameter)||[];
+   for(const item of fromContext)correlatedHooks.push({...item,correlation:'SHARED_TEST_CONTEXT_OBJECT'});
+   hookFixtureCapturesByContext.delete(contextParameter);
+  }
+  const pending=takePendingHookFixtures(metadata);
+  correlatedHooks.push(...pending.fixtures);
+  if(correlatedHooks.length){
+   initial.hookFixtureBindings=correlatedHooks;
+   input.hookFixtureBindings=correlatedHooks;
+  }
+  if(pending.ambiguous.length){
+   initial.hookFixtureCaptureWarnings=pending.ambiguous;
+   input.hookFixtureCaptureWarnings=pending.ambiguous;
+  }
   initial.fixtureBindings=capturedBindings;
   initial.fixtureStateCapture={
    ...(initial.fixtureStateCapture||context.sourceContext?.fixtureStateCapture||{}),
-   status:Object.keys(capturedBindings).length?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
-   runtimeValuesCaptured:Object.keys(capturedBindings).length>0,
+   status:Object.keys(capturedBindings).length||correlatedHooks.length?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
+   runtimeValuesCaptured:Object.keys(capturedBindings).length>0||correlatedHooks.length>0,
    capturedBindingCount:Object.keys(capturedBindings).length,
    unavailableBindingCount:unavailableBindings.length,
+   hookFixtureCaptureCount:correlatedHooks.length,
+   hookFixtureCaptureWarnings:pending.ambiguous.length,
    sourceLine:metadata.sourceLine
   };
   input.fixtureBindings=capturedBindings;
   const callbackArguments={};
   for(const name of metadata.callbackParameterNames||[]){
-   if(Object.prototype.hasOwnProperty.call(capturedBindings,name)){
-    callbackArguments[name]=capturedBindings[name];
-   }
+   if(Object.prototype.hasOwnProperty.call(capturedBindings,name))callbackArguments[name]=capturedBindings[name];
   }
   input.callbackArguments=callbackArguments;
   input.callbackArgumentCapture={
    parameterNames:metadata.callbackParameterNames||[],
    capturedParameterCount:Object.keys(callbackArguments).length
   };
-  input.fixtureBindingCapture={phase,sourceLine:metadata.sourceLine,unavailableBindings};
+  input.fixtureBindingCapture={
+   phase,sourceLine:metadata.sourceLine,unavailableBindings,
+   hookFixtureCaptureCount:correlatedHooks.length,hookFixtureCaptureWarnings:pending.ambiguous
+  };
   if(context.sourceContext?.fixtureStateCapture){
    context.sourceContext.fixtureStateCapture={
     ...context.sourceContext.fixtureStateCapture,
-    status:Object.keys(capturedBindings).length?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
-    runtimeValuesCaptured:Object.keys(capturedBindings).length>0,
+    status:Object.keys(capturedBindings).length||correlatedHooks.length?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
+    runtimeValuesCaptured:Object.keys(capturedBindings).length>0||correlatedHooks.length>0,
     capturedBindingCount:Object.keys(capturedBindings).length,
+    hookFixtureCaptureCount:correlatedHooks.length,
     unavailableBindingCount:unavailableBindings.length
    };
   }
-  context.fixtureStateRuntimeCaptured=Object.keys(capturedBindings).length>0;
+  context.fixtureStateRuntimeCaptured=Object.keys(capturedBindings).length>0||correlatedHooks.length>0;
  }else{
   const checkpoints=initial.fixtureBindingCheckpoints||(initial.fixtureBindingCheckpoints=[]);
   if(checkpoints.length<25)checkpoints.push({phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,bindings:capturedBindings,unavailableBindings});
