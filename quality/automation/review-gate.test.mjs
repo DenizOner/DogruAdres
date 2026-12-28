@@ -388,7 +388,8 @@ test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
     const s = good(); s.comments = [review(), bad, requestComment(sourceSnapshot(), 'review', 101)]
     blocked(s, 'PR-GAP-01')
   }
-  const noGap = good(); noGap.comments = [review(), requestComment(sourceSnapshot(), 'review', 101)]
+  const noGap = good(); noGap.comments = []
+  noGap.comments.push(reviewFor(noGap))
   blocked(noGap, 'PR-GAP-01')
 })
 
@@ -539,8 +540,11 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   const noPublisherMetadata = structuredClone(s0.ci); noPublisherMetadata.requiredCheckPublishers = null
   assert.equal(ciSettled(noPublisherMetadata), false)
   const wrongPublisher = structuredClone(s0.ci)
-  wrongPublisher.checks.find(x => x.name === 'codecov/patch').app = 15368
-  assert.equal(ciSettled(wrongPublisher), false, 'same context from a different App cannot satisfy the ruleset')
+  const pinnedPublisher = wrongPublisher.requiredCheckPublishers.find(x => x.context === apiContext)
+  assert.ok(pinnedPublisher)
+  pinnedPublisher.integration_id = 255
+  assert.equal(ciSettled(wrongPublisher), false,
+    'the observed check-run App must match the publisher pinned in the ruleset evidence')
   const wrongContextPublisher = structuredClone(s0.ci)
   wrongContextPublisher.requiredCheckPublishers.push({ context: 'codecov/patch', integration_id: 15368 })
   assert.equal(ciSettled(wrongContextPublisher), false, 'an extra non-ruleset publisher cannot masquerade as a protected context')
@@ -1421,8 +1425,8 @@ test('final preflight preserves every original readiness condition and requires 
     stageBlocked({ ...s, ...patch }, 'check')
   }
   // Missing GAP blocks only the final check, never pre-ci (GAP runs after CI settles).
-  const sourceOnly = { ...s, comments: [review()] }
-  sourceOnly.comments.push(requestComment(sourceOnly, 'review', 101))
+  const sourceOnly = { ...s, comments: [] }
+  sourceOnly.comments.push(reviewFor(sourceOnly))
   stagePass(sourceOnly, 'pre-ci')
   stageBlocked(sourceOnly, 'check')
 })

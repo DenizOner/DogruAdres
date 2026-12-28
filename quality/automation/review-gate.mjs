@@ -99,7 +99,7 @@ export function feedbackSourceInventory(s) {
       const body = String(c?.body ?? '')
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(body)
       const trustedReceipt = trustedAuditAuthor(c) && (reportLike(c) || gapLike(c))
-      if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
+      if (bot(c) || presentationOnlyStatusComment(c) || qualityControlComment(c) ||
           trustedReceipt || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
@@ -885,7 +885,7 @@ function gapStateResult(s) {
       if (r.independence === 'NOT_INDEPENDENT') reportReasons.add('GAP_SESSION_NOT_INDEPENDENT')
       if (r.read_only !== 'true') reportReasons.add('GAP_NOT_READ_ONLY')
       if (!ciIsSettled) reportReasons.add('GAP_CI_NOT_SETTLED')
-      if (!validPass({ r }) && !resolver) reportReasons.add('GAP_PRIOR_REPORT_UNRESOLVED')
+      if (!validPass({ c, r }) && !resolver) reportReasons.add('GAP_PRIOR_REPORT_UNRESOLVED')
     }
     return {
       commentId: Number.isSafeInteger(c.id) ? c.id : null, trusted: trusted(c),
