@@ -355,13 +355,15 @@ function contextDescribeLiteral(raw,key){
 }
 function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0){
  if(depth>8||start<0||end<=start)return[];
- while(start<end&&/\s/.test(masked[start]))start++;
- while(end>start&&/\s/.test(masked[end-1]))end--;
+ // Trim using original text: the masked view blanks string contents by design.
+ // Using masked whitespace here would skip every quoted literal before parsing.
+ while(start<end&&/\s/.test(source[start]))start++;
+ while(end>start&&/\s/.test(source[end-1]))end--;
  if(start>=end)return[];
- const raw=source.slice(start,end).trim(),code=masked.slice(start,end).trim();
- if(!raw||!code)return[];
- const leftTrim=masked.slice(start,end).length-masked.slice(start,end).trimStart().length;
- const originalStart=start+leftTrim,rawFirst=raw[0],first=masked[originalStart];
+ const raw=source.slice(start,end),code=masked.slice(start,end).trim();
+ if(!raw)return[];
+ const originalStart=start,rawFirst=raw[0];
+ const first=(rawFirst==='{'||rawFirst==='[')?rawFirst:masked[originalStart];
  const results=[],inputPath=basePath||'$input',slash=String.fromCharCode(92);
  const sourceRange=(from,to)=>({
   startLine:source.slice(0,from).split(/\r?\n/).length,
@@ -404,7 +406,7 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   if(close<0||close>=end)return[];
   let index=0;
   for(const segment of contextTopLevelSegments(masked,originalStart+1,close)){
-   if(!masked.slice(segment.start,segment.end).trim())continue;
+   if(!source.slice(segment.start,segment.end).trim())continue;
    results.push(...contextSafeLiteralEvidence(
     source,masked,segment.start,segment.end,inputPath+'['+index+']',depth+1
    ));
@@ -489,7 +491,7 @@ function contextDescribeExpression(raw,masked){
  return{kind:'expression'};
 }
 function contextReadInitializer(source,masked,start,end){
- let cursor=start;while(cursor<end&&/\s/.test(masked[cursor]))cursor++;
+ let cursor=start;while(cursor<end&&/\s/.test(source[cursor]))cursor++;
  if(cursor>=end)return{kind:'uninitialized'};
  const first=masked[cursor];let finish=cursor;
  if(first==='{'||first==='['){
