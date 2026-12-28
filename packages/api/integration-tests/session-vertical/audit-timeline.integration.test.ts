@@ -26,41 +26,6 @@ if (!DB_URL) {
 const CURSOR_KEY = process.env.DOGRUADRES_AUDIT_CURSOR_KEY || 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
 
 
-/**
- * Every integration case reports its domain fixture and action inputs before
- * assertions begin. The shared Jest resolver attaches this to the reporter's
- * stable testcase ID; DB URLs and signing-key values are deliberately omitted.
- */
-function recordAuditScenarioContext(
-  scenarioName: string,
-  inputData: Record<string, unknown>,
-  expected: Record<string, unknown>
-) {
-  reportTestContext(null, {
-    scenario: { name: scenarioName, source: 'explicit-audit-timeline-integration-scenario' },
-    initialState: {
-      database: {
-        engine: 'PostgreSQL 16',
-        connectionConfigured: Boolean(DB_URL),
-        disposableDatabaseRequired: true,
-        cleanOutboxAndIndexRequired: true,
-      },
-      fixtures: {
-        organizationId: orgId,
-        ownerPersonId,
-        adminPersonId,
-        memberPersonId,
-        testRunId,
-      },
-      signingKey: { configured: Boolean(CURSOR_KEY), valueCaptured: false },
-    },
-    inputData,
-    intermediateGateResults: [],
-    expected,
-    actual: { status: 'RUNNING', scenario: scenarioName },
-  });
-}
-
 function createDeliveryManager(client: InstanceType<typeof Client>): DeliveryManager {
   return {
     async execute(query: string, parameters: unknown[] = []): Promise<Record<string, any>[]> {
@@ -85,6 +50,42 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
   const memberPersonId = 'da_prs_member_' + testRunId;
   let relayOccurredAt: string;
   let initEventId: string;
+
+  /**
+   * Every integration case reports its domain fixture and action inputs before
+   * assertions begin. The shared Jest resolver attaches this to the reporter's
+   * stable testcase ID; DB URLs and signing-key values are deliberately omitted.
+   */
+  function recordAuditScenarioContext(
+    scenarioName: string,
+    inputData: Record<string, unknown>,
+    expected: Record<string, unknown>
+  ) {
+    reportTestContext(null, {
+      scenario: { name: scenarioName, source: 'explicit-audit-timeline-integration-scenario' },
+      initialState: {
+        database: {
+          engine: 'PostgreSQL 16',
+          connectionConfigured: Boolean(DB_URL),
+          disposableDatabaseRequired: true,
+          cleanOutboxAndIndexRequired: true,
+        },
+        fixtures: {
+          organizationId: orgId,
+          ownerPersonId,
+          adminPersonId,
+          memberPersonId,
+          testRunId,
+        },
+        signingKey: { configured: Boolean(CURSOR_KEY), valueCaptured: false },
+      },
+      inputData,
+      intermediateGateResults: [],
+      expected,
+      actual: { status: 'RUNNING', scenario: scenarioName },
+    });
+  }
+
 
   beforeAll(async () => {
     try {
