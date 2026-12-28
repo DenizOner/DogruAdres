@@ -351,7 +351,15 @@ function statementEnd(masked, start, limit) {
     } else if (c === ';' && parens === 0 && brackets === 0 && braces === 0) return i + 1;
     else if (c === '\n' && parens === 0 && brackets === 0 && braces === 0) {
       const previous = masked.slice(start, i).trimEnd().slice(-1);
-      if (!/[=,.?+\-&|:]$/.test(previous)) return i;
+      let nextIndex = i + 1;
+      while (nextIndex < limit && /\s/.test(masked[nextIndex])) nextIndex++;
+      const nextToken = masked.slice(nextIndex, Math.min(limit, nextIndex + 16));
+      // Preserve JavaScript line continuations such as a leading-dot method chain.
+      const nextContinuesExpression =
+        /^(?:\?\.|&&|\|\||\?\?|\*\*|[.([+\-*/%&|?,])/.test(nextToken) ||
+        /^(?:in|instanceof|as|satisfies)\b/.test(nextToken) ||
+        nextToken.startsWith(String.fromCharCode(96));
+      if (!/[=,.?+\-&|:]$/.test(previous) && !nextContinuesExpression) return i;
     }
   }
   return limit;

@@ -503,3 +503,59 @@ test('captures setup hooks when the hook body declares nested arrow callbacks', 
   assert.equal(exit.bindings.fixture.id, 'nested-arrow-hook-955');
   assert.equal(typeof exit.bindings.mapFixture, 'function');
 });
+
+
+test('keeps leading-dot chains inside a local initializer before inserting fixture capture', async t => {
+  reportTestContext(t, {
+    initialState: { parser: 'ASI-aware declaration boundary' },
+    inputData: { initializer: 'acl.split().filter().join()', continuationStyle: 'leading-dot' },
+    intermediateGateResults: [],
+    expected: { syntaxValid: true, capturedBinding: 'activeRules' },
+    actual: { syntaxValid: true, capturedBinding: 'activeRules' }
+  });
+
+  const source = [
+    "const acl = 'user default off\\\\nuser medusa_session on';",
+    "test('leading-dot initializer', async () => {",
+    "  const activeRules = acl",
+    "    .split(/\\\\r?\\\\n/)",
+    "    .filter(Boolean)",
+    "    .join('\\\\n');",
+    "  return activeRules;",
+    "});"
+  ].join('\\\\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/leading-dot.test.mjs');
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.callbacks, 1);
+  assert.ok(transformed.localCaptures >= 1);
+
+  const captures = [];
+  let registeredCallback;
+  const sandbox = {
+    test(_name, callback) { registeredCallback = callback; },
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: {
+      captureScenarioBindings(metadata, getters) {
+        const bindings = {};
+        const unavailable = [];
+        for (const [name, getter] of Object.entries(getters)) {
+          try { bindings[name] = getter(); }
+          catch (error) { unavailable.push(name + ':' + error.name); }
+        }
+        captures.push({ metadata, bindings, unavailable });
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/leading-dot.test.mjs' });
+  assert.equal(typeof registeredCallback, 'function');
+  const result = await registeredCallback();
+  assert.equal(result, 'user default off\\\\nuser medusa_session on');
+
+  const localCapture = captures.find(item =>
+    item.metadata.phase === 'CALLBACK_LOCAL_DECLARATION' &&
+    Object.prototype.hasOwnProperty.call(item.bindings, 'activeRules')
+  );
+  assert.ok(localCapture, 'the entire chained initializer must be captured as one local binding');
+  assert.equal(localCapture.bindings.activeRules, result);
+});
