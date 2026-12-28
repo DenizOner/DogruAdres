@@ -137,22 +137,43 @@ function runtimeSnapshot(){
  return{runtime:process.version,versions:{node:process.versions?.node,bun:process.versions?.bun||null},platform:process.platform,arch:process.arch,os:os.release(),cwd:process.cwd(),pid:process.pid,environment};
 }
 const sourceContextCache=new Map();
+function contextRegexCanStart(chars,index){
+ const prefix=chars.slice(Math.max(0,index-16),index).join('');
+ if(/\b(?:return|throw|case|delete|void|typeof|instanceof|in|of|yield|await)\s*$/.test(prefix))return true;
+ for(let cursor=index-1;cursor>=0;cursor--){
+  const previous=chars[cursor];
+  if(/\s/.test(previous))continue;
+  return /[=(:,!&|?{};\[\];\n]/.test(previous)||
+   (cursor>=1&&chars[cursor-1]==='='&&previous==='>');
+ }
+ return true;
+}
 function contextMaskSource(source){
- const chars=String(source).split('');let state='code',quote='';
+ const chars=String(source).split('');
+ let state='code',quote='';
  for(let i=0;i<chars.length;i++){
   const c=chars[i],next=chars[i+1];
   if(state==='code'){
    if(c==='/'&&next==='/'){chars[i]=chars[i+1]=' ';i++;state='line';}
    else if(c==='/'&&next==='*'){chars[i]=chars[i+1]=' ';i++;state='block';}
+   else if(c==='/'&&contextRegexCanStart(chars,i)){chars[i]=' ';state='regex';}
    else if(c==='"'||c==="'"||c.charCodeAt(0)===96){quote=c;chars[i]=' ';state='string';}
-  }else if(state==='line'){if(c==='\n')state='code';else chars[i]=' ';}
-  else if(state==='block'){
+  }else if(state==='line'){
+   if(c==='\n')state='code';else chars[i]=' ';
+  }else if(state==='block'){
    if(c==='*'&&next==='/'){chars[i]=chars[i+1]=' ';i++;state='code';}
    else if(c!=='\n')chars[i]=' ';
   }else if(state==='string'){
    if(c==='\\'){chars[i]=' ';if(next!==undefined&&next!=='\n')chars[++i]=' ';}
    else if(c===quote){chars[i]=' ';state='code';}
    else if(c!=='\n')chars[i]=' ';
+  }else if(state==='regex'||state==='regex-class'){
+   if(c==='\\'){chars[i]=' ';if(next!==undefined&&next!=='\n')chars[++i]=' ';}
+   else if(state==='regex'&&c==='['){chars[i]=' ';state='regex-class';}
+   else if(state==='regex-class'&&c===']'){chars[i]=' ';state='regex';}
+   else if(state==='regex'&&c==='/'){chars[i]=' ';state='code';}
+   else if(c!=='\n')chars[i]=' ';
+   else state='code';
   }
  }
  return chars.join('');
@@ -1090,10 +1111,10 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
   if(context.sourceContext?.fixtureStateCapture){
    context.sourceContext.fixtureStateCapture={
     ...context.sourceContext.fixtureStateCapture,
-    status:Object.keys(capturedBindings).length||correlatedHooks.length?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
-    runtimeValuesCaptured:Object.keys(capturedBindings).length>0||correlatedHooks.length>0,
+    status:Object.keys(capturedBindings).length||totalHookFixtureCaptures?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
+    runtimeValuesCaptured:Object.keys(capturedBindings).length>0||totalHookFixtureCaptures>0,
     capturedBindingCount:Object.keys(capturedBindings).length,
-    hookFixtureCaptureCount:correlatedHooks.length,
+    hookFixtureCaptureCount:totalHookFixtureCaptures,
     unavailableBindingCount:unavailableBindings.length
    };
   }
