@@ -482,33 +482,46 @@ function trustedStructuredAuditReceipt(c) {
   if (gapLike(c)) return !!parseGapReport(c)
   return false
 }
-function priorReceiptResolutionsAreComplete(candidate, reports, s) {
-  const { c, r } = candidate
-  if (!r) return false
+export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
+  const { c, r } = candidate ?? {}
+  if (!c || !r) return { valid:false, requested:[], items:[] }
   const requested = resolveVersions(r.resolves)
-  if (requested.length === 0) return true
+  if (requested.length === 0) return { valid:true, requested, items:[] }
 
-  // References must resolve to exact receipt versions that appeared earlier
-  // in this PR history. Missing, edited or deleted receipts fail closed.
+  // Every requested immutable receipt must exist earlier than this report.
+  // Keep each comparison visible so CI diagnostics identify the exact failure.
   const earlier = new Map(reports
     .filter(({ c: prior }) => time(prior.updated_at) &&
       Date.parse(c.updated_at) > Date.parse(prior.updated_at))
     .map(({ c: prior, r: priorReport }) => [version(prior), { c: prior, r: priorReport }]))
   const sourceItems = s ? feedbackSourceInventory(s).items : []
-  return requested.every(receiptVersion => {
+  const items = requested.map(receiptVersion => {
     const prior = earlier.get(receiptVersion)
-    if (!prior) return false
-    if (prior.r) return findingRegistryCovers(prior.r, r)
-
-    // A malformed/forged report-shaped comment has no safely parseable finding
-    // registry. It is therefore included in source feedback, and the new
-    // receipt must carry an exact key+version disposition for that comment.
+    if (!prior) return { receiptVersion, foundEarlier: false, registryCovered:false }
+    if (prior.r) return {
+      receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
+      priorSchema:prior.r.schema ?? null,
+      priorUpdatedAt:prior.c.updated_at,
+      currentUpdatedAt:c.updated_at,
+      priorFindingCount:prior.r.findingRegistry?.length ?? null,
+      registryCovered:findingRegistryCovers(prior.r, r)
+    }
     const source = sourceItems.find(item =>
       item.key === 'conversation:' + prior.c.id || item.key === 'submitted:' + prior.c.id)
     const disposition = source && r.feedbackDispositions?.find(entry =>
       entry.key === source.key && entry.version === source.version)
-    return !!disposition && disposition.status !== 'awaiting-independent-confirmation'
+    return {
+      receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
+      priorSchema:null, sourceFeedbackKey:source?.key ?? null,
+      sourceFeedbackVersion:source?.version ?? null,
+      dispositionStatus:disposition?.status ?? null,
+      registryCovered:!!disposition && disposition.status !== 'awaiting-independent-confirmation'
+    }
   })
+  return { valid:items.every(item => item.registryCovered), requested, items }
+}
+function priorReceiptResolutionsAreComplete(candidate, reports, s) {
+  return priorReceiptResolutionDiagnostics(candidate, reports, s).valid
 }
 function resolvedFindingLedgersAreContinuous(passes, reports) {
   return passes.every(({ c: pass, r }) => {
@@ -947,6 +960,9 @@ function gapStateResult(s) {
       readOnly: r?.read_only ?? null, findingCount: r?.findingRegistry?.length ?? null,
       openFindingIds: r?.findingRegistry?.filter(x => x.status === 'OPEN').map(x => x.id) ?? [],
       resolves: r?.resolves ?? null, resolvedByCommentId: resolver?.c.id ?? null,
+      priorReceiptResolution: r ? priorReceiptResolutionDiagnostics({ c, r }, parsed, s) : null,
+      exactRequestKey: r?.request_key ?? null,
+      requestMatchesCurrent: r?.request_key === qualityRequestKey(s, 'gap'),
       reasonCodes: [...reportReasons],
       version: Number.isSafeInteger(c.id) ? version(c) : null
     }
