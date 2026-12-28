@@ -192,10 +192,20 @@ export function parseFeedbackDispositions(value) {
   const keys = new Set()
   for (const entry of entries) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
-        Object.keys(entry).some(k => !['key','version','status','evidence','issue','owner'].includes(k)) ||
-        !nonempty(entry.key) || !/^[a-f0-9]{64}$/.test(entry.version) ||
-        !FEEDBACK_DISPOSITION_STATUSES.includes(entry.status) ||
+        Object.keys(entry).some(k => !['key','version','receipt_version','status','evidence','issue','owner'].includes(k)) ||
+        !nonempty(entry.key) || !FEEDBACK_DISPOSITION_STATUSES.includes(entry.status) ||
         !nonempty(entry.evidence) || entry.evidence.length > 1200 || keys.has(entry.key)) return null
+
+    // Source feedback uses the canonical 64-hex inventory version. A malformed
+    // task-bound audit reply is not source feedback, so its immutable
+    // comment-version is represented separately as receipt_version.
+    if (Object.hasOwn(entry, 'receipt_version')) {
+      const receiptMatch = entry.receipt_version.match(/^([1-9][0-9]*):([a-f0-9]{64})$/)
+      const keyMatch = entry.key.match(/^(?:conversation|inline|submitted):([1-9][0-9]*)$/)
+      if (!receiptMatch || !keyMatch || receiptMatch[1] !== keyMatch[1] ||
+          Object.hasOwn(entry, 'version')) return null
+    } else if (!/^[a-f0-9]{64}$/.test(entry.version)) return null
+
     keys.add(entry.key)
     if (entry.status === 'tracked-out-of-scope' &&
         (!Number.isSafeInteger(entry.issue) || entry.issue < 1 || !nonempty(entry.owner))) return null
@@ -227,7 +237,7 @@ export function feedbackDispositionCoverage(s, report) {
   ]
   return [...received.values()].filter(item => !sourceKeys.has(item.key)).every(item => {
     const record = records.find(x => x.key === item.key)
-    return !!stage && !!record && version(record.c) === item.version &&
+    return !!stage && !!record && version(record.c) === item.receipt_version &&
       taskBoundAuditReply(record.c, s, stage)
   })
 }
@@ -566,7 +576,7 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
       ? 'conversation:' + prior.c.id
       : 'submitted:' + prior.c.id
     const disposition = taskBoundAuditReply(prior.c, s, stage) &&
-      r.feedbackDispositions?.find(entry => entry.key === key && entry.version === receiptVersion)
+      r.feedbackDispositions?.find(entry => entry.key === key && entry.receipt_version === receiptVersion)
     return {
       receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
       priorSchema:null, sourceFeedbackKey:key,
