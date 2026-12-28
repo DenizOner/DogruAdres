@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
-import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
+import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 
 export const REPO = 'DenizOner/DogruAdres'
@@ -53,20 +53,24 @@ export function stableReadFingerprint(s) {
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
 const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(c.body)
-const report2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(c.body)
+const report3Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v3\b/.test(c.body)
+const report2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v2\b/.test(c.body)
 const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(c.body)
-const gap3Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(c.body)
+const gap4Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v4\b/.test(c.body)
+const gap3Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v3\b/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
+const fields3 = [...fields2, 'finding_registry']
 const gap2Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
   'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 const gap3Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
   'transport', 'inspected', 'coverage', 'evidence', 'learning_checkpoint', 'learning_checkpoint_version', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
-export { fields2, gap2Fields, gap3Fields }
+const gap4Fields = [...gap3Fields, 'finding_registry']
+export { fields2, fields3, gap2Fields, gap3Fields, gap4Fields }
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
 // Compatibility contract: reviews with updated_at >= CHALLENGE_REQUIRED_FROM
 // (inclusive) must carry exactly one valid engineering_challenge line; earlier
@@ -189,6 +193,96 @@ export function parseReviewV2(c) {
     r.engineering_challenge = value
   }
   return r
+
+}
+
+// Stable finding IDs are reviewer-owned; fingerprints make accidental ID
+// reuse detectable. Structural validation does not replace semantic review.
+export function parseFindingRegistry(value, expectedPrefix) {
+  let entries
+  try { entries = JSON.parse(value) } catch { return null }
+  if (!Array.isArray(entries) || entries.length > 100) return null
+  const ids = new Set()
+  const statuses = ['OPEN', 'RESOLVED', 'NOT_A_FINDING', 'ACCEPTED']
+  const severities = ['P0', 'P1', 'P2', 'P3']
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+        Object.keys(entry).some(key => !['id','fingerprint','status','severity','summary','resolutionEvidence','adjudicationEvidence','trackingIssue','owner','authorizationReference','acceptanceEvidence'].includes(key)) ||
+        typeof entry.id !== 'string' || !new RegExp('^' + expectedPrefix + '-[A-Z0-9][A-Z0-9._-]{2,63}$').test(entry.id) ||
+        ids.has(entry.id) || !/^[a-f0-9]{64}$/.test(entry.fingerprint) ||
+        !statuses.includes(entry.status) || !severities.includes(entry.severity) ||
+        typeof entry.summary !== 'string' || entry.summary.trim().length < 10 || entry.summary.length > 500) return null
+    ids.add(entry.id)
+    if (entry.status === 'RESOLVED' &&
+        (!Array.isArray(entry.resolutionEvidence) || entry.resolutionEvidence.length < 2 ||
+         entry.resolutionEvidence.some(x => typeof x !== 'string' || !x.trim()))) return null
+    if (entry.status === 'NOT_A_FINDING' &&
+        (!Array.isArray(entry.adjudicationEvidence) || entry.adjudicationEvidence.length < 1 ||
+         entry.adjudicationEvidence.some(x => typeof x !== 'string' || !x.trim()))) return null
+    if (entry.status === 'ACCEPTED' &&
+        (!Number.isSafeInteger(entry.trackingIssue) || entry.trackingIssue < 1 ||
+         typeof entry.owner !== 'string' || !entry.owner.trim() ||
+         typeof entry.authorizationReference !== 'string' || !entry.authorizationReference.trim() ||
+         !Array.isArray(entry.acceptanceEvidence) || entry.acceptanceEvidence.length < 1 ||
+         entry.acceptanceEvidence.some(x => typeof x !== 'string' || !x.trim()))) return null
+    if (entry.status !== 'RESOLVED' && Object.hasOwn(entry, 'resolutionEvidence')) return null
+    if (entry.status !== 'NOT_A_FINDING' && Object.hasOwn(entry, 'adjudicationEvidence')) return null
+    if (entry.status !== 'ACCEPTED' &&
+        ['trackingIssue','owner','authorizationReference','acceptanceEvidence'].some(key => Object.hasOwn(entry,key))) return null
+  }
+  return entries
+}
+function findingRegistryCovers(prior, passing) {
+  if (!Array.isArray(prior?.findingRegistry)) return true
+  const next = new Map((passing?.findingRegistry ?? []).map(f => [f.id, f]))
+  return prior.findingRegistry.filter(f => f.status === 'OPEN').every(old => {
+    const replacement = next.get(old.id)
+    return !!replacement && replacement.fingerprint === old.fingerprint &&
+      ['RESOLVED','NOT_A_FINDING','ACCEPTED'].includes(replacement.status)
+  })
+}
+export function parseReviewV3(c) {
+  if (!trusted(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  const r = { schema: 'REVIEW-PROVENANCE-v3' }
+  const lines = c.body.split('\n')
+  for (const name of fields3) {
+    const matches = lines.filter(line => line.startsWith(name + ':'))
+    if (matches.length !== 1 || !matches[0].slice(name.length + 1).trim()) return null
+    r[name] = matches[0].slice(name.length + 1).trim()
+  }
+  if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
+      !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
+      !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) || !validResolves(r.resolves)) return null
+  const registry = parseFindingRegistry(r.finding_registry, 'REV')
+  if (!registry) return null
+  r.findingRegistry = registry
+  const identity = sessionIndependenceAnnotation(lines)
+  r.writer_session_ids = identity.writerSessionIds
+  r.reviewer_session_id = identity.reviewerSessionId
+  r.reviewer_provenance = identity.reviewerProvenance
+  r.writerSessionIds = identity.writerSessionIds ? identity.writerSessionIds.split(',').map(x => x.trim()) : []
+  r.reviewerSessionId = identity.reviewerSessionId || null
+  r.independence = identity.independence
+  r.independenceNote = identity.independenceNote
+  r.independenceReasons = identity.independenceReasons
+  const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
+  const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
+  if (challengeLines.length > 1 || (required && challengeLines.length !== 1)) return null
+  if (challengeLines.length === 1) {
+    const value = challengeLines[0].slice('engineering_challenge:'.length).trim()
+    if (!CHALLENGE_VALUES.includes(value)) return null
+    if (value === 'CONFIRMED-FINDINGS' && r.findings === 'none') return null
+    if (value === 'NON-BLOCKING-RECOMMENDATIONS') {
+      const at = lines.indexOf(challengeLines[0])
+      let detail = 0
+      for (let i = at + 1; i < lines.length && /^\s/.test(lines[i]); i++) if (lines[i].trim()) detail++
+      if (detail === 0) return null
+    }
+    r.engineering_challenge = value
+  }
+  if (r.verdict === 'PASS' && (r.findings !== 'none' || r.findingRegistry.some(x => x.status === 'OPEN'))) return null
+  if (r.verdict !== 'PASS' && r.findings === 'none' && r.findingRegistry.some(x => x.status === 'OPEN')) return null
+  return r
 }
 
 // Effective PR-diff identity for review applicability: the PR's own changed
@@ -252,21 +346,17 @@ function reviewStateResult(s) {
   const reportShaped = source.filter(reportLike)
   const reports = reportShaped.filter(c => trusted(c))
   const target = REPO + ' PR #' + s.pr
-  const parsed = reports.map(c => ({ c, r: report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
+  const parsed = reports.map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
   const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
-  const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v2' && r.target === target && r.verdict === 'PASS' &&
-    r.required_proof === 'VERIFIED' && r.findings === 'none' &&
-    r.reviewFingerprint === reviewDiffFingerprint(s) &&
-    r.independence !== 'NOT_INDEPENDENT'
-  const passes = current.filter(validPass)
-  // Invalid positive reports are adverse evidence too. A later valid PASS must
-  // resolve their exact immutable version; editing/deleting them is not allowed.
-  const unresolved = current.filter(x => !validPass(x)).filter(({ c }) => !passes.some(({ c: p, r }) =>
-    time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    resolveVersions(r.resolves).includes(version(c))))
-  const valid = passes.length > 0 && unresolved.length === 0
-
   const expectedFingerprint = reviewDiffFingerprint(s)
+  const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && r.target === target && r.verdict === 'PASS' &&
+    r.required_proof === 'VERIFIED' && r.findings === 'none' && r.findingRegistry?.every(f => f.status !== 'OPEN') &&
+    r.reviewFingerprint === expectedFingerprint && r.independence !== 'NOT_INDEPENDENT'
+  const passes = current.filter(validPass)
+  const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
+    time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
+    resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr)))
+  const valid = passes.length > 0 && unresolved.length === 0
   const exactTarget = parsed.filter(({ r }) => r?.target === target)
   const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
   const reasonCodes = new Set()
@@ -279,11 +369,8 @@ function reviewStateResult(s) {
       else reasonCodes.add('REVIEW_REPORT_WRONG_TARGET')
     }
     for (const { r } of exactSource) {
-      if (!r) {
-        reasonCodes.add('REVIEW_REPORT_SCHEMA_INVALID')
-        continue
-      }
-      if (r.schema !== 'REVIEW-PROVENANCE-v2') reasonCodes.add('REVIEW_REPORT_V2_REQUIRED')
+      if (!r) { reasonCodes.add('REVIEW_REPORT_SCHEMA_INVALID'); continue }
+      if (r.schema !== 'REVIEW-PROVENANCE-v3') reasonCodes.add('REVIEW_REPORT_V3_REQUIRED')
       if (r.reviewFingerprint !== expectedFingerprint) reasonCodes.add('REVIEW_FINGERPRINT_MISMATCH')
       if (r.verdict !== 'PASS') reasonCodes.add('REVIEW_VERDICT_NOT_PASS')
       if (r.required_proof !== 'VERIFIED') reasonCodes.add('REVIEW_PROOF_INCOMPLETE')
@@ -291,40 +378,30 @@ function reviewStateResult(s) {
       if (r.independence === 'NOT_INDEPENDENT') reasonCodes.add('REVIEW_SESSION_NOT_INDEPENDENT')
     }
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('REVIEW_PRIOR_REPORT_UNRESOLVED')
-    if (reasonCodes.size === 0) reasonCodes.add('REVIEW_REPORT_REJECTED')
   }
-
   const diagnosticReports = reportShaped.map(c => {
     const isTrusted = trusted(c)
-    const r = isTrusted ? (report2Like(c) ? parseReviewV2(c) : parseReview(c)) : null
+    const r = isTrusted ? (report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c)) : null
+    const resolver = passes.find(({ c: p, r: pr }) => time(c.updated_at) &&
+      Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
+      resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr))
     return {
-      commentId: Number.isSafeInteger(c.id) ? c.id : null,
-      trusted: isTrusted,
-      schema: report2Like(c) ? 'REVIEW-PROVENANCE-v2' : 'REVIEW-PROVENANCE-v1',
-      target: r?.target ?? null,
-      headSha: r?.HEAD_SHA ?? null,
-      baseSha: r?.base_SHA ?? null,
-      verdict: r?.verdict ?? null,
-      requiredProof: r?.required_proof ?? null,
-      reportedFingerprint: r?.reviewFingerprint ?? null,
-      fingerprintMatches: r?.reviewFingerprint === expectedFingerprint,
+      commentId: Number.isSafeInteger(c.id) ? c.id : null, trusted: isTrusted,
+      schema: report3Like(c) ? 'REVIEW-PROVENANCE-v3' : report2Like(c) ? 'REVIEW-PROVENANCE-v2' : 'REVIEW-PROVENANCE-v1',
+      target: r?.target ?? null, headSha: r?.HEAD_SHA ?? null, baseSha: r?.base_SHA ?? null,
+      verdict: r?.verdict ?? null, requiredProof: r?.required_proof ?? null,
+      reportedFingerprint: r?.reviewFingerprint ?? null, fingerprintMatches: r?.reviewFingerprint === expectedFingerprint,
       independence: r?.independence ?? 'UNVERIFIED',
       independenceNote: r?.independenceNote ?? 'Session separation was not verifiable.',
+      findingCount: r?.findingRegistry?.length ?? null,
+      openFindingIds: r?.findingRegistry?.filter(x => x.status === 'OPEN').map(x => x.id) ?? [],
+      resolvedByCommentId: resolver?.c.id ?? null,
       version: isTrusted && Number.isSafeInteger(c.id) ? version(c) : null
     }
   })
-  const diagnostics = {
-    valid,
-    reasonCodes: [...reasonCodes],
-    target,
-    head: s.head,
-    base: s.base,
-    expectedFingerprint,
-    reportCount: reportShaped.length,
-    trustedReportCount: reports.length,
-    reports: diagnosticReports
-  }
-  return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics }
+  const diagnostics = { valid, reasonCodes: [...reasonCodes], target, head: s.head, base: s.base,
+    expectedFingerprint, reportCount: reportShaped.length, trustedReportCount: reports.length, reports: diagnosticReports }
+  return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics, parsed, passes }
 }
 
 export function reviewStateDiagnostics(s) {
@@ -407,31 +484,122 @@ export function parseGapReportV3(c) {
   r.independenceNote = identity.independenceNote
   return r
 }
+
+export function parseGapReportV4(c) {
+  if (!trusted(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  const r = { schema: 'TASK-GAP-AUDIT-v4' }
+  const lines = c.body.split('\n')
+  for (const name of gap4Fields) {
+    if (name === 'independence') { r[name] = optionalReportField(lines, name); continue }
+    const matches = lines.filter(line => line.startsWith(name + ':'))
+    if (matches.length !== 1 || !matches[0].slice(name.length + 1).trim()) return null
+    r[name] = matches[0].slice(name.length + 1).trim()
+  }
+  if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) ||
+      !/^[a-f0-9]{64}$/.test(r.feedbackVersion) || !/^[a-f0-9]{64}$/.test(r.ciEvidenceFingerprint) ||
+      !['GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED'].includes(r.verdict) ||
+      !['VERIFIED', 'FINDINGS', 'INCOMPLETE'].includes(r.learning_checkpoint) ||
+      (r.learning_checkpoint_version !== 'NONE' && !/^[a-f0-9]{64}$/.test(r.learning_checkpoint_version)) ||
+      (r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === 'NONE') ||
+      !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) || !validResolves(r.resolves)) return null
+  const registry = parseFindingRegistry(r.finding_registry, 'GAP')
+  if (!registry) return null
+  r.findingRegistry = registry
+  const identity = sessionIndependenceAnnotation(lines)
+  r.writer_session_ids = identity.writerSessionIds
+  r.reviewer_session_id = identity.reviewerSessionId
+  r.reviewer_provenance = identity.reviewerProvenance
+  r.writerSessionIds = identity.writerSessionIds ? identity.writerSessionIds.split(',').map(x => x.trim()) : []
+  r.reviewerSessionId = identity.reviewerSessionId || null
+  r.reviewerProvenance = identity.reviewerProvenance
+  r.independence = identity.independence
+  r.independenceNote = identity.independenceNote
+  if (r.verdict === 'GAP PASS' && (r.findings !== 'none' || r.findingRegistry.some(x => x.status === 'OPEN'))) return null
+  if (r.verdict !== 'GAP PASS' && r.findings === 'none' && r.findingRegistry.some(x => x.status === 'OPEN')) return null
+  return r
+}
 const gap2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v2\b/.test(c.body)
-function gapState(s) {
+function gapStateResult(s) {
   const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trusted(c) && gapLike(c))
   const target = REPO + ' PR #' + s.pr
+  if (!reports.length) return { versions: null, diagnostics: {
+    valid: false, reasonCodes: ['GAP_REPORT_MISSING'], target, head: s.head, base: s.base,
+    expectedFeedbackVersion: null, expectedCiEvidenceFingerprint: null, reportCount: 0, reports: []
+  }, parsed: [], passes: [] }
   const expectedFeedback = gapFeedbackVersion(s)
   const expectedCi = ciEvidenceFingerprint(s.ci)
-  const mapReport = c => gap3Like(c) ? parseGapReportV3(c) : gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
-  const current = reports.map(c => ({ c, r: mapReport(c) }))
-    .filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const mapReport = c => gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
+    gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
+  const parsed = reports.map(c => ({ c, r: mapReport(c) }))
+  const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
   const validLearningVersion = currentLearningCheckpointVersion(s)
-  const validPass = ({ r }) => r?.schema === 'TASK-GAP-AUDIT-v3' && r.target === target && r.verdict === 'GAP PASS' &&
+  const ciIsSettled = ciSettled(s.ci)
+  const validPass = ({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && r.target === target && r.verdict === 'GAP PASS' &&
     r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === validLearningVersion &&
-    r.required_proof === 'VERIFIED' && r.findings === 'none' &&
-    r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciSettled(s.ci) &&
+    r.required_proof === 'VERIFIED' && r.findings === 'none' && r.findingRegistry?.every(f => f.status !== 'OPEN') &&
+    r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciIsSettled &&
     r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi
   const passes = current.filter(validPass)
-  if (!passes.length) return null
-  // Adverse/invalid GAP reports for this target+HEAD/base must be explicitly
-  // reconciled by a later valid GAP PASS (resolves carries their versions).
-  if (current.filter(x => !validPass(x)).some(({ c }) => !passes.some(({ c: p, r }) =>
+  const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    resolveVersions(r.resolves).includes(version(c))))) return null
-  return current.map(({ c }) => version(c)).sort()
+    resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr)))
+  const valid = passes.length > 0 && unresolved.length === 0
+  const exactTarget = parsed.filter(({ r }) => r?.target === target)
+  const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
+  const reasonCodes = new Set()
+  if (!valid) {
+    if (!reports.some(trusted)) reasonCodes.add('GAP_REPORT_UNTRUSTED_AUTHOR')
+    if (reports.length > 0 && exactSource.length === 0) {
+      if (exactTarget.length > 0) reasonCodes.add('GAP_REPORT_STALE_HEAD_BASE')
+      else if (parsed.some(({ r }) => r === null)) reasonCodes.add('GAP_REPORT_SCHEMA_INVALID')
+      else reasonCodes.add('GAP_REPORT_WRONG_TARGET')
+    }
+    for (const { r } of exactSource) {
+      if (!r) { reasonCodes.add('GAP_REPORT_SCHEMA_INVALID'); continue }
+      if (r.schema !== 'TASK-GAP-AUDIT-v4') reasonCodes.add('GAP_REPORT_V4_REQUIRED')
+      if (r.feedbackVersion !== expectedFeedback) reasonCodes.add('GAP_FEEDBACK_VERSION_MISMATCH')
+      if (r.ciEvidenceFingerprint !== expectedCi) reasonCodes.add('GAP_CI_FINGERPRINT_MISMATCH')
+      if (r.learning_checkpoint !== 'VERIFIED' || r.learning_checkpoint_version !== validLearningVersion) reasonCodes.add('GAP_LEARNING_CHECKPOINT_MISMATCH')
+      if (r.verdict !== 'GAP PASS') reasonCodes.add('GAP_VERDICT_NOT_PASS')
+      if (r.required_proof !== 'VERIFIED') reasonCodes.add('GAP_PROOF_INCOMPLETE')
+      if (r.findings !== 'none') reasonCodes.add('GAP_FINDINGS_OPEN')
+      if (r.independence === 'NOT_INDEPENDENT') reasonCodes.add('GAP_SESSION_NOT_INDEPENDENT')
+      if (r.read_only !== 'true') reasonCodes.add('GAP_NOT_READ_ONLY')
+    }
+    if (!ciIsSettled) reasonCodes.add('GAP_CI_NOT_SETTLED')
+    if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('GAP_PRIOR_REPORT_UNRESOLVED')
+  }
+  const diagnosticReports = reports.map(c => {
+    const r = trusted(c) ? mapReport(c) : null
+    const resolver = passes.find(({ c: p, r: pr }) => time(c.updated_at) &&
+      Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
+      resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr))
+    return {
+      commentId: Number.isSafeInteger(c.id) ? c.id : null, trusted: trusted(c),
+      schema: gap4Like(c) ? 'TASK-GAP-AUDIT-v4' : gap3Like(c) ? 'TASK-GAP-AUDIT-v3' :
+        gap2Like(c) ? 'TASK-GAP-AUDIT-v2' : 'TASK-GAP-AUDIT-v1',
+      target: r?.target ?? null, headSha: r?.HEAD_SHA ?? null, baseSha: r?.base_SHA ?? null,
+      verdict: r?.verdict ?? null, requiredProof: r?.required_proof ?? null,
+      reportedFeedbackVersion: r?.feedbackVersion ?? null, feedbackMatches: r?.feedbackVersion === expectedFeedback,
+      reportedCiEvidenceFingerprint: r?.ciEvidenceFingerprint ?? null, ciFingerprintMatches: r?.ciEvidenceFingerprint === expectedCi,
+      learningCheckpoint: r?.learning_checkpoint ?? null, learningCheckpointVersion: r?.learning_checkpoint_version ?? null,
+      learningCheckpointMatches: r?.learning_checkpoint === 'VERIFIED' && r?.learning_checkpoint_version === validLearningVersion,
+      independence: r?.independence ?? 'UNVERIFIED', independenceNote: r?.independenceNote ?? 'Session separation was not verifiable.',
+      readOnly: r?.read_only ?? null, findingCount: r?.findingRegistry?.length ?? null,
+      openFindingIds: r?.findingRegistry?.filter(x => x.status === 'OPEN').map(x => x.id) ?? [],
+      resolves: r?.resolves ?? null, resolvedByCommentId: resolver?.c.id ?? null,
+      version: Number.isSafeInteger(c.id) ? version(c) : null
+    }
+  })
+  const diagnostics = { valid, reasonCodes: [...reasonCodes], target, head: s.head, base: s.base,
+    expectedFeedbackVersion: expectedFeedback, expectedCiEvidenceFingerprint: expectedCi,
+    learningCheckpointVersion: validLearningVersion, ciSettled: ciIsSettled,
+    reportCount: reports.length, reports: diagnosticReports }
+  return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics, parsed, passes }
 }
+function gapState(s) { return gapStateResult(s).versions }
+export function gapStateDiagnostics(s) { return gapStateResult(s).diagnostics }
 
 // Build a synthetic trusted comment only for local validation. It is never
 // published; the live source, PR metadata and existing comments remain read-only.
