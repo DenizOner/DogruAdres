@@ -193,6 +193,18 @@ function auditFile(head, path, changed, adapterContracts) {
     ).length;
     const safeLiteralInputValueCount = contexts.reduce((sum, context) =>
       sum + (context?.safeLiteralInputValueCount || 0), 0);
+    const safeLiteralInputMissingCases = contexts.map((context, index) => ({
+      name: methods[index]?.name || null,
+      line: methods[index]?.line || null,
+      className: context?.className || null,
+      inventoryStatus: context?.fixtureDeclarationInventory?.status || 'UNRESOLVED',
+      fixtureBindings: (context?.fixtureDeclarations || []).map(item => ({
+        name: item.name, scope: item.scope, declarationKind: item.declarationKind,
+        kind: item.kind || null
+      })).slice(0, 40),
+      callNames: (context?.callInputEvidence || []).map(item => item.callee).slice(0, 40),
+      parameterizedInputCount: context?.parameterizedInputValueCount || 0
+    })).filter((item, index) => !(contexts[index]?.safeLiteralInputValueCount > 0));
     const safeLiteralInputScannedCases = contexts.filter(context =>
       context?.sourceMapping?.matched === true &&
       context?.fixtureDeclarationInventory?.status &&
@@ -263,6 +275,7 @@ function auditFile(head, path, changed, adapterContracts) {
       safeLiteralInputEvidenceCases,
       safeLiteralInputValueCount,
       safeLiteralInputScannedCases,
+      safeLiteralInputMissingCases,
       sourceSetupHookFixtureCases,
       sourceTestBodyEvidenceCases,
       sourceFixtureDeclarationCount,
@@ -332,6 +345,21 @@ function auditFile(head, path, changed, adapterContracts) {
   const safeLiteralInputValueCount = sourceContexts.reduce((sum, context) =>
     sum + (context.safeLiteralInputValueCount || 0), 0
   ) + (standaloneInventoryIsResolved ? (standaloneSourceContext.safeLiteralInputValueCount || 0) : 0);
+  const safeLiteralInputMissingCases = sourceContexts.map((context, index) => ({
+    name: blocks[index]?.title || blocks[index]?.titleExpression?.display || null,
+    line: blocks[index]?.line || null,
+    titleDynamic: Boolean(blocks[index]?.titleDynamic),
+    inventoryStatus: context.fixtureDeclarationInventory?.status || 'UNRESOLVED',
+    fixtureBindings: (context.fixtureDeclarations || []).map(item => ({
+      name: item.name, scope: item.scope, declarationKind: item.declarationKind,
+      kind: item.kind || null
+    })).slice(0, 50),
+    setupHookNames: (context.setupHookDeclarations || []).map(item => item.hook),
+    callNames: (context.callInputEvidence || []).map(item => item.callee).slice(0, 50),
+    assertionMatchers: (context.testBodyEvidence?.assertionMatchers || []).slice(0, 40),
+    parameterizedInputCount: context.parameterizedInputEvidence?.length || 0,
+    importedJsonInputCount: context.importedJsonInputEvidence?.length || 0
+  })).filter((item, index) => !(sourceContexts[index]?.safeLiteralInputValueCount > 0));
   const safeLiteralInputScannedCases = sourceContextMatchedCases + (scriptScenarioSupported ? 1 : 0);
   const sourceSetupHookFixtureCases = sourceContexts.filter(context =>
     (context.setupHookFixtureDeclarations?.length || 0) > 0
@@ -407,6 +435,7 @@ function auditFile(head, path, changed, adapterContracts) {
     safeLiteralInputEvidenceCases,
     safeLiteralInputValueCount,
     safeLiteralInputScannedCases,
+    safeLiteralInputMissingCases,
     sourceSetupHookFixtureCases,
     javascriptTestCaseRegistrations,
     sourceTestBodyEvidenceCases,
