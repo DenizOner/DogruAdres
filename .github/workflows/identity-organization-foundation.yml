@@ -1236,7 +1236,7 @@ jobs:
       actions: read
     services:
       postgres:
-        image: postgres:16.15
+        image: postgres:16.16
         env:
           POSTGRES_USER: mfa_test
           POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
