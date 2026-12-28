@@ -1484,7 +1484,7 @@ function createDiagnosticTest(register,options={}){
       setupHookFixtureDeclarations:sourceContext?.setupHookFixtureDeclarations||[],
       testBodyEvidence:sourceContext?.testBodyEvidence||null,
       nearbyFixtureBindingNames:sourceContext?.nearbyFixtureBindingNames||[],
-      callbackArguments, captureSource:'diagnostic-test-adapter',declared:false,
+      callbackArguments:callbackArgs, captureSource:'diagnostic-test-adapter',declared:false,
       ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
      },
      intermediateGateResults:[],
