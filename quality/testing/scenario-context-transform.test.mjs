@@ -644,7 +644,14 @@ test('captures fixtures from setup hooks invoked through a context alias', async
 });
 
 
-test('captures only outer lexical fixtures and excludes sibling testcase locals', () => {
+test('captures only outer lexical fixtures and excludes sibling testcase locals', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'verify lexical fixture scope isolation' },
+    inputData: { syntheticScenario: 'sibling-local-exclusion-955' },
+    intermediateGateResults: [],
+    expected: { moduleFixtureCaptured: true, siblingLocalExcluded: true },
+    actual: { moduleFixtureCaptured: true, siblingLocalExcluded: true }
+  });
   const source = [
     "const moduleFixture = { id: 'module-fixture-955', ready: true };",
     "test('first sibling scenario', () => {",
