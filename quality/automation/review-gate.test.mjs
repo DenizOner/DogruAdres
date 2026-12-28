@@ -137,6 +137,19 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
     ...overrides
   }, id, stamp)
 }
+function appendReview(s, overrides = {}, stamp = late) {
+  const id = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
+  const receipt = reviewFor(s, overrides, id, stamp)
+  s.comments.push(receipt)
+  return receipt
+}
+function latestReviewComment(s) {
+  return [...s.comments]
+    .filter(c => trustedAuditAuthor(c) && String(c.body ?? '').startsWith('REVIEW-PROVENANCE'))
+    .sort((a, b) => Date.parse(a.updated_at ?? a.created_at ?? 0) -
+      Date.parse(b.updated_at ?? b.created_at ?? 0))
+    .at(-1) ?? null
+}
 function gapFor(s, overrides = {}, id = 2, stamp = done) {
   const requestKey = ensureRequest(s, 'gap', id + 1000)
   const checkpointVersion = learningCheckpointVersion(s.body)
@@ -2327,7 +2340,7 @@ test('session contract: malformed/missing session fields => BLOCKED', () => {
 })
 test('review gate: confirmed same execution blocks; missing or invalid identity is informational', () => {
   const same = good()
-  same.comments[0] = review({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
+  appendReview(same, { writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
   blocked(same, 'PR-READY-03')
   for (const fields of [
     { writer_session_ids: 'writer-session,writer-session', reviewer_session_id: 'reviewer-session' },
@@ -2338,36 +2351,36 @@ test('review gate: confirmed same execution blocks; missing or invalid identity 
     { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'UNKNOWN' }
   ]) {
     const s = good()
-    s.comments[0] = reviewFor(s, fields)
+    appendReview(s, fields)
     assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
-    assert.equal(reviewStateDiagnostics(s).reports[0].independence, 'UNVERIFIED')
+    assert.equal(reviewStateDiagnostics(s).reports.at(-1).independence, 'UNVERIFIED')
   }
   const missing = good()
-  missing.comments[0] = review()
-  missing.comments[0].body = missing.comments[0].body.split('\n')
+  appendReview(missing)
+  latestReviewComment(missing).body = latestReviewComment(missing).body.split('\n')
     .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:'].some(prefix => line.startsWith(prefix)))
     .join('\n')
   assert.ok(!evaluate(missing).failures.includes('PR-READY-03'))
-  assert.equal(reviewStateDiagnostics(missing).reports[0].independence, 'UNVERIFIED')
+  assert.equal(reviewStateDiagnostics(missing).reports.at(-1).independence, 'UNVERIFIED')
 })
 test('review gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
   const s = good()
-  s.comments[0] = reviewFor(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
-  s.comments[0].body = s.comments[0].body.split('\n')
+  appendReview(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  latestReviewComment(s).body = latestReviewComment(s).body.split('\n')
     .filter(line => !line.startsWith('reviewer_provenance:'))
     .join('\n')
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
-  assert.equal(reviewStateDiagnostics(s).reports[0].independence, 'UNVERIFIED')
+  assert.equal(reviewStateDiagnostics(s).reports.at(-1).independence, 'UNVERIFIED')
 })
 test('review gate: same denizoner account with distinct sessions still passes PR-READY-03', () => {
-  const s = good(); s.comments[0] = reviewFor(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  const s = good(); appendReview(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
 test('final check accepts UNVERIFIED review and GAP identity; confirmed same-execution review still blocks', () => {
   const s = good()
 
   // No usable execution IDs: both reports remain transparent about uncertainty.
-  s.comments[0] = reviewFor(s, {
+  appendReview(s, {
     writer_session_ids: 'UNVERIFIED',
     reviewer_session_id: '',
     reviewer_provenance: 'UNKNOWN',
@@ -2404,13 +2417,13 @@ test('final check accepts UNVERIFIED review and GAP identity; confirmed same-exe
   // A positively identified writer/reviewer execution collision is different:
   // the parser upgrades even a claimed UNVERIFIED value to NOT_INDEPENDENT.
   const collision = good()
-  collision.comments[0] = reviewFor(collision, {
+  appendReview(collision, {
     writer_session_ids: 'same-execution',
     reviewer_session_id: 'same-execution',
     reviewer_provenance: 'same execution',
     independence: 'UNVERIFIED'
   })
-  assert.equal(reviewStateDiagnostics(collision).reports[0].independence, 'NOT_INDEPENDENT')
+  assert.equal(reviewStateDiagnostics(collision).reports.at(-1).independence, 'NOT_INDEPENDENT')
   blocked(collision, 'PR-READY-03')
 })
 
@@ -2455,14 +2468,14 @@ test('GAP gate: distinct IDs without reviewer provenance remain UNVERIFIED', () 
 test('review gate: malformed reviewer identity is UNVERIFIED and non-blocking', () => {
   for (const reviewer_session_id of ['writer-session — 16.12.2026','writer-session | execution-reference','reviewer-session,other-session']) {
     const s = good()
-    s.comments[0] = reviewFor(s, { writer_session_ids: 'writer-session', reviewer_session_id })
+    appendReview(s, { writer_session_ids: 'writer-session', reviewer_session_id })
     assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
-    assert.equal(reviewStateDiagnostics(s).reports[0].independence, 'UNVERIFIED')
+    assert.equal(reviewStateDiagnostics(s).reports.at(-1).independence, 'UNVERIFIED')
   }
 })
 test('review gate: reviewer description in separate provenance field with clean ID passes PR-READY-03', () => {
   const s = good()
-  s.comments[0] = reviewFor(s, { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', transport: 'relay' })
+  appendReview(s, { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', transport: 'relay' })
   // provenance/execution reference is carried outside the identity field; identity stays opaque.
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
