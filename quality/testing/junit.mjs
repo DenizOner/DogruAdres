@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import d from './diagnostics.cjs';
 function decode(v){return String(v||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim();}
 function attr(tag,key){const m=new RegExp('\\b'+key+'="([^"]*)"').exec(tag);return m?decode(m[1]):null;}
