@@ -10,15 +10,25 @@ _ACTIVE_TEST_ID=None
 _ACTIVE_TEST_NAME=None
 _ACTIVE_TEST_FILE=None
 def _redact(value):return _SECRET_VALUE.sub(lambda m:(m.group(2)+"[REDACTED]")if m.group(2)else"[REDACTED]",str(value))
-def _merge_observed_gate_inputs(input_data,gate_results):
+def _merge_observed_gate_inputs(input_data,gate_results,omitted=0,total=None):
  base=dict(input_data) if isinstance(input_data,dict) else ({} if input_data is None else {"declaredInput":input_data})
- base["observedGateInputs"]=[{
-  "gate":gate.get("gate") or gate.get("method") or "unnamed-gate",
-  "status":gate.get("status","UNKNOWN"),
-  "expected":gate.get("expected"),
-  "actual":gate.get("actual"),
- } for gate in (gate_results or [])[-100:] if "expected" in gate or "actual" in gate]
+ eligible=[gate for gate in (gate_results or []) if "expected" in gate or "actual" in gate]
+ observed=eligible[-100:]
+ observed_total=max(int(total or 0),len(eligible)+int(omitted or 0))
+ base["observedGateInputs"]=[{"gate":gate.get("gate") or gate.get("method") or "unnamed-gate",
+  "status":gate.get("status","UNKNOWN"),"expected":gate.get("expected"),"actual":gate.get("actual")} for gate in observed]
+ base["observedGateInputsTotal"]=observed_total
+ base["observedGateInputsOmitted"]=max(0,observed_total-len(observed))
  return base
+
+def _summarize_gate_results(gate_results,omitted=0,total=None):
+ statuses=[str(gate.get("status","UNKNOWN")).upper() for gate in (gate_results or [])]
+ passed=sum(status=="PASS" for status in statuses);failed=sum(status=="FAIL" for status in statuses)
+ skipped=sum(status in {"SKIP","SKIPPED"} for status in statuses);unclassified=len(statuses)-passed-failed-skipped
+ omitted=max(0,int(omitted or 0));total_count=max(int(total or 0),len(statuses)+omitted)
+ outcome="FAIL" if failed else "INCOMPLETE" if omitted else "UNCLASSIFIED" if unclassified else "PASS" if total_count else "NO_ASSERTION_GATES"
+ return {"total":total_count,"recorded":len(statuses),"omitted":max(0,total_count-len(statuses)),
+  "passed":passed,"failed":failed,"skipped":skipped,"unclassified":unclassified,"outcome":outcome}
 def _snapshot(value,key="",depth=0,seen=None):
  if _SECRET_KEY.search(str(key)):return"[REDACTED]"
  if value is None or isinstance(value,(bool,int,float)):return value
@@ -47,8 +57,8 @@ def _append(event,fields=None):
  # collections remain bounded snapshot summaries to cap diagnostic size.
  if isinstance(original_fields.get("intermediateGateResults"),list):
   safe_fields["intermediateGateResults"]=[_snapshot(item) for item in original_fields["intermediateGateResults"][:500]]
-  if len(original_fields["intermediateGateResults"])>500:
-   safe_fields["intermediateGateResultsOmitted"]=len(original_fields["intermediateGateResults"])-500
+  omitted=max(0,len(original_fields["intermediateGateResults"])-500)+int(original_fields.get("intermediateGateResultsOmitted",0) or 0)
+  if omitted:safe_fields["intermediateGateResultsOmitted"]=omitted
  input_data=original_fields.get("inputData")
  if isinstance(input_data,dict) and isinstance(input_data.get("observedGateInputs"),list):
   safe_fields.setdefault("inputData",{})["observedGateInputs"]=[_snapshot(item) for item in input_data["observedGateInputs"][:100]]
@@ -63,11 +73,28 @@ def _append(event,fields=None):
  else:sys.stderr.write("[DA_TEST_DIAG] "+line)
  return record
 def report_test_context(test_case,*,initial_state=None,input_data=None,gate_results=None,expected=None,actual=None,context=None):
+ key=id(test_case);previous=_CONTEXT.get(key,{})
+ previous_initial=previous.get("initialState") if isinstance(previous.get("initialState"),dict) else {}
+ previous_input=previous.get("inputData") if isinstance(previous.get("inputData"),dict) else {}
  source_context=_test_source_context(test_case)
- payload={"testName":getattr(test_case,"id",lambda:None)(),"scenario":{"name":getattr(test_case,"id",lambda:None)(),"source":"explicit-unittest-test-context","sourceContext":source_context},
- "sourceContext":source_context,"initialState":initial_state or{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd(),"sourceContext":source_context},
- "inputData":input_data,"intermediateGateResults":gate_results or[],"expected":expected,"actual":actual,"context":context}
- _CONTEXT[id(test_case)]=payload;_FIXTURE_CAPTURED.discard(id(test_case));_append("TEST_CONTEXT",payload)
+ initial_payload=dict(initial_state) if isinstance(initial_state,dict) else {"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()}
+ input_payload=dict(input_data) if isinstance(input_data,dict) else ({"declaredInputData":input_data} if input_data is not None else {})
+ entry_fixture=previous_initial.get("fixtureStateAtTestEntry")
+ if entry_fixture is not None:
+  initial_payload.setdefault("fixtureStateAtTestEntry",entry_fixture)
+  initial_payload.setdefault("fixtureCapturePhase",previous_initial.get("fixtureCapturePhase","AFTER_SET_UP_BEFORE_TEST_METHOD"))
+  input_payload.setdefault("testFixtureAtTestEntry",entry_fixture);_FIXTURE_CAPTURED.add(key)
+ else:_FIXTURE_CAPTURED.discard(key)
+ for name,value in previous_input.items():
+  if name not in input_payload and name not in {"observedGateInputs","observedGateInputsTotal","observedGateInputsOmitted"}:input_payload[name]=value
+ payload={"testName":getattr(test_case,"id",lambda:None)(),
+  "scenario":{"name":getattr(test_case,"id",lambda:None)(),"source":"explicit-unittest-test-context","sourceContext":source_context},
+  "sourceContext":source_context,"initialState":{**previous_initial,**initial_payload,"sourceContext":source_context},
+  "inputData":input_payload,"intermediateGateResults":gate_results or previous.get("intermediateGateResults") or[],
+  "expected":expected,"actual":actual,"context":context,
+  "expectedDeclared":expected is not None,"actualDeclared":actual is not None,
+  "initialStateDeclared":initial_state is not None,"inputDataDeclared":input_data is not None}
+ _CONTEXT[key]=payload;_append("TEST_CONTEXT",payload)
 def _test_source_context(test_case, test_file=None):
     """Describe the unittest method and fixture lifecycle without recording source values."""
     if test_file is None and _ACTIVE_TEST_KEY == id(test_case):
@@ -88,76 +115,33 @@ def _test_source_context(test_case, test_file=None):
         "contextLimitations": "Method location and fixture lifecycle are recorded; fixture values are captured from the live TestCase instance."
     }
 
-def _ensure_test_context(test_case, test_file=None):
-    """Capture fixture state after setUp or at completion for tests without assertions."""
-    key = id(test_case)
-    existing = _CONTEXT.get(key)
-    if existing is not None:
-        if key not in _FIXTURE_CAPTURED:
-            declared_input = existing.get("inputData")
-            if isinstance(declared_input, dict):
-                input_data = declared_input
-            else:
-                input_data = {"declaredInputData": declared_input}
-            fixture_state = _snapshot(getattr(test_case, "__dict__", {}))
-            source_context = existing.get("sourceContext") or _test_source_context(test_case, test_file)
-            input_data["testFixture"] = fixture_state
-            input_data["sourceContext"] = source_context
-            existing["inputData"] = input_data
-            initial_state = existing.get("initialState")
-            if not isinstance(initial_state, dict):
-                initial_state = {"declaredInitialState": initial_state}
-            initial_state["fixtureStateAfterSetUpOrAtFirstAssertion"] = fixture_state
-            initial_state["sourceContext"] = source_context
-            existing["initialState"] = initial_state
-            existing["sourceContext"] = source_context
-            existing.setdefault("scenario", {
-                "name": existing.get("testName") or getattr(test_case, "id", lambda: None)(),
-                "source": "unittest-method-and-fixture-snapshot",
-                "sourceContext": source_context,
-            })
-            _FIXTURE_CAPTURED.add(key)
-            _append("TEST_FIXTURE_SNAPSHOT", {
-                "scenario": existing.get("scenario"),
-                "sourceContext": source_context,
-                "testName": existing.get("testName"),
-                "initialState": initial_state,
-                "inputData": input_data,
-                "intermediateGateResults": existing.get("intermediateGateResults", []),
-                "expected": existing.get("expected"),
-                "actual": existing.get("actual"),
-            })
-        return existing
-    source_context = _test_source_context(test_case)
-    fixture_state = _snapshot(getattr(test_case, "__dict__", {}))
-    test_name = getattr(test_case, "id", lambda: None)()
-    payload = {
-        "testName": test_name,
-        "scenario": {
-            "name": test_name,
-            "source": "unittest-method-and-fixture-snapshot",
-            "sourceContext": source_context,
-        },
-        "sourceContext": source_context,
-        "initialState": {
-            "python": platform.python_version(),
-            "platform": platform.platform(),
-            "cwd": os.getcwd(),
-            "sourceContext": source_context,
-            "fixtureStateAtFirstAssertionOrTestCompletion": fixture_state,
-        },
-        "inputData": {
-            "testFixture": fixture_state,
-            "sourceContext": source_context,
-        },
-        "intermediateGateResults": [],
-        "expected": {"status": "PASS"},
-        "actual": {"status": "RUNNING"},
-    }
-    _CONTEXT[key] = payload
+def _ensure_test_context(test_case, test_file=None, capture_phase="FIRST_ASSERTION_OR_TEST_COMPLETION"):
+    """Capture live fixture values at the runner lifecycle boundary."""
+    key=id(test_case);existing=_CONTEXT.get(key)
+    if key in _FIXTURE_CAPTURED:return existing
+    fixture_state=_snapshot(getattr(test_case,"__dict__",{}))
+    source_context=(existing or {}).get("sourceContext") or _test_source_context(test_case,test_file)
+    test_name=getattr(test_case,"id",lambda:None)()
+    if existing is None:
+        existing={"testName":test_name,"scenario":{"name":test_name,"source":"unittest-method-and-fixture-snapshot","sourceContext":source_context},
+         "sourceContext":source_context,"initialState":{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
+         "inputData":{"testName":test_name},"intermediateGateResults":[],"expected":{"status":"PASS"},"actual":{"status":"RUNNING"},
+         "expectedDeclared":False,"actualDeclared":False}
+        _CONTEXT[key]=existing
+    input_data=existing.get("inputData")
+    if not isinstance(input_data,dict):input_data={"declaredInputData":input_data}
+    input_data["testFixtureAtTestEntry"]=fixture_state;input_data["testFixture"]=fixture_state;input_data["sourceContext"]=source_context
+    existing["inputData"]=input_data
+    initial_state=existing.get("initialState")
+    if not isinstance(initial_state,dict):initial_state={"declaredInitialState":initial_state}
+    initial_state["fixtureStateAtTestEntry"]=fixture_state;initial_state["fixtureCapturePhase"]=capture_phase;initial_state["sourceContext"]=source_context
+    existing["initialState"]=initial_state;existing["sourceContext"]=source_context
+    existing.setdefault("scenario",{"name":existing.get("testName") or test_name,"source":"unittest-method-and-fixture-snapshot","sourceContext":source_context})
     _FIXTURE_CAPTURED.add(key)
-    _append("TEST_CONTEXT_AUTO", payload)
-    return payload
+    _append("TEST_FIXTURE_SNAPSHOT",{"scenario":existing.get("scenario"),"sourceContext":source_context,"testName":existing.get("testName"),
+     "capturePhase":capture_phase,"initialState":initial_state,"inputData":input_data,
+     "intermediateGateResults":existing.get("intermediateGateResults",[]),"expected":existing.get("expected"),"actual":existing.get("actual")})
+    return existing
 
 class DiagnosticTextTestResult(unittest.TextTestResult):
  def startTest(self,test):
@@ -168,23 +152,34 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
   _ACTIVE_TEST_KEY=id(test);_ACTIVE_TEST_ID=self._id;_ACTIVE_TEST_NAME=test.id();_ACTIVE_TEST_FILE=self._test_file
   source_context=_test_source_context(test,self._test_file)
   _append("TEST_CASE_START",{"testId":self._id,"testName":test.id(),"testFile":self._test_file,
-   "scenario":{"name":test.id(),"source":"unittest-method-and-fixture-snapshot","sourceContext":source_context},
-   "sourceContext":source_context,
+   "scenario":{"name":test.id(),"source":"unittest-method-and-fixture-snapshot","sourceContext":source_context},"sourceContext":source_context,
    "initialState":{**ctx.get("initialState",{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()}),"sourceContext":source_context},
    "inputData":{**(ctx.get("inputData") if isinstance(ctx.get("inputData"),dict) else {"testName":test.id()}),"sourceContext":source_context},
    "intermediateGateResults":ctx.get("intermediateGateResults",[]),"expected":ctx.get("expected") or {"status":"PASS"},"actual":ctx.get("actual") or {"status":"RUNNING"}})
  def _finish(self,test,status,err=None):
-  _ensure_test_context(test,getattr(self,"_test_file",None))
-  ctx=_CONTEXT.get(id(test),{});source_context=ctx.get("sourceContext") or _test_source_context(test,getattr(self,"_test_file",None));fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":getattr(self,"_test_file",test.__class__.__module__),"status":status,
-   "scenario":ctx.get("scenario") or {"name":test.id(),"source":"unittest-method-and-fixture-snapshot","sourceContext":source_context},"sourceContext":source_context,
-   "durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),
-   "initialState":ctx.get("initialState") or {"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
-   "inputData":_merge_observed_gate_inputs(ctx.get("inputData") or {"testName":test.id()},ctx.get("intermediateGateResults") or []),
-   "intermediateGateResults":ctx.get("intermediateGateResults") or [],
-   "expected":ctx.get("expected") or {"status":"PASS","assertionCount":len(ctx.get("intermediateGateResults") or [])},
-   "actual":ctx.get("actual") or {"status":status,"assertionCount":len(ctx.get("intermediateGateResults") or [])}}
+  _ensure_test_context(test,getattr(self,"_test_file",None),"TEST_COMPLETION_FALLBACK")
+  ctx=_CONTEXT.get(id(test),{});source_context=ctx.get("sourceContext") or _test_source_context(test,getattr(self,"_test_file",None))
+  gates=ctx.get("intermediateGateResults") or []
+  summary=_summarize_gate_results(gates,ctx.get("gateResultsOmitted",0),ctx.get("gateResultsTotal",len(gates)+ctx.get("gateResultsOmitted",0)))
+  expected=ctx.get("expected") if ctx.get("expectedDeclared") else {"status":"PASS","allRecordedGates":"PASS","source":"unittest-terminal-contract"}
+  actual=ctx.get("actual") if ctx.get("actualDeclared") else {"status":status,"gateSummary":summary}
+  initial_state=ctx.get("initialState") or {"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()}
+  input_data=ctx.get("inputData") or {"testName":test.id()}
+  fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":getattr(self,"_test_file",test.__class__.__module__),"status":status,
+   "scenario":ctx.get("scenario") or {"name":test.id(),"source":"unittest-method-and-fixture-snapshot","sourceContext":source_context},
+   "sourceContext":source_context,"durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),
+   "initialState":initial_state,"inputData":_merge_observed_gate_inputs(input_data,gates,ctx.get("gateResultsOmitted",0),summary["total"]),
+   "intermediateGateResults":gates,"intermediateGateResultsOmitted":summary["omitted"],"expected":expected,"actual":actual,
+   "scenarioContextCompleteness":{"initialState":"RUNTIME_FIXTURE_SNAPSHOT_AFTER_SET_UP" if initial_state.get("fixtureStateAtTestEntry") is not None else "INCOMPLETE",
+    "inputData":"EXPLICIT_PLUS_RUNTIME_FIXTURE_VALUES" if isinstance(input_data,dict) and input_data.get("testFixtureAtTestEntry") is not None else "INCOMPLETE",
+    "intermediateGateResults":"BOUNDED_WITH_OMISSIONS" if summary["omitted"] else ("CAPTURED" if summary["total"] else "NO_ASSERTION_GATES"),
+    "expectedActual":"EXPLICIT" if ctx.get("expectedDeclared") and ctx.get("actualDeclared") else "AGGREGATED_TEST_RESULT_AND_GATE_SUMMARY"},
+   "diagnosticSummary":{"assertionCount":summary["total"],"recordedAssertionCount":summary["recorded"],"omittedGateResults":summary["omitted"],
+    "passedAssertions":summary["passed"],"failedAssertions":summary["failed"],"skippedAssertions":summary["skipped"],
+    "unclassifiedAssertions":summary["unclassified"],"gateOutcome":summary["outcome"]}}
   if err:
    et,ev,tb=err;fields["error"]={"name":getattr(et,"__name__",str(et)),"message":_redact(str(ev)),"traceback":[_redact(x)for x in traceback.format_exception(et,ev,tb)[-30:]]}
+   if isinstance(actual,dict) and not ctx.get("actualDeclared"):actual["error"]=fields["error"]
   _append("TEST_CASE_"+status,fields);_CONTEXT.pop(id(test),None);_FIXTURE_CAPTURED.discard(id(test))
   global _ACTIVE_TEST_KEY,_ACTIVE_TEST_ID,_ACTIVE_TEST_NAME,_ACTIVE_TEST_FILE
   _ACTIVE_TEST_KEY=None;_ACTIVE_TEST_ID=None;_ACTIVE_TEST_NAME=None;_ACTIVE_TEST_FILE=None
@@ -194,6 +189,19 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
  def addSkip(self,t,r):super().addSkip(t,r);self._finish(t,"SKIP",(Exception,Exception(r),None))
  def addExpectedFailure(self,t,e):super().addExpectedFailure(t,e);self._finish(t,"EXPECTED_FAILURE",e)
  def addUnexpectedSuccess(self,t):super().addUnexpectedSuccess(t);self._finish(t,"UNEXPECTED_SUCCESS")
+# Capture fixtures after setUp and before the test method mutates scenario state.
+if not getattr(unittest.TestCase._callSetUp,"_da_diagnostic_wrapped",False):
+ _ORIGINAL_TESTCASE_CALL_SETUP=unittest.TestCase._callSetUp
+ def _diagnostic_call_setup(self):
+  try:result=_ORIGINAL_TESTCASE_CALL_SETUP(self)
+  except BaseException:
+   if _ACTIVE_TEST_KEY==id(self):_ensure_test_context(self,_ACTIVE_TEST_FILE,"SET_UP_FAILED")
+   raise
+  if _ACTIVE_TEST_KEY==id(self):_ensure_test_context(self,_ACTIVE_TEST_FILE,"AFTER_SET_UP_BEFORE_TEST_METHOD")
+  return result
+ _diagnostic_call_setup._da_diagnostic_wrapped=True
+ unittest.TestCase._callSetUp=_diagnostic_call_setup
+
 class DiagnosticTextTestRunner(unittest.TextTestRunner):
  resultclass=DiagnosticTextTestResult
  def run(self,test):
@@ -231,9 +239,10 @@ def _record_assertion(method, args, status, error=None):
         }
     active = _CONTEXT.get(_ACTIVE_TEST_KEY) if _ACTIVE_TEST_KEY is not None else None
     if active is not None:
-        active.setdefault("intermediateGateResults", []).append(_snapshot(fields))
-        active["expected"] = fields.get("expected")
-        active["actual"] = fields.get("actual")
+        active["gateResultsTotal"] = active.get("gateResultsTotal", 0) + 1
+        gate_ledger = active.setdefault("intermediateGateResults", [])
+        if len(gate_ledger) < 500: gate_ledger.append(_snapshot(fields))
+        else: active["gateResultsOmitted"] = active.get("gateResultsOmitted", 0) + 1
         fields.update({
             "testId": _ACTIVE_TEST_ID,
             "testName": _ACTIVE_TEST_NAME,
