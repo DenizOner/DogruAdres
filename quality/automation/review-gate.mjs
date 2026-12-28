@@ -904,19 +904,24 @@ export function learningCheckpointVersion(body) {
 function currentLearningCheckpointVersion(s) {
   try {
     const value = readSlot(s.body).value
+    const currentReviews = reviewState(s)
     return validInput(value) && value.phase === 'final' && value.head === s.head && value.base === s.base &&
-      value.evidenceVersion === evidenceVersion(s) ? learningCheckpointVersion(s.body) : null
+      value.evidenceVersion === evidenceVersion(s) && Array.isArray(currentReviews) &&
+      Array.isArray(value.reviewReceiptVersions) &&
+      JSON.stringify(value.reviewReceiptVersions) === JSON.stringify(currentReviews)
+      ? learningCheckpointVersion(s.body) : null
   } catch { return null }
 }
 export function evidenceVersion(s) {
-  // GAP reports are excluded to avoid a circular dependency: GAP independently binds the exact learning digest.
-  // CI is represented by its canonical evidence fingerprint. That fingerprint excludes the derived
-  // final preflight check and its freshness status, which are published after this checkpoint is created;
-  // hashing raw s.ci here would make every preflight attempt invalidate the checkpoint it is checking.
+  // Audit receipts and orchestration comments are validated by their own
+  // immutable ledgers. Excluding them avoids a self-referential learning hash.
+  // The exact successful REVIEW receipt versions are stored separately in the
+  // learning record and checked again when the record is consumed by GAP.
   return digest({ head: s.head, base: s.base, body: readSlot(s.body).prefix.trimEnd(),
-    comments: s.comments.filter(c => !gapLike(c) && !presentationOnlyStatusComment(c) && (trusted(c) || bot(c) || trigger(c))).map(version).sort(),
+    comments: s.comments.filter(c => !reportLike(c) && !gapLike(c) &&
+      !presentationOnlyStatusComment(c) && !trigger(c)).map(version).sort(),
     threads: s.threads, reviews: s.reviews, inline: s.inline,
-    submitted: s.submitted.filter(c => !gapLike(c)), reactions: s.reactions,
+    submitted: s.submitted.filter(c => !reportLike(c) && !gapLike(c)),
     timeline: triggerEvents(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) })
 }
 // Feedback identity for GAP binding: everything feedbackInventory sees, minus
@@ -1582,6 +1587,7 @@ export function makeRecord(s, input, phase) {
   if (phase === 'observation' && s.state !== 'MERGED') throw Error('Post-merge observation requires merged PR')
   if (phase === 'interim' && s.state !== 'OPEN') throw Error('Interim checkpoint requires open PR')
   return { schema: input.schema, phase, ...context,
+    reviewReceiptVersions: phase === 'final' ? reviewState(s) : [],
     outcome: input.outcome, dedupChecked: true, disposition: input.disposition,
     summary: input.summary, search: input.search,
     ...(input.outcome === 'no-material-learning' ? { rationale: input.rationale } : {
@@ -1949,9 +1955,15 @@ export function client(run = gh, runBuffer = ghBuffer) {
       throw Error('PR evidence changed during check; retry from a fresh read')
     return second
   }
-  function record(pr, input, phase) {
+  function record(pr, input, phase, { orchestrated = false } = {}) {
     const s = load(pr)
-    if (s.author !== api('user').login) throw Error('Only the accountable PR author may update its learning slot')
+    const trustedOrchestrator = orchestrated &&
+      process.env.GITHUB_ACTIONS === 'true' &&
+      process.env.GITHUB_REPOSITORY === REPO &&
+      process.env.GITHUB_REF === 'refs/heads/main' &&
+      process.env.GITHUB_WORKFLOW_REF === REPO + '/.github/workflows/pr-feedback-preflight.yml@refs/heads/main'
+    if (s.author !== api('user').login && !trustedOrchestrator)
+      throw Error('Only the accountable PR author or trusted main-branch PR orchestrator may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
     if (body === s.body) return 'unchanged'
     // The pre-write comparison uses the same source-only fingerprint as load();
