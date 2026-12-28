@@ -7,6 +7,12 @@ import diagnostics from './diagnostics.cjs';
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 
 function resolveTestFile() {
+  const importerFile = new URL(import.meta.url).searchParams.get('da_test_file');
+  if (importerFile) {
+    try {
+      return importerFile.startsWith('file:') ? resolve(fileURLToPath(importerFile)) : resolve(importerFile);
+    } catch { /* fall through to runner and stack based discovery */ }
+  }
   if (process.env.DA_TEST_FILE) return resolve(process.env.DA_TEST_FILE);
 
   // Bun 1.4.2 does not expose the running TestContext from its ordinary
