@@ -157,16 +157,53 @@ export function feedbackDispositionCoverage(s, report) {
     return !!disposition && disposition.version === item.version
   })
 }
+export const QUALITY_REQUEST_SCHEMA = 'DA-PR-QUALITY-REQUEST-v1'
+export function qualityRequestKey(s, stage) {
+  if (!['review', 'gap'].includes(stage)) throw Error('Unknown quality request stage')
+  const identity = {
+    schema: QUALITY_REQUEST_SCHEMA, stage, pr: s.pr, head: s.head, base: s.base,
+    feedbackVersion: feedbackSourceInventory(s).feedbackVersion
+  }
+  if (stage === 'review') identity.reviewFingerprint = reviewDiffFingerprint(s)
+  else {
+    identity.ciEvidenceFingerprint = ciEvidenceFingerprint(s.ci)
+    identity.learningCheckpointVersion = learningCheckpointVersion(s.body) ?? 'NONE'
+  }
+  return digest(identity)
+}
+export function parseQualityRequestComment(comment) {
+  if (comment?.user?.type !== 'Bot' || comment?.user?.login !== 'github-actions[bot]' ||
+      !Number.isSafeInteger(comment.id) || !time(timestamp(comment)) ||
+      typeof comment.body !== 'string') return null
+  const first = comment.body.split('\n', 1)[0]
+  if (!first.startsWith(QUALITY_REQUEST_MARKER) || !first.endsWith(' -->')) return null
+  try {
+    const meta = JSON.parse(first.slice(QUALITY_REQUEST_MARKER.length, -4))
+    if (meta?.schema !== QUALITY_REQUEST_SCHEMA || !['review','gap'].includes(meta.stage) ||
+        !Number.isSafeInteger(meta.pr) || meta.pr < 1 || !sha(meta.head) || !sha(meta.base) ||
+        !/^[a-f0-9]{64}$/.test(meta.requestKey) ||
+        !Number.isSafeInteger(meta.attempt) || meta.attempt < 1 || meta.attempt > 2 ||
+        !time(meta.issuedAt)) return null
+    return meta
+  } catch { return null }
+}
+export function hasQualityRequest(s, stage, requestKey) {
+  return (s.comments ?? []).some(comment => {
+    const meta = parseQualityRequestComment(comment)
+    return meta?.stage === stage && meta.pr === s.pr && meta.head === s.head &&
+      meta.base === s.base && meta.requestKey === requestKey
+  })
+}
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
-const fields3 = [...fields2, 'finding_registry', 'feedbackVersion', 'feedback_dispositions', 'learning_record']
+const fields3 = [...fields2, 'finding_registry', 'feedbackVersion', 'feedback_dispositions', 'learning_record', 'request_key']
 const gap2Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
   'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 const gap3Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
   'transport', 'inspected', 'coverage', 'evidence', 'learning_checkpoint', 'learning_checkpoint_version', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
-const gap4Fields = [...gap3Fields, 'finding_registry', 'feedback_dispositions']
+const gap4Fields = [...gap3Fields, 'finding_registry', 'feedback_dispositions', 'request_key']
 export { fields2, fields3, gap2Fields, gap3Fields, gap4Fields }
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
 // Compatibility contract: reviews with updated_at >= CHALLENGE_REQUIRED_FROM
