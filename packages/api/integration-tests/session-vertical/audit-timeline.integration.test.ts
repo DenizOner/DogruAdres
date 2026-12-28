@@ -1,4 +1,6 @@
 import { Client } from '@medusajs/framework/pg';
+import diagnostics from '../../../../quality/testing/diagnostics.cjs';
+const { reportTestContext } = diagnostics;
 import { randomBytes, randomUUID } from 'node:crypto';
 import { validateAuditIndexEnvelope, projectFoundationAuditEvent, matchesAuditIndexProjection } from '../../src/modules/dogruadres-audit-index/envelope';
 import { cursorKey, pagination, encodeCursor, decodeCursor, timelinePage, TimelineError } from '../../src/infrastructure/http/audit-timeline';
@@ -22,6 +24,42 @@ if (!DB_URL) {
   throw new Error('FAIL_CLOSED: B14_DATABASE_URL environment variable is strictly required. Hardcoded database fallback is forbidden.');
 }
 const CURSOR_KEY = process.env.DOGRUADRES_AUDIT_CURSOR_KEY || 'MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=';
+
+
+/**
+ * Every integration case reports its domain fixture and action inputs before
+ * assertions begin. The shared Jest resolver attaches this to the reporter's
+ * stable testcase ID; DB URLs and signing-key values are deliberately omitted.
+ */
+function recordAuditScenarioContext(
+  scenarioName: string,
+  inputData: Record<string, unknown>,
+  expected: Record<string, unknown>
+) {
+  reportTestContext(null, {
+    scenario: { name: scenarioName, source: 'explicit-audit-timeline-integration-scenario' },
+    initialState: {
+      database: {
+        engine: 'PostgreSQL 16',
+        connectionConfigured: Boolean(DB_URL),
+        disposableDatabaseRequired: true,
+        cleanOutboxAndIndexRequired: true,
+      },
+      fixtures: {
+        organizationId: orgId,
+        ownerPersonId,
+        adminPersonId,
+        memberPersonId,
+        testRunId,
+      },
+      signingKey: { configured: Boolean(CURSOR_KEY), valueCaptured: false },
+    },
+    inputData,
+    intermediateGateResults: [],
+    expected,
+    actual: { status: 'RUNNING', scenario: scenarioName },
+  });
+}
 
 function createDeliveryManager(client: InstanceType<typeof Client>): DeliveryManager {
   return {
@@ -147,6 +185,11 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
   });
 
   it('1. Verifies append-only protection triggers on da_audit_event', async () => {
+    recordAuditScenarioContext(
+      'Audit event storage rejects mutation and deletion',
+      { targetEventId: initEventId, operations: ['UPDATE action', 'DELETE'], expectedTriggerNames: ['da_audit_event_append_only_rows', 'da_audit_event_append_only_truncate'] },
+      { triggerRowsPresent: true, updateRejected: true, deleteRejected: true }
+    );
     const triggers = await db.query(
       "SELECT tgname FROM pg_trigger WHERE tgrelid = 'da_audit_event'::regclass AND NOT tgisinternal ORDER BY tgname"
     );
@@ -176,6 +219,11 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
   });
 
   it('2. Atomically records source audit event and outbox row with delivery metadata', async () => {
+    recordAuditScenarioContext(
+      'Audit event and outbox row commit atomically',
+      { eventId: 'da_aud_evt_' + testRunId + '_1', outboxId: 'da_aob_' + testRunId + '_1', sourceModule: 'dogruadres-access', action: 'organization.provisioned', deliveryStatus: 'pending' },
+      { sourceEventPersisted: true, outboxPersisted: true, attemptCount: 0, deliveredAt: null, transactionAtomic: true }
+    );
     const eventId = 'da_aud_evt_' + testRunId + '_1';
     const outboxId = 'da_aob_' + testRunId + '_1';
     const occurredAt = new Date().toISOString();
@@ -224,6 +272,11 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
   });
 
   it('3. Relays outbox to Audit Index projection via real service ports and relay workflow', async () => {
+    recordAuditScenarioContext(
+      'Outbox delivery is acknowledged only after the Audit Index projection succeeds',
+      { deliveryPath: ['claim', 'load', 'acknowledge', 'relay'], expectedDirectDeliveryStatus: 'delivered', expectedIdleStatus: 'idle', projectionAction: 'organization.provisioned' },
+      { claimAttempt: 1, directLoadState: 'valid', directAck: true, relayOutcome: 'delivered', indexProjectionCount: 1, nextRelayOutcome: 'idle' }
+    );
     const eventId = 'da_aud_evt_' + testRunId + '_1';
     const outboxId = 'da_aob_' + testRunId + '_1';
 
@@ -301,6 +354,11 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
   });
 
   it('4. Idempotently rejects duplicate projection identity (source_module, source_event_id)', async () => {
+    recordAuditScenarioContext(
+      'Audit Index rejects duplicate source event identity',
+      { uniqueIdentity: ['dogruadres-access', 'da_aud_evt_' + testRunId + '_relay'], attemptedProjectionId: 'da_idx_dup_' + testRunId },
+      { duplicateInsertRejected: true, canonicalProjectionState: 'matching' }
+    );
     const eventId = 'da_aud_evt_' + testRunId + '_relay';
     let duplicateRejected = false;
     try {
@@ -334,6 +392,11 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
   });
 
   it('5. Queries timeline with pagination and verifies cursor encryption', async () => {
+    recordAuditScenarioContext(
+      'Audit timeline cursor is signed, scoped and paginated without overlap',
+      { firstPageLimit: 2, secondPageUsesNextCursor: true, tampering: ['invalid signature', 'different person', 'different organization'] },
+      { decodedCursorContainsId: true, decodedCursorContainsOccurredAt: true, invalidCursorRejected: true, crossPersonCursorRejected: true, crossOrganizationCursorRejected: true, pageOverlap: false }
+    );
     // Insert and relay 2 more events through the real relay workflow
     for (let i = 2; i <= 4; i++) {
       const eId = 'da_aud_evt_' + testRunId + '_' + i;
@@ -452,6 +515,11 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
   });
 
   it('6. Enforces authorization policy: protected Owner allowed, ungranted Admin/Member forbidden', async () => {
+    recordAuditScenarioContext(
+      'Audit timeline authorization respects protected Owner and explicit grants',
+      { action: 'audit.timeline.read', actors: [{ role: 'owner', membership: 'active' }, { role: 'admin', membership: 'active' }, { role: 'member', membership: 'active' }, { role: 'owner', membership: 'revoked' }] },
+      { ownerAllowed: true, ungrantedAdminForbidden: true, memberForbidden: true, revokedOwnerForbidden: true }
+    );
     const createReq = (actorId: string, role: string, status: string = 'active') => ({
       auth_context: { actor_id: actorId, actor_type: 'user' },
       scope: {
@@ -493,6 +561,11 @@ describe('M0 B14 - Audit Timeline Integration Tests (Real PG16 Ephemeral)', () =
   });
 
   it('7. Distinguishes genuine empty state from service outage', async () => {
+    recordAuditScenarioContext(
+      'Empty audit timeline is distinct from an unavailable index service',
+      { emptyOrganizationId: 'da_org_empty_' + testRunId, queryLimit: 20, simulatedFailure: 'Connection refused to audit index storage' },
+      { emptyItems: 0, hasMore: false, nextCursor: null, consistency: 'eventual', outageMappedToStatus: 503, outageError: 'Audit timeline unavailable' }
+    );
     const emptyOrgId = 'da_org_empty_' + testRunId;
 
     // Genuine empty state query
