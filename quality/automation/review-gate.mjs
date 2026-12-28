@@ -532,7 +532,6 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
   const reportAt = timestamp(c)
   const allReceipts = new Map(reports.map(({ c: prior, r: priorReport }) =>
     [version(prior), { c: prior, r: priorReport }]))
-  const sourceItems = s ? feedbackSourceInventory(s).items : []
   const items = requested.map(receiptVersion => {
     const prior = allReceipts.get(receiptVersion)
     if (!prior) return {
