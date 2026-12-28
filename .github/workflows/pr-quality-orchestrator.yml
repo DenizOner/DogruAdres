@@ -33,7 +33,18 @@ concurrency:
 
 jobs:
   orchestrate:
-    if: ${{ github.repository == 'DenizOner/DogruAdres' && github.ref == 'refs/heads/main' }}
+    if: >-
+      ${{
+        github.repository == 'DenizOner/DogruAdres' &&
+        github.workflow_ref == 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main' &&
+        (
+          github.ref == 'refs/heads/main' ||
+          (
+            (github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment') &&
+            github.event.pull_request.base.ref == 'main'
+          )
+        )
+      }}
     name: PR Quality Orchestrator
     runs-on: ubuntu-24.04
     timeout-minutes: 15

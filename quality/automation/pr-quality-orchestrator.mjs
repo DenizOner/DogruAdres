@@ -10,6 +10,29 @@ const STAGES = new Set(['review', 'gap'])
 const sha40 = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const sha64 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 
+export function isTrustedOrchestratorContext({
+  actions, repository, ref, workflowRef, eventName, pullRequestNumber, baseRef
+}) {
+  const expectedWorkflowRef =
+    'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
+  if (actions !== 'true' || repository !== 'DenizOner/DogruAdres' ||
+      workflowRef !== expectedWorkflowRef) return false
+
+  // PR lifecycle, issue-comment and check-run events execute from protected main.
+  if (['pull_request_target', 'issue_comment', 'check_run'].includes(eventName))
+    return ref === 'refs/heads/main'
+
+  // GitHub native review events use refs/pull/<number>/merge while the workflow
+  // source is still loaded from main. Admit only the exact PR targeting main.
+  if (['pull_request_review', 'pull_request_review_comment'].includes(eventName)) {
+    return Number.isSafeInteger(pullRequestNumber) && pullRequestNumber > 0 &&
+      baseRef === 'main' && ref === 'refs/pull/' + pullRequestNumber + '/merge'
+  }
+
+  // Manual dispatch, schedules, fork events and unknown event types are denied.
+  return false
+}
+
 function hasRequest(requests, stage, requestKey) {
   return (Array.isArray(requests) ? requests : []).some(request =>
     request?.stage === stage && request.requestKey === requestKey &&

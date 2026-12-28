@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { deriveQualityPlan, selectPullRequestNumbers } from './pr-quality-orchestrator.mjs'
+import {
+  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext
+} from './pr-quality-orchestrator.mjs'
 
 const head = 'a'.repeat(40)
 const base = 'b'.repeat(40)
@@ -161,6 +163,52 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{head_sha:head} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('schedule', {}, prs), [])
   assert.deepEqual(selectPullRequestNumbers('workflow_dispatch', {}, prs), [])
+})
+
+test('trusted workflow context admits exact main-target review events and rejects ref spoofing', () => {
+  const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
+  const common = { actions:'true', repository:'DenizOner/DogruAdres', workflowRef }
+
+  for (const eventName of ['pull_request_target', 'issue_comment', 'check_run']) {
+    assert.equal(isTrustedOrchestratorContext({
+      ...common, eventName, ref:'refs/heads/main'
+    }), true)
+    assert.equal(isTrustedOrchestratorContext({
+      ...common, eventName, ref:'refs/pull/955/merge', pullRequestNumber:955, baseRef:'main'
+    }), false)
+  }
+
+  for (const eventName of ['pull_request_review', 'pull_request_review_comment']) {
+    assert.equal(isTrustedOrchestratorContext({
+      ...common, eventName, ref:'refs/pull/955/merge',
+      pullRequestNumber:955, baseRef:'main'
+    }), true)
+    assert.equal(isTrustedOrchestratorContext({
+      ...common, eventName, ref:'refs/pull/956/merge',
+      pullRequestNumber:955, baseRef:'main'
+    }), false, 'PR merge ref must match event PR number')
+    assert.equal(isTrustedOrchestratorContext({
+      ...common, eventName, ref:'refs/pull/955/merge',
+      pullRequestNumber:955, baseRef:'release'
+    }), false, 'non-main base is not authorized')
+    assert.equal(isTrustedOrchestratorContext({
+      ...common, eventName, ref:'refs/heads/main',
+      pullRequestNumber:955, baseRef:'main'
+    }), false, 'review event must use the exact PR merge ref')
+  }
+
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'workflow_dispatch', ref:'refs/heads/main'
+  }), false)
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'pull_request_review', ref:'refs/pull/955/merge',
+    pullRequestNumber:955, baseRef:'main',
+    workflowRef:workflowRef.replace('@refs/heads/main','@refs/heads/feature')
+  }), false)
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'pull_request_review', ref:'refs/pull/955/merge',
+    pullRequestNumber:955, baseRef:'main', actions:'false'
+  }), false)
 })
 
 test('orchestration does not automatically dispatch or invoke any agent service', () => {

@@ -8,7 +8,9 @@ import {
   evaluate, evaluateStage, ciSettled, analysisContext,
   PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID, PR_QUALITY_ORCHESTRATOR_CONTEXT
 } from './review-gate.mjs'
-import { deriveQualityPlan, selectPullRequestNumbers } from './pr-quality-orchestrator.mjs'
+import {
+  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext
+} from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { buildOrchestratorCheckRunPayload } from './publish-pr-feedback-check.mjs'
 
@@ -222,9 +224,7 @@ function listOpenPullRequests() {
   return rows.map(pr => ({ number: pr.number, head: { sha: pr.headRefOid } }))
 }
 
-function eventPullRequests() {
-  const eventName = process.env.GITHUB_EVENT_NAME
-  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+function eventPullRequests(eventName, event) {
   const open = eventName === 'check_run' ? listOpenPullRequests() : []
   return selectPullRequestNumbers(eventName, event, open)
 }
@@ -282,11 +282,20 @@ function runForPullRequest(pr) {
 }
 
 function main() {
-  if (process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_REPOSITORY !== REPO ||
-      process.env.GITHUB_REF !== 'refs/heads/main' ||
-      process.env.GITHUB_WORKFLOW_REF !== REPO + '/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main')
+  const eventName = process.env.GITHUB_EVENT_NAME
+  const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+  if (!isTrustedOrchestratorContext({
+    actions: process.env.GITHUB_ACTIONS,
+    repository: process.env.GITHUB_REPOSITORY,
+    ref: process.env.GITHUB_REF,
+    workflowRef: process.env.GITHUB_WORKFLOW_REF,
+    eventName,
+    pullRequestNumber: event.pull_request?.number,
+    baseRef: event.pull_request?.base?.ref
+  })) {
     throw Error('Untrusted event or workflow context; refusing to mutate the PR')
-  const prs = eventPullRequests()
+  }
+  const prs = eventPullRequests(eventName, event)
   for (const pr of prs) runForPullRequest(pr)
 }
 
