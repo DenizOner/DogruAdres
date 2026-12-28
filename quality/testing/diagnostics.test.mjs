@@ -337,7 +337,7 @@ test('parameterized each and for registrations receive isolated testcase identit
   for (const record of terminal) {
     assert.equal(record.intermediateGateResults[0].gate, 'assertion:equal');
     assert.equal(record.inputData.observedGateInputs[0].gate, 'assertion:equal');
-    assert.ok(record.inputData.callbackArguments.values[0].rowId);
+    assert.ok(record.inputData.rowId, 'the explicit parameterized scenario context must retain the actual table row input');
     assert.equal(record.parameterization, undefined);
     assert.equal(record.scenario.parameterization.caseIndex, Number(record.testName.match(/case ([12])/)[1]));
   }
