@@ -58,7 +58,7 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
     feedbackVersion: gapFeedbackVersion(baseSnap), ciEvidenceFingerprint: ciEvidenceFingerprint(baseSnap.ci),
     writer_session_ids: 'writer-session', reviewer_session_id: 'gap-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'complete diff',
     coverage: 'requirements traced end to end', evidence: 'executed tests and CI',
-    finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'GAP-FIXTURE', fingerprint: 'a'.repeat(64), status: 'OPEN', severity: 'P2', summary: 'Fixture GAP finding that requires tracked resolution.' }]) : '[]'),
+    finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'GAP-FIXTURE', fingerprint: findingFingerprint({ id: 'GAP-FIXTURE', severity: 'P2', summary: 'Fixture GAP finding that requires tracked resolution.' }), status: 'OPEN', severity: 'P2', summary: 'Fixture GAP finding that requires tracked resolution.' }]) : '[]'),
     learning_checkpoint: 'VERIFIED', learning_checkpoint_version: '0'.repeat(64), findings: 'none',
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
     verdict: 'GAP PASS', ...overrides }
@@ -694,6 +694,23 @@ test('stable finding IDs must survive report-level reconciliation', () => {
     ]) }, 45, '2026-01-01T00:07:00Z')
   s.comments[s.comments.length - 1] = preserved
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+})
+
+test('legacy prose findings remain manually assessed after exact report reconciliation', () => {
+  const legacy = reviewV2({ verdict:'CHANGES REQUIRED', findings:'Legacy P2 finding without a structured registry.' }, 46, early)
+  const resolved = review({ resolves:version(legacy), findings:'none',
+    finding_registry: JSON.stringify([{ id:'REV-LEGACY', fingerprint:findingFingerprint({
+      id:'REV-LEGACY', severity:'P2', summary:'Legacy P2 finding without a structured registry.'
+    }), status:'RESOLVED', severity:'P2', summary:'Legacy P2 finding without a structured registry.',
+      resolutionEvidence:['packages/api/src/legacy.ts: repair reference', 'packages/api/src/legacy.test.ts: regression proof'] }]) },
+    47, '2026-01-01T00:03:00Z')
+  const s = snapshot()
+  s.comments.push(legacy, resolved)
+  const old = feedbackInventory(s).items.find(item => item.key === 'conversation:46')
+  assert.equal(old.category, 'AUDIT_RECORD')
+  assert.equal(old.adverse, true)
+  assert.equal(old.automaticDisposition, undefined,
+    'an old prose-only finding cannot be auto-disposed without a machine-readable finding registry')
 })
 
 test('GAP diagnostics explain each report binding and failure reason', () => {
