@@ -2,7 +2,8 @@
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { appendRecord } from './diagnostics.cjs';
+import diagnostics from './diagnostics.cjs';
+const { appendRecord } = diagnostics;
 
 const TEST_PATH = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py)$/i;
 export function isTestPath(path) { return TEST_PATH.test(path); }
