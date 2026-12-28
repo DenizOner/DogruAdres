@@ -1941,16 +1941,13 @@ export function feedbackInventory(s, options = {}) {
       // Provider status comments have authoritative check-run sources; the
       // exact Codex quota notice is delivery metadata, not review evidence.
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(String(c?.body ?? ''))
-      // Task-bound malformed replies are retained by the dedicated report
-      // history/diagnostics and reconciled by exact receipt version. They are
-      // neither source feedback nor duplicate generic feedback records.
-      const trustedReceipt = trustedStructuredAuditReceipt(c)
-      // Valid structured reports must reach the AUDIT_RECORD classifiers below.
-      // Only malformed replies bound to a real task are omitted here; the
-      // dedicated receipt ledger still reconciles them by exact receipt_version.
-      const malformedTaskReply = !trustedReceipt && taskBoundAuditReply(c, s)
+      // Every report-shaped receipt, valid or malformed, remains in the
+      // aggregate ledger so edits invalidate the aggregate assessment fingerprint.
+      // The source-feedback digest separately excludes trusted receipts and
+      // malformed replies bound to genuine tasks; exact receipt_version handles
+      // the latter in the prior-receipt resolver.
       if ((presentationOnlyStatusComment(c) && !codexReviewStatusComment(c)) ||
-          qualityControlComment(c) || malformedTaskReply || commandOnly) continue
+          qualityControlComment(c) || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
