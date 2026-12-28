@@ -1451,7 +1451,21 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
    capturedBindings,unavailableBindings,
    capturedBindingCount:Object.keys(capturedBindings).length
   };
-  if(context){
+
+  // A nested suite can execute while an unrelated outer test's
+  // AsyncLocalStorage context is active. Attach directly only when file
+  // identity proves that the active context belongs to this hook's test file.
+  const sameSourceTest=Boolean(
+   context&&context.file&&metadata.testFile&&
+   path.resolve(context.file)===path.resolve(metadata.testFile)
+  );
+  if(contextParameter){
+   const existing=hookFixtureCapturesByContext.get(contextParameter)||[];
+   pushBounded(existing,item);
+   hookFixtureCapturesByContext.set(contextParameter,existing);
+  }
+
+  if(sameSourceTest&&context){
    if(!context.automaticContext){
     context.automaticContext={
      scenario:context.scenario,initialState:{...runtimeSnapshot(),sourceContext:context.sourceContext},
@@ -1459,15 +1473,11 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
      intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}
     };
    }
-   const initial=context.automaticContext.initialState||
-    (context.automaticContext.initialState={...runtimeSnapshot()});
-   const input=context.automaticContext.inputData||
-    (context.automaticContext.inputData={});
-   if(phase==='HOOK_EXIT'&&/^beforeAll(?:\.|$)/.test(item.hookName)){
-    attachHookFixture(context,{...item,correlation:'ACTIVE_TEST_CONTEXT'});
-   }else if(phase==='HOOK_EXIT'&&/^beforeEach(?:\.|$)/.test(item.hookName)){
+   if(phase==='HOOK_EXIT'&&/^before(?:Each|All)(?:\.|$)/.test(item.hookName)){
     attachHookFixture(context,{...item,correlation:'ACTIVE_TEST_CONTEXT'});
    }else{
+    const initial=context.automaticContext.initialState||(context.automaticContext.initialState={...runtimeSnapshot()});
+    const input=context.automaticContext.inputData||(context.automaticContext.inputData={});
     const checkpoints=initial.fixtureBindingCheckpoints||(initial.fixtureBindingCheckpoints=[]);
     const inputCheckpoints=input.fixtureBindingCheckpoints||(input.fixtureBindingCheckpoints=[]);
     if(checkpoints.length<25)checkpoints.push(item);
@@ -1475,37 +1485,32 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
     if(inputCheckpoints.length<25)inputCheckpoints.push(item);
     else input.fixtureBindingCheckpointsOmitted=(input.fixtureBindingCheckpointsOmitted||0)+1;
    }
-  }else{
-   // Setup hooks normally execute before the testcase callback. Retain a
-   // framework context object when one is supplied, otherwise use a bounded
-   // per-file/suite queue that is consumed only when the expected hook count
-   // matches exactly. Ambiguous concurrent runs are never cross-attributed.
-   if(contextParameter){
-    const existing=hookFixtureCapturesByContext.get(contextParameter)||[];
-    pushBounded(existing,item);
-    hookFixtureCapturesByContext.set(contextParameter,existing);
-   }
-   if(phase==='HOOK_EXIT'&&/^before(?:Each|All)(?:\.|$)/.test(item.hookName)){
-    const scopeId=item.hookScopeId||'__root__';
-    const key=hookFixtureScopeKey(metadata,scopeId);
-    const pending=pendingHookFixtureCaptures.get(key)||{beforeAll:[],beforeEach:[]};
-    if(/^beforeAll/.test(item.hookName))pushBounded(pending.beforeAll,item);
-    else pushBounded(pending.beforeEach,item);
-    pendingHookFixtureCaptures.set(key,pending);
-    if(pendingHookFixtureCaptures.size>500){
-     const oldest=pendingHookFixtureCaptures.keys().next().value;
-     if(oldest!==key)pendingHookFixtureCaptures.delete(oldest);
-    }
+  }
+
+  // Keep a suite/file queue even when another ALS context is active. The
+  // testcase consumes this only if the shared test context matches or the
+  // expected serial beforeEach hook count is unambiguous.
+  if(phase==='HOOK_EXIT'&&/^before(?:Each|All)(?:\.|$)/.test(item.hookName)){
+   const scopeId=item.hookScopeId||'__root__';
+   const key=hookFixtureScopeKey(metadata,scopeId);
+   const pending=pendingHookFixtureCaptures.get(key)||{beforeAll:[],beforeEach:[]};
+   if(/^beforeAll/.test(item.hookName))pushBounded(pending.beforeAll,item);
+   else pushBounded(pending.beforeEach,item);
+   pendingHookFixtureCaptures.set(key,pending);
+   if(pendingHookFixtureCaptures.size>500){
+    const oldest=pendingHookFixtureCaptures.keys().next().value;
+    if(oldest!==key)pendingHookFixtureCaptures.delete(oldest);
    }
   }
-  appendRecord('TEST_FIXTURE_BINDINGS',{
-   ...(context?{testId:context.id,testName:context.name}:{}),
-   ...item,correlated:Boolean(context),
-   correlationStatus:context?'ACTIVE_TEST_CONTEXT':(contextParameter?'TEST_CONTEXT_OBJECT_PENDING':'FILE_AND_SUITE_SCOPE_PENDING')
-  },{runner:item.runner});
-  return {captured:Object.keys(capturedBindings).length,unavailable:unavailableBindings.length,correlated:Boolean(context)};
- }
 
+  appendRecord('TEST_FIXTURE_BINDINGS',{
+   ...(sameSourceTest&&context?{testId:context.id,testName:context.name}:{}),
+   ...item,
+   correlated:sameSourceTest&&Boolean(context),
+   correlationStatus:sameSourceTest&&context?'ACTIVE_TEST_CONTEXT':(contextParameter?'TEST_CONTEXT_OBJECT_PENDING':'FILE_AND_SUITE_SCOPE_PENDING')
+  },{runner:item.runner});
+  return {captured:Object.keys(capturedBindings).length,unavailable:unavailableBindings.length,correlated:sameSourceTest&&Boolean(context)};
+ }
  if(!context){
   appendRecord('TEST_FIXTURE_BINDINGS',{
    testFile:metadata.testFile||null,runner:process.env.DA_TEST_RUNNER||'unknown',
