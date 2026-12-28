@@ -1,5 +1,21 @@
 import { expect } from 'bun:test';
+import { createRequire } from 'node:module';
 import diagnostics from './diagnostics.cjs';
+
+const require = createRequire(import.meta.url);
+const strictAssert = require('node:assert/strict');
+const assertModule = require('node:assert');
+
+// Bun-run standalone acceptance scripts use node:assert as well as Bun matchers.
+// Keep assertion outcomes attached to the runner's synthetic command scenario.
+diagnostics.installDiagnosticAssertions(strictAssert, { runner: process.env.DA_TEST_RUNNER || 'bun:test' });
+if (assertModule.strict) {
+  diagnostics.installDiagnosticAssertions(assertModule.strict, { runner: process.env.DA_TEST_RUNNER || 'bun:test' });
+}
+diagnostics.appendRecord('BUN_ASSERTION_ADAPTER', {
+  status: 'PASS',
+  patchedModules: ['node:assert', 'node:assert/strict']
+}, { runner: process.env.DA_TEST_RUNNER || 'bun:test' });
 
 // Capture the actual Bun runtime once. Test-level start/finish records are
 // emitted by bun-test.mjs; legacy native Bun tests are reconciled from JUnit.
