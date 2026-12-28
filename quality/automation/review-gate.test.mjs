@@ -1076,13 +1076,11 @@ function fixture(options = {}) {
     const gapRequest = requestComment(checkpointState, 'gap', latestId + 1)
     s.comments.push(gapRequest)
     const gapState = { ...checkpointState, comments:s.comments }
-    const gapFeedbackDispositions = feedbackInventory(gapState).items
-      .filter(item => !item.automaticDisposition)
-      .map(item => ({
-        key:item.key, version:item.version,
-        status:item.adverse ? 'fixed' : 'informational',
-        evidence:'Fixture: exact feedback and historical audit receipts were independently reconciled.'
-      }))
+    const gapFeedbackDispositions = feedbackSourceInventory(gapState).items.map(item => ({
+    key:item.key, version:item.version,
+    status:item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
+    evidence:'Fixture: exact source feedback was independently inspected and adjudicated.'
+  }))
     s.comments.push(gapFor(gapState, {
       feedback_dispositions:JSON.stringify(gapFeedbackDispositions),
       learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion
