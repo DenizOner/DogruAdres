@@ -655,6 +655,76 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   contextLimitations:'Static source declarations describe fixture construction and scenario operations, not their runtime values. Callback arguments, assertion operands and actual runtime fixtures are recorded separately when available.'
  };
 }
+function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scenario'){
+ const fallback={
+  status:'unavailable',sourceFile:testFile?redactString(testFile):null,
+  fixtureDeclarations:[],
+  fixtureDeclarationInventory:{status:'UNRESOLVED',scopesInspected:['script-file'],declarationCount:0,declarations:[],noLocalDeclarationsIsValid:false},
+  fixtureStateCapture:{status:'UNRESOLVED',runtimeValuesCaptured:false,fixtureDeclarationCount:0,literalFixtureValueCount:0}
+ };
+ if(!testFile)return fallback;
+ let absolute;
+ try{
+  const raw=String(testFile);
+  absolute=raw.startsWith('file:')?require('node:url').fileURLToPath(raw):path.resolve(raw);
+ }catch(error){return{...fallback,reason:redactString(error.message)};}
+ const roots=[process.env.GITHUB_WORKSPACE,process.cwd()].filter(Boolean).map(root=>path.resolve(root));
+ if(!roots.some(root=>absolute===root||absolute.startsWith(root+path.sep)))return{...fallback,status:'outside-workspace'};
+ let source;
+ try{source=fs.readFileSync(absolute,'utf8');}
+ catch(error){return{...fallback,reason:redactString(error.message)};}
+ const masked=contextMaskSource(source);
+ const fixtureDeclarations=contextBindingEvidence(source,masked,0,masked.length,'script-file');
+ const callInputEvidence=contextCallInputEvidence(source,masked,0,masked.length);
+ const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>sum+(item.literalProperties?.length||('value'in item?1:0)),0);
+ const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd();
+ const sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
+ const inventoryStatus=fixtureDeclarations.length?'DECLARATIONS_FOUND':'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES';
+ const inventory={
+  status:inventoryStatus,
+  scopesInspected:['script-file'],
+  declarationCount:fixtureDeclarations.length,
+  declarations:fixtureDeclarations,
+  scenarioInputEvidenceCount:callInputEvidence.length,
+  noLocalDeclarationsIsValid:fixtureDeclarations.length===0
+ };
+ return{
+  status:'available',
+  sourceFile,
+  testName:redactString(scenarioName),
+  registrationLine:1,
+  registrationLineSource:'standalone-script-source-inventory',
+  sourceMapping:{matched:true,matchMethod:'STANDALONE_SCRIPT_SOURCE_INVENTORY',reportedLine:1,registrationLine:1,scenarioTitle:redactString(scenarioName)},
+  suitePath:[],
+  setupHookDeclarations:[],
+  moduleFixtureDeclarations:fixtureDeclarations,
+  suiteFixtureDeclarations:[],
+  setupHookFixtureDeclarations:[],
+  testBodyEvidence:{
+   status:'standalone-script-source-inventory',
+   title:redactString(scenarioName),
+   line:1,
+   callbackParameters:[],
+   localBindings:fixtureDeclarations,
+   actionCalls:[...new Set(callInputEvidence.map(item=>item.callee))].slice(0,80),
+   callInputEvidence,
+   assertionMatchers:contextAssertionNames(masked,0,masked.length),
+   controlFlow:{scriptLevel:true}
+  },
+  fixtureDeclarations,
+  fixtureDeclarationInventory:inventory,
+  nearbyFixtureBindingNames:fixtureDeclarations.map(item=>item.name).slice(0,80),
+  sourceFingerprint:crypto.createHash('sha256').update(source).digest('hex').slice(0,16),
+  fixtureStateCapture:{
+   status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':inventoryStatus,
+   runtimeValuesCaptured:false,
+   fixtureDeclarationCount:fixtureDeclarations.length,
+   literalFixtureValueCount,
+   reason:'Standalone source inventory is static; it never claims that local variables were observed at runtime.'
+  },
+  contextLimitations:'One script-level inventory represents a standalone acceptance script, not a registered test() callback. Runtime assertions and live script inputs are recorded separately.'
+ };
+}
 function stableTestId(testFile,testName,sourceLine=null){
  return crypto.createHash('sha256').update([
   process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||'local',
