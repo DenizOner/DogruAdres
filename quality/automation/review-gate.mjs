@@ -263,8 +263,7 @@ export function parseReview(c) {
   }
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
-      !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
-      !/^[a-f0-9]{64}$/.test(r.request_key) || !validResolves(r.resolves)) return null
+      !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) || !validResolves(r.resolves)) return null
   const lines = c.body.split('\n')
   const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
   const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
@@ -404,7 +403,8 @@ export function parseReviewV3(c) {
   }
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
-      !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) || !validResolves(r.resolves)) return null
+      !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
+      !/^[a-f0-9]{64}$/.test(r.request_key) || !validResolves(r.resolves)) return null
   const registry = parseFindingRegistry(r.finding_registry, 'REV')
   if (!registry) return null
   r.findingRegistry = registry
