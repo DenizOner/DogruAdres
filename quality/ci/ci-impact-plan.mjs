@@ -18,12 +18,14 @@ const CHECK_CATALOG = JSON.parse(readFileSync(new URL("./check-catalog.json", im
 if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" ||
     !Array.isArray(CHECK_CATALOG.branchRulesetRequiredContexts) ||
     !Array.isArray(CHECK_CATALOG.plannerChecks) ||
-    !Array.isArray(CHECK_CATALOG.coverageRequiredChecks)) {
+    !Array.isArray(CHECK_CATALOG.coverageRequiredChecks) ||
+    !Array.isArray(CHECK_CATALOG.advisoryProviderChecks)) {
   throw new Error("INVALID_CI_CHECK_CATALOG");
 }
 export const RULESET_REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.branchRulesetRequiredContexts);
 export const RULESET_REQUIRED_CONTEXTS = Object.freeze(RULESET_REQUIRED_CHECKS.map(x => x.context));
 export const COVERAGE_REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.coverageRequiredChecks);
+export const ADVISORY_PROVIDER_CHECKS = Object.freeze(CHECK_CATALOG.advisoryProviderChecks);
 export const REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.plannerChecks);
 export const MANUAL_CHECKS = [{ key: "closure-20x", decision: "MANUAL_ONLY" }];
 

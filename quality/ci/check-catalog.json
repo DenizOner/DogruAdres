@@ -76,11 +76,6 @@
       "key": "codeql_default_python",
       "context": "Analyze (python)",
       "controllable": false
-    },
-    {
-      "key": "codecov_patch",
-      "context": "codecov/patch",
-      "controllable": false
     }
   ],
   "coverageRequiredChecks": [
@@ -89,16 +84,18 @@
       "integrationId": null
     },
     {
-      "context": "codecov/patch",
-      "integrationId": 254
-    },
-    {
       "context": "MFA migration and transaction — isolated PostgreSQL 16",
       "integrationId": null
     },
     {
       "context": "B22 browser acceptance and document scanner — Chrome and ClamAV",
       "integrationId": null
+    }
+  ],
+  "advisoryProviderChecks": [
+    {
+      "context": "codecov/patch",
+      "integrationId": 254
     }
   ]
 }

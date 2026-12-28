@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
-import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
+import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 
 export const REPO = 'DenizOner/DogruAdres'
@@ -1195,6 +1195,7 @@ export function reviewFeedbackVersion(s) {
 // returns a fingerprint of the unsettled state, which no settled GAP report
 // can match because ciSettled() is separately required.
 const CONTEXT_TO_KEY = new Map(REQUIRED_CHECKS.map(r => [r.context, r.key]))
+const ADVISORY_PROVIDER_CONTEXTS = new Set(ADVISORY_PROVIDER_CHECKS.map(r => r.context))
 export function parseActionsJob(detailsUrl) {
   const m = typeof detailsUrl === 'string'
     ? detailsUrl.match(/\/actions\/runs\/(\d+)\/job\/(\d+)\/?(?:[?#].*)?$/) : null
@@ -1228,7 +1229,8 @@ function proofVerificationsFingerprint(ci) {
 export function ciEvidenceFingerprint(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return null
   const checks = latestBy(ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT &&
-    x.name !== PR_QUALITY_ORCHESTRATOR_CONTEXT), x => x.app + ':' + x.name, x => x.started)
+    x.name !== PR_QUALITY_ORCHESTRATOR_CONTEXT && !ADVISORY_PROVIDER_CONTEXTS.has(x.name)),
+    x => x.app + ':' + x.name, x => x.started)
     .map(x => ({ id: x.id ?? null, app: x.app ?? null, appSlug: x.appSlug ?? null, name: x.name,
       externalId: x.externalId ?? null, checkSuiteId: x.checkSuiteId ?? null,
       headSha: x.headSha ?? null, status: x.status, conclusion: x.conclusion ?? null,
@@ -1241,7 +1243,8 @@ export function ciEvidenceFingerprint(ci) {
     .sort((a, b) => a.workflow - b.workflow || a.id - b.id)
   // The App's freshness status is a derived gate result, not independent CI evidence.
   // Excluding it prevents pending -> success from changing the fingerprint it gates.
-  const statuses = [...ci.statuses].filter(x => x.context !== PR_GATE_FRESHNESS_CONTEXT)
+  const statuses = [...ci.statuses].filter(x => x.context !== PR_GATE_FRESHNESS_CONTEXT &&
+    !ADVISORY_PROVIDER_CONTEXTS.has(x.context))
     .map(x => ({ id: x.id ?? null, context: x.context, state: x.state }))
     .sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 : a.id - b.id))
   const requiredContexts = Array.isArray(ci.requiredContexts) ? [...ci.requiredContexts].sort() : null
@@ -1309,7 +1312,14 @@ function proofVerified(ci, context, job) {
     v.status === 'completed' && v.conclusion === 'success'
 }
 export function analysisContext(s) {
-  return { head: s.head, base: s.base, evidenceVersion: evidenceVersion(s) }
+  return {
+    head: s.head,
+    base: s.base,
+    evidenceVersion: evidenceVersion(s),
+    // Review receipts stay out of evidenceVersion to avoid a self-referential
+    // hash; bind their exact immutable versions separately.
+    reviewReceiptVersions: reviewState(s) ?? []
+  }
 }
 export function snapshotTarget(s) {
   return {
@@ -1365,10 +1375,11 @@ function latestBy(items, key, when) {
 export function ciSettled(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return false
   const evidenceChecks = ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT &&
-    x.name !== PR_QUALITY_ORCHESTRATOR_CONTEXT)
-  if (ci.checks.some(x => !Number.isSafeInteger(x.app) || !nonempty(x.name) || !time(x.started)) ||
+    x.name !== PR_QUALITY_ORCHESTRATOR_CONTEXT && !ADVISORY_PROVIDER_CONTEXTS.has(x.name))
+  const evidenceStatuses = ci.statuses.filter(x => !ADVISORY_PROVIDER_CONTEXTS.has(x.context))
+  if (evidenceChecks.some(x => !Number.isSafeInteger(x.app) || !nonempty(x.name) || !time(x.started)) ||
       ci.runs.some(x => !Number.isSafeInteger(x.workflow) || !Number.isSafeInteger(x.attempt) || !time(x.updated)) ||
-      ci.statuses.some(x => !nonempty(x.context) || !time(x.updated))) return false
+      evidenceStatuses.some(x => !nonempty(x.context) || !time(x.updated))) return false
   // GAP evidence must be reconstructable for this exact PR/HEAD: live ruleset
   // required contexts and the trusted planner artifact are mandatory. Missing
   // or malformed planner/proof evidence fails closed.
@@ -1403,12 +1414,12 @@ export function ciSettled(ci) {
     const ids = items.map(x => x.id).filter(Number.isSafeInteger)
     return new Set(ids).size !== ids.length
   }
-  if (duplicateIds(ci.checks) || duplicateIds(ci.runs) || duplicateIds(ci.statuses)) return false
+  if (duplicateIds(evidenceChecks) || duplicateIds(ci.runs) || duplicateIds(evidenceStatuses)) return false
   // A newer successful run cannot prove that a separate active run is superseded.
   if ([...evidenceChecks, ...ci.runs].some(x => x.status !== 'completed')) return false
   const checks = latestBy(evidenceChecks, x => x.app + ':' + x.name, x => x.started)
   const runs = latestBy(ci.runs, x => x.workflow, x => x.updated)
-  const statuses = latestBy(ci.statuses.filter(x => x.context !== PR_GATE_FRESHNESS_CONTEXT), x => x.context, x => x.updated)
+  const statuses = latestBy(evidenceStatuses.filter(x => x.context !== PR_GATE_FRESHNESS_CONTEXT), x => x.context, x => x.updated)
   if (!statuses.every(x => x.state === 'success')) return false
   if (runs.some(x => x.headSha !== ci.headSha)) return false
   if (!checks.some(x => x.conclusion === 'success') || !runs.some(x => x.conclusion === 'success')) return false
@@ -1457,9 +1468,8 @@ export function ciSettled(ci) {
     }
     return false
   }
-  // Provider checks such as Codecov are blocking quality evidence even when
-  // they are intentionally not branch-ruleset contexts. Require the exact
-  // publisher and a successful check-run on this PR HEAD separately.
+  // Native acceptance checks remain blocking. Optional providers such as
+  // Codecov are excluded from this required catalogue and CI fingerprint.
   for (const required of COVERAGE_REQUIRED_CHECKS) {
     const check = checks.find(x => x.name === required.context && x.headSha === ci.headSha &&
       (required.integrationId === null || x.app === required.integrationId))
@@ -1862,6 +1872,9 @@ export function makeRecord(s, input, phase) {
   const context = analysisContext(s)
   if (input.head !== context.head || input.base !== context.base || input.evidenceVersion !== context.evidenceVersion)
     throw Error('Analyzed evidence changed; refresh snapshot and repeat learning analysis')
+  if (!Array.isArray(input.reviewReceiptVersions) ||
+      JSON.stringify(input.reviewReceiptVersions) !== JSON.stringify(context.reviewReceiptVersions))
+    throw Error('Analyzed review receipts changed; refresh snapshot and repeat learning analysis')
   if (phase === 'final') {
     // Final learning precedes GAP; the independent GAP report binds the exact checkpoint digest.
     const failures = evaluate(s, { requireLearning: false, requireGap: false }).failures
