@@ -628,7 +628,7 @@ test('versioned report parsers reject a different schema header', () => {
   assert.equal(parseReviewV2(review()), null)
   assert.equal(parseGapReportV4(gapV3()), null)
   assert.equal(parseGapReportV3(gap()), null)
-  assert.equal(parseReviewV3(comment('# REVIEW-PROVENANCE-v3\\n' + review().body.split('\\n').slice(1).join('\\n'), 90, late)), null)
+  assert.equal(parseReviewV3(comment('# REVIEW-PROVENANCE-v3\n' + review().body.split('\n').slice(1).join('\n'), 90, late)), null)
 })
 
 test('stable finding IDs must survive report-level reconciliation', () => {
