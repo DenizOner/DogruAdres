@@ -508,8 +508,11 @@ function contextReadInitializer(source,masked,start,end){
    finish=i;
   }
  }
- const raw=source.slice(cursor,Math.max(cursor,finish+1)).trim();
- return contextDescribeExpression(raw,masked.slice(cursor,Math.max(cursor,finish+1)));
+ const expressionEnd=Math.max(cursor,finish+1);
+ const raw=source.slice(cursor,expressionEnd).trim();
+ const described=contextDescribeExpression(raw,masked.slice(cursor,expressionEnd));
+ const safeLiteralValues=contextSafeLiteralEvidence(source,masked,cursor,expressionEnd);
+ return{...described,safeLiteralValues};
 }
 function contextFindTopLevelChar(masked,start,end,needle){
  let round=0,square=0,curly=0,angle=0;
