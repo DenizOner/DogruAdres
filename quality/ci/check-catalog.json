@@ -1,0 +1,104 @@
+{
+  "schema": "DA-CI-CHECK-CATALOG-v1",
+  "branchRulesetRequiredContexts": [
+    {
+      "context": "Foundation static checks",
+      "integrationId": null
+    },
+    {
+      "context": "API backend build — test configuration",
+      "integrationId": null
+    },
+    {
+      "context": "B22 browser acceptance and document scanner — Chrome and ClamAV",
+      "integrationId": null
+    },
+    {
+      "context": "Analyze (javascript-typescript)",
+      "integrationId": null
+    },
+    {
+      "context": "Analyze (actions)",
+      "integrationId": null
+    },
+    {
+      "context": "PR Feedback Preflight — exact HEAD review, GAP & learning",
+      "integrationId": 15368
+    }
+  ],
+  "plannerChecks": [
+    {
+      "key": "foundation_static",
+      "context": "Foundation static checks",
+      "controllable": true
+    },
+    {
+      "key": "api_build",
+      "context": "API backend build — test configuration",
+      "controllable": true
+    },
+    {
+      "key": "codeql_js_ts",
+      "context": "CodeQL — JavaScript/TypeScript (local SARIF)",
+      "controllable": true
+    },
+    {
+      "key": "r1_windows",
+      "context": "R1 Windows native Authz — synthetic token/ACL only",
+      "controllable": true
+    },
+    {
+      "key": "mfa_postgres",
+      "context": "MFA migration and transaction — isolated PostgreSQL 16",
+      "controllable": true
+    },
+    {
+      "key": "b22_browser",
+      "context": "B22 browser acceptance and document scanner — Chrome and ClamAV",
+      "controllable": true
+    },
+    {
+      "key": "codeql_default_js",
+      "context": "Analyze (javascript-typescript)",
+      "controllable": false
+    },
+    {
+      "key": "codeql_default_actions",
+      "context": "Analyze (actions)",
+      "controllable": false
+    },
+    {
+      "key": "codeql_default_csharp",
+      "context": "Analyze (csharp)",
+      "controllable": false
+    },
+    {
+      "key": "codeql_default_python",
+      "context": "Analyze (python)",
+      "controllable": false
+    },
+    {
+      "key": "codecov_patch",
+      "context": "codecov/patch",
+      "controllable": false
+    }
+  ],
+  "coverageRequiredChecks": [
+    {
+      "context": "Foundation static checks",
+      "integrationId": null
+    },
+    {
+      "context": "codecov/patch",
+      "integrationId": 254
+    },
+    {
+      "context": "MFA migration and transaction — isolated PostgreSQL 16",
+      "integrationId": null
+    },
+    {
+      "context": "B22 browser acceptance and document scanner — Chrome and ClamAV",
+      "integrationId": null
+    }
+  ]
+}
