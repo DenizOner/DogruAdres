@@ -63,7 +63,7 @@ diagnostics.appendRecord('BUN_NATIVE_TEST_IMPORT_ADAPTER', {
 }, { runner: 'bun:test' });
 
 // Capture the actual Bun runtime once. Test-level start/finish records are
-// emitted by bun-test.mjs; legacy native Bun tests are reconciled from JUnit.
+// emitted by bun-test.mjs; native imports are redirected to that adapter by Bun.plugin.
 const bunRuntime = diagnostics.runtimeSnapshot();
 diagnostics.appendRecord('BUN_RUNTIME_START', {
   runtime: bunRuntime,
