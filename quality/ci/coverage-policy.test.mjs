@@ -23,6 +23,15 @@ test("coverage merge checks remain explicitly required and are not renamed or re
   assert.ok(checks.includes("B22 browser acceptance and document scanner — Chrome and ClamAV"))
 })
 
+test("coverage policy has no second required-check list and points at the canonical catalog", () => {
+  const policy = getCoveragePolicy()
+  assert.equal(policy.requiredChecks, undefined)
+  assert.equal(policy.checkCatalog, "check-catalog.json")
+  const catalog = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"))
+  assert.deepEqual(getRequiredCoverageChecks(), catalog.coverageRequiredChecks.map(x => x.context))
+  assert.ok(!catalog.branchRulesetRequiredContexts.some(x => x.context === "codecov/patch"))
+})
+
 test("canonical policy rejects weakened, informational or missing-report-success Codecov YAML", () => {
   const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8")
   const weakened = yaml.replace("target: 100%", "target: 99%").replace("if_not_found: failure", "if_not_found: success")
