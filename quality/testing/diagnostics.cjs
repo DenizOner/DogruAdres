@@ -401,6 +401,23 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   append(literal,inputPath,typeof literal==='string'?'string-literal':'primitive-literal');
   return results;
  }
+ // A binding may be initialized by a factory call. Preserve any nested
+ // literal arguments as source evidence without evaluating the call itself.
+ const call=code.match(/^(?:new\s+)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*\(/);
+ if(call){
+  const open=masked.indexOf('(',originalStart);
+  const close=contextMatchingDelimiter(masked,open,'(',')');
+  if(close>open&&close<end){
+   const args=contextTopLevelSegments(masked,open+1,close);
+   for(let index=0;index<args.length;index++){
+    results.push(...contextSafeLiteralEvidence(
+     source,masked,args[index].start,args[index].end,
+     inputPath+'.argument['+index+']',depth+1
+    ));
+    if(results.length>=80)return results.slice(0,80);
+   }
+  }
+ }
  return results;
 }
 
@@ -1152,6 +1169,7 @@ function createDiagnosticTest(register,options={}){
        runtimeValuesCaptured:false,
        fixtureDeclarationCount:sourceContext?.fixtureStateCapture?.fixtureDeclarationCount||0,
        literalFixtureValueCount:sourceContext?.fixtureStateCapture?.literalFixtureValueCount||0,
+       safeLiteralInputValueCount:sourceContext?.safeLiteralInputValueCount||0,
        setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
        setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
        testBodyLocalBindings:snapshot(sourceContext?.testBodyEvidence?.localBindings||[]),
@@ -1168,6 +1186,9 @@ function createDiagnosticTest(register,options={}){
       moduleFixtureDeclarations:snapshot(sourceContext?.moduleFixtureDeclarations||[]),
       suiteFixtureDeclarations:snapshot(sourceContext?.suiteFixtureDeclarations||[]),
       callInputEvidence:snapshot(sourceContext?.testBodyEvidence?.callInputEvidence||[]),
+      safeLiteralInputEvidence:snapshot(sourceContext?.safeLiteralInputEvidence||[]),
+      safeLiteralInputValueCount:sourceContext?.safeLiteralInputValueCount||0,
+      parameterizedInputEvidence:snapshot(sourceContext?.parameterizedInputEvidence||[]),
       suitePath:snapshot(sourceContext?.suitePath||[]),
       setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
       setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
