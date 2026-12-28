@@ -21,7 +21,7 @@ if(name==='node'&&args.includes('--test')){const i=args.indexOf('--test'),report
  if(!args.some(x=>x.startsWith('--test-reporter=')))finalArgs.push('--test-reporter=spec','--test-reporter='+reporter,'--test-reporter-destination=stdout','--test-reporter-destination=stderr');
  finalArgs.push('--test',...args.slice(i+1));env.DA_TEST_RUNNER='node:test';}
 if(name==='bun'&&args[0]==='run'&&args[1]==='jest')env.DA_TEST_RUNNER='jest';
-if(name==='bun'&&args[0]==='test'){junit=true;const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');finalArgs=['test'];if(!args.includes('--coverage'))finalArgs.push('--preload',preload);finalArgs.push(...args.slice(1));if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';}
+if(name==='bun'&&args[0]==='test'){junit=true;const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');finalArgs=['test','--preload',preload,...args.slice(1)];if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';}
 if(name==='python'||name==='python3')env.DA_TEST_RUNNER='python:unittest';
 const started=Date.now(),label=[executable,...safeArgs(finalArgs)].join(' ');
 d.appendRecord('RUN_START',{runId,command:label,rawArguments:safeArgs(args),initialState:d.runtimeSnapshot(),inputData:{cwd:process.cwd(),argumentCount:args.length}});

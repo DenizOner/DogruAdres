@@ -169,6 +169,39 @@ test("normalizer upgrades an existing zero-hit function exit row only when FNDA 
 test("normalizer fails closed when the source file is missing or unsupported", () => {
   const dir = mkdtempSync(join(tmpdir(), "lcov-comment-normalizer-missing-"))
   try {
+    // Only exact common test-helper sources may sit outside the current
+    // workspace root; product source paths outside it still fail closed.
+    const packageRoot = join(dir, "packages", "api")
+    mkdirSync(join(packageRoot, "src"), { recursive: true })
+    writeFileSync(join(packageRoot, "src", "example.ts"), "const value = 1\n")
+    const helperLcov = [
+      "TN:unit",
+      "SF:src/example.ts",
+      "DA:1,1",
+      "LF:1",
+      "LH:1",
+      "end_of_record",
+      "SF:../../quality/testing/diagnostics.cjs",
+      "DA:1,0",
+      "LF:1",
+      "LH:0",
+      "end_of_record",
+    ].join("\n")
+    const helperResult = normalizeLcovContent(helperLcov, { repoRoot: packageRoot })
+    assert.ok(helperResult.content.includes("SF:src/example.ts"))
+    assert.ok(!helperResult.content.includes("diagnostics.cjs"))
+    assert.deepEqual(helperResult.ignoredTestInfrastructureSources, ["../../quality/testing/diagnostics.cjs"])
+    assert.throws(
+      () => normalizeLcovContent([
+        "TN:unit",
+        "SF:../../../outside/production.ts",
+        "DA:1,1",
+        "LF:1",
+        "LH:1",
+        "end_of_record",
+      ].join("\n"), { repoRoot: packageRoot }),
+      /SOURCE_PATH_OUTSIDE_REPOSITORY/,
+    )
     assert.throws(
       () => normalizeLcovContent("SF:packages/api/src/missing.ts\nDA:1,0\nend_of_record\n", { repoRoot: dir }),
       /ENOENT/

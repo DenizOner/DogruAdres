@@ -9,6 +9,31 @@ import { pathToFileURL } from "node:url"
 const require = createRequire(import.meta.url)
 const ts = require("typescript")
 const REPO_ROOT = process.cwd()
+
+const SHARED_TEST_HELPER_PATHS = new Set([
+  "quality/testing/diagnostics.cjs",
+  "quality/testing/bun-preload.mjs",
+  "quality/testing/bun-test.mjs",
+])
+
+// A Bun test may run from packages/api while importing shared diagnostics
+// from the repository root. Permit only these exact checked-in helper files;
+// all other paths outside the selected root remain a hard error.
+function getSharedTestHelperRepoPath(sourcePath, repoRoot) {
+  const normalized = String(sourcePath).replace(/\\/g, "/")
+  const absolute = resolve(repoRoot, normalized)
+  const candidateRoots = [
+    resolve(repoRoot),
+    resolve(repoRoot, ".."),
+    resolve(repoRoot, "../.."),
+    resolve(repoRoot, "../../.."),
+  ]
+  for (const root of candidateRoots) {
+    const relativePath = relative(root, absolute).replace(/\\/g, "/")
+    if (SHARED_TEST_HELPER_PATHS.has(relativePath)) return relativePath
+  }
+  return null
+}
 const SUPPORTED_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"])
 // Enum reverse-mapping uses aliases such as FirstTriviaToken for
 // SingleLineCommentTrivia, so compare numeric kinds rather than display names.
@@ -187,9 +212,11 @@ export function normalizeLcovContent(lcovText, options = {}) {
   const output = []
   let currentSf = null
   let lineCoverage = null
+  let skippingSharedTestHelper = false
   let missingFunctionExitRowsAdded = false
   let removedRows = 0
   let totalDaRows = 0
+  const ignoredTestInfrastructureSources = []
 
   const synthesizeMissingFunctionExitRows = () => {
     if (currentSf === null || missingFunctionExitRowsAdded) return []
@@ -222,6 +249,15 @@ export function normalizeLcovContent(lcovText, options = {}) {
     if (line.startsWith("SF:")) {
       currentSf = line.slice(3).trim()
       if (!currentSf) throw new Error("EMPTY_SOURCE_PATH_IN_LCOV")
+      const sharedHelperPath = getSharedTestHelperRepoPath(currentSf, repoRoot)
+      if (sharedHelperPath) {
+        skippingSharedTestHelper = true
+        ignoredTestInfrastructureSources.push(currentSf)
+        lineCoverage = null
+        missingFunctionExitRowsAdded = false
+        continue
+      }
+      skippingSharedTestHelper = false
       const normalized = currentSf.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")
       const marker = "/DogruAdres/"
       const markerIndex = normalized.lastIndexOf(marker)
@@ -249,6 +285,16 @@ export function normalizeLcovContent(lcovText, options = {}) {
       lineCoverage = new Map()
       missingFunctionExitRowsAdded = false
       output.push(line)
+      continue
+    }
+
+    if (currentSf !== null && skippingSharedTestHelper) {
+      if (line === "end_of_record") {
+        currentSf = null
+        skippingSharedTestHelper = false
+        lineCoverage = null
+        missingFunctionExitRowsAdded = false
+      }
       continue
     }
 
@@ -317,6 +363,7 @@ export function normalizeLcovContent(lcovText, options = {}) {
     removedRows,
     totalDaRows,
     sourceFiles: sourceCache.size,
+    ignoredTestInfrastructureSources,
   }
 }
 
