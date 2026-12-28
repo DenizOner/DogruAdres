@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, reportTestContext } from '../testing/node-test.mjs';
-import { validateTestSource } from './check-test-diagnostics.mjs';
+import { validateTestSource, extractJsTestBlocks, pythonMethods } from './check-test-diagnostics.mjs';
 
 const asAddedDiff = source => source.split('\n').map(line => '+' + line).join('\n');
 
@@ -227,4 +227,59 @@ test('named scenario-context helpers count only when they emit all required diag
   assert.deepEqual(validateTestSource('quality/example.test.mjs', valid, asAddedDiff(valid)), []);
   assert.ok(validateTestSource('quality/example.test.mjs', invalid, asAddedDiff(invalid))
     .some(issue => issue.code === 'DA_TEST_CONTEXT_MISSING'));
+});
+
+
+test('object methods named test are not treated as test registrations', t => {
+  const source = [
+    "import { test, reportTestContext } from '../testing/node-test.mjs';",
+    "test('sandbox helper is not a testcase', t => {",
+    "  reportTestContext(t, { initialState: {}, inputData: {}, intermediateGateResults: [], expected: {}, actual: {} });",
+    "  const registrations = [];",
+    "  const sandbox = {",
+    "    test(name, callback) { registrations.push({ name, callback }); }",
+    "  };",
+    "  assert.equal(typeof sandbox.test, 'function');",
+    "});"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'object method named test' },
+    inputData: { objectMethod: 'test(name, callback) {}', realRegistrations: 1 },
+    intermediateGateResults: [],
+    expected: { extractedRegistrations: 1, findings: 0 },
+    actual: { extractedRegistrations: 1, findings: 0 }
+  });
+  assert.equal(extractJsTestBlocks(source).length, 1);
+  assert.deepEqual(validateTestSource('quality/testing/example.test.mjs', source, asAddedDiff(source)), []);
+});
+
+test('Python test-looking definitions inside triple-quoted source fixtures are ignored', t => {
+  const source = [
+    "import unittest",
+    "from unittest_diagnostics import report_test_context, diagnostic_unittest_main",
+    "class InventoryRegressionTest(unittest.TestCase):",
+    "    def test_ast_fixture_sample_is_not_a_real_test(self):",
+    "        report_test_context(self, initial_state={}, input_data={}, gate_results=[], expected={}, actual={})",
+    "        example = '''",
+    "class VehiclePolicyTest(unittest.TestCase):",
+    "    def test_rejects_foreign_organization(self):",
+    "        pass",
+    "    def test_constant_policy_is_false(self):",
+    "        pass",
+    "'''",
+    "        self.assertIn('VehiclePolicyTest', example)",
+    "diagnostic_unittest_main()"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'Python triple-quoted source fixture' },
+    inputData: { realTestMethods: 1, exampleDefinitions: 2 },
+    intermediateGateResults: [],
+    expected: { discoveredMethods: ['test_ast_fixture_sample_is_not_a_real_test'], findings: 0 },
+    actual: { discoveredMethods: ['test_ast_fixture_sample_is_not_a_real_test'], findings: 0 }
+  });
+  assert.deepEqual(
+    pythonMethods(source).map(method => method.name),
+    ['test_ast_fixture_sample_is_not_a_real_test']
+  );
+  assert.deepEqual(validateTestSource('quality/testing/example_test.py', source, asAddedDiff(source)), []);
 });
