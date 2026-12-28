@@ -635,9 +635,9 @@ function firstLineFieldErrors(body, header, fields, optional = []) {
 // Run before publishing; this catches empty first-line values, aliases, stale
 // target/fingerprint and unreconciled adverse or malformed prior reports.
 export function validateReviewReportBody(s, body, updatedAt) {
-  const errors = firstLineFieldErrors(body, 'REVIEW-PROVENANCE-v2', fields2)
+  const errors = firstLineFieldErrors(body, 'REVIEW-PROVENANCE-v3', fields3)
   const candidate = validationComment(s, body, updatedAt)
-  const parsed = parseReviewV2(candidate)
+  const parsed = parseReviewV3(candidate)
   if (!parsed) errors.push('REVIEW_REPORT_PARSER_REJECTED')
   if (parsed) {
     if (parsed.target !== REPO + ' PR #' + s.pr) errors.push('REVIEW_TARGET_MISMATCH')
@@ -672,9 +672,9 @@ export function validateReviewReportBody(s, body, updatedAt) {
 // Validate a proposed final GAP receipt against the exact current learning,
 // feedback and settled-CI bindings before publishing it.
 export function validateGapReportBody(s, body, updatedAt) {
-  const errors = firstLineFieldErrors(body, 'TASK-GAP-AUDIT-v3', gap3Fields)
+  const errors = firstLineFieldErrors(body, 'TASK-GAP-AUDIT-v4', gap4Fields)
   const candidate = validationComment(s, body, updatedAt)
-  const parsed = parseGapReportV3(candidate)
+  const parsed = parseGapReportV4(candidate)
   if (!parsed) errors.push('GAP_REPORT_PARSER_REJECTED')
   if (parsed) {
     if (parsed.target !== REPO + ' PR #' + s.pr) errors.push('GAP_TARGET_MISMATCH')
@@ -926,6 +926,7 @@ export function snapshotPayload(s, inventory = feedbackInventory(s)) {
     reviewFingerprint: reviewDiffFingerprint(s),
     reviewDiffFileCount: s.prFiles.length,
     reviewDiagnostics: reviewEvidence.diagnostics,
+    gapDiagnostics: gapStateDiagnostics(s),
     ci: s.ci, reports: evaluation.reports, failures: evaluation.failures
   }
 }
