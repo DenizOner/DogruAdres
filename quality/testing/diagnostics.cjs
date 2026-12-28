@@ -335,8 +335,10 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   try{const content=fs.readFileSync(absolute,'utf8');cached={mtimeMs:stat.mtimeMs,size:stat.size,content,lines:content.split(/\r?\n/)};sourceContextCache.set(absolute,cached);if(sourceContextCache.size>500)sourceContextCache.delete(sourceContextCache.keys().next().value);}
   catch(error){return{...fallback,reason:redactString(error.message)};}
  }
- const original=cached.content,masked=contextMaskSource(original),lines=cached.lines;
- const allBlocks=contextCallBlocks(original,masked,['describe','suite','test','it','beforeEach','beforeAll','afterEach','afterAll']);
+ const original=cached.content,lines=cached.lines;
+ if(!cached.masked)cached.masked=contextMaskSource(original);
+ if(!cached.callBlocks)cached.callBlocks=contextCallBlocks(original,cached.masked,['describe','suite','test','it','beforeEach','beforeAll','afterEach','afterAll']);
+ const masked=cached.masked,allBlocks=cached.callBlocks;
  const testBlocks=allBlocks.filter(block=>/^(?:test|it)(?:\.|$)/.test(block.name));
  const requestedName=String(testName||'').split(/\s+›\s+/).pop().trim();
  let testBlock=testBlocks.find(block=>block.line===sourceLine);
