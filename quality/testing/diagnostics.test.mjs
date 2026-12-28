@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import{test,reportTestContext,reportGateResult}from'./node-test.mjs';
+import test from 'node:test';
+import { reportTestContext, reportGateResult } from './node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
 test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
