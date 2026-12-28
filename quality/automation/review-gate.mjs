@@ -97,8 +97,11 @@ function taskBoundAuditReply(c, s, expectedStage = null) {
   const responseAt = Date.parse(timestamp(c))
   return (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
+    // The request's own PR/HEAD/base identity is immutable history.
+    // Do not require it to equal today's HEAD/base: a late answer to an older
+    // task remains audit history, not newly-created human feedback.
     return meta?.stage === stage && meta.requestKey === requestKey &&
-      meta.pr === s.pr && meta.head === s.head && meta.base === s.base &&
+      meta.pr === s.pr && sha(meta.head) && sha(meta.base) &&
       Date.parse(meta.issuedAt) <= responseAt
   })
 }
