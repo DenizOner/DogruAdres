@@ -2474,3 +2474,99 @@ jobs:
           path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
           if-no-files-found: ignore
           retention-days: 7
+
+
+  b14-audit-timeline-pg16:
+    needs: static
+    # This integration suite was previously inventoried but never selected by
+    # the API Jest TEST_TYPE globs. Run it against a dedicated disposable DB.
+    if: \${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.static.outputs.docs_only != 'true' }}
+    name: B14 Audit Timeline — isolated PostgreSQL 16
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: b14_user
+          POSTGRES_PASSWORD: ci-b14-disposable-only-not-a-secret
+          POSTGRES_DB: b14_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U b14_user -d b14_test_db"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Prepare isolated B14 runtime secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB_URL='postgres://b14_user:ci-b14-disposable-only-not-a-secret@127.0.0.1:5432/b14_test_db'
+          echo "::add-mask::$DB_URL"
+          {
+            echo "DATABASE_URL=$DB_URL"
+            echo "B14_DATABASE_URL=$DB_URL"
+            echo "NODE_ENV=test"
+            echo "CI=true"
+            echo "MERCUR_DISABLE_TELEMETRY=true"
+            echo "MERCUR_TELEMETRY_FORCE_ENABLED=false"
+            echo "DOGRUADRES_IDENTITY_ENABLED=false"
+            echo "MEDUSA_WORKER_MODE=shared"
+            echo "STORE_CORS=http://127.0.0.1:19040"
+            echo "ADMIN_CORS=http://127.0.0.1:19040"
+            echo "VENDOR_CORS=http://127.0.0.1:19040"
+            echo "AUTH_CORS=http://127.0.0.1:19040"
+            echo "FILE_BACKEND_URL=http://127.0.0.1:19040/static"
+            echo "STOREFRONT_URL=https://store.example.invalid"
+          } >> "$GITHUB_ENV"
+          for name in JWT_SECRET COOKIE_SECRET DOGRUADRES_INVITATION_SECRET DOGRUADRES_MFA_ENCRYPTION_KEY DOGRUADRES_AUDIT_CURSOR_KEY; do
+            value="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('base64url'))")"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+          done
+      - name: Migrate the task-owned disposable PostgreSQL 16 database
+        working-directory: packages/api
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          MIGRATION_LOG="$RUNNER_TEMP/b14-medusa-migrate.log"
+          if ! timeout 600s bunx medusa db:migrate --skip-links --skip-search --skip-scripts --all-or-nothing 2>&1 | tee "$MIGRATION_LOG"; then
+            echo "::error::B14 disposable PostgreSQL 16 migration failed."
+            exit 1
+          fi
+          echo "PASS: B14 migration completed on the disposable b14_test_db as b14_user."
+      - name: Run B14 audit timeline Jest integration suite with diagnostics
+        working-directory: packages/api
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: --experimental-vm-modules
+        run: |
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --runTestsByPath integration-tests/session-vertical/audit-timeline.integration.test.ts --forceExit
+      - name: Upload B14 machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-\${{ github.run_id }}-\${{ github.job }}-\${{ github.run_attempt }}
+          path: \${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
