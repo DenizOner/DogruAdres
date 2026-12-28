@@ -33,14 +33,16 @@ class DogruAdresJestDiagnosticsReporter {
   onTestCaseStart(test, testCase) {
     const key = test.path + '::' + testCase.fullName;
     const testId = diagnostics.stableTestId(test.path, testCase.fullName);
+    const sourceContext = diagnostics.sourceScenarioContext(test.path, testCase.fullName, testCase.location?.line ?? null);
     this.caseIds.set(key, testId);
     diagnostics.appendRecord('TEST_CASE_START', {
       runner: 'jest',
       testId,
       testName: testCase.fullName,
       testFile: test.path,
-      initialState: diagnostics.runtimeSnapshot(),
-      inputData: { testName: testCase.fullName, testFile: test.path },
+      scenario: { name: testCase.fullName, source: 'jest-test-case-and-source-index', file: test.path, sourceContext },
+      initialState: { ...diagnostics.runtimeSnapshot(), sourceContext },
+      inputData: { testName: testCase.fullName, testFile: test.path, sourceContext },
       intermediateGateResults: [],
       expected: { status: 'PASS' },
       actual: { status: 'RUNNING' }
@@ -57,6 +59,7 @@ class DogruAdresJestDiagnosticsReporter {
         : item.status === 'todo' ? 'TODO' : 'FAIL';
       const errors = (item.failureDetails || []).map(error => diagnostics.serializeError(error));
       const firstError = errors[0] || null;
+      const sourceContext = diagnostics.sourceScenarioContext(test.testFilePath, testName, item.location?.line ?? null);
 
       diagnostics.appendRecord('TEST_CASE_' + status, {
         runner: 'jest',
@@ -65,8 +68,9 @@ class DogruAdresJestDiagnosticsReporter {
         testFile: test.testFilePath,
         status,
         durationMs: item.duration ?? null,
-        initialState: diagnostics.runtimeSnapshot(),
-        inputData: { testName, testFile: test.testFilePath },
+        scenario: { name: testName, source: 'jest-test-case-and-source-index', file: test.testFilePath, sourceContext },
+        initialState: { ...diagnostics.runtimeSnapshot(), sourceContext },
+        inputData: { testName, testFile: test.testFilePath, sourceContext },
         intermediateGateResults: [{
           gate: 'jest-testcase-result',
           expected: { status: 'PASS' },
