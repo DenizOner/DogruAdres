@@ -158,5 +158,7 @@ def install_unittest_assertion_diagnostics():
             return wrapped
         setattr(unittest.TestCase, name, make_wrapper(name, original))
 
+install_unittest_assertion_diagnostics()
+
 def diagnostic_unittest_main(*,module="__main__",**kwargs):
  kwargs.setdefault("testRunner",DiagnosticTextTestRunner);return unittest.main(module=module,**kwargs)

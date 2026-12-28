@@ -4,10 +4,10 @@ DoğruAdres testleri ortak da-test-diagnostic-v1 şemasını kullanır. CI test 
 
 ## Kapsam
 
-- Node node:test: node-test.mjs adaptörü ve özel reporter; test başlangıcı, geçişi, başarısızlığı, atlanması ve assertion hata nesnesi kaydedilir.
-- Jest: jest-diagnostics-reporter.cjs suite/test-case sonuçlarını ve Jest failure ayrıntılarını toplar. API Jest config'i bunu varsayılan reporter yanında çalıştırır.
-- Bun test: runner.mjs, Bun JUnit reporter'ını etkinleştirir ve her testcase sonucunu JSONL şemasına dönüştürür.
-- Python unittest: unittest_diagnostics.py başlangıç/sonuç, traceback ve açıkça bildirilen test bağlamını yazar.
+- Node node:test: runner `--import` ile node-preload.mjs yükler; bütün `node:assert` / `node:assert/strict` çağrıları GATE_RESULT üretir. node-test.mjs adaptörü ek test bağlamını, özel reporter test-vakası başlangıç ve bitişini kaydeder.
+- Jest: jest-diagnostics-setup.cjs her test başlangıcını, `expect()` matcher sarmalayıcısı her matcher kararını ve jest-diagnostics-reporter.cjs test-vakası bitişi/hata ayrıntılarını toplar. API Jest config'i setup ve reporter'ı varsayılan reporter yanında çalıştırır.
+- Bun test: runner.mjs `--preload bun-preload.mjs` yükler. `aroundEach` gerçek test callback'ini sarar; başlangıç, bitiş, sonuç ve hata bilgisi kaydedilir. `expect` matcher prototipleri de GATE_RESULT üretir. JUnit raporu ek doğrulama olarak aynı şemaya dönüştürülür.
+- Python unittest: unittest_diagnostics.py başlangıç/sonuç ve traceback'i yazar; `TestCase.assert*` çağrıları otomatik GATE_RESULT üretir. `assertRaises` / `assertLogs` gibi context manager assertion'ları da çıkışta kaydedilir.
 - Tekil gerçek kabul komutları (PostgreSQL, browser, k6, Stryker vb.): komut/ortam, terminal PASS/FAIL/BLOCKED/SKIP gate satırları, gerçek exit code ve stdout/stderr hata bağlamı toplanır. Bu kayıtlar gerçek kabul kanıtının yerine geçmez.
 
 ## Yeni test yazma kuralı
