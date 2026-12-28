@@ -160,7 +160,7 @@ function createDiagnosticTest(register,options={}){
 function reportTestContext(testContext,details={}){
  const payload={initialState:details.initialState??runtimeSnapshot(),inputData:details.inputData??null,
  intermediateGateResults:details.intermediateGateResults||details.gateResults||[],expected:details.expected??null,actual:details.actual??null,context:details.context||null};
- const context=storage.getStore();if(context){context.reportedContext=true;context.declaredContext=payload;context.scenario={...(context.scenario||{}),...(details.scenario||{}),name:details.scenario?.name||context.name,source:details.scenario?.source||'explicit-reportTestContext'};if(Array.isArray(payload.intermediateGateResults))context.gateResults.push(...payload.intermediateGateResults.map(snapshot));}appendRecord('TEST_CONTEXT',{...(context?{}:{testName:testContext?.fullName||testContext?.name||null}),...payload});
+ const context=storage.getStore();if(context){context.reportedContext=true;context.declaredContext=payload;context.scenario={...(context.scenario||{}),...(details.scenario||{}),name:details.scenario?.name||context.name,source:details.scenario?.source||'explicit-reportTestContext'};}appendRecord('TEST_CONTEXT',{...(context?{}:{testName:testContext?.fullName||testContext?.name||null}),...payload});
  if(typeof testContext?.diagnostic==='function')try{testContext.diagnostic('DA_TEST_CONTEXT:'+JSON.stringify(snapshot(payload)));}catch{/* supplemental */}
 }
 function reportGateResult(gate,expected,actual,details={}){
@@ -260,6 +260,56 @@ function createDiagnosticAssert(assertionLibrary, options = {}) {
   });
 }
 
+function instrumentExpectTree(tree,context,actual,matcherPath=[],options={}){
+ return new Proxy(tree,{
+  get(target,property){
+   const member=Reflect.get(target,property,target);
+   if(['not','resolves','rejects','soft','poll'].includes(String(property)))return instrumentExpectTree(member,context,actual,[...matcherPath,String(property)],options);
+   if(typeof member!=='function')return member;
+   return(...args)=>withTestContext(context,()=>{
+    const method=[...matcherPath,String(property)].join('.'),expected=args.length?args[0]:null,started=Date.now();
+    appendRecord('ASSERTION_BEGIN',{runner:options.runner||context.runner,method,expected,actual},options);
+    const complete=value=>{
+     appendRecord('ASSERTION_PASS',{runner:options.runner||context.runner,method,durationMs:Date.now()-started},options);
+     appendRecord('GATE_RESULT',{runner:options.runner||context.runner,gate:'assertion:'+method,status:'PASS',expected,actual},options);
+     return value;
+    };
+    const fail=error=>{
+     const serialized=serializeError(error),resolvedExpected=serialized.expected??expected,resolvedActual=serialized.actual??actual;
+     appendRecord('ASSERTION_FAIL',{runner:options.runner||context.runner,method,durationMs:Date.now()-started,expected:resolvedExpected,actual:resolvedActual,error:serialized},options);
+     appendRecord('GATE_RESULT',{runner:options.runner||context.runner,gate:'assertion:'+method,status:'FAIL',expected:resolvedExpected,actual:resolvedActual,error:serialized},options);
+     throw error;
+    };
+    try{const result=Reflect.apply(member,target,args);return result&&typeof result.then==='function'?result.then(complete,fail):complete(result);}catch(error){return fail(error);}
+   });
+  }
+ });
+}
+function createDiagnosticExpect(expectationFactory,options={}){
+ if(typeof expectationFactory!=='function')throw new TypeError('A callable expect factory is required');
+ return new Proxy(expectationFactory,{
+  apply(target,thisArg,args){
+   const inherited=storage.getStore(),resolved=typeof options.resolveContext==='function'?options.resolveContext():{};
+   const name=resolved.testName||inherited?.name||'unnamed test';
+   const file=resolved.testFile||inherited?.file||null;
+   const context=inherited||{
+    id:resolved.testId||stableTestId(file,name,resolved.line??null),name:redactString(name),file,line:resolved.line??null,
+    runner:options.runner||'unknown',scenario:{name:redactString(name),source:'framework-test-name',file,line:resolved.line??null},
+    gateResults:[],lastGateResult:null,reportedContext:false,
+    automaticContext:{scenario:{name:redactString(name),source:'framework-test-name',file},initialState:runtimeSnapshot(),
+     inputData:{scenarioName:redactString(name),testName:redactString(name),testFile:file,captureSource:'framework-test-state',declared:false},
+     intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}}
+   };
+   const expectation=Reflect.apply(target,thisArg,args);
+   return instrumentExpectTree(expectation,context,args[0],[],options);
+  },
+  get(target,property){
+   const value=Reflect.get(target,property,target);
+   return typeof value==='function'?value.bind(target):value;
+  }
+ });
+}
+
 function createTestContext(fields = {}) {
  return {
   id: fields.id || crypto.randomUUID(),
@@ -330,4 +380,4 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  return assertionLibrary;
 }
 
-module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,stableTestId,createDiagnosticTest,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
+module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,stableTestId,createDiagnosticTest,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
