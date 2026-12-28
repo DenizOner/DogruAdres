@@ -349,7 +349,18 @@ function contextDescribeLiteral(raw,key){
  const value=String(raw||'').trim();
  if(SECRET_KEY.test(String(key||'')))return'[REDACTED]';
  if(/^(['"])[\s\S]*\1$/.test(value))return redactString(value.slice(1,-1)).slice(0,120);
- if(/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value))return Number(value);
+ if(/^-?(?:\d[\d_]*\.?[\d_]*|\.[\d_]+)(?:e[+-]?\d[\d_]*)?$/i.test(value)){
+  const numeric=Number(value.replace(/_/g,''));
+  return Number.isFinite(numeric)?numeric:undefined;
+ }
+ if(/^0[xob][\da-f_]+n?$/i.test(value)){
+  try{
+   const normalized=value.replace(/_/g,'').replace(/n$/i,'');
+   const integer=BigInt(normalized);
+   return integer<=BigInt(Number.MAX_SAFE_INTEGER)&&integer>=BigInt(Number.MIN_SAFE_INTEGER)
+    ?Number(integer):integer.toString()+'n';
+  }catch{return undefined;}
+ }
  if(value==='true')return true;if(value==='false')return false;if(value==='null')return null;
  return undefined;
 }
@@ -360,6 +371,17 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
  while(start<end&&/\s/.test(source[start]))start++;
  while(end>start&&/\s/.test(source[end-1]))end--;
  if(start>=end)return[];
+ const originalCode=masked.slice(start,end).trim();
+ const assertion=originalCode.match(/\s+as\s+(?:const|any|unknown|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:<[^>]*>)?(?:\[\])?)\s*$/);
+ if(assertion){
+  const assertedEnd=start+assertion.index;
+  return contextSafeLiteralEvidence(source,masked,start,assertedEnd,basePath,depth);
+ }
+ const openIndex=start+(masked.slice(start,end).length-masked.slice(start,end).trimStart().length);
+ if(masked[openIndex]==='('){
+  const close=contextMatchingDelimiter(masked,openIndex,'(',')');
+  if(close===end-1)return contextSafeLiteralEvidence(source,masked,openIndex+1,close,basePath,depth);
+ }
  const raw=source.slice(start,end),code=masked.slice(start,end).trim();
  if(!raw)return[];
  const originalStart=start,rawFirst=raw[0];
@@ -644,6 +666,21 @@ function contextBindingEvidence(source,masked,start,end,scope){
  }
  for(const match of region.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\b/g)){
   bindings.push({name:match[1],line:source.slice(0,start+match.index).split(/\r?\n/).length,scope,declarationKind:'class-declaration',kind:'class'});
+ }
+ // Direct property assignments form real scenario inputs too.
+ const assignmentPattern=/\b([A-Za-z_$][\w$]*(?:(?:\.[A-Za-z_$][\w$]*)|(?:\[[^\]\n]+\]))*)\s*(?<![=!<>])=(?!=|>)/g;
+ for(const match of region.matchAll(assignmentPattern)){
+  const before=region.slice(Math.max(0,match.index-16),match.index);
+  if(/\b(?:const|let|var)\s*$/.test(before))continue;
+  const left=match[1];
+  const rhsStart=start+match.index+match[0].length;
+  const rhsEnd=contextStatementEnd(masked,rhsStart,end);
+  const safeLiteralValues=contextSafeLiteralEvidence(source,masked,rhsStart,rhsEnd,'assignment:'+left);
+  if(!safeLiteralValues.length)continue;
+  const line=source.slice(0,start+match.index).split(/\r?\n/).length;
+  bindings.push({name:left,line,scope,declarationKind:'scenario-assignment',kind:'assignment-expression',safeLiteralValues});
+  assignmentPattern.lastIndex=Math.max(assignmentPattern.lastIndex,rhsEnd-start+1);
+  if(bindings.length>=200)break;
  }
  return bindings.slice(0,200);
 }
