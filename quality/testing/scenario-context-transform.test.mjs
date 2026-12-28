@@ -136,8 +136,17 @@ test('runtime fixture values are propagated into a testcase terminal record', as
   );
   wrapped('runtime fixture capture contract', () => {
     diagnostics.captureScenarioBindings(
-      { phase: 'CALLBACK_ENTRY', sourceLine: 1, captureId: 'capture-regression' },
-      { fixture: () => ({ id: 'runtime-fixture-955', state: 'ready' }) }
+      {
+        phase: 'CALLBACK_ENTRY',
+        sourceLine: 1,
+        captureId: 'capture-regression',
+        callbackParameterNames: ['caseInput', 'expected']
+      },
+      {
+        fixture: () => ({ id: 'runtime-fixture-955', state: 'ready' }),
+        caseInput: () => ({ id: 'parameter-row-955', quantity: 2 }),
+        expected: () => true
+      }
     );
   });
   await registrations[0].callback();
@@ -152,4 +161,6 @@ test('runtime fixture values are propagated into a testcase terminal record', as
   assert.ok(terminal, 'captured testcase must emit a terminal summary');
   assert.equal(terminal.scenarioContextCompleteness.domainFixtureValues, 'RUNTIME_CAPTURED');
   assert.equal(terminal.initialState.fixtureBindings.fixture.value.id, 'runtime-fixture-955');
+  assert.equal(terminal.inputData.callbackArguments.caseInput.value.id, 'parameter-row-955');
+  assert.equal(terminal.inputData.callbackArguments.expected.value, true);
 });
