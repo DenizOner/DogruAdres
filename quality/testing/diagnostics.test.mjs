@@ -772,3 +772,49 @@ test('shared terminal adapter emits a complete scenario report for each testcase
   assert.ok(report.intermediateGateResults.some(gate => gate.gate === 'synthetic-approval-gate'));
   assert.equal(report.actual.status, 'PASS');
 });
+
+test('standalone RUN_FINISH emits a complete scenario report', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'synthetic standalone command state', commandMode: true },
+    inputData: { command: 'validate', arguments: ['--dry-run'], requestId: 'synthetic-run-finish' },
+    intermediateGateResults: [
+      { gate: 'synthetic-command-gate', expected: 'ready', actual: 'ready', status: 'PASS' }
+    ],
+    expected: { exitCode: 0, allGates: 'PASS' },
+    actual: { exitCode: 0, allGates: 'PASS' }
+  });
+
+  const context = diagnostics.createTestContext({
+    id: 'synthetic-run-finish-scenario-report',
+    name: 'synthetic standalone command scenario',
+    file: 'synthetic-standalone-command.test.mjs'
+  });
+  diagnostics.withTestContext(context, () => diagnostics.appendRecord('RUN_FINISH', {
+    testId: context.id,
+    testName: context.name,
+    testFile: context.file,
+    status: 'PASS',
+    initialState: { commandMode: true, fixture: 'synthetic standalone command state' },
+    inputData: { command: 'validate', arguments: ['--dry-run'] },
+    intermediateGateResults: [
+      { gate: 'synthetic-command-gate', expected: 'ready', actual: 'ready', status: 'PASS' }
+    ],
+    expected: { exitCode: 0, allGates: 'PASS' },
+    actual: { exitCode: 0, allGates: 'PASS' }
+  }, { runner: 'standalone-scenario-report-self-test' }));
+
+  const records = readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE, 'utf8')
+    .split(/\\r?\\n/).filter(Boolean).map(line => JSON.parse(line));
+  const report = records.findLast(record =>
+    record.event === 'TEST_SCENARIO_REPORT' &&
+    record.testId === 'synthetic-run-finish-scenario-report'
+  );
+  assert.ok(report);
+  assert.equal(report.scenarioReportSchema, 'da-test-scenario-report-v1');
+  assert.equal(report.reportStatus, 'COMPLETE');
+  assert.deepEqual(report.reportMissingSections, []);
+  assert.equal(report.scenario.name, 'synthetic standalone command scenario');
+  assert.deepEqual(report.expected, { exitCode: 0, allGates: 'PASS' });
+  assert.deepEqual(report.actual, { exitCode: 0, allGates: 'PASS' });
+  assert.equal(report.intermediateGateResults[0].gate, 'synthetic-command-gate');
+});
