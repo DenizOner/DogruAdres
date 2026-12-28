@@ -1071,19 +1071,30 @@ export function currentReviewReport(s) {
     .filter(c => trustedAuditAuthor(c) && reportLike(c))
     .map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
     .filter(({ c, r }) => {
-      if (r?.target === REPO + ' PR #' + s.pr) return r.HEAD_SHA === s.head && r.base_SHA === s.base
+      if (r?.target === REPO + ' PR #' + s.pr)
+        return r.HEAD_SHA === s.head && r.base_SHA === s.base
       const body = String(c.body ?? '')
       return body.includes('HEAD_SHA: ' + s.head) && body.includes('base_SHA: ' + s.base)
     })
     .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
-  if (!rows.length) return null
-  const { c, r } = rows[0]
+
+  // Reports for an older feedback/request identity remain immutable history,
+  // but must not freeze the state machine. A changed comment/inline thread
+  // creates a new request key; the orchestrator then issues one fresh task.
+  // A malformed report carrying the exact active key is still surfaced as
+  // INVALID, so bad agent output cannot silently advance the gate.
+  const requestKey = qualityRequestKey(s, 'review')
+  if (!hasQualityRequest(s, 'review', requestKey)) return null
+  const matchingRows = rows.filter(({ c, r }) => {
+    if (r?.schema === 'REVIEW-PROVENANCE-v3') return r.request_key === requestKey
+    if (r) return false
+    const lines = String(c.body ?? '').split(/\r?\n/)
+    return lines.includes('request_key: ' + requestKey)
+  })
+  if (!matchingRows.length) return null
+  const { c, r } = matchingRows[0]
   if (!r) return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
-    reason: 'A current-HEAD report exists but does not satisfy the required schema.' }
-  if (r.schema === 'REVIEW-PROVENANCE-v3' &&
-      (r.request_key !== qualityRequestKey(s, 'review') || !hasQualityRequest(s, 'review', r.request_key)))
-    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
-      reason: 'The Review report is not bound to the current exact task request. Correct it using the current request key.' }
+    reason: 'A report for the current Review request exists but does not satisfy the required schema.' }
   if (r.verdict === 'PASS' && !reviewStateResult(s).diagnostics.valid)
     return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
       reason: 'The Review PASS does not currently satisfy all report, feedback, finding-ledger and exact-revision checks.' }
@@ -1095,19 +1106,28 @@ export function currentGapReport(s) {
     .map(c => ({ c, r: gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
       gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c) }))
     .filter(({ c, r }) => {
-      if (r?.target === REPO + ' PR #' + s.pr) return r.HEAD_SHA === s.head && r.base_SHA === s.base
+      if (r?.target === REPO + ' PR #' + s.pr)
+        return r.HEAD_SHA === s.head && r.base_SHA === s.base
       const body = String(c.body ?? '')
       return body.includes('HEAD_SHA: ' + s.head) && body.includes('base_SHA: ' + s.base)
     })
     .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
-  if (!rows.length) return null
-  const { c, r } = rows[0]
+
+  // A new CI/checkpoint or feedback fingerprint supersedes the old GAP request.
+  // Keep its receipt in the audit history, but issue a new exact-task request
+  // instead of freezing the orchestrator on an obsolete report.
+  const requestKey = qualityRequestKey(s, 'gap')
+  if (!hasQualityRequest(s, 'gap', requestKey)) return null
+  const matchingRows = rows.filter(({ c, r }) => {
+    if (r?.schema === 'TASK-GAP-AUDIT-v4') return r.request_key === requestKey
+    if (r) return false
+    const lines = String(c.body ?? '').split(/\r?\n/)
+    return lines.includes('request_key: ' + requestKey)
+  })
+  if (!matchingRows.length) return null
+  const { c, r } = matchingRows[0]
   if (!r) return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
-    reason: 'A current-HEAD report exists but does not satisfy the required schema.' }
-  if (r.schema === 'TASK-GAP-AUDIT-v4' &&
-      (r.request_key !== qualityRequestKey(s, 'gap') || !hasQualityRequest(s, 'gap', r.request_key)))
-    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
-      reason: 'The GAP report is not bound to the current exact task request. Correct it using the current request key.' }
+    reason: 'A report for the current GAP request exists but does not satisfy the required schema.' }
   if (r.verdict === 'GAP PASS' && !gapStateResult(s).diagnostics.valid)
     return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
       reason: 'The GAP PASS does not currently satisfy all report, feedback, learning, CI, finding-ledger and exact-revision checks.' }
