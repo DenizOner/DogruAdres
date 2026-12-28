@@ -188,5 +188,26 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertIsInstance(last_record["inputData"]["observedGateInputs"], list)
         self.assertEqual(last_record["inputData"]["observedGateInputs"][0]["gate"], "assertion:assertEqual")
 
+    def test_fixture_snapshot_is_taken_after_setup_before_test_body_mutates_it(self):
+        class SetupFixtureCase(unittest.TestCase):
+            def setUp(self):
+                self.business_input = {"phase": "after-setUp", "id": "synthetic-entry"}
+            def test_mutates_fixture_without_assertions(self):
+                self.business_input["phase"] = "inside-test-body"
+        fixture = SetupFixtureCase("test_mutates_fixture_without_assertions")
+        result = DiagnosticTextTestResult(stream=io.StringIO(), descriptions=False, verbosity=0)
+        records = []
+        with patch("unittest_diagnostics._append",
+                   side_effect=lambda event, fields=None: records.append((event, fields or {}))):
+            fixture.run(result)
+        snapshot = next(fields for event, fields in records if event == "TEST_FIXTURE_SNAPSHOT")
+        self.assertEqual(snapshot["capturePhase"], "AFTER_SET_UP_BEFORE_TEST_METHOD")
+        self.assertEqual(snapshot["initialState"]["fixtureStateAtTestEntry"]["business_input"]["phase"], "after-setUp")
+        terminal = next(fields for event, fields in records if event == "TEST_CASE_PASS")
+        self.assertEqual(terminal["initialState"]["fixtureStateAtTestEntry"]["business_input"]["phase"], "after-setUp")
+        self.assertEqual(terminal["inputData"]["testFixtureAtTestEntry"]["business_input"]["id"], "synthetic-entry")
+        self.assertEqual(terminal["diagnosticSummary"]["omittedGateResults"], 0)
+
+
 if __name__ == "__main__":
     diagnostic_unittest_main(verbosity=2)
