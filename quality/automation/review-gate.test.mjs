@@ -846,7 +846,7 @@ test('source-only preflight skips CI reads when no trusted GAP receipt needs CI 
   const assessment = {
     pr: inventory.pr, head: inventory.head, base: inventory.base,
     feedbackVersion: inventory.feedbackVersion, mode: 'normal',
-    dispositions: inventory.items.map(item => ({
+    dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key, status: 'informational', evidence: 'No actionable review finding exists in this item.'
     }))
   }
@@ -859,7 +859,7 @@ test('source-only preflight skips CI reads when no trusted GAP receipt needs CI 
   const readyAssessment = {
     pr: readyInventory.pr, head: readyInventory.head, base: readyInventory.base,
     feedbackVersion: readyInventory.feedbackVersion, mode: 'normal',
-    dispositions: readyInventory.items.map(item => ({
+    dispositions: readyInventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key, status: 'informational', evidence: 'No actionable review finding exists in this item.'
     }))
   }
@@ -1294,7 +1294,7 @@ test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
     base: inventory.base,
     feedbackVersion: inventory.feedbackVersion,
     mode: 'normal',
-    dispositions: inventory.items.map(entry => ({
+    dispositions: inventory.items.filter(entry => !entry.automaticDisposition).map(entry => ({
       key: entry.key,
       version: entry.version,
       status: entry.adverse ? 'fixed' : 'informational',
@@ -1975,7 +1975,7 @@ test('final check accepts UNVERIFIED review and GAP identity; confirmed same-exe
     base: inventory.base,
     feedbackVersion: inventory.feedbackVersion,
     mode: 'normal',
-    dispositions: inventory.items.map(item => ({
+    dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key,
       version: item.version,
       status: item.adverse ? 'fixed' : 'informational',
@@ -3015,7 +3015,7 @@ test('assessment validation contract uses status, not learning disposition', () 
   const assessment = {
     pr: s.pr, head: s.head, base: s.base, feedbackVersion: inventory.feedbackVersion,
     mode: 'normal',
-    dispositions: inventory.items.map(item => ({
+    dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key, version: item.version, status: 'not-a-defect',
       evidence: 'Current source and feedback were inspected; no open finding remains.'
     }))
