@@ -185,7 +185,7 @@ export function parseQualityRequestComment(comment) {
     if (meta?.schema !== QUALITY_REQUEST_SCHEMA || !['review','gap'].includes(meta.stage) ||
         !Number.isSafeInteger(meta.pr) || meta.pr < 1 || !sha(meta.head) || !sha(meta.base) ||
         !/^[a-f0-9]{64}$/.test(meta.requestKey) ||
-        !Number.isSafeInteger(meta.attempt) || meta.attempt < 1 || meta.attempt > 2 ||
+        !Number.isSafeInteger(meta.attempt) || meta.attempt < 1 || meta.attempt > 3 ||
         !time(meta.issuedAt)) return null
     return meta
   } catch { return null }
