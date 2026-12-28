@@ -1182,9 +1182,9 @@ test('trusted ordinary feedback invalidates final learning until reanalysis', ()
   blocked(s,'PR-READY-08')
   const fresh = good()
   fresh.comments.push({...feedback,author_association:'NONE'})
-  const item = feedbackSourceInventory(fresh).items.find(x => x.key === 'conversation:31')
+  const externalItem = feedbackSourceInventory(fresh).items.find(x => x.key === 'conversation:31')
   fresh.comments[0] = reviewFor(fresh, {
-    feedback_dispositions: JSON.stringify([{ key:item.key, version:item.version, status:'informational',
+    feedback_dispositions: JSON.stringify([{ key:externalItem.key, version:externalItem.version, status:'informational',
       evidence:'External feedback was reviewed and does not establish an actionable defect.' }])
   }, 32, late)
   restampGap(fresh)
