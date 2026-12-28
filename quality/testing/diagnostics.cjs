@@ -11,7 +11,16 @@ function getTestLedger(testId,seed={}) {
  if(!key)return null;
  let ledger=testLedgers.get(key);
  if(!ledger){
-  ledger={...seed,id:key,gateResults:Array.isArray(seed.gateResults)?seed.gateResults:[],lastGateResult:seed.lastGateResult||null};
+  // Keep the AsyncLocalStorage context itself as the ledger. A shallow copy
+  // causes declaration flags (for example fixtureStateDeclared) to diverge
+  // when the adapter deliberately resets them after its entry declaration.
+  // Runtime hook/matcher captures then update one object while terminal
+  // records read the stale copy. Reusing this mutable per-test object keeps
+  // callback, hook, matcher and terminal evidence on the same lifecycle.
+  ledger=seed&&typeof seed==='object'?seed:{};
+  ledger.id=key;
+  if(!Array.isArray(ledger.gateResults))ledger.gateResults=[];
+  if(ledger.lastGateResult===undefined)ledger.lastGateResult=null;
   testLedgers.set(key,ledger);
  }else if(seed&&typeof seed==='object'&&seed!==ledger){
   for(const [name,value] of Object.entries(seed)){
