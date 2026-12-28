@@ -106,7 +106,10 @@ export function feedbackSourceInventory(s) {
     for (const c of records) {
       const body = String(c?.body ?? '')
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(body)
-      const trustedReceipt = trustedAuditAuthor(c) && (reportLike(c) || gapLike(c))
+      // Only structurally valid, trusted receipts are audit metadata. A
+      // malformed or forged report-shaped comment remains actionable feedback
+      // and must be explicitly adjudicated by the next independent report.
+      const trustedReceipt = trustedStructuredAuditReceipt(c)
       if (bot(c) || presentationOnlyStatusComment(c) || qualityControlComment(c) ||
           trustedReceipt || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
@@ -468,7 +471,18 @@ function findingRegistryCovers(prior, passing) {
     return ['RESOLVED','NOT_A_FINDING','ACCEPTED'].includes(replacement.status)
   })
 }
-function priorReceiptResolutionsAreComplete(candidate, reports) {
+function trustedStructuredAuditReceipt(c) {
+  if (!trustedAuditAuthor(c)) return false
+  if (report3Like(c)) return !!parseReviewV3(c)
+  if (report2Like(c)) return !!parseReviewV2(c)
+  if (reportLike(c)) return !!parseReview(c)
+  if (gap4Like(c)) return !!parseGapReportV4(c)
+  if (gap3Like(c)) return !!parseGapReportV3(c)
+  if (gap2Like(c)) return !!parseGapReportV2(c)
+  if (gapLike(c)) return !!parseGapReport(c)
+  return false
+}
+function priorReceiptResolutionsAreComplete(candidate, reports, s) {
   const { c, r } = candidate
   if (!r) return false
   const requested = resolveVersions(r.resolves)
@@ -479,10 +493,22 @@ function priorReceiptResolutionsAreComplete(candidate, reports) {
   const earlier = new Map(reports
     .filter(({ c: prior }) => time(prior.updated_at) &&
       Date.parse(c.updated_at) > Date.parse(prior.updated_at))
-    .map(({ c: prior, r: priorReport }) => [version(prior), priorReport]))
+    .map(({ c: prior, r: priorReport }) => [version(prior), { c: prior, r: priorReport }]))
+  const sourceItems = s ? feedbackSourceInventory(s).items : []
+  return requested.every(receiptVersion => {
+    const prior = earlier.get(receiptVersion)
+    if (!prior) return false
+    if (prior.r) return findingRegistryCovers(prior.r, r)
 
-  return requested.every(receiptVersion =>
-    earlier.has(receiptVersion) && findingRegistryCovers(earlier.get(receiptVersion), r))
+    // A malformed/forged report-shaped comment has no safely parseable finding
+    // registry. It is therefore included in source feedback, and the new
+    // receipt must carry an exact key+version disposition for that comment.
+    const source = sourceItems.find(item =>
+      item.key === 'conversation:' + prior.c.id || item.key === 'submitted:' + prior.c.id)
+    const disposition = source && r.feedbackDispositions?.find(entry =>
+      entry.key === source.key && entry.version === source.version)
+    return !!disposition && disposition.status !== 'awaiting-independent-confirmation'
+  })
 }
 function resolvedFindingLedgersAreContinuous(passes, reports) {
   return passes.every(({ c: pass, r }) => {
@@ -621,7 +647,7 @@ function reviewStateResult(s) {
       r.feedbackVersion === expectedFeedbackVersion && feedbackDispositionCoverage(s, r) &&
       r.request_key === qualityRequestKey(s, 'review') && hasQualityRequest(s, 'review', r.request_key) &&
       r.learningRecord && r.reviewFingerprint === expectedFingerprint && r.independence !== 'NOT_INDEPENDENT' &&
-      priorReceiptResolutionsAreComplete(candidate, parsed)
+      priorReceiptResolutionsAreComplete(candidate, parsed, s)
   }
   const passes = current.filter(validPass)
   const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
