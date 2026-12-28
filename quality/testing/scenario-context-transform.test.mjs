@@ -57,6 +57,42 @@ test('captures real outer fixture and test-local inputs from transformed callbac
   assert.ok(locals.some(record => record.bindings.actor?.role === 'seller'));
 });
 
+test('records real parameterized test data as callback input', async () => {
+  const rows = [{ id: 'case-955', expected: true }];
+  const source = [
+    "test.each(rows)('parameterized scenario', ({ id, expected }) => {",
+    "  const requestPayload = { id, enabled: expected };",
+    "  return requestPayload.enabled;",
+    "});"
+  ].join('\\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/parameterized.test.mjs');
+  let runCase;
+  function fakeTest() {}
+  fakeTest.each = values => (_name, callback) => { runCase = () => callback(values[0]); };
+  const captures = [];
+  const sandbox = {
+    test: fakeTest,
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: {
+      captureScenarioBindings(metadata, getters) {
+        const bindings = {};
+        for (const [name, getter] of Object.entries(getters)) {
+          try { bindings[name] = getter(); } catch {}
+        }
+        captures.push({ metadata, bindings });
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/parameterized.test.mjs' });
+  assert.equal(runCase(), true);
+  const entry = captures.find(record => record.metadata.phase === 'CALLBACK_ENTRY');
+  assert.deepEqual(entry.metadata.callbackParameterNames, ['id', 'expected']);
+  assert.equal(entry.bindings.id, 'case-955');
+  assert.equal(entry.bindings.expected, true);
+  assert.ok(captures.some(record => record.bindings.requestPayload?.id === 'case-955'));
+});
+
 test('does not rewrite expression-bodied callbacks or test-like comments', () => {
   const source = [
     "// test('comment only', () => { const fixture = 1; });",
