@@ -6,6 +6,8 @@ import diagnostics from './diagnostics.cjs';
 const require = createRequire(import.meta.url);
 const strictAssert = require('node:assert/strict');
 const assertModule = require('node:assert');
+const scenarioTransformer = require('./scenario-context-transform.cjs');
+globalThis.__DA_TEST_DIAGNOSTICS__ = diagnostics;
 
 // Bun-run standalone acceptance scripts use node:assert as well as Bun matchers.
 // Keep assertion outcomes attached to the runner's synthetic command scenario.
@@ -27,6 +29,26 @@ try {
     Bun.plugin({
       name: 'dogruadres-test-diagnostics',
       setup(build) {
+        build.onLoad({ filter: /\.(?:test|spec)\.[cm]?[jt]sx?$/i }, async ({ path }) => {
+          const sourcePath = String(path).split('?')[0];
+          if (/[\\/]node_modules[\\/]/.test(sourcePath) ||
+              sourcePath.endsWith('/quality/testing/bun-test.mjs') ||
+              sourcePath.endsWith('/quality/testing/scenario-context-transform.cjs')) return;
+          const original = await Bun.file(sourcePath).text();
+          const transformed = scenarioTransformer.instrumentTestSource(original, sourcePath);
+          if (!transformed.changed) return;
+          const extension = sourcePath.match(/\.([cm]?[jt]sx?)$/i)?.[1]?.toLowerCase() || 'ts';
+          const loader = extension.endsWith('tsx') ? 'tsx' :
+            extension.endsWith('jsx') ? 'jsx' :
+            extension.endsWith('ts') ? 'ts' : 'js';
+          diagnostics.appendRecord('BUN_TEST_SOURCE_CONTEXT_INSTRUMENTATION', {
+            status: 'PASS',
+            testFile: sourcePath,
+            callbacks: transformed.callbacks,
+            localBindingCheckpoints: transformed.localCaptures
+          }, { runner: process.env.DA_TEST_RUNNER || 'bun:test' });
+          return { contents: transformed.code, loader };
+        });
         build.onResolve(
           { filter: /^(?:test|bun:test)$/, namespace: 'bun' },
           ({ path, importer }) => {
