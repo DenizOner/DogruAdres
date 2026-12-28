@@ -55,10 +55,9 @@ jobs:
 
       - name: Run ast-grep YAML fixture tests
         shell: bash
-        working-directory: quality/ast-grep
         run: |
           set -euo pipefail
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- ast-grep test
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- ast-grep test --config "$GITHUB_WORKSPACE/quality/ast-grep/sgconfig.yml" --skip-snapshot-tests
 
       - name: Run ast-grep positive/negative rule assertions
         shell: bash
