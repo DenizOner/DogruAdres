@@ -159,6 +159,8 @@ Feedback inventory classes:
 
 Only a valid current PASS that resolves the exact receipt and all its stable findings may auto-dispose that audit-record item. Ordinary comments, findings, malformed/stale reports and unresolved threads retain explicit assessment.
 
+A malformed report-shaped reply with an exact `request_key` tied to a genuine GitHub Actions task is retained in the immutable Review/GAP receipt history but excluded from the source-feedback digest, so it cannot invalidate the task it is answering. A later report must explicitly reconcile that exact comment version with an extra `feedback_dispositions` object using `key: "conversation:<commentId>"` and `receipt_version: "<commentId>:<SHA-256(JSON.stringify([updated_at, body]))>"`; do not use `version` for this separate audit-receipt entry. A malformed or legacy report that is not bound to a genuine task remains ordinary source feedback and uses the normal 64-hex `version` disposition.
+
 **Zero unresolved review threads is mandatory.** Never resolve a thread, dismiss a review or edit away a finding to make the gate green. Fix it and reply with concrete evidence; use GitHub's ordinary resolution mechanism. Review status, thread state and feedback dispositions are separate conditions.
 
 Independence is based on actual execution separation/provenance, not the shared GitHub login or a model name. If evidence is unknown, report `UNVERIFIED`; that alone is non-blocking. Positive evidence that writer and reviewer were the same execution is a blocker.
