@@ -2501,6 +2501,16 @@ test('final check accepts UNVERIFIED review and GAP identity; confirmed same-exe
   blocked(collision, 'PR-READY-03')
 })
 
+test('a GAP report answering the active request with the wrong HEAD/base is explicitly blocked', () => {
+  const s = good()
+  const requestKey = qualityRequestKey(s, 'gap')
+  const report = gapFor(s, { HEAD_SHA:base }, 900, late)
+  assert.equal(parseGapReportV4(report)?.request_key, requestKey)
+  s.comments.push(report)
+  assert.equal(currentGapReport(s)?.verdict, 'INVALID')
+  blocked(s, 'PR-GAP-01')
+})
+
 test('GAP gate: only a positively identified same execution blocks; UNVERIFIED identity is informational', () => {
   const same = good()
   updateLatestGapComment(same, { writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
