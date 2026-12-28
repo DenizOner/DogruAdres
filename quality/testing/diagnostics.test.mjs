@@ -62,3 +62,62 @@ test('Node assertion adapter records expected and actual values without changing
  const failedGates=records.filter(record=>record.event==='GATE_RESULT'&&record.gate==='assertion:strictEqual'&&record.status==='FAIL');
  assert.equal(failedGates.length,0,'expected assertion failures must not become failed gates');
 });
+
+
+test('matcher gate evidence is attached to the owning testcase summary', async t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'synthetic matcher context' },
+    inputData: { scenario: 'payment status equality', actualStatus: 'succeeded' },
+    intermediateGateResults: [],
+    expected: { status: 'PASS', assertion: 'toEqual' },
+    actual: { status: 'PASS', assertion: 'toEqual' }
+  });
+
+  let registeredCallback;
+  const fakeRegister = (_title, callback) => {
+    registeredCallback = callback;
+    return 'registered';
+  };
+  const wrapped = diagnostics.createDiagnosticTest(fakeRegister, {
+    runner: 'diagnostic-self-test',
+    testFile: 'synthetic-matcher.test.mjs'
+  });
+  wrapped('payment succeeds after confirmation', async () => {
+    reportTestContext(null, {
+      scenario: { name: 'payment confirmation accepted', source: 'synthetic-fixture' },
+      initialState: { paymentIntent: { status: 'succeeded' } },
+      inputData: { paymentMethod: 'synthetic-card', amount: 2500, currency: 'TRY' },
+      intermediateGateResults: [],
+      expected: { status: 'succeeded' },
+      actual: { status: 'succeeded' }
+    });
+    const fakeExpect = actual => ({
+      toEqual(expected) {
+        assert.deepEqual(actual, expected);
+        return true;
+      }
+    });
+    const instrumentedExpect = diagnostics.createDiagnosticExpect(fakeExpect, {
+      runner: 'diagnostic-self-test'
+    });
+    instrumentedExpect({ status: 'succeeded' }).toEqual({ status: 'succeeded' });
+  });
+
+  await registeredCallback();
+  const records = readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE, 'utf8')
+    .trim().split(/\r?\n/).map(line => JSON.parse(line));
+  const terminal = records.find(record =>
+    record.event === 'TEST_CASE_PASS' &&
+    record.testName === 'payment succeeds after confirmation'
+  );
+  assert.ok(terminal, 'the synthetic testcase emits a terminal PASS record');
+  assert.equal(terminal.testFile, 'synthetic-matcher.test.mjs');
+  assert.equal(terminal.scenario.name, 'payment confirmation accepted');
+  const matcherGate = terminal.intermediateGateResults.find(gate =>
+    gate.gate === 'assertion:toEqual'
+  );
+  assert.ok(matcherGate, 'the assertion gate is present in the testcase summary');
+  assert.deepEqual(matcherGate.expected, { status: 'succeeded' });
+  assert.deepEqual(matcherGate.actual, { status: 'succeeded' });
+  assert.equal(terminal.diagnosticSummary.assertionCount, terminal.intermediateGateResults.length);
+});
