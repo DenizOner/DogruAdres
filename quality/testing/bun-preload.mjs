@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { aroundEach, expect } from 'bun:test';
 import diagnostics from './diagnostics.cjs';
 
 // Bun's supported expect API is stable across runners; keep this adapter
@@ -77,3 +77,93 @@ try {
     error: diagnostics.serializeError(error)
   }, { runner: 'bun:test' });
 }
+
+
+// Record the real per-test lifecycle. JUnit remains a secondary confirmation
+// report, but this hook captures initial state before the callback executes.
+aroundEach(async (runTest, context) => {
+  const task = context.task;
+  const testContext = diagnostics.createTestContext({
+    name: task.fullName || task.name || 'unnamed Bun test',
+    file: task.file?.filepath || null,
+    runner: 'bun:test'
+  });
+  const initialState = diagnostics.runtimeSnapshot();
+  const inputData = {
+    testName: testContext.name,
+    testFile: testContext.file,
+    taskName: task.name || null,
+    suite: task.suite?.name || null
+  };
+  const startedAt = Date.now();
+
+  return diagnostics.withTestContext(testContext, async () => {
+    diagnostics.appendRecord('TEST_CONTEXT_AUTO', {
+      initialState, inputData, intermediateGateResults: [],
+      expected: { status: 'PASS' }, actual: { status: 'RUNNING' }
+    }, { runner: 'bun:test' });
+    diagnostics.appendRecord('TEST_CASE_START', {
+      testId: testContext.id,
+      testName: testContext.name,
+      testFile: testContext.file,
+      initialState,
+      inputData,
+      intermediateGateResults: [],
+      expected: { status: 'PASS' },
+      actual: { status: 'RUNNING' }
+    }, { runner: 'bun:test' });
+
+    try {
+      const result = await runTest();
+      const taskResult = task.result || {};
+      const errors = Array.isArray(taskResult.errors) ? taskResult.errors : [];
+      const rawState = String(taskResult.state || 'pass').toLowerCase();
+      const status = errors.length || ['fail', 'failed'].includes(rawState)
+        ? 'FAIL'
+        : ['skip', 'skipped'].includes(rawState) ? 'SKIP'
+        : rawState === 'todo' ? 'TODO'
+        : 'PASS';
+      const serializedErrors = errors.map(error => diagnostics.serializeError(error));
+      diagnostics.appendRecord('TEST_CASE_' + status, {
+        testId: testContext.id,
+        testName: testContext.name,
+        testFile: testContext.file,
+        status,
+        durationMs: Date.now() - startedAt,
+        initialState,
+        inputData,
+        intermediateGateResults: [{
+          gate: 'bun-test-lifecycle',
+          expected: { status: 'PASS' },
+          actual: { status },
+          status
+        }],
+        expected: { status: 'PASS' },
+        actual: { status, taskState: rawState, errors: serializedErrors },
+        error: serializedErrors
+      }, { runner: 'bun:test' });
+      return result;
+    } catch (error) {
+      const serialized = diagnostics.serializeError(error);
+      diagnostics.appendRecord('TEST_CASE_FAIL', {
+        testId: testContext.id,
+        testName: testContext.name,
+        testFile: testContext.file,
+        status: 'FAIL',
+        durationMs: Date.now() - startedAt,
+        initialState,
+        inputData,
+        intermediateGateResults: [{
+          gate: 'bun-test-lifecycle',
+          expected: { status: 'PASS' },
+          actual: { status: 'FAIL' },
+          status: 'FAIL'
+        }],
+        expected: { status: 'PASS' },
+        actual: { status: 'FAIL' },
+        error: serialized
+      }, { runner: 'bun:test' });
+      throw error;
+    }
+  });
+});
