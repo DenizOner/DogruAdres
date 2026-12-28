@@ -235,10 +235,12 @@ export function parseFindingRegistry(value, expectedPrefix) {
 function findingRegistryCovers(prior, passing) {
   if (!Array.isArray(prior?.findingRegistry)) return true
   const next = new Map((passing?.findingRegistry ?? []).map(f => [f.id, f]))
-  return prior.findingRegistry.filter(f => f.status === 'OPEN').every(old => {
+  return prior.findingRegistry.every(old => {
     const replacement = next.get(old.id)
-    return !!replacement && replacement.fingerprint === old.fingerprint &&
-      ['RESOLVED','NOT_A_FINDING','ACCEPTED'].includes(replacement.status)
+    if (!replacement) return old.status !== 'OPEN'
+    if (replacement.fingerprint !== old.fingerprint) return false
+    if (old.status !== 'OPEN') return replacement.status !== 'OPEN'
+    return ['RESOLVED','NOT_A_FINDING','ACCEPTED'].includes(replacement.status)
   })
 }
 export function parseReviewV3(c) {
@@ -575,6 +577,24 @@ function gapStateResult(s) {
     const resolver = passes.find(({ c: p, r: pr }) => time(c.updated_at) &&
       Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
       resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr))
+    const reportReasons = new Set()
+    if (!r) reportReasons.add('GAP_REPORT_SCHEMA_INVALID')
+    else {
+      if (r.target !== target) reportReasons.add('GAP_REPORT_WRONG_TARGET')
+      if (r.HEAD_SHA !== s.head || r.base_SHA !== s.base) reportReasons.add('GAP_REPORT_STALE_HEAD_BASE')
+      if (r.schema !== 'TASK-GAP-AUDIT-v4') reportReasons.add('GAP_REPORT_V4_REQUIRED')
+      if (r.feedbackVersion !== expectedFeedback) reportReasons.add('GAP_FEEDBACK_VERSION_MISMATCH')
+      if (r.ciEvidenceFingerprint !== expectedCi) reportReasons.add('GAP_CI_FINGERPRINT_MISMATCH')
+      if (r.learning_checkpoint !== 'VERIFIED' || r.learning_checkpoint_version !== validLearningVersion)
+        reportReasons.add('GAP_LEARNING_CHECKPOINT_MISMATCH')
+      if (r.verdict !== 'GAP PASS') reportReasons.add('GAP_VERDICT_NOT_PASS')
+      if (r.required_proof !== 'VERIFIED') reportReasons.add('GAP_PROOF_INCOMPLETE')
+      if (r.findings !== 'none' || r.findingRegistry?.some(x => x.status === 'OPEN')) reportReasons.add('GAP_FINDINGS_OPEN')
+      if (r.independence === 'NOT_INDEPENDENT') reportReasons.add('GAP_SESSION_NOT_INDEPENDENT')
+      if (r.read_only !== 'true') reportReasons.add('GAP_NOT_READ_ONLY')
+      if (!ciIsSettled) reportReasons.add('GAP_CI_NOT_SETTLED')
+      if (!validPass({ r }) && !resolver) reportReasons.add('GAP_PRIOR_REPORT_UNRESOLVED')
+    }
     return {
       commentId: Number.isSafeInteger(c.id) ? c.id : null, trusted: trusted(c),
       schema: gap4Like(c) ? 'TASK-GAP-AUDIT-v4' : gap3Like(c) ? 'TASK-GAP-AUDIT-v3' :
@@ -589,6 +609,7 @@ function gapStateResult(s) {
       readOnly: r?.read_only ?? null, findingCount: r?.findingRegistry?.length ?? null,
       openFindingIds: r?.findingRegistry?.filter(x => x.status === 'OPEN').map(x => x.id) ?? [],
       resolves: r?.resolves ?? null, resolvedByCommentId: resolver?.c.id ?? null,
+      reasonCodes: [...reportReasons],
       version: Number.isSafeInteger(c.id) ? version(c) : null
     }
   })
