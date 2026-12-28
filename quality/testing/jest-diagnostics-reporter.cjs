@@ -1,6 +1,5 @@
 'use strict';
 
-const crypto = require('node:crypto');
 const diagnostics = require('./diagnostics.cjs');
 
 class DogruAdresJestDiagnosticsReporter {
@@ -33,7 +32,7 @@ class DogruAdresJestDiagnosticsReporter {
 
   onTestCaseStart(test, testCase) {
     const key = test.path + '::' + testCase.fullName;
-    const testId = crypto.randomUUID();
+    const testId = diagnostics.stableTestId(test.path, testCase.fullName);
     this.caseIds.set(key, testId);
     diagnostics.appendRecord('TEST_CASE_START', {
       runner: 'jest',
