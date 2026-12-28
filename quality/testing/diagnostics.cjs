@@ -4,6 +4,31 @@ const {AsyncLocalStorage}=require('node:async_hooks');
 const storage=new AsyncLocalStorage();
 const DIAGNOSTIC_ADAPTER=Symbol.for('dogruadres.test.diagnosticAdapter');
 let commandContextCache=null;
+const testLedgers=new Map();
+function getTestLedger(testId,seed={}) {
+ const key=String(testId||'');
+ if(!key)return null;
+ let ledger=testLedgers.get(key);
+ if(!ledger){
+  ledger={...seed,id:key,gateResults:Array.isArray(seed.gateResults)?seed.gateResults:[],lastGateResult:seed.lastGateResult||null};
+  testLedgers.set(key,ledger);
+ }else if(seed&&typeof seed==='object'&&seed!==ledger){
+  for(const [name,value] of Object.entries(seed)){
+   if(name==='gateResults'){
+    if(Array.isArray(value)&&value!==ledger.gateResults)ledger.gateResults.push(...value.map(snapshot));
+   }else if(ledger[name]===undefined||ledger[name]===null){
+    ledger[name]=value;
+   }
+  }
+  seed.gateResults=ledger.gateResults;
+ }
+ // Do not allow an accidental long-running worker to retain unlimited test state.
+ if(testLedgers.size>2000){
+  const oldest=testLedgers.keys().next().value;
+  if(oldest!==key)testLedgers.delete(oldest);
+ }
+ return ledger;
+}
 // Track the callback body of assert.throws()/assert.rejects() separately from
 // the enclosing test context, so expected negative cases are not false FAIL gates.
 const expectedAssertionStorage=new AsyncLocalStorage();
@@ -76,7 +101,7 @@ function stableTestId(testFile,testName,sourceLine=null){
  ].join('\\0')).digest('hex').slice(0,32);
 }
 function appendRecord(event,fields={},options={}){
- const context=options.isolateTestContext ? null : (storage.getStore() || (process.env.DA_TEST_CASE_ID ? (commandContextCache ||= {
+ let context=options.isolateTestContext ? null : (storage.getStore() || (process.env.DA_TEST_CASE_ID ? (commandContextCache ||= {
   id:process.env.DA_TEST_CASE_ID,
   name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),
   file:process.env.DA_TEST_CASE_FILE||null,
@@ -86,6 +111,19 @@ function appendRecord(event,fields={},options={}){
   gateResults:[],lastGateResult:null,reportedContext:false,
   automaticContext:{initialState:runtimeSnapshot(),inputData:{script:process.env.DA_TEST_CASE_FILE||null,arguments:snapshot(process.argv.slice(1)),captureSource:'runner-command-context'},intermediateGateResults:[],expected:{exitCode:0},actual:{status:'RUNNING'}}
  }) : null));
+ if(!options.isolateTestContext){
+  if(context?.id)context=getTestLedger(context.id,context);
+  else if(fields?.testId)context=getTestLedger(fields.testId,{
+   id:fields.testId,name:fields.testName||'unnamed test',file:fields.testFile||null,
+   runner:options.runner||process.env.DA_TEST_RUNNER||'unknown',
+   scenario:fields.scenario||{name:fields.testName||'unnamed test',source:'framework-test-reporter',file:fields.testFile||null},
+   automaticContext:{
+    initialState:fields.initialState||runtimeSnapshot(),
+    inputData:fields.inputData||{testName:fields.testName||'unnamed test',testFile:fields.testFile||null,captureSource:'framework-test-reporter'},
+    intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}
+   }
+  });
+ }
  // Keep a bounded, per-test ledger so terminal records carry the exact
  // assertion/gate path that led to PASS or FAIL, not just the final status.
  if(context&&['GATE_RESULT','GATE_CALL_RESULT','GATE_CALL_THROW'].includes(event)&&Array.isArray(context.gateResults)){
@@ -121,6 +159,7 @@ function appendRecord(event,fields={},options={}){
  const line=JSON.stringify(record)+'\n',target=process.env.DA_TEST_DIAGNOSTICS_FILE;
  if(target){fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,line,{flag:'a',mode:0o600});}
  else try{process.stderr.write('[DA_TEST_DIAG] '+line);}catch{/* never mask the original test result */}
+ if(context&&/^TEST_CASE_(?:PASS|FAIL|SKIP|TODO|ERROR|EXPECTED_FAILURE|UNEXPECTED_SUCCESS)$/.test(event))testLedgers.delete(String(context.id));
  return record;
 }
 function createDiagnosticTest(register,options={}){
@@ -312,14 +351,15 @@ function createDiagnosticExpect(expectationFactory,options={}){
    const inherited=storage.getStore(),resolved=typeof options.resolveContext==='function'?options.resolveContext():{};
    const name=resolved.testName||inherited?.name||process.env.DA_TEST_CASE_NAME||'unnamed test';
    const file=resolved.testFile||inherited?.file||process.env.DA_TEST_CASE_FILE||null;
-   const context=inherited||{
-    id:resolved.testId||inherited?.id||process.env.DA_TEST_CASE_ID||stableTestId(file,name,resolved.line??null),name:redactString(name),file,line:resolved.line??null,
+   const testId=resolved.testId||inherited?.id||process.env.DA_TEST_CASE_ID||stableTestId(file,name,resolved.line??null);
+   const context=getTestLedger(testId,inherited||{
+    id:testId,name:redactString(name),file,line:resolved.line??null,
     runner:options.runner||'unknown',scenario:{name:redactString(name),source:'framework-test-name',file,line:resolved.line??null},
     gateResults:[],lastGateResult:null,reportedContext:false,
     automaticContext:{scenario:{name:redactString(name),source:'framework-test-name',file},initialState:runtimeSnapshot(),
      inputData:{scenarioName:redactString(name),testName:redactString(name),testFile:file,captureSource:'framework-test-state',declared:false},
      intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}}
-   };
+   });
    const expectation=Reflect.apply(target,thisArg,args);
    return instrumentExpectTree(expectation,context,args[0],[],options);
   },
