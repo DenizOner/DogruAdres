@@ -485,7 +485,17 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
    if(colon<0)continue;
    let key=source.slice(segment.start,colon).trim();
    if((key.startsWith('"')&&key.endsWith('"'))||(key.startsWith("'")&&key.endsWith("'")))key=key.slice(1,-1);
-   if(!key||SECRET_KEY.test(key))continue;
+   if(!key)continue;
+   if(SECRET_KEY.test(key)){
+    const sensitiveValue=source.slice(colon+1,segment.end).trim();
+    // Empty/null/undefined secret slots contain no credential material.
+    if(sensitiveValue==="''"||sensitiveValue==='""'||sensitiveValue==='null'||sensitiveValue==='undefined'){
+     results.push(...contextSafeLiteralEvidence(
+      source,masked,colon+1,segment.end,inputPath+'.'+key,depth+1
+     ));
+    }
+    continue;
+   }
    results.push(...contextSafeLiteralEvidence(
     source,masked,colon+1,segment.end,inputPath+'.'+key,depth+1
    ));
