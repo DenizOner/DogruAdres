@@ -176,7 +176,7 @@ test("normalizer fails closed when the source file is missing or unsupported", (
     writeFileSync(join(packageRoot, "src", "example.ts"), "const value = 1\n")
     const helperLcov = [
       "TN:unit",
-      "SF:src/example.ts",
+      "SF:packages/api/src/example.ts",
       "DA:1,1",
       "LF:1",
       "LH:1",
@@ -187,7 +187,7 @@ test("normalizer fails closed when the source file is missing or unsupported", (
       "LH:0",
       "end_of_record",
     ].join("\n")
-    const helperResult = normalizeLcovContent(helperLcov, { repoRoot: packageRoot })
+    const helperResult = normalizeLcovContent(helperLcov, { repoRoot: dir })
     assert.ok(helperResult.content.includes("SF:src/example.ts"))
     assert.ok(!helperResult.content.includes("diagnostics.cjs"))
     assert.deepEqual(helperResult.ignoredTestInfrastructureSources, ["../../quality/testing/diagnostics.cjs"])

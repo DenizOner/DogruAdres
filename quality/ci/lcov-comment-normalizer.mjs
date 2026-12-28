@@ -21,16 +21,22 @@ const SHARED_TEST_HELPER_PATHS = new Set([
 // all other paths outside the selected root remain a hard error.
 function getSharedTestHelperRepoPath(sourcePath, repoRoot) {
   const normalized = String(sourcePath).replace(/\\/g, "/")
-  const absolute = resolve(repoRoot, normalized)
-  const candidateRoots = [
-    resolve(repoRoot),
-    resolve(repoRoot, ".."),
-    resolve(repoRoot, "../.."),
-    resolve(repoRoot, "../../.."),
+  // The reports can originate from the repository root or one of the four
+  // supported Bun workspaces. Resolve against those known working directories,
+  // then require an exact repository-relative helper path.
+  const workingDirectories = [
+    "",
+    "packages/api",
+    "apps/admin",
+    "apps/vendor",
+    "apps/storefront",
   ]
-  for (const root of candidateRoots) {
-    const relativePath = relative(root, absolute).replace(/\\/g, "/")
-    if (SHARED_TEST_HELPER_PATHS.has(relativePath)) return relativePath
+  for (const workingDirectory of workingDirectories) {
+    const absolute = resolve(repoRoot, workingDirectory, normalized)
+    const relativePath = relative(repoRoot, absolute).replace(/\\/g, "/")
+    if (!relativePath.startsWith("../") && SHARED_TEST_HELPER_PATHS.has(relativePath)) {
+      return relativePath
+    }
   }
   return null
 }
