@@ -426,6 +426,14 @@ jobs:
           retention-days: 7
       - name: Test the shared Python diagnostic assertion adapter
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 "$GITHUB_WORKSPACE/quality/testing/unittest-runner.py" -s quality/testing -p "test_*.py" -v
+      - name: Upload Python diagnostic self-test artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-python-selftest
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
       - name: Setup pinned Bun for diagnostic adapter self-tests
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
