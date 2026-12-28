@@ -623,6 +623,14 @@ test('adverse reports require explicit exact-version reconciliation; edits inval
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
   negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
 })
+test('versioned report parsers reject a different schema header', () => {
+  assert.equal(parseReviewV3(reviewV2()), null)
+  assert.equal(parseReviewV2(review()), null)
+  assert.equal(parseGapReportV4(gapV3()), null)
+  assert.equal(parseGapReportV3(gap()), null)
+  assert.equal(parseReviewV3(comment('# REVIEW-PROVENANCE-v3\\n' + review().body.split('\\n').slice(1).join('\\n'), 90, late)), null)
+})
+
 test('stable finding IDs must survive report-level reconciliation', () => {
   const badRegistry = JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
     severity:'P2', summary:'Fixture review finding missing its evidence references.' }])
@@ -652,6 +660,34 @@ test('stable finding IDs must survive report-level reconciliation', () => {
   assert.equal(oldFinding.category, 'ACTIONABLE')
   assert.equal(oldFinding.automaticDisposition.status, 'fixed')
   assert.ok(inventory.items.every(item => ['ACTIONABLE','INFORMATIONAL','AUDIT_RECORD'].includes(item.category)))
+
+  // A closed historical finding is still carried forward, preventing silent
+  // disappearance from the immutable finding ledger.
+  const closedPrior = review({ findings:'none', finding_registry: JSON.stringify([{
+    id:'REV-OLDER', fingerprint:'c'.repeat(64), status:'RESOLVED', severity:'P3',
+    summary:'Earlier closed review finding remains in the audit ledger.',
+    resolutionEvidence:['src/older.ts: previous change', 'src/older.test.ts: prior regression proof']
+  }]) }, 43, '2026-01-01T00:05:00Z')
+  s.comments.push(closedPrior)
+  const omitted = review({ resolves:version(negative)+','+version(closedPrior),
+    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
+      severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
+      resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
+        'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 44, '2026-01-01T00:06:00Z')
+  s.comments.push(omitted)
+  blocked(s, 'PR-READY-03')
+  const preserved = review({ resolves:version(negative)+','+version(closedPrior),
+    finding_registry: JSON.stringify([
+      { id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED', severity:'P2',
+        summary:'Fixture review finding that requires tracked resolution.',
+        resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
+          'quality/automation/review-gate.test.mjs: regression test passes'] },
+      { id:'REV-OLDER', fingerprint:'c'.repeat(64), status:'RESOLVED', severity:'P3',
+        summary:'Earlier closed review finding remains in the audit ledger.',
+        resolutionEvidence:['src/older.ts: previous change', 'src/older.test.ts: prior regression proof'] }
+    ]) }, 45, '2026-01-01T00:07:00Z')
+  s.comments[s.comments.length - 1] = preserved
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
 
 test('GAP diagnostics explain each report binding and failure reason', () => {
