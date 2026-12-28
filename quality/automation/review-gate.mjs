@@ -14,8 +14,10 @@ export const PR_FEEDBACK_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD re
 export const PR_FEEDBACK_GATE_APP_ID = 15368
 // Pinned identity observed on this repository's Codex review summaries.
 export const CODEX_REVIEW_BOT_ID = 199175422
+export const GITHUB_ACTIONS_BOT_ID = 41898282
 export const QUALITY_STATUS_MARKER = '<!-- da-pr-quality-status:v1 -->'
 export const QUALITY_REQUEST_MARKER = '<!-- da-pr-quality-request:v1 '
+const QUALITY_STATUS_STATE_MARKER = '<!-- da-pr-quality-state:v1 '
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
 const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE', GAP = 'TASK-GAP-AUDIT'
 const marked = (c, marker) => typeof c?.body === 'string' && (
@@ -183,6 +185,7 @@ export function qualityRequestKey(s, stage) {
 }
 export function parseQualityRequestComment(comment) {
   if (comment?.user?.type !== 'Bot' || comment?.user?.login !== 'github-actions[bot]' ||
+      comment?.user?.id !== GITHUB_ACTIONS_BOT_ID ||
       !Number.isSafeInteger(comment.id) || !time(timestamp(comment)) ||
       typeof comment.body !== 'string') return null
   const markerLines = comment.body.split('\n').filter(line =>
@@ -205,6 +208,40 @@ export function hasQualityRequest(s, stage, requestKey) {
     return meta?.stage === stage && meta.pr === s.pr && meta.head === s.head &&
       meta.base === s.base && meta.requestKey === requestKey
   })
+}
+
+export function parseQualityStatusComment(comment) {
+  if (comment?.user?.type !== 'Bot' || comment?.user?.login !== 'github-actions[bot]' ||
+      comment?.user?.id !== GITHUB_ACTIONS_BOT_ID ||
+      !Number.isSafeInteger(comment.id) || !time(timestamp(comment)) ||
+      typeof comment.body !== 'string') return null
+  const lines = comment.body.split('\n')
+  if (lines[0] !== QUALITY_STATUS_MARKER) return null
+  const stateLines = lines.filter(line =>
+    line.startsWith(QUALITY_STATUS_STATE_MARKER) && line.endsWith(' -->'))
+  if (stateLines.length !== 1) return null
+  try {
+    const state = JSON.parse(stateLines[0].slice(QUALITY_STATUS_STATE_MARKER.length, -4))
+    if (state?.schema !== 'DA-PR-QUALITY-STATE-v1' ||
+        !Number.isSafeInteger(state.pr) || state.pr < 1 ||
+        !sha(state.head) || !sha(state.base) ||
+        !['DRAFT','WAITING_FOR_CI','REVIEW_REQUESTED','WAITING_FOR_REVIEW',
+          'REVIEW_CHANGES_REQUIRED','LEARNING_CHECKPOINT','GAP_REQUESTED','WAITING_FOR_GAP',
+          'GAP_CHANGES_REQUIRED','READY','BLOCKED','CLOSED','AUTOMATION_ERROR'].includes(state.phase) ||
+        !time(state.updatedAt) ||
+        (state.checkRunId != null && (!Number.isSafeInteger(state.checkRunId) || state.checkRunId < 1)))
+      return null
+    return state
+  } catch { return null }
+}
+export function buildQualityStatusComment(state, detail) {
+  if (state?.schema !== 'DA-PR-QUALITY-STATE-v1' ||
+      !Number.isSafeInteger(state.pr) || state.pr < 1 ||
+      !sha(state.head) || !sha(state.base) || typeof state.phase !== 'string' ||
+      !time(state.updatedAt) || typeof detail !== 'string')
+    throw Error('Invalid PR quality status payload')
+  const machine = QUALITY_STATUS_STATE_MARKER + JSON.stringify(state) + ' -->'
+  return [QUALITY_STATUS_MARKER, machine, detail.slice(0, 12000)].join('\n')
 }
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
