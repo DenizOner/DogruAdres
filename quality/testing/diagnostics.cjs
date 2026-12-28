@@ -366,21 +366,15 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const masked=cached.masked,allBlocks=cached.callBlocks;
  const testBlocks=allBlocks.filter(block=>/^(?:test|it)(?:\.|$)/.test(block.name));
  const requestedName=String(testName||'').split(/\s+›\s+/).pop().replace(/\s+\[case\s+\d+\]$/i,'').trim();
- const normalizeTitle=value=>String(value||'').replace(/%[sdifjoOc]/g,'.*').replace(/\$[A-Za-z_$][\w$]*/g,'.*').replace(/[.*+?^{}|[\]\\]/g,'\\ const requestedName=String(testName||'').split(/\s+›\s+/).pop().trim();
- let testBlock=testBlocks.find(block=>block.line===sourceLine);
- if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>block.title===requestedName||block.title?.includes(requestedName));');
  const titleMatches=(title,name)=>{
   if(!title||!name)return false;
   if(title===name||title.includes(name)||name.includes(title))return true;
   const template=title.replace(/%[sdifjoOc]/g,'__DA_PARAM__').replace(/\$[A-Za-z_$][\w$]*/g,'__DA_PARAM__');
-  const escaped=template.split('__DA_PARAM__').map(part=>part.replace(/[.*+?^{}|[\]\\]/g,'\\ const requestedName=String(testName||'').split(/\s+›\s+/).pop().trim();
+  const escaped=template.split('__DA_PARAM__').map(part=>part.replace(/[.*+?^{}|[\]\\]/g,'\\$&')).join('.*');
+  try{return new RegExp('^'+escaped+'(?:\\s+\\[case\\s+\\d+\\])?$').test(name);}catch{return false;}
+ };
  let testBlock=testBlocks.find(block=>block.line===sourceLine);
- if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>block.title===requestedName||block.title?.includes(requestedName));')).join('.*');
-  try{return new RegExp('^'+escaped+'(?:\\s+\\[case\\s+\\d+\\])?
- let registrationLine=Number.isInteger(sourceLine)&&sourceLine>0&&sourceLine<=lines.length?sourceLine:null;
- let registrationLineSource=registrationLine?'framework-registration-location':'test-title-search';
- if(!testBlock&&requestedName){testBlock=testBlocks.find(block=>titleMatches(block.title,requestedName));if(testBlock){registrationLine=testBlock.line;registrationLineSource='test-title-search';}}
- if(testBlock){registrationLine=testBlock.line;registrationLineSource=sourceLine===testBlock.line?'framework-registration-location':'test-title-search';}
+ if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>titleMatches(block.title,requestedName));
  const lineIndex=registrationLine?registrationLine-1:lines.length-1,registrationOffset=testBlock?.open??(registrationLine?original.split(/\r?\n/).slice(0,lineIndex).join('\n').length:-1);
  const suiteBlocks=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.bodyEnd>registrationOffset&&block.bodyStart<registrationOffset).sort((a,b)=>a.bodyStart-b.bodyStart);
  const suitePath=suiteBlocks.map(block=>({name:block.title||'unnamed suite',line:block.line}));
