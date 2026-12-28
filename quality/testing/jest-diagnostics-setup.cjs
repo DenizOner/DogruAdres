@@ -7,10 +7,12 @@ function currentCase() {
   const state = typeof nativeExpect?.getState === 'function' ? nativeExpect.getState() : {};
   const testName = state.currentTestName || 'unnamed Jest test';
   const testFile = state.testPath || null;
+  const sourceContext = diagnostics.sourceScenarioContext(testFile, testName);
   return {
     testId: diagnostics.stableTestId(testFile, testName),
     testName,
-    testFile
+    testFile,
+    sourceContext
   };
 }
 
@@ -30,9 +32,9 @@ function recordCurrentTest() {
   diagnostics.appendRecord('TEST_CONTEXT_AUTO', {
     runner: 'jest',
     ...current,
-    scenario: { name: current.testName, source: 'jest-current-test-name', file: current.testFile },
-    initialState: diagnostics.runtimeSnapshot(),
-    inputData: { scenarioName: current.testName, testName: current.testName, testFile: current.testFile, captureSource: 'jest-test-state' },
+    scenario: { name: current.testName, source: 'jest-current-test-name-and-source-index', file: current.testFile, sourceContext: current.sourceContext },
+    initialState: { ...diagnostics.runtimeSnapshot(), sourceContext: current.sourceContext },
+    inputData: { scenarioName: current.testName, testName: current.testName, testFile: current.testFile, sourceContext: current.sourceContext, captureSource: 'jest-test-state' },
     intermediateGateResults: [],
     expected: { status: 'PASS', source: 'test-completion-contract' },
     actual: { status: 'RUNNING' }
