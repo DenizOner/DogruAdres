@@ -1,3 +1,5 @@
+import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
+
 // Pure, event-driven orchestration policy for PR quality.
 // Human or local agents perform the requested review/audit and post a report.
 // GitHub evaluates the report event and advances one stage. No agent API,
@@ -129,25 +131,28 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
     const isControl = body.startsWith('<!-- da-pr-quality-status:v1 -->') ||
       body.split('\\n').some(line => line.startsWith('<!-- da-pr-quality-request:v2 '))
     if (isControl && event.action !== 'deleted') return []
-    return event.issue?.pull_request ? unique([event.issue.number]) : []
+    const trustedActor = event.comment?.user?.type === 'User' &&
+      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(event.comment?.author_association)
+    return trustedActor && event.issue?.pull_request ? unique([event.issue.number]) : []
   }
 
   if (eventName === 'pull_request_review' || eventName === 'pull_request_review_comment') {
-    return event.pull_request ? unique([event.pull_request.number]) : []
+    const record = event.review ?? event.comment
+    const trustedActor = record?.user?.type === 'User' &&
+      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(record?.author_association)
+    return trustedActor && event.pull_request ? unique([event.pull_request.number]) : []
   }
 
   if (eventName === 'check_run') {
     const name = event.check_run?.name
+    const accepted = new Set([
+      ...REQUIRED_CHECKS.map(x => x.context),
+      ...RULESET_REQUIRED_CONTEXTS,
+      ...COVERAGE_REQUIRED_CHECKS.map(x => x.context)
+    ])
     if (name === 'PR Feedback Preflight — exact HEAD review, GAP & learning' ||
-        name === 'PR Quality Orchestrator') return []
+        name === 'PR Quality Orchestrator' || !accepted.has(name)) return []
     const sha = event.check_run?.head_sha
-    return unique(openPullRequests.filter(pr => pr.head?.sha === sha).map(pr => pr.number))
-  }
-
-  if (eventName === 'workflow_run') {
-    const sha = event.workflow_run?.head_sha
-    const accepted = ['Identity Organization Foundation', 'CI Workflow & Secret Hygiene', 'CodeQL']
-    if (!accepted.includes(event.workflow_run?.name)) return []
     return unique(openPullRequests.filter(pr => pr.head?.sha === sha).map(pr => pr.number))
   }
 
