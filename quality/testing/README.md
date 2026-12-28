@@ -6,7 +6,7 @@ DoğruAdres testleri ortak da-test-diagnostic-v1 şemasını kullanır. CI test 
 
 - Node node:test: runner `--import` ile node-preload.mjs yükler; bütün `node:assert` / `node:assert/strict` çağrıları GATE_RESULT üretir. node-test.mjs adaptörü ek test bağlamını, özel reporter test-vakası başlangıç ve bitişini kaydeder.
 - Jest: jest-diagnostics-setup.cjs her test başlangıcını, `expect()` matcher sarmalayıcısı her matcher kararını ve jest-diagnostics-reporter.cjs test-vakası bitişi/hata ayrıntılarını toplar. API Jest config'i setup ve reporter'ı varsayılan reporter yanında çalıştırır.
-- Bun test: runner.mjs Bun'ın yerleşik JUnit raporlayıcısını açar; her testcase adı, dosyası, süresi, PASS/FAIL/SKIP durumu ve JUnit hata metni ayrı JSONL TEST_CONTEXT_AUTO / TEST_CASE_START / TEST_CASE_* kayıtlarına dönüştürülür. JUnit raporu oluşmazsa veya testcase içermiyorsa başarılı exit kodu verilmez. Bun testleri ara gate sonuçlarını açıkça reportTestContext() / reportGateResult() ile bildirir.
+- Bun test: runner.mjs Bun'ın yerleşik JUnit raporlayıcısını açar; her testcase adı, dosyası, süresi, PASS/FAIL/SKIP durumu ve JUnit hata metni ayrı JSONL TEST_CONTEXT_AUTO / TEST_CASE_START / TEST_CASE_* kayıtlarına dönüştürülür. Kapsama ölçümü kapalıyken pinned Bun uyumlu preload `expect()` matcher sonuçlarını da GATE_RESULT olarak yakalar; `--coverage` açıkken LCOV envanterini dış kaynaklarla kirletmemek için devre dışıdır. JUnit raporu oluşmazsa veya testcase içermiyorsa başarılı exit kodu verilmez.
 - Python unittest: unittest_diagnostics.py başlangıç/sonuç ve traceback'i yazar; `TestCase.assert*` çağrıları otomatik GATE_RESULT üretir. `assertRaises` / `assertLogs` gibi context manager assertion'ları da çıkışta kaydedilir.
 - Tekil gerçek kabul komutları (PostgreSQL, browser, k6, Stryker vb.): komut/ortam, terminal PASS/FAIL/BLOCKED/SKIP gate satırları, gerçek exit code ve stdout/stderr hata bağlamı toplanır. Bu kayıtlar gerçek kabul kanıtının yerine geçmez.
 
@@ -38,4 +38,4 @@ Parola, token, API key, authorization, cookie, credential, secret, DSN ve bağla
 
 ### Adapter self-tests
 
-Foundation runs the Node reporter/serializer/contract tests, Python unittest assertion and redaction tests, and a Bun `aroundEach` + matcher test. These are separate from the product suites so a diagnostics adapter regression fails the same required CI job.
+Foundation runs the Node reporter/serializer/contract tests, Python unittest assertion and redaction tests, and a Bun JUnit + matcher test. These are separate from the product suites so a diagnostics adapter regression fails the same required CI job.
