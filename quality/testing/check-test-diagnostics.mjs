@@ -139,7 +139,7 @@ function sourceLineAt(source, offset) {
   return String(source).slice(0, offset).split(/\r?\n/).length;
 }
 
-function extractJsTestBlocks(source) {
+export function extractJsTestBlocks(source) {
   const masked = maskNonCode(source);
   const pattern = /(?<![\w$.])(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   const blocks = [];
@@ -177,7 +177,7 @@ function isParameterizedRegistration(masked, sourceLine) {
   return false;
 }
 
-function pythonMethods(source) {
+export function pythonMethods(source) {
   const lines = String(source).split(/\r?\n/);
   const methods = [];
   for (let index = 0; index < lines.length; index++) {
