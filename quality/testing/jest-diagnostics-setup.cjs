@@ -4,15 +4,42 @@ const diagnostics = require('./diagnostics.cjs');
 const nativeExpect = global.expect;
 globalThis.__DA_TEST_DIAGNOSTICS__ = diagnostics;
 
+function resolveCurrentTestLine(testFile) {
+  const stack = String(new Error().stack || '').split(/\r?\n/);
+  for (const frame of stack) {
+    if (/jest-diagnostics-setup\.cjs|diagnostics\.cjs/.test(frame)) continue;
+    const match = frame.match(/(file:\/\/\/.*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
+    if (match) {
+      try {
+        const { fileURLToPath } = require('node:url');
+        if (require('node:path').resolve(fileURLToPath(match[1])) === require('node:path').resolve(testFile)) {
+          return Number(match[2]);
+        }
+      } catch { /* inspect the next frame */ }
+    }
+    const plain = frame.match(/((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
+    if (plain) {
+      try {
+        if (require('node:path').resolve(plain[1]) === require('node:path').resolve(testFile)) {
+          return Number(plain[2]);
+        }
+      } catch { /* inspect the next frame */ }
+    }
+  }
+  return null;
+}
+
 function currentCase() {
   const state = typeof nativeExpect?.getState === 'function' ? nativeExpect.getState() : {};
   const testName = state.currentTestName || 'unnamed Jest test';
   const testFile = state.testPath || null;
-  const sourceContext = diagnostics.sourceScenarioContext(testFile, testName);
+  const line = testFile ? resolveCurrentTestLine(testFile) : null;
+  const sourceContext = diagnostics.sourceScenarioContext(testFile, testName, line);
   return {
     testId: diagnostics.stableTestId(testFile, testName),
     testName,
     testFile,
+    line,
     sourceContext
   };
 }
