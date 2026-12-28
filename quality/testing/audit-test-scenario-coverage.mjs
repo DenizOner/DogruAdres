@@ -120,7 +120,34 @@ function auditFile(head, path, changed) {
   if (/\.py$/i.test(path)) {
     const methods = pythonMethods(source);
     const classification = classifyPython(path, source, methods);
-    const sourceContextSupportedCases = methods.filter(method => Number.isInteger(method.line) && method.line > 0).length;
+    const pythonLines = source.split(/\r?\n/);
+    const pythonSourceMappings = methods.map(method => {
+      const sourceLine = Number.isInteger(method.line) ? pythonLines[method.line - 1] || '' : '';
+      const methodPattern = new RegExp('^\\s*def\\s+' + method.name.replace(/[.*+?^{}|[\\]\\\\]/g, '\\\\    const sourceContextSupportedCases = methods.filter(method => Number.isInteger(method.line) && method.line > 0).length;
+    const declaredInitialStateCases = methods.filter(method => method.hasInitialState).length;') + '\\s*\\(');
+      const matched = methodPattern.test(sourceLine);
+      let className = null;
+      if (matched) {
+        for (let index = method.line - 2; index >= 0; index--) {
+          const classMatch = pythonLines[index].match(/^(\\s*)class\\s+([A-Za-z_][A-Za-z0-9_]*)\\b/);
+          if (classMatch) {
+            className = classMatch[2];
+            break;
+          }
+        }
+      }
+      return {
+        methodName: method.name,
+        sourceLine: method.line,
+        sourceLineText: sourceLine.trim(),
+        className,
+        scenarioName: className ? className + '.' + method.name : method.name,
+        matched
+      };
+    });
+    const sourceContextMatchedCases = pythonSourceMappings.filter(mapping => mapping.matched).length;
+    const sourceContextUnavailableCases = methods.length - sourceContextMatchedCases;
+    const sourceContextSupportedCases = sourceContextMatchedCases;
     const declaredInitialStateCases = methods.filter(method => method.hasInitialState).length;
     const completeDeclaredContextCases = methods.filter(method =>
       method.hasContext && method.hasInitialState && method.hasInputData &&
@@ -141,8 +168,11 @@ function auditFile(head, path, changed) {
       explicitContextCalls: explicitContexts,
       scenarioContextStrategy: 'unittest-method-location-and-live-TestCase-fixture-snapshot',
       sourceContextSupportedCases,
+      sourceContextMatchedCases,
       sourceContextPartialCases: 0,
-      sourceContextUnavailableCases: methods.length - sourceContextSupportedCases,
+      sourceContextUnavailableCases,
+      sourceContextUnmatchedCases: sourceContextUnavailableCases,
+      sourceContextMappings: pythonSourceMappings,
       javascriptTestCaseRegistrations: 0,
       assertionInstrumentation: classification.grade === 'FULL_AUTO'
     };
@@ -269,6 +299,9 @@ function summarize(files, baseCount, changedCount) {
   const sourceContextPartialCases = files.reduce((sum, file) => sum + (file.sourceContextPartialCases || 0), 0);
   const sourceContextUnavailableCases = files.reduce((sum, file) => sum + (file.sourceContextUnavailableCases || 0), 0);
   const sourceContextDenominator = sourceContextSupportedCases + sourceContextUnavailableCases;
+  const sourceContextScenarioMatchCoveragePercent = registrations
+    ? Number((sourceContextMatchedCases / registrations * 100).toFixed(1))
+    : 100;
   const javascriptTestCaseRegistrations = files.reduce((sum, file) => sum + (file.javascriptTestCaseRegistrations || 0), 0);
   const sourceFixtureDeclarationCases = files.reduce((sum, file) => sum + (file.sourceFixtureDeclarationCases || 0), 0);
   const sourceLiteralFixtureEvidenceCases = files.reduce((sum, file) => sum + (file.sourceLiteralFixtureEvidenceCases || 0), 0);
@@ -306,7 +339,9 @@ function summarize(files, baseCount, changedCount) {
     sourceOnlyFixtureStateCases,
     sourceContextSupportedCases,
     sourceContextMatchedCases,
-    sourceContextUnmatchedCases: Math.max(0, sourceContextUnavailableCases + sourceContextPartialCases),
+    sourceContextScenarioMatchCoveragePercent,
+    sourceContextScenarioMatchTargetPercent: 100,
+    sourceContextUnmatchedCases: Math.max(0, registrations - sourceContextMatchedCases),
     sourceContextPartialCases,
     sourceContextUnavailableCases,
     sourceContextMetadataCoveragePercent: sourceContextDenominator
@@ -359,16 +394,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT', {
       baseSha, headSha, summary, reportPath,
-      expected: { sourceReadFailures: 0 },
-      actual: { sourceReadFailures: summary.sourceReadFailures },
-      status: summary.sourceReadFailures ? 'FAIL' : 'PASS'
+      expected: { sourceReadFailures: 0, sourceContextScenarioMatchCoveragePercent: 100 },
+      actual: {
+        sourceReadFailures: summary.sourceReadFailures,
+        sourceContextScenarioMatchCoveragePercent: summary.sourceContextScenarioMatchCoveragePercent
+      },
+      status: summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100 ? 'FAIL' : 'PASS'
     });
     process.stdout.write(JSON.stringify({
       schema: report.schema, baseSha, headSha, summary, reportPath,
       partial: files.filter(file => file.grade === 'PARTIAL').map(file => ({ path: file.path, adapter: file.adapter })),
       unverified: files.filter(file => file.grade === 'UNVERIFIED').map(file => ({ path: file.path, adapter: file.adapter }))
     }, null, 2) + '\n');
-    if (summary.sourceReadFailures) process.exitCode = 1;
+    if (summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100) process.exitCode = 1;
   } catch (error) {
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT_ERROR', {
       baseSha, headSha, status: 'ERROR',
