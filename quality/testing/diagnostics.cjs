@@ -80,7 +80,14 @@ function appendRecord(event,fields={},options={}){
 function createDiagnosticTest(register,options={}){
  if(typeof register!=='function')throw new TypeError('A test registration function is required');
  function invoke(registrar,args){
-  const copy=[...args],index=copy.length-1,callback=copy[index];
+  const copy=[...args];
+  // Some runners accept options/timeout after the callback. Locate the last
+  // callable argument instead of assuming that the callback is always last.
+  let index=-1;
+  for(let candidate=copy.length-1;candidate>=0;candidate--){
+   if(typeof copy[candidate]==='function'){index=candidate;break;}
+  }
+  const callback=index>=0?copy[index]:null;
   if(typeof callback!=='function'){appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);return Reflect.apply(registrar,undefined,copy);}
   const resolvedContext=typeof options.resolveContext==='function'?options.resolveContext(copy[0],callback)||{}:{};
   const context={id:crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||resolvedContext.testFile||null,runner:options.runner||'unknown',reportedContext:false,startedAt:Date.now()};

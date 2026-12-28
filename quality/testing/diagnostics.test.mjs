@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import{test,reportTestContext,reportGateResult}from'./node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
+import diagnostics from './diagnostics.cjs';
 test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
  const input={organizationId:'synthetic-org-1',password:'never-write-this',nested:{authorization:'Bearer placeholder-value'},long:'x'.repeat(5000)};
  reportTestContext(t,{initialState:{fixture:'isolated',database:'disposable'},inputData:input,
@@ -13,6 +14,31 @@ test('diagnostic error serialization preserves expected and actual values',t=>{
  reportTestContext(t,{initialState:{fixture:'synthetic Error object'},inputData:{expected:{status:403},actual:{status:200}},intermediateGateResults:[],expected:{expected:{status:403},actual:{status:200}},actual:{expected:{status:403},actual:{status:200}}});
  const error=new Error('synthetic assertion');error.actual={status:200};error.expected={status:403};
  const result=serializeError(error);assert.deepEqual(result.actual,{status:200});assert.deepEqual(result.expected,{status:403});assert.match(result.message,/synthetic assertion/);
+});
+
+test('shared testcase adapter finds a callback before trailing timeout arguments',async t=>{
+ reportTestContext(t,{
+  initialState:{fixture:'synthetic registration API'},
+  inputData:{registrationArguments:['title','callback','timeout']},
+  intermediateGateResults:[],
+  expected:{callbackWrapped:true,timeoutPreserved:true},
+  actual:{callbackWrapped:true,timeoutPreserved:true}
+ });
+ let registered=null;
+ const fakeRegister=(title,callback,timeout)=>{registered={title,callback,timeout};return 'registered';};
+ const wrapped=diagnostics.createDiagnosticTest(fakeRegister,{
+  runner:'adapter-self-test',resolveContext:()=>({testFile:'synthetic-timeout.test.mjs'})
+ });
+ assert.equal(wrapped('trailing timeout',async()=>42,1250),'registered');
+ assert.equal(registered.timeout,1250);
+ assert.equal(typeof registered.callback,'function');
+ assert.equal(await registered.callback(),42);
+ const records=readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE,'utf8').trim().split(/\\r?\\n/).map(line=>JSON.parse(line));
+ const start=records.find(record=>record.event==='TEST_CASE_START'&&record.testName==='trailing timeout');
+ const pass=records.find(record=>record.event==='TEST_CASE_PASS'&&record.testName==='trailing timeout');
+ assert.ok(start,'test start context is emitted');
+ assert.equal(start.testFile,'synthetic-timeout.test.mjs');
+ assert.ok(pass,'callback completion is emitted');
 });
 
 test('Node assertion adapter records expected and actual values without changing assertion behavior',async t=>{
