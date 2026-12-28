@@ -496,7 +496,7 @@ function contextCallbackParameters(masked,block){
  const signature=masked.slice(callbackArg.start,block.bodyStart),parens=signature.lastIndexOf(')');
  if(parens>=0){
   const open=signature.lastIndexOf('(',parens);
-  if(open>=0)return signature.slice(open+1,parens).split(',').map(x=>x.trim().replace(/^\.\.\./,'')).filter(x=>/^[A-Za-z_$][\w$]*$/.test(x));
+  if(open>=0)return contextBindingPatternNames(masked,callbackArg.start+open+1,callbackArg.start+parens);
  }
  const arrow=signature.match(/\b([A-Za-z_$][\w$]*)\s*$/);
  return arrow?[arrow[1]]:[];
