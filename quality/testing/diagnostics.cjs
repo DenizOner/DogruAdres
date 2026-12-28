@@ -588,6 +588,11 @@ function contextDescribeExpression(raw,masked){
  const call=code.match(/^((?:new\s+)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/);
  if(call)return{kind:'call-expression',callee:call[1].replace(/^new\s+/,'')};
  if(/^\s*(?:async\s+)?function\b|^\s*(?:async\s*)?\([^)]*\)\s*=>|^\s*[A-Za-z_$][\w$]*\s*=>/.test(code))return{kind:'function-expression'};
+ const member=code.match(/^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+)$/);
+ if(member){
+  const segments=member[1].split('.');
+  return{kind:'member-expression',identifier:member[1],object:segments.slice(0,-1).join('.'),property:segments.at(-1)};
+ }
  const identifier=code.match(/^([A-Za-z_$][\w$]*)$/);
  if(identifier)return{kind:'identifier-reference',identifier:identifier[1]};
  return{kind:'expression'};
@@ -874,6 +879,60 @@ function contextJsonLiteralEvidence(value,basePath='',depth=0,key=''){
  }
  return[];
 }
+function contextImportedMemberLiteralEvidence(source,testFile,testBlock,callInputEvidence){
+ if(!testFile||!testBlock||testBlock.bodyStart<0)return[];
+ const roots=[process.env.GITHUB_WORKSPACE,process.cwd()].filter(Boolean).map(root=>path.resolve(root));
+ const references=new Map();
+ for(const call of callInputEvidence||[]){
+  for(const argument of call.arguments||[]){
+   if(argument.kind!=='member-expression'||!argument.object)continue;
+   const [binding,...members]=argument.identifier.split('.');
+   if(!binding||!members.length)continue;
+   if(!references.has(binding))references.set(binding,new Set());
+   references.get(binding).add(members.join('.'));
+  }
+ }
+ if(!references.size)return[];
+ const imported=new Map();
+ const importPattern=/\bimport\s*\{([^}]+)\}\s*from\s*(['"])([^'"]+)\2/g;
+ for(const match of source.matchAll(importPattern)){
+  const specifier=match[3];
+  if(!specifier.startsWith('.'))continue;
+  for(const item of match[1].split(',')){
+   const parsed=item.trim().match(/^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/);
+   if(!parsed)continue;
+   const exported=parsed[1],local=parsed[2]||exported;
+   if(references.has(local))imported.set(local,{exported,specifier,references:references.get(local)});
+  }
+ }
+ const evidence=[];
+ for(const [local,reference] of imported){
+  const base=path.resolve(path.dirname(testFile),reference.specifier);
+  const candidates=[
+   base,base+'.ts',base+'.tsx',base+'.js',base+'.mjs',base+'.cjs',
+   path.join(base,'index.ts'),path.join(base,'index.tsx'),path.join(base,'index.js')
+  ];
+  let resolved=null,moduleSource=null;
+  for(const candidate of candidates){
+   if(!roots.some(root=>candidate===root||candidate.startsWith(root+path.sep)))continue;
+   try{if(fs.statSync(candidate).isFile()){resolved=candidate;moduleSource=fs.readFileSync(candidate,'utf8');break;}}catch{/* try next supported extension */}
+  }
+  if(!resolved||moduleSource===null)continue;
+  const moduleMasked=contextMaskSource(moduleSource);
+  const escaped=reference.exported.replace(/[.*+?^{}()|[\]\\]/g,'\\function contextImportedJsonEvidence(source,testFile,testBlock){');
+  const declaration=new RegExp('\\bexport\\s+(?:const|let|var)\\s+'+escaped+'\\s*=').exec(moduleMasked);
+  if(!declaration)continue;
+  const expressionStart=declaration.index+declaration[0].length;
+  const expressionEnd=contextStatementEnd(moduleMasked,expressionStart,moduleMasked.length,moduleSource);
+  if(expressionEnd<=expressionStart)continue;
+  const values=contextSafeLiteralEvidence(moduleSource,moduleMasked,expressionStart,expressionEnd,'import:'+reference.specifier+'.'+reference.exported);
+  for(const value of values){
+   const tail=value.path.replace(/^.*?\./,'');
+   if(reference.references.has(tail))evidence.push({...value,source:'static-imported-constant:'+reference.exported,line:testBlock.line,localBinding:local});
+  }
+ }
+ return evidence.slice(0,240);
+}
 function contextImportedJsonEvidence(source,testFile,testBlock){
  if(!testFile||!testBlock||testBlock.bodyStart<0||testBlock.bodyEnd<=testBlock.bodyStart)return[];
  const body=contextMaskSource(source.slice(testBlock.bodyStart,testBlock.bodyEnd));
@@ -940,7 +999,10 @@ function contextHelperReturnEvidence(source,masked,testBlock,callInputEvidence){
  const definitions=contextLocalHelperDefinitions(source,masked);
  if(!definitions.length)return[];
  const byName=new Map(definitions.map(item=>[item.name,item]));
- const pending=(callInputEvidence||[]).map(item=>item.callee.split('.').at(-1)).filter(Boolean);
+ const pending=(callInputEvidence||[]).flatMap(item=>[
+  item.callee.split('.').at(-1),
+  ...(item.arguments||[]).map(argument=>argument.kind==='identifier-reference'?argument.identifier:null)
+ ]).filter(Boolean);
  const visited=new Set(),results=[];
  while(pending.length&&visited.size<32&&results.length<240){
   const name=pending.shift();
@@ -1122,6 +1184,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const parameterizedInputEvidence=testBlock?.tableInputEvidence||[];
  const importedJsonInputEvidence=contextImportedJsonEvidence(original,absolute,testBlock)
   .map(item=>({...item,source:'static-json-import',line:testBlock?.line}));
+ const importedMemberInputEvidence=contextImportedMemberLiteralEvidence(original,absolute,testBlock,callInputEvidence);
  const bindingSafeLiteralEvidence=fixtureDeclarations.flatMap(binding=>{
   const direct=binding.safeLiteralValues||[];
   const fallback=(binding.literalProperties||[]).map(property=>({
@@ -1146,7 +1209,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  );
  const safeLiteralInputEvidence=[...bindingSafeLiteralEvidence,...callSafeLiteralEvidence,
   ...parameterizedInputEvidence.map(item=>({...item,source:'parameterized-case-data',line:testBlock?.line})),
-  ...importedJsonInputEvidence,...helperReturnInputEvidence
+  ...importedJsonInputEvidence,...importedMemberInputEvidence,...helperReturnInputEvidence
  ].filter(item=>item&&item.value!=='[REDACTED]').slice(0,240);
  const safeLiteralInputValueCount=safeLiteralInputEvidence.length;
  const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>
@@ -1177,7 +1240,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
   setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,fixtureDeclarationInventory,
   callInputEvidence,parameterizedInputEvidence,importedJsonInputEvidence,
-  helperReturnInputEvidence,safeLiteralInputEvidence,safeLiteralInputValueCount,
+  importedMemberInputEvidence,helperReturnInputEvidence,safeLiteralInputEvidence,safeLiteralInputValueCount,
   nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
   fixtureStateCapture:{
    status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':testBlock?'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES':'SOURCE_IDENTIFIERS_ONLY',
