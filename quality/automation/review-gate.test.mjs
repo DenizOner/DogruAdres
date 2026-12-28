@@ -22,7 +22,8 @@ const reviewFp = reviewDiffFingerprint({ prFiles: [] })
 const review = (overrides = {}, id = 1, stamp = early) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'source',
-    coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none', finding_registry: '[]',
+    coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
+    finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'REV-FIXTURE', fingerprint: 'f'.repeat(64), status: 'OPEN', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }]) : '[]'),
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
   return comment(['REVIEW-PROVENANCE-v3', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
@@ -48,7 +49,8 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     feedbackVersion: gapFeedbackVersion(baseSnap), ciEvidenceFingerprint: ciEvidenceFingerprint(baseSnap.ci),
     writer_session_ids: 'writer-session', reviewer_session_id: 'gap-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'complete diff',
-    coverage: 'requirements traced end to end', evidence: 'executed tests and CI', finding_registry: '[]',
+    coverage: 'requirements traced end to end', evidence: 'executed tests and CI',
+    finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'GAP-FIXTURE', fingerprint: 'a'.repeat(64), status: 'OPEN', severity: 'P2', summary: 'Fixture GAP finding that requires tracked resolution.' }]) : '[]'),
     learning_checkpoint: 'VERIFIED', learning_checkpoint_version: '0'.repeat(64), findings: 'none',
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
     verdict: 'GAP PASS', ...overrides }
@@ -567,7 +569,10 @@ test('adverse GAP reports require later resolving GAP PASS; edits invalidate res
   const adverse = gap({ verdict: 'GAP FINDINGS', findings: 'Missing journey' }, 4, early)
   const s = good(); s.comments.push(adverse)
   blocked(s, 'PR-GAP-01')
-  s.comments[3] = gap({ resolves: version(adverse), learning_checkpoint_version: learningCheckpointVersion(s.body) }, 5, late)
+  s.comments[3] = gap({ resolves: version(adverse), learning_checkpoint_version: learningCheckpointVersion(s.body),
+    finding_registry: JSON.stringify([{ id:'GAP-FIXTURE', fingerprint:'a'.repeat(64), status:'RESOLVED',
+      severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.',
+      resolutionEvidence:['B22 browser acceptance: journey now succeeds', 'packages/api/src/example.test.ts: regression test passes'] }]) }, 5, late)
   assert.ok(!evaluate(s).failures.includes('PR-GAP-01'))
   adverse.body += '\n  New evidence'
   blocked(s, 'PR-GAP-01')
@@ -595,7 +600,10 @@ test('independent proof must be current and explicit', () => {
 test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
   const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4)
   s.comments.push(negative, review({}, 5, late)); blocked(s, 'PR-READY-03')
-  s.comments[3] = review({ resolves:version(negative), findings:'none' }, 5, late)
+  s.comments[3] = review({ resolves:version(negative), findings:'none',
+    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
+      severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
+      resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 5, late)
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
   negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
 })
