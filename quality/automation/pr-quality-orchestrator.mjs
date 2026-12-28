@@ -7,6 +7,9 @@ import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } 
 // is required by this module.
 
 const STAGES = new Set(['review', 'gap'])
+// Stable GitHub Actions App bot identity. Marker text alone never grants
+// control-comment authority: ordinary human feedback may contain copied HTML comments.
+const GITHUB_ACTIONS_BOT_ID = 41898282
 const sha40 = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const sha64 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 
@@ -151,9 +154,20 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
 
   if (eventName === 'issue_comment') {
     const body = String(event.comment?.body ?? '')
-    const isControl = body.startsWith('<!-- da-pr-quality-status:v1 -->') ||
+    const hasControlMarker = body.startsWith('<!-- da-pr-quality-status:v1 -->') ||
       body.split('\n').some(line => line.startsWith('<!-- da-pr-quality-request:v2 '))
-    if (isControl && event.action !== 'deleted') return []
+    const isAuthenticControlComment = event.comment?.user?.type === 'Bot' &&
+      event.comment?.user?.login === 'github-actions[bot]' &&
+      event.comment?.user?.id === GITHUB_ACTIONS_BOT_ID
+    if (hasControlMarker && isAuthenticControlComment) {
+      // Create/edit events from the real automation App are our own status/task
+      // updates and are ignored. A deleted control comment is a recovery signal:
+      // re-evaluate and recreate the missing status/task exactly once.
+      if (event.action !== 'deleted') return []
+      return event.issue?.pull_request ? unique([event.issue.number]) : []
+    }
+    // A maintainer can paste a marker into ordinary feedback. Only the actual
+    // GitHub Actions App identity is allowed to suppress an issue_comment event.
     const trustedActor = event.comment?.user?.type === 'User' &&
       ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(event.comment?.author_association)
     return trustedActor && event.issue?.pull_request ? unique([event.issue.number]) : []
