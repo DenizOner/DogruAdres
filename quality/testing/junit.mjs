@@ -2,7 +2,7 @@ import d from './diagnostics.cjs';
 function decode(v){return String(v||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&').trim();}
 function attr(tag,key){const m=new RegExp('\\b'+key+'="([^"]*)"').exec(tag);return m?decode(m[1]):null;}
 function body(xml,key){const m=new RegExp('<'+key+'\\b[^>]*>([\\s\\S]*?)<\\/'+key+'>').exec(xml);return m?decode(m[1].replace(/<[^>]*>/g,' ')):null;}
-export function parseJUnit(xml){const out=[];for(const m of String(xml).matchAll(/<testcase\b[^>]*(?:\/>|>[\s\S]*?<\/testcase>)/g)){
+export function parseJUnit(xml){const out=[];for(const m of String(xml).matchAll(/<testcase\b(?:[^>]*?\/>|[^>]*>[\s\S]*?<\/testcase>)/g)){
  const block=m[0],tag=/^<testcase\b[^>]*/.exec(block)?.[0]||block,fail=body(block,'failure'),err=body(block,'error'),skip=/<skipped\b/.test(block),bad=fail!==null||err!==null,msg=fail||err;
  const expected=msg&&/Expected:\s*([\s\S]*?)(?:\n\s*Received:|$)/i.exec(msg)?.[1]?.trim(),actual=msg&&/Received:\s*([\s\S]*?)(?:\n\s*(?:at\s|$)|$)/i.exec(msg)?.[1]?.trim();
  out.push({name:attr(tag,'name')||'unknown test',className:attr(tag,'classname'),file:attr(tag,'file'),line:attr(tag,'line'),durationSeconds:Number(attr(tag,'time')||0),status:bad?'FAIL':skip?'SKIP':'PASS',expected:expected||null,actual:actual||null,failure:msg||null});}return out;}

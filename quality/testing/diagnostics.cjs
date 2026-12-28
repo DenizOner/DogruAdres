@@ -29,10 +29,10 @@ function snapshot(value,depth=0,seen=new WeakSet(),key=''){
  if(Buffer.isBuffer(value))return{type:'Buffer',length:value.length,preview:value.subarray(0,32).toString('hex')};
  if(value instanceof Error)return serializeError(value,depth+1,seen);
  if(depth>=5)return'[Max diagnostic depth]';if(seen.has(value))return'[Circular]';seen.add(value);
- if(Array.isArray(value)){const values=value.slice(0,20).map(x=>snapshot(x,depth+1,seen));return{type:'Array',length:value.length,values,...(value.length>values.length?{omitted:value.length-values.length}:{})};}
+ if(Array.isArray(value)){const values=value.slice(0,20).map(x=>snapshot(x,depth+1,seen));seen.delete(value);return{type:'Array',length:value.length,values,...(value.length>values.length?{omitted:value.length-values.length}:{})};}
  const out={},keys=Object.keys(value);
  for(const name of keys.slice(0,40)){if(SECRET_KEY.test(name)){out[name]='[REDACTED]';continue;}try{const d=Object.getOwnPropertyDescriptor(value,name);if(d)out[name]='value'in d?snapshot(d.value,depth+1,seen,name):'[Getter omitted]';}catch(e){out[name]='[Snapshot error: '+redactString(e.message||e)+']';}}
- if(keys.length>40)out.__omittedPropertyCount=keys.length-40;return out;
+ if(keys.length>40)out.__omittedPropertyCount=keys.length-40;seen.delete(value);return out;
 }
 function runtimeSnapshot(){
  const environment={};for(const key of ['CI','GITHUB_ACTIONS','GITHUB_JOB','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','NODE_ENV','TEST_TYPE','RUNNER_OS'])if(process.env[key]!==undefined)environment[key]=redactString(process.env[key]);

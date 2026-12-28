@@ -19,9 +19,12 @@ def _snapshot(value,key="",depth=0,seen=None):
   for i,(name,item)in enumerate(value.items()):
    if i>=40:out["__omittedKeys"]=len(value)-40;break
    out[str(name)]=_snapshot(item,str(name),depth+1,seen)
+  seen.remove(id(value))
   return out
  if isinstance(value,(list,tuple,set)):
-  items=list(value);return{"type":type(value).__name__,"length":len(items),"values":[_snapshot(x,depth=depth+1,seen=seen)for x in items[:20]],**({"omitted":len(items)-20}if len(items)>20 else{})}
+  items=list(value);result={"type":type(value).__name__,"length":len(items),"values":[_snapshot(x,depth=depth+1,seen=seen)for x in items[:20]],**({"omitted":len(items)-20}if len(items)>20 else{})}
+  seen.remove(id(value))
+  return result
  return _redact(repr(value))
 def _append(event,fields=None):
  record={"schema":"da-test-diagnostic-v1","recordId":str(uuid.uuid4()),"runId":os.environ.get("DA_TEST_RUN_ID")or os.environ.get("GITHUB_RUN_ID")or"local-python",
