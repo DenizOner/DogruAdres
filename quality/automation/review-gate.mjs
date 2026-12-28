@@ -16,7 +16,7 @@ export const PR_FEEDBACK_GATE_APP_ID = 15368
 export const CODEX_REVIEW_BOT_ID = 199175422
 export const GITHUB_ACTIONS_BOT_ID = 41898282
 export const QUALITY_STATUS_MARKER = '<!-- da-pr-quality-status:v1 -->'
-export const QUALITY_REQUEST_MARKER = '<!-- da-pr-quality-request:v1 '
+export const QUALITY_REQUEST_MARKER = '<!-- da-pr-quality-request:v2 '
 const QUALITY_STATUS_STATE_MARKER = '<!-- da-pr-quality-state:v1 '
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
 const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE', GAP = 'TASK-GAP-AUDIT'
@@ -169,7 +169,7 @@ export function feedbackDispositionCoverage(s, report) {
     return !!disposition && disposition.version === item.version
   })
 }
-export const QUALITY_REQUEST_SCHEMA = 'DA-PR-QUALITY-REQUEST-v1'
+export const QUALITY_REQUEST_SCHEMA = 'DA-PR-QUALITY-REQUEST-v2'
 export function qualityRequestKey(s, stage) {
   if (!['review', 'gap'].includes(stage)) throw Error('Unknown quality request stage')
   const identity = {
@@ -197,8 +197,19 @@ export function parseQualityRequestComment(comment) {
     if (meta?.schema !== QUALITY_REQUEST_SCHEMA || !['review','gap'].includes(meta.stage) ||
         !Number.isSafeInteger(meta.pr) || meta.pr < 1 || !sha(meta.head) || !sha(meta.base) ||
         !/^[a-f0-9]{64}$/.test(meta.requestKey) ||
+        !/^[a-f0-9]{64}$/.test(meta.feedbackVersion) ||
+        !Array.isArray(meta.feedbackItems) || meta.feedbackItems.length > 500 ||
         !Number.isSafeInteger(meta.attempt) || meta.attempt < 1 || meta.attempt > 3 ||
         !time(meta.issuedAt)) return null
+    const keys = new Set()
+    for (const item of meta.feedbackItems) {
+      if (!item || !nonempty(item.key) || !/^[a-f0-9]{64}$/.test(item.version) || keys.has(item.key)) return null
+      keys.add(item.key)
+    }
+    if (meta.stage === 'review' && !/^[a-f0-9]{64}$/.test(meta.reviewFingerprint)) return null
+    if (meta.stage === 'gap' && (!/^[a-f0-9]{64}$/.test(meta.ciEvidenceFingerprint) ||
+        !(meta.learningCheckpointVersion === 'NONE' || /^[a-f0-9]{64}$/.test(meta.learningCheckpointVersion))))
+      return null
     return meta
   } catch { return null }
 }
