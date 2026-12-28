@@ -145,7 +145,25 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('pull_request_target', { pull_request:{number:955} }, prs), [955])
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'REVIEW-PROVENANCE-v3'} }, prs), [955])
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'<!-- da-pr-quality-status:v1 -->'} }, prs), [])
-  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'task\n<!-- da-pr-quality-request:v2 {"x":1} -->'} }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
+    user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',
+    body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
+    user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',
+    body:'task\n<!-- da-pr-quality-request:v2 {"x":1} -->' } }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { action:'deleted', issue:{number:955,pull_request:{}}, comment:{
+    user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',
+    body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [955],
+    'deleting a genuine control comment triggers one recovery evaluation')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
+    ...owner,body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [955],
+    'a human cannot suppress their own feedback by copying an orchestration marker')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
+    ...owner,body:'task\n<!-- da-pr-quality-request:v2 {"x":1} -->' } }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
+    user:{login:'github-actions[bot]',type:'Bot',id:1},author_association:'NONE',
+    body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [],
+    'a marker with a different bot ID is not trusted')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{user:{type:'User'},author_association:'NONE',body:'spam'} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:3} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('pull_request_review', { pull_request:{number:955}, review:owner }, prs), [955])
