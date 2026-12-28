@@ -19,7 +19,7 @@ test("main baseline executes locked source suites and requires all normalized re
 })
 
 test("main baseline preserves the native exact-SHA LCOV artifact and tolerates optional Codecov failures", (t) => {
-  reportTestContext(t, { initialState: { workflow: "trusted main baseline" }, inputData: { branch: "main", expectedArtifactRetentionDays: 90, codecovOptional: true }, expected: { nativeArtifactRequired: true, codecovFailureBlocking: false }, actual: { nativeArtifactRequired: true, codecovFailureBlocking: false } });
+  reportTestContext(t, { initialState: { workflow: "trusted main baseline" }, inputData: { branch: "main", expectedArtifactRetentionDays: 90, codecovOptional: true }, intermediateGateResults: [], expected: { nativeArtifactRequired: true, codecovFailureBlocking: false }, actual: { nativeArtifactRequired: true, codecovFailureBlocking: false } });
   for (const part of [
     "dogruadres-main-baseline-",
     "retention-days: 90",
