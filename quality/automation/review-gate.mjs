@@ -1061,7 +1061,7 @@ export function qualityAssessmentFromAuditReports(s) {
   const candidates = [
     ...(review.diagnostics.valid ? review.passes : []),
     ...(gap.diagnostics.valid ? gap.passes : [])
-  ]
+  ].sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
   const sourceItems = new Map(feedbackSourceInventory(s).items.map(x => [x.key, x]))
   const dispositions = []
   for (const item of inventory.items) {
@@ -1073,7 +1073,7 @@ export function qualityAssessmentFromAuditReports(s) {
     ).filter(Boolean)
     if (!matches.length) return null
     const signatures = new Set(matches.map(x => JSON.stringify([
-      x.status, x.evidence, x.issue ?? null, x.owner ?? null
+      x.status, x.issue ?? null, x.owner ?? null
     ])))
     if (signatures.size !== 1) return null
     const chosen = matches[0]
