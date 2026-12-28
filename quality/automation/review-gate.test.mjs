@@ -1340,14 +1340,17 @@ function fixture(options = {}) {
     s.comments.push(gapRequest)
     const gapState = { ...checkpointState, comments:s.comments }
     const gapFeedbackDispositions = feedbackSourceInventory(gapState).items.map(item => ({
-    key:item.key, version:item.version,
-    status:item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
-    evidence:'Fixture: exact source feedback was independently inspected and adjudicated.'
-  }))
+      key:item.key, version:item.version,
+      status:item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
+      evidence:'Fixture: exact source feedback was independently inspected and adjudicated.'
+    }))
+    // Exact report history is chronological: never issue a resolver with the
+    // same updated_at as its immutable predecessor.
+    const gapStamp = nextReceiptTimestamp(gapState, 'gap', done)
     s.comments.push(gapFor(gapState, {
       feedback_dispositions:JSON.stringify(gapFeedbackDispositions),
       learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion
-    }, latestId + 2, done))
+    }, latestId + 2, gapStamp))
   } }
 }
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
