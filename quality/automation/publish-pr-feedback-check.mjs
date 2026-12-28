@@ -63,6 +63,30 @@ export function buildCheckRunPayload({ repo, pr, head, conclusion, runId, runAtt
   }
 }
 
+export function buildOrchestratorCheckRunPayload({ repo, pr, head, status, runId,
+  runAttempt, phase, summary }) {
+  if (!SHA40.test(head ?? '') || !['in_progress', 'completed'].includes(status) ||
+      (status === 'completed' && phase !== 'COMPLETE') ||
+      (status === 'in_progress' && phase === 'COMPLETE') ||
+      !Number.isSafeInteger(pr) || pr < 1 ||
+      !Number.isSafeInteger(runId) || runId < 1 ||
+      !Number.isSafeInteger(runAttempt) || runAttempt < 1 ||
+      typeof phase !== 'string' || !phase)
+    throw Error('Invalid orchestrator check-run payload identity')
+  return {
+    name: PR_FEEDBACK_GATE_CONTEXT,
+    head_sha: head,
+    status,
+    ...(status === 'completed' ? { conclusion: 'success', completed_at: new Date().toISOString() } : {}),
+    external_id: 'orchestrator:' + runId + ':' + runAttempt + ':pr-' + pr + ':' + head + ':' + phase,
+    details_url: 'https://github.com/' + repo + '/actions/runs/' + runId,
+    output: {
+      title: status === 'completed' ? 'Exact-HEAD delivery gate passed' : 'Exact-HEAD delivery gate pending',
+      summary: String(summary ?? '').slice(0, 60000) || 'No gate summary was produced.'
+    }
+  }
+}
+
 function gh(args, input) {
   try {
     return JSON.parse(execFileSync('gh', args, {
