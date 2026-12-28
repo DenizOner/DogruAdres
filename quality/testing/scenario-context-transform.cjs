@@ -248,7 +248,7 @@ function findSuiteCalls(masked, source) {
 
 function findHookCalls(masked, source) {
   const calls = [];
-  const pattern = /(?<![\w$.])(?:(?:t|ctx|context)\.)?(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  const pattern = /(?<![\w$.])(?:[A-Za-z_$][\w$]*\.)*(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   for (const match of masked.matchAll(pattern)) {
     const open = masked.indexOf('(', match.index);
     const close = findMatching(masked, open, '(', ')');
