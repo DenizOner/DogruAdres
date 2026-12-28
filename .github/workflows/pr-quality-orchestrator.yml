@@ -1,8 +1,14 @@
 name: PR Quality Orchestrator
 
 on:
+  # zizmor: ignore[dangerous-triggers]
+  # Intentional privileged flow: execute only github.workflow_sha from protected
+  # main; never check out or execute code from a PR head.
   pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, edited, closed]
+  # zizmor: ignore[dangerous-triggers]
+  # Comment payload is parsed as data by trusted main-branch JavaScript; no
+  # untrusted comment content is interpolated into shell commands.
   issue_comment:
     types: [created, edited, deleted]
   pull_request_review:
@@ -11,13 +17,6 @@ on:
     types: [created, edited, deleted]
   check_run:
     types: [completed]
-  workflow_run:
-    workflows:
-      - Identity Organization Foundation
-      - CI Workflow & Secret Hygiene
-      - CodeQL
-    types: [completed]
-
 permissions:
   contents: read
   pull-requests: write
@@ -29,7 +28,7 @@ permissions:
 # Same-PR events are serialized. No cancellation means a completed report event
 # cannot be discarded behind a synchronize/check_run event.
 concurrency:
-  group: pr-quality-orchestrator-${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.head_sha || github.event.workflow_run.head_sha || github.run_id }}
+  group: pr-quality-orchestrator-${{ github.event.pull_request.number || github.event.issue.number || github.event.check_run.head_sha || github.run_id }}
   cancel-in-progress: false
 
 jobs:

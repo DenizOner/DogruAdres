@@ -107,7 +107,7 @@ test('core workflow inventory and feature-owned workflows remain merge-order ind
   ];
   assert.equal(
     files.length,
-    15 + presentFeatures.length,
+    16 + presentFeatures.length,
     `workflow inventory drift: ${files.join(',')}`
   );
   for (const workflow of oracleWorkflows) {
@@ -118,4 +118,5 @@ test('core workflow inventory and feature-owned workflows remain merge-order ind
   }
   assert.ok(files.includes('coverage-main-baseline.yml'), 'trusted main baseline workflow missing');
   assert.ok(files.includes('pr-feedback-preflight.yml'), 'remote PR review-gate workflow missing');
+  assert.ok(files.includes('pr-quality-orchestrator.yml'), 'event-driven PR quality orchestrator missing');
 });

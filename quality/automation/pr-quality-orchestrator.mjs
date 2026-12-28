@@ -129,7 +129,7 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
   if (eventName === 'issue_comment') {
     const body = String(event.comment?.body ?? '')
     const isControl = body.startsWith('<!-- da-pr-quality-status:v1 -->') ||
-      body.split('\\n').some(line => line.startsWith('<!-- da-pr-quality-request:v2 '))
+      body.split('\n').some(line => line.startsWith('<!-- da-pr-quality-request:v2 '))
     if (isControl && event.action !== 'deleted') return []
     const trustedActor = event.comment?.user?.type === 'User' &&
       ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(event.comment?.author_association)
