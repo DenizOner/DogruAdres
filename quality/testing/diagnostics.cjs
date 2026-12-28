@@ -155,7 +155,7 @@ function appendRecord(event,fields={},options={}){
    ...context.automaticContext,
    ...fields,
    scenario:{...(context.scenario||{}),...(declared.scenario||{})},
-   intermediateGateResults:[...(declared.intermediateGateResults||[]),...(context.gateResults||[])],
+   intermediateGateResults:[...(declared.intermediateGateResults||[]),...(fields.intermediateGateResults||[]),...(context.gateResults||[])],
    expected:fields.expected??declared.expected??context.lastGateResult?.expected??{status:'PASS',assertionCount:(context.gateResults||[]).length},
    actual:fields.actual??declared.actual??context.lastGateResult?.actual??{status:terminalStatus,assertionCount:(context.gateResults||[]).length},
    diagnosticSummary:{assertionCount:(context.gateResults||[]).length,failedAssertions:(context.gateResults||[]).filter(x=>x.status==='FAIL').length}
