@@ -111,6 +111,7 @@ The comment produced by `buildQualityRequestComment` contains the exact schema, 
 ## 6. Trigger, security boundary and idempotency
 
 - Trigger sources: PR open/synchronize/reopen/ready/edit/close, trusted issue comments, PR reviews/review comments and recognized exact-HEAD check-run completions.
+- The workflow source must always be `pr-quality-orchestrator.yml@refs/heads/main` and the checked-out `github.workflow_sha` must match. PR lifecycle, issue-comment and check-run events run with `GITHUB_REF=refs/heads/main`. Native PR review/review-comment events use `refs/pull/<number>/merge`; they are accepted only when that ref matches the event PR number and the PR base is `main`. All other event/ref combinations are rejected by the pure trust policy before any mutation.
 - Same-PR events are serialized and `cancel-in-progress: false`; duplicate events cannot silently cancel a completed transition.
 - One task request per exact stage identity. Review key binds PR, HEAD, base, feedbackVersion and review fingerprint. GAP key additionally binds learning checkpoint and settled-CI fingerprint.
 - Duplicate webhook delivery, status edits and own task/status comments cannot create repeated tasks.
