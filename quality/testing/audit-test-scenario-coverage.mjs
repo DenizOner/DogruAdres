@@ -158,18 +158,26 @@ function auditFile(head, path, changed) {
   const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
   // Count only a test-block match proven by its exact source registration line
   // and the static scenario title. A merely known file/line is not a match.
-  const sourceContextMatchedCases = sourceContexts.filter((context, index) => {
+  const sourceContextMatchFlags = sourceContexts.map((context, index) => {
     const block = blocks[index];
     return context.status === 'available' &&
       context.sourceMapping?.matched === true &&
       context.sourceMapping.registrationLine === block.line &&
       context.registrationLine === block.line &&
       context.sourceMapping.scenarioTitle === block.title;
-  }).length;
-  const sourceContextPartialCases = sourceContexts.filter(context =>
-    context.status === 'partial' || context.sourceMapping?.matched !== true
+  });
+  const sourceContextMatchedCases = sourceContextMatchFlags.filter(Boolean).length;
+  const sourceContextHasLocator = context =>
+    Boolean(context.sourceFile) &&
+    Number.isInteger(context.sourceMapping?.reportedLine) &&
+    context.status !== 'outside-workspace';
+  const sourceContextPartialCases = sourceContexts.filter((context, index) =>
+    !sourceContextMatchFlags[index] && sourceContextHasLocator(context)
   ).length;
-  const sourceContextUnavailableCases = Math.max(0, blocks.length - sourceContextMatchedCases);
+  const sourceContextUnavailableCases = sourceContexts.filter((context, index) =>
+    !sourceContextMatchFlags[index] && !sourceContextHasLocator(context)
+  ).length;
+  const sourceContextSupportedCases = sourceContextMatchedCases + sourceContextPartialCases;
   const sourceFixtureDeclarationCases = sourceContexts.filter(context => (context.fixtureDeclarations?.length || 0) > 0).length;
   const sourceLiteralFixtureEvidenceCases = sourceContexts.filter(context => (context.fixtureStateCapture?.literalFixtureValueCount || 0) > 0).length;
   const sourceSetupHookFixtureCases = sourceContexts.filter(context => (context.setupHookFixtureDeclarations?.length || 0) > 0).length;
@@ -200,7 +208,7 @@ function auditFile(head, path, changed) {
       : scriptScenarioSupported
         ? 'runner-command-scenario-source-file-and-live-assertion-inputs'
         : 'no-testcase-source-context',
-    sourceContextSupportedCases: sourceContextMatchedCases + (scriptScenarioSupported ? 1 : 0),
+    sourceContextSupportedCases: sourceContextSupportedCases + (scriptScenarioSupported ? 1 : 0),
     sourceContextMatchedCases: sourceContextMatchedCases + (scriptScenarioSupported ? 1 : 0),
     sourceContextPartialCases,
     sourceContextUnavailableCases,
