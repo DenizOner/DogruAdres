@@ -1,4 +1,4 @@
-import { test as bunTest, describe, it as bunIt, expect, mock, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
+import { test as bunTest, describe, it as bunIt, expect as nativeExpect, mock, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
 export * from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -39,7 +39,11 @@ export const it = diagnostics.createDiagnosticTest(bunIt, {
   runner: 'bun:test',
   resolveContext: () => ({ testFile: resolveTestFile() })
 });
-export { describe, expect, mock, beforeAll, afterAll, beforeEach, afterEach };
+export { describe, mock, beforeAll, afterAll, beforeEach, afterEach };
+export const expect = diagnostics.createDiagnosticExpect(nativeExpect, {
+  runner: 'bun:test',
+  resolveContext: () => ({ testFile: resolveTestFile() })
+});
 // Vitest-style shorthand used by a small existing Admin suite; Bun's mock factory has the same fn() role.
 export const vi = Object.freeze({ fn: mock });
 export const reportTestContext = diagnostics.reportTestContext;
