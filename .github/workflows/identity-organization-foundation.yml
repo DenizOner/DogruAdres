@@ -485,7 +485,7 @@ jobs:
           retention-days: 7
 
       - name: Test the shared diagnostic adapters and schema
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/diagnostics.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/diagnostics.test.mjs quality/testing/scenario-context-transform.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs
       - name: Upload Node diagnostic self-test artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
