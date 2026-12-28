@@ -126,6 +126,7 @@ function buildScenarioReport(fields = {}, event = 'TEST_CASE_PASS', context = nu
 }
 
 const expectedAssertionStorage=new AsyncLocalStorage();
+const instrumentedAssertionLibraries=new WeakSet();
 const SECRET_KEY=/(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn)/i;
 const SECRET_VALUE=[
  /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi,
