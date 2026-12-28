@@ -1,0 +1,192 @@
+#!/usr/bin/env node
+/**
+ * Build a repository-wide scenario-context inventory for every tracked test file.
+ *
+ * This is deliberately an audit, not a test runner: it reads the exact base/head
+ * trees and labels the context source used by each framework. It does not claim
+ * that a file has been executed merely because it has an adapter.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { appendRecord } from './diagnostics.cjs';
+import { extractJsTestBlocks, pythonMethods, isTestPath } from './check-test-diagnostics.mjs';
+
+const TEST_FILE = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py)$/i;
+
+function git(args) {
+  return execFileSync('git', args, {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+}
+
+function trackedTestPaths(sha) {
+  return git(['ls-tree', '-r', '--name-only', sha])
+    .split(/\r?\n/)
+    .filter(path => path && TEST_FILE.test(path) && isTestPath(path))
+    .sort();
+}
+
+function changedPathSet(base, head) {
+  return new Set(git(['diff', '--name-only', '-z', base + '...' + head])
+    .split('\0').filter(Boolean));
+}
+
+function sourceAt(sha, path) {
+  return git(['show', sha + ':' + path]);
+}
+
+function classifyPython(path, source, methods) {
+  if (!methods.length) return { adapter: 'unknown-python-test-shape', grade: 'UNVERIFIED' };
+  const sharedRunner = /unittest_diagnostics|DiagnosticTextTestRunner|diagnostic_unittest_main/.test(source);
+  if (sharedRunner) return { adapter: 'python-unittest-shared-runner', grade: 'FULL_AUTO' };
+  if (/pytest|\bdef\s+test_[A-Za-z0-9_]+\s*\(/.test(source)) {
+    return { adapter: 'pytest-or-native-unittest-without-shared-diagnostics', grade: 'UNVERIFIED' };
+  }
+  return { adapter: 'unclassified-python-tests', grade: 'UNVERIFIED' };
+}
+
+function classifyJavaScript(path, source, blocks) {
+  if (/vitest-test\.mjs/.test(source)) return { adapter: 'vitest-shared-test-and-matcher-adapters', grade: 'FULL_AUTO' };
+  if (/bun-test\.mjs/.test(source)) return { adapter: 'bun-shared-test-and-matcher-adapters', grade: 'FULL_AUTO' };
+  if (/node-test\.mjs/.test(source) || /createDiagnosticTest\s*\(/.test(source)) {
+    return { adapter: 'node-shared-test-adapter', grade: 'FULL_AUTO' };
+  }
+  if (path.startsWith('packages/api/src/')) {
+    return { adapter: 'jest-global-setup-reporter-and-matcher-adapter', grade: 'FULL_AUTO' };
+  }
+  if (/from\s*['"]node:test['"]|require\s*\(\s*['"]node:test['"]\s*\)/.test(source)) {
+    if (/import\s+[A-Za-z_$][\w$]*\s+from\s*['"]node:test['"]/.test(source)) {
+      return { adapter: 'node-default-import-reporter-only-check-required', grade: 'PARTIAL' };
+    }
+    return { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' };
+  }
+  if (/from\s*['"]bun:test['"]/.test(source)) {
+    return { adapter: 'bun-native-junit-fallback-assertion-link-unverified', grade: 'PARTIAL' };
+  }
+  if (/from\s*['"]vitest['"]/.test(source)) {
+    return { adapter: 'vitest-native-import-without-shared-adapter', grade: 'UNVERIFIED' };
+  }
+  if (/\b(?:describe|test|it)\s*\(/.test(source) && /\bjest\b/.test(source)) {
+    return { adapter: 'jest-shape-without-confirmed-global-config', grade: 'PARTIAL' };
+  }
+  if (blocks.length) return { adapter: 'test-registration-without-confirmed-adapter', grade: 'UNVERIFIED' };
+  return { adapter: 'unclassified-test-file', grade: 'UNVERIFIED' };
+}
+
+function auditFile(head, path, changed) {
+  let source;
+  try {
+    source = sourceAt(head, path);
+  } catch (error) {
+    return {
+      path, changedInPr: changed, grade: 'UNVERIFIED',
+      adapter: 'source-unavailable',
+      error: { name: error.name, message: String(error.message).slice(0, 1000) }
+    };
+  }
+
+  const explicitContexts = (source.match(/\breportTestContext\s*\(/g) || []).length +
+    (source.match(/\breport_test_context\s*\(/g) || []).length;
+  const parameterizedRegistrations = (source.match(/\b(?:test|it)\s*\.\s*(?:each|for)\s*\(/g) || []).length;
+
+  if (/\.py$/i.test(path)) {
+    const methods = pythonMethods(source);
+    const classification = classifyPython(path, source, methods);
+    return {
+      path, changedInPr: changed, ...classification,
+      testCaseRegistrations: methods.length,
+      explicitScenarioContexts: methods.filter(method => method.hasContext).length,
+      missingDeclaredContexts: methods.filter(method => !method.hasContext).map(method => method.name),
+      parameterizedRegistrations: 0,
+      explicitContextCalls: explicitContexts,
+      assertionInstrumentation: classification.grade === 'FULL_AUTO'
+    };
+  }
+
+  const blocks = extractJsTestBlocks(source);
+  const classification = classifyJavaScript(path, source, blocks);
+  const contextBlocks = blocks.filter(block => block.hasContext);
+  return {
+    path, changedInPr: changed, ...classification,
+    testCaseRegistrations: blocks.length,
+    explicitScenarioContexts: contextBlocks.length,
+    missingDeclaredContexts: blocks.filter(block => !block.hasContext).map(block => ({
+      name: block.title, line: block.line
+    })),
+    parameterizedRegistrations,
+    explicitContextCalls: explicitContexts,
+    assertionInstrumentation: classification.grade === 'FULL_AUTO'
+  };
+}
+
+function summarize(files, baseCount, changedCount) {
+  const count = grade => files.filter(file => file.grade === grade).length;
+  const registrations = files.reduce((sum, file) => sum + (file.testCaseRegistrations || 0), 0);
+  const explicitContexts = files.reduce((sum, file) => sum + (file.explicitScenarioContexts || 0), 0);
+  return {
+    baseTestFiles: baseCount,
+    headTestFiles: files.length,
+    changedTestFiles: changedCount,
+    unchangedTestFiles: files.length - changedCount,
+    fullAutomaticDiagnosticsFiles: count('FULL_AUTO'),
+    partialDiagnosticsFiles: count('PARTIAL'),
+    unverifiedDiagnosticsFiles: count('UNVERIFIED'),
+    testRegistrationsOrMethods: registrations,
+    explicitScenarioContexts: explicitContexts,
+    parameterizedRegistrations: files.reduce((sum, file) => sum + (file.parameterizedRegistrations || 0), 0),
+    sourceReadFailures: files.filter(file => file.adapter === 'source-unavailable').length,
+    coveragePercent: files.length ? Number((count('FULL_AUTO') / files.length * 100).toFixed(1)) : 0
+  };
+}
+
+const [baseSha, headSha] = process.argv.slice(2);
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (!/^[a-f0-9]{40}$/i.test(baseSha || '') || !/^[a-f0-9]{40}$/i.test(headSha || '')) {
+    process.stderr.write('Usage: node quality/testing/audit-test-scenario-coverage.mjs <base-sha> <head-sha>\n');
+    process.exit(2);
+  }
+
+  try {
+    for (const sha of [baseSha, headSha]) {
+      try { git(['cat-file', '-e', sha + '^{commit}']); }
+      catch { git(['fetch', '--no-tags', 'origin', sha]); }
+    }
+    const basePaths = trackedTestPaths(baseSha);
+    const headPaths = trackedTestPaths(headSha);
+    const changed = changedPathSet(baseSha, headSha);
+    const files = headPaths.map(path => auditFile(headSha, path, changed.has(path)));
+    const summary = summarize(files, basePaths.length, files.filter(file => file.changedInPr).length);
+    const report = {
+      schema: 'da-test-scenario-audit-v1',
+      generatedAt: new Date().toISOString(),
+      baseSha, headSha, summary, files
+    };
+    const outputDirectory = join(process.env.RUNNER_TEMP || process.env.TMPDIR || process.cwd(), 'dogruadres-test-diagnostics');
+    mkdirSync(outputDirectory, { recursive: true });
+    const reportPath = join(outputDirectory, 'repo-scenario-audit.json');
+    writeFileSync(reportPath, JSON.stringify(report, null, 2) + '\n', { mode: 0o600 });
+    appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT', {
+      baseSha, headSha, summary, reportPath,
+      expected: { sourceReadFailures: 0 },
+      actual: { sourceReadFailures: summary.sourceReadFailures },
+      status: summary.sourceReadFailures ? 'FAIL' : 'PASS'
+    });
+    process.stdout.write(JSON.stringify({
+      schema: report.schema, baseSha, headSha, summary, reportPath,
+      partial: files.filter(file => file.grade === 'PARTIAL').map(file => ({ path: file.path, adapter: file.adapter })),
+      unverified: files.filter(file => file.grade === 'UNVERIFIED').map(file => ({ path: file.path, adapter: file.adapter }))
+    }, null, 2) + '\n');
+    if (summary.sourceReadFailures) process.exitCode = 1;
+  } catch (error) {
+    appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT_ERROR', {
+      baseSha, headSha, status: 'ERROR',
+      error: { name: error.name, message: error.message, stack: error.stack }
+    });
+    process.stderr.write('Repository scenario audit failed: ' + error.message + '\n');
+    process.exitCode = 1;
+  }
+}
