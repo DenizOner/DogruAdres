@@ -173,7 +173,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          /tmp/da-semgrep-venv/bin/semgrep --test --config quality/security/semgrep-rules.yml quality/security/semgrep-rules.test.tsx
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- /tmp/da-semgrep-venv/bin/semgrep --test --config quality/security/semgrep-rules.yml quality/security/semgrep-rules.test.tsx
 
       - name: Run Semgrep CE scan on DoğruAdres source
         shell: bash

@@ -43,6 +43,14 @@ if(name==='node'&&!args.includes('--test'))contextTarget=scriptTarget(args);
 else if(name==='bun'&&args[0]==='test')contextTarget=scriptTarget(args.slice(1));
 else if(name==='bun'&&args[0]==='run'&&args[1]!=='jest')contextTarget=scriptTarget(args.slice(1));
 else if(name==='bun'&&args[0]&&/\.(?:mjs|cjs|js|tsx?|jsx?)$/i.test(String(args[0])))contextTarget=scriptTarget(args);
+if(name==='semgrep'&&args.includes('--test')){
+ contextTarget=scriptTarget(args);
+ contextRunner='semgrep:test';
+}
+if(name==='ast-grep'&&args[0]==='test'){
+ contextTarget=args.find(value=>!String(value).startsWith('-')&&String(value)!=='test')||'quality/ast-grep/tests';
+ contextRunner='ast-grep:test';
+}
 if(name==='node'&&contextTarget&&!args.some(x=>String(x).startsWith('--import'))) {
  const preload=join(dirname(fileURLToPath(import.meta.url)),'node-preload.mjs');
  finalArgs=['--import='+preload,...finalArgs];

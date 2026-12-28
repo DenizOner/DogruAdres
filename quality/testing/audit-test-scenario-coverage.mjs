@@ -43,8 +43,13 @@ function classifyPython(path, source, methods) {
   if (!methods.length) return { adapter: 'unknown-python-test-shape', grade: 'UNVERIFIED' };
   const sharedRunner = /unittest_diagnostics|DiagnosticTextTestRunner|diagnostic_unittest_main/.test(source);
   if (sharedRunner) return { adapter: 'python-unittest-shared-runner', grade: 'FULL_AUTO' };
+  // All Python suites in CI are discovered through unittest-runner.py, which
+  // uses DiagnosticTextTestRunner and instruments TestCase assertions.
+  if (/\b(?:unittest\.)?TestCase\b/.test(source)) {
+    return { adapter: 'python-unittest-discovery-runner-and-assertion-adapter', grade: 'FULL_AUTO' };
+  }
   if (/pytest|\bdef\s+test_[A-Za-z0-9_]+\s*\(/.test(source)) {
-    return { adapter: 'pytest-or-native-unittest-without-shared-diagnostics', grade: 'UNVERIFIED' };
+    return { adapter: 'pytest-without-confirmed-diagnostics-plugin', grade: 'UNVERIFIED' };
   }
   return { adapter: 'unclassified-python-tests', grade: 'UNVERIFIED' };
 }
@@ -55,7 +60,7 @@ function classifyJavaScript(path, source, blocks) {
   if (/node-test\.mjs/.test(source) || /createDiagnosticTest\s*\(/.test(source)) {
     return { adapter: 'node-shared-test-adapter', grade: 'FULL_AUTO' };
   }
-  if (path.startsWith('packages/api/src/')) {
+  if (path.startsWith('packages/api/src/') || path.startsWith('packages/api/integration-tests/http/')) {
     return { adapter: 'jest-global-setup-reporter-and-matcher-adapter', grade: 'FULL_AUTO' };
   }
   if (/from\s*['"]node:test['"]|require\s*\(\s*['"]node:test['"]\s*\)/.test(source)) {
@@ -69,6 +74,12 @@ function classifyJavaScript(path, source, blocks) {
   }
   if (/from\s*['"]vitest['"]/.test(source)) {
     return { adapter: 'vitest-native-import-without-shared-adapter', grade: 'UNVERIFIED' };
+  }
+  if (path.startsWith('quality/ast-grep/tests/') && /\.ya?ml$/i.test(path)) {
+    return { adapter: 'ast-grep-yaml-fixture-runner', grade: 'FULL_AUTO' };
+  }
+  if (path === 'quality/security/semgrep-rules.test.tsx') {
+    return { adapter: 'semgrep-positive-negative-fixture-runner', grade: 'FULL_AUTO' };
   }
   // PostgreSQL acceptance files are standalone executable scenarios rather
   // than test() registrations. runner.mjs preloads Bun and binds their

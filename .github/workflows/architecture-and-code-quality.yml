@@ -53,6 +53,12 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/ast-grep"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      - name: Run ast-grep YAML fixture tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- ast-grep test quality/ast-grep/tests
+
       - name: Run ast-grep positive/negative rule assertions
         shell: bash
         run: |
