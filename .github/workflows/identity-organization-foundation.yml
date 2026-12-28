@@ -415,7 +415,7 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/testing/check-test-diagnostics.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
       - name: Audit scenario context across all tracked test files
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ always() && github.event_name == 'pull_request' }}
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
