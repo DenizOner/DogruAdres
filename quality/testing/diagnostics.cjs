@@ -82,14 +82,80 @@ function traceDiagnosticCall(name,implementation){
   try{const result=Reflect.apply(implementation,undefined,args);return result&&typeof result.then==='function'?result.then(pass,fail):pass(result);}catch(error){return fail(error);}
  };
 }
-function createDiagnosticAssert(assertions,options={}){
- return new Proxy(assertions,{
-  apply(target,thisArg,args){const started=Date.now();appendRecord('ASSERTION_BEGIN',{method:'assert',arguments:args},options);try{const r=Reflect.apply(target,target,args);appendRecord('ASSERTION_PASS',{method:'assert',durationMs:Date.now()-started},options);return r;}catch(e){appendRecord('ASSERTION_FAIL',{method:'assert',durationMs:Date.now()-started,expected:e?.expected,actual:e?.actual,error:serializeError(e)},options);throw e;}},
-  get(target,property){const fn=Reflect.get(target,property,target);if(typeof fn!=='function'||property==='AssertionError')return fn;return(...args)=>{const started=Date.now();appendRecord('ASSERTION_BEGIN',{method:String(property),expected:['equal','strictEqual','deepEqual','deepStrictEqual','match','doesNotMatch'].includes(String(property))?args[1]:null,actual:args[0],arguments:args},options);
-    try{const result=Reflect.apply(fn,target,args);if(result&&typeof result.then==='function')return result.then(v=>{appendRecord('ASSERTION_PASS',{method:String(property),durationMs:Date.now()-started},options);return v;},e=>{appendRecord('ASSERTION_FAIL',{method:String(property),durationMs:Date.now()-started,expected:e?.expected,actual:e?.actual,error:serializeError(e)},options);throw e;});
-     appendRecord('ASSERTION_PASS',{method:String(property),durationMs:Date.now()-started},options);return result;
-    }catch(e){appendRecord('ASSERTION_FAIL',{method:String(property),durationMs:Date.now()-started,expected:e?.expected,actual:e?.actual,error:serializeError(e)},options);throw e;}}
+function createDiagnosticAssert(assertionLibrary, options = {}) {
+  const equalityMethods = new Set(['equal', 'strictEqual', 'deepEqual', 'deepStrictEqual', 'match', 'doesNotMatch']);
+  function recordGate(method, args, status, error) {
+    appendRecord('GATE_RESULT', {
+      gate: 'assertion:' + method,
+      status,
+      expected: error && error.expected !== undefined
+        ? error.expected
+        : equalityMethods.has(String(method)) ? args[1] : { assertion: method, outcome: 'success' },
+      actual: error && error.actual !== undefined ? error.actual : args[0],
+      error: error ? serializeError(error) : null
+    }, options);
   }
- });
+  return new Proxy(assertionLibrary, {
+    apply(target, thisArg, args) {
+      const started = Date.now();
+      appendRecord('ASSERTION_BEGIN', { method: 'assert', arguments: args }, options);
+      try {
+        const result = Reflect.apply(target, target, args);
+        appendRecord('ASSERTION_PASS', { method: 'assert', durationMs: Date.now() - started }, options);
+        recordGate('assert', args, 'PASS', null);
+        return result;
+      } catch (error) {
+        appendRecord('ASSERTION_FAIL', {
+          method: 'assert', durationMs: Date.now() - started,
+          expected: error && error.expected, actual: error && error.actual,
+          error: serializeError(error)
+        }, options);
+        recordGate('assert', args, 'FAIL', error);
+        throw error;
+      }
+    },
+    get(target, property) {
+      const implementation = Reflect.get(target, property, target);
+      if (typeof implementation !== 'function' || property === 'AssertionError') return implementation;
+      return (...args) => {
+        const started = Date.now();
+        appendRecord('ASSERTION_BEGIN', {
+          method: String(property),
+          expected: equalityMethods.has(String(property)) ? args[1] : null,
+          actual: args[0],
+          arguments: args
+        }, options);
+        try {
+          const result = Reflect.apply(implementation, target, args);
+          if (result && typeof result.then === 'function') {
+            return result.then(value => {
+              appendRecord('ASSERTION_PASS', { method: String(property), durationMs: Date.now() - started }, options);
+              recordGate(String(property), args, 'PASS', null);
+              return value;
+            }, error => {
+              appendRecord('ASSERTION_FAIL', {
+                method: String(property), durationMs: Date.now() - started,
+                expected: error && error.expected, actual: error && error.actual,
+                error: serializeError(error)
+              }, options);
+              recordGate(String(property), args, 'FAIL', error);
+              throw error;
+            });
+          }
+          appendRecord('ASSERTION_PASS', { method: String(property), durationMs: Date.now() - started }, options);
+          recordGate(String(property), args, 'PASS', null);
+          return result;
+        } catch (error) {
+          appendRecord('ASSERTION_FAIL', {
+            method: String(property), durationMs: Date.now() - started,
+            expected: error && error.expected, actual: error && error.actual,
+            error: serializeError(error)
+          }, options);
+          recordGate(String(property), args, 'FAIL', error);
+          throw error;
+        }
+      };
+    }
+  });
 }
 module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,createDiagnosticTest,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,redactString};

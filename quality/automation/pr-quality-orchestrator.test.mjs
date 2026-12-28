@@ -1,6 +1,5 @@
-import { test } from '../testing/node-test.mjs'
-import assert from 'node:assert/strict'
-import {
+import { test, reportTestContext, createDiagnosticAssert } from '../testing/node-test.mjs'import nodeAssert from 'node:assert/strict'
+const assert = createDiagnosticAssert(nodeAssert)import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext
 } from './pr-quality-orchestrator.mjs'
 
@@ -19,7 +18,15 @@ const baseInput = () => ({
   learningValid:false, gapPass:false, gapRequestKey:gapKey, gapReport:null
 })
 
-test('first commit waits for exact-HEAD CI before it requests a reviewer', () => {
+test('first commit waits for exact-HEAD CI before it requests a reviewer', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "first commit waits for exact-HEAD CI before it requests a reviewer", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.ciSettled = false
   assert.equal(deriveQualityPlan(input).action, 'WAIT')
@@ -31,7 +38,15 @@ test('first commit waits for exact-HEAD CI before it requests a reviewer', () =>
   assert.deepEqual(failed.blockers, ['Foundation static checks'])
 })
 
-test('first settled CI run creates exactly one Review handoff; duplicate events wait', () => {
+test('first settled CI run creates exactly one Review handoff; duplicate events wait', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "first settled CI run creates exactly one Review handoff; duplicate events wait", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   const first = deriveQualityPlan(input)
   assert.equal(first.action, 'REQUEST_REVIEW')
@@ -45,7 +60,15 @@ test('first settled CI run creates exactly one Review handoff; duplicate events 
   }
 })
 
-test('an invalid or adverse current Review report pauses without generating more requests', () => {
+test('an invalid or adverse current Review report pauses without generating more requests', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "an invalid or adverse current Review report pauses without generating more requests", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.reviewReport = { verdict:'CHANGES REQUIRED', commentId:123 }
   assert.equal(deriveQualityPlan(input).phase, 'REVIEW_CHANGES_REQUIRED')
@@ -54,7 +77,15 @@ test('an invalid or adverse current Review report pauses without generating more
   assert.equal(deriveQualityPlan(input).action, 'WAIT')
 })
 
-test('a corrected HEAD or feedback identity starts a new Review task', () => {
+test('a corrected HEAD or feedback identity starts a new Review task', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "a corrected HEAD or feedback identity starts a new Review task", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.requests.push(request('review', reviewKey))
   input.reviewRequestKey = 'e'.repeat(64)
@@ -63,7 +94,15 @@ test('a corrected HEAD or feedback identity starts a new Review task', () => {
   assert.equal(plan.requestKey, 'e'.repeat(64))
 })
 
-test('Review PASS moves to automatic learning, then issues one GAP handoff', () => {
+test('Review PASS moves to automatic learning, then issues one GAP handoff', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "Review PASS moves to automatic learning, then issues one GAP handoff", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.reviewPass = true
   input.reviewReport = { verdict:'PASS', commentId:124 }
@@ -81,7 +120,15 @@ test('Review PASS moves to automatic learning, then issues one GAP handoff', () 
   }
 })
 
-test('GAP findings or invalid receipts pause until code/feedback changes', () => {
+test('GAP findings or invalid receipts pause until code/feedback changes', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "GAP findings or invalid receipts pause until code/feedback changes", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.reviewPass = true
   input.learningValid = true
@@ -91,7 +138,15 @@ test('GAP findings or invalid receipts pause until code/feedback changes', () =>
   assert.equal(deriveQualityPlan(input).phase, 'GAP_REPORT_INVALID')
 })
 
-test('GAP PASS advances only after all final gates pass', () => {
+test('GAP PASS advances only after all final gates pass', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "GAP PASS advances only after all final gates pass", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.reviewPass = true
   input.learningValid = true
@@ -101,7 +156,15 @@ test('GAP PASS advances only after all final gates pass', () => {
   assert.equal(deriveQualityPlan(input).action, 'COMPLETE')
 })
 
-test('final readiness failures remain blocking even when both independent audits pass', () => {
+test('final readiness failures remain blocking even when both independent audits pass', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "final readiness failures remain blocking even when both independent audits pass", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.reviewPass = true
   input.learningValid = true
@@ -113,7 +176,15 @@ test('final readiness failures remain blocking even when both independent audits
   assert.deepEqual(plan.blockers, ['PR-READY-01'])
 })
 
-test('draft status is operational; it does not prevent Review or GAP from starting', () => {
+test('draft status is operational; it does not prevent Review or GAP from starting', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "draft status is operational; it does not prevent Review or GAP from starting", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   assert.equal(input.draft, true)
   assert.equal(deriveQualityPlan(input).action, 'REQUEST_REVIEW')
@@ -122,21 +193,45 @@ test('draft status is operational; it does not prevent Review or GAP from starti
   assert.equal(deriveQualityPlan(input).action, 'REQUEST_GAP')
 })
 
-test('source readiness blockers stop all audit requests', () => {
+test('source readiness blockers stop all audit requests', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "source readiness blockers stop all audit requests", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.prerequisiteFailures = ['PR-READY-01']
   assert.equal(deriveQualityPlan(input).action, 'BLOCKED')
   assert.deepEqual(deriveQualityPlan(input).blockers, ['PR-READY-01'])
 })
 
-test('closed PR terminates the state machine', () => {
+test('closed PR terminates the state machine', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "closed PR terminates the state machine", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const input = baseInput()
   input.closed = true
   assert.equal(deriveQualityPlan(input).phase, 'CLOSED')
   assert.equal(deriveQualityPlan(input).action, 'CLOSED')
 })
 
-test('event routing processes trusted PR feedback and required CI, ignoring self-trigger events', () => {
+test('event routing processes trusted PR feedback and required CI, ignoring self-trigger events', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "event routing processes trusted PR feedback and required CI, ignoring self-trigger events", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const prs = [
     { number:955, head:{sha:head} },
     { number:956, head:{sha:'f'.repeat(40)} }
@@ -183,7 +278,15 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('workflow_dispatch', {}, prs), [])
 })
 
-test('trusted workflow context admits exact main-target review events and rejects ref spoofing', () => {
+test('trusted workflow context admits exact main-target review events and rejects ref spoofing', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "trusted workflow context admits exact main-target review events and rejects ref spoofing", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
   const common = { actions:'true', repository:'DenizOner/DogruAdres', workflowRef }
 
@@ -229,7 +332,15 @@ test('trusted workflow context admits exact main-target review events and reject
   }), false)
 })
 
-test('orchestration does not automatically dispatch or invoke any agent service', () => {
+test('orchestration does not automatically dispatch or invoke any agent service', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
+    inputData: { scenario: "orchestration does not automatically dispatch or invoke any agent service", fixture: 'synthetic baseInput() and test-local mutations' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+
   const source = deriveQualityPlan.toString()
   assert.ok(!/codex|openai|dispatch|fetch\(/i.test(source))
   const input = baseInput()
