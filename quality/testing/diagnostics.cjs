@@ -260,6 +260,17 @@ function appendRecord(event,fields={},options={}){
   safeFields.intermediateGateResults=fields.intermediateGateResults.slice(0,500).map(item=>snapshot(item));
   if(fields.intermediateGateResults.length>500)safeFields.intermediateGateResultsOmitted=fields.intermediateGateResults.length-500;
  }
+ // Preserve the bounded list shape for observed assertion operands too; these
+ // values are intended for machine consumption, not human-only display.
+ if(fields.inputData&&typeof fields.inputData==='object'&&Array.isArray(fields.inputData.observedGateInputs)){
+  safeFields.inputData={
+   ...safeFields.inputData,
+   observedGateInputs:fields.inputData.observedGateInputs.slice(0,100).map(item=>snapshot(item))
+  };
+  if(fields.inputData.observedGateInputs.length>100){
+   safeFields.inputData.observedGateInputsOmitted=fields.inputData.observedGateInputs.length-100;
+  }
+ }
  const record={schema:'da-test-diagnostic-v1',recordId:crypto.randomUUID(),
  runId:process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+process.pid),timestamp:new Date().toISOString(),
  runner:options.runner||process.env.DA_TEST_RUNNER||'unknown',event,
