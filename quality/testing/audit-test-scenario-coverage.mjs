@@ -120,10 +120,21 @@ function auditFile(head, path, changed) {
     const methods = pythonMethods(source);
     const classification = classifyPython(path, source, methods);
     const sourceContextSupportedCases = methods.filter(method => Number.isInteger(method.line) && method.line > 0).length;
+    const declaredInitialStateCases = methods.filter(method => method.hasInitialState).length;
+    const completeDeclaredContextCases = methods.filter(method =>
+      method.hasContext && method.hasInitialState && method.hasInputData &&
+      method.hasGateResults && method.hasExpected && method.hasActual
+    ).length;
+    const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? methods.length : 0;
+    const fixtureStateCaptureCases = classification.grade === 'FULL_AUTO' ? methods.length : declaredInitialStateCases;
     return {
       path, changedInPr: changed, ...classification,
       testCaseRegistrations: methods.length,
       explicitScenarioContexts: methods.filter(method => method.hasContext).length,
+      completeDeclaredContextCases,
+      automaticStructuredContextCases,
+      fixtureStateCaptureCases,
+      declaredInitialStateCases,
       missingDeclaredContexts: methods.filter(method => !method.hasContext).map(method => method.name),
       parameterizedRegistrations: 0,
       explicitContextCalls: explicitContexts,
@@ -137,14 +148,25 @@ function auditFile(head, path, changed) {
   const blocks = extractJsTestBlocks(source);
   const classification = classifyJavaScript(path, source, blocks);
   const contextBlocks = blocks.filter(block => block.hasContext);
+  const completeDeclaredContextBlocks = blocks.filter(block =>
+    block.hasContext && block.hasInitialState && block.hasInputData &&
+    block.hasGateResults && block.hasExpected && block.hasActual
+  );
   const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
   const sourceContextSupportedCases = sourceContexts.filter(context => context.status === 'available').length;
   const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
   const scriptScenarioSupported = isStandaloneCommand;
+  const registrations = blocks.length || (isStandaloneCommand ? 1 : 0);
+  const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? registrations : 0;
+  const declaredInitialStateCases = blocks.filter(block => block.hasInitialState).length;
   return {
     path, changedInPr: changed, ...classification,
-    testCaseRegistrations: blocks.length || (isStandaloneCommand ? 1 : 0),
+    testCaseRegistrations: registrations,
     explicitScenarioContexts: contextBlocks.length || (isStandaloneCommand ? Math.min(1, explicitContexts) : 0),
+    completeDeclaredContextCases: completeDeclaredContextBlocks.length,
+    automaticStructuredContextCases,
+    fixtureStateCaptureCases: declaredInitialStateCases,
+    declaredInitialStateCases,
     missingDeclaredContexts: blocks.filter(block => !block.hasContext).map(block => ({
       name: block.title, line: block.line
     })),
@@ -173,6 +195,10 @@ function summarize(files, baseCount, changedCount) {
   const explicitContexts = files.reduce((sum, file) => sum + (file.explicitScenarioContexts || 0), 0);
   const missingContexts = files.reduce((sum, file) => sum + (file.missingDeclaredContexts?.length || 0), 0);
   const contextCoverageDenominator = explicitContexts + missingContexts;
+  const automaticStructuredContextCases = files.reduce((sum, file) => sum + (file.automaticStructuredContextCases || 0), 0);
+  const completeDeclaredContextCases = files.reduce((sum, file) => sum + (file.completeDeclaredContextCases || 0), 0);
+  const fixtureStateCaptureCases = files.reduce((sum, file) => sum + (file.fixtureStateCaptureCases || 0), 0);
+  const sourceOnlyFixtureStateCases = Math.max(0, automaticStructuredContextCases - fixtureStateCaptureCases);
   const sourceContextSupportedCases = files.reduce((sum, file) => sum + (file.sourceContextSupportedCases || 0), 0);
   const sourceContextUnavailableCases = files.reduce((sum, file) => sum + (file.sourceContextUnavailableCases || 0), 0);
   const sourceContextDenominator = sourceContextSupportedCases + sourceContextUnavailableCases;
@@ -191,6 +217,19 @@ function summarize(files, baseCount, changedCount) {
     explicitScenarioContextCoveragePercent: contextCoverageDenominator
       ? Number((explicitContexts / contextCoverageDenominator * 100).toFixed(1))
       : 100,
+    automaticStructuredContextCases,
+    automaticStructuredContextCoveragePercent: registrations
+      ? Number((automaticStructuredContextCases / registrations * 100).toFixed(1))
+      : 100,
+    completeDeclaredContextCases,
+    completeDeclaredContextCoveragePercent: registrations
+      ? Number((completeDeclaredContextCases / registrations * 100).toFixed(1))
+      : 100,
+    fixtureStateCaptureCases,
+    fixtureStateCaptureCoveragePercent: registrations
+      ? Number((fixtureStateCaptureCases / registrations * 100).toFixed(1))
+      : 100,
+    sourceOnlyFixtureStateCases,
     sourceContextSupportedCases,
     sourceContextUnavailableCases,
     sourceContextMetadataCoveragePercent: sourceContextDenominator

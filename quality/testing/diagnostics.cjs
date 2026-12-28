@@ -35,16 +35,41 @@ function mergeObservedGateInputs(inputData,context){
  const base=inputData&&typeof inputData==='object'&&!Array.isArray(inputData)
   ? inputData
   : (inputData==null?{}:{declaredInput:inputData});
- const observedGateInputs=(context?.gateResults||[])
-  .filter(gate=>Object.prototype.hasOwnProperty.call(gate,'expected')||Object.prototype.hasOwnProperty.call(gate,'actual'))
-  .slice(-100)
-  .map(gate=>({
-   gate:gate.gate||gate.method||gate.name||'unnamed-gate',
-   status:gate.status||'UNKNOWN',
-   expected:gate.expected,
-   actual:gate.actual
-  }));
- return {...base,observedGateInputs};
+ const sourceGates=[
+  ...(context?.declaredContext?.intermediateGateResults||[]),
+  ...(context?.gateResults||[])
+ ];
+ const eligibleGates=sourceGates.filter(gate=>
+  Object.prototype.hasOwnProperty.call(gate,'expected')||
+  Object.prototype.hasOwnProperty.call(gate,'actual')
+ );
+ const observedGateInputs=eligibleGates.slice(-100).map(gate=>({
+  gate:gate.gate||gate.method||gate.name||'unnamed-gate',
+  status:gate.status||'UNKNOWN',
+  expected:gate.expected,
+  actual:gate.actual
+ }));
+ const observedGateInputsTotal=Math.max(
+  eligibleGates.length,
+  context?.gateInputsTotal||0,
+  context?.declaredContext?.intermediateGateResults?.length||0
+ );
+ return {
+  ...base,
+  observedGateInputs,
+  observedGateInputsTotal,
+  observedGateInputsOmitted:Math.max(0,observedGateInputsTotal-observedGateInputs.length)
+ };
+}
+function summarizeGateResults(gates,omitted=0){
+ const statuses=gates.map(gate=>String(gate?.status||'UNKNOWN').toUpperCase());
+ const passed=statuses.filter(status=>status==='PASS').length;
+ const failed=statuses.filter(status=>status==='FAIL').length;
+ const skipped=statuses.filter(status=>status==='SKIP'||status==='SKIPPED').length;
+ const unclassified=statuses.length-passed-failed-skipped;
+ const total=statuses.length+omitted;
+ const outcome=failed?'FAIL':omitted?'INCOMPLETE':unclassified?'UNCLASSIFIED':total?'PASS':'NO_ASSERTION_GATES';
+ return {total,recorded:statuses.length,omitted,passed,failed,skipped,unclassified,outcome};
 }
 // Track the callback body of assert.throws()/assert.rejects() separately from
 // the enclosing test context, so expected negative cases are not false FAIL gates.
@@ -244,31 +269,82 @@ function appendRecord(event,fields={},options={}){
  // assertion/gate path that led to PASS or FAIL, not just the final status.
  if(context&&['GATE_RESULT','GATE_CALL_RESULT','GATE_CALL_THROW'].includes(event)&&Array.isArray(context.gateResults)){
   const gate=snapshot({...fields,status:fields.status||(event==='GATE_CALL_THROW'?'FAIL':'PASS')});
+  context.gateResultsTotal=(context.gateResultsTotal||0)+1;
+  if(Object.prototype.hasOwnProperty.call(gate,'expected')||Object.prototype.hasOwnProperty.call(gate,'actual')){
+   context.gateInputsTotal=(context.gateInputsTotal||0)+1;
+  }
   context.gateResults.push(gate);
-  if(context.gateResults.length>500)context.gateResults.shift();
+  if(context.gateResults.length>500){
+   context.gateResults.shift();
+   context.gateResultsOmitted=(context.gateResultsOmitted||0)+1;
+  }
   context.lastGateResult=gate;
  }
  if(context&&/^TEST_CASE_(?:PASS|FAIL|SKIP|TODO|ERROR)$/.test(event)){
   const declared=context.declaredContext||{};
   const terminalStatus=fields.status||event.slice('TEST_CASE_'.length);
+  const terminalGates=[
+   ...(declared.intermediateGateResults||[]),
+   ...(fields.intermediateGateResults||[]),
+   ...(context.gateResults||[])
+  ];
+  const gateSummary=summarizeGateResults(terminalGates,context.gateResultsOmitted||0);
+  const expected=fields.expected??(
+   context.expectedDeclared&&declared.expected!=null
+    ? declared.expected
+    : {status:'PASS',allRecordedGates:'PASS',source:'test-runner-terminal-contract'}
+  );
+  const actual=fields.actual??(
+   context.actualDeclared&&declared.actual!=null
+    ? declared.actual
+    : {
+      status:terminalStatus,
+      gateSummary,
+      ...(fields.callbackResult===undefined?{}:{callbackResult:fields.callbackResult}),
+      ...(fields.error?{error:fields.error}:{})
+     }
+  );
+  const initialState=context.fixtureStateDeclared
+   ? declared.initialState
+   : (context.automaticContext?.initialState??declared.initialState??fields.initialState??runtimeSnapshot());
+  const inputData=context.inputDataDeclared
+   ? declared.inputData
+   : (context.automaticContext?.inputData??declared.inputData??fields.inputData??null);
   fields={
    ...declared,
    ...context.automaticContext,
    ...fields,
    scenario:{...(context.scenario||{}),...(declared.scenario||{})},
-   initialState:declared.initialState??context.automaticContext?.initialState??fields.initialState??runtimeSnapshot(),
-   inputData:mergeObservedGateInputs(declared.inputData??context.automaticContext?.inputData??fields.inputData??null,context),
-   intermediateGateResults:[...(declared.intermediateGateResults||[]),...(fields.intermediateGateResults||[]),...(context.gateResults||[])],
-   expected:fields.expected??declared.expected??context.lastGateResult?.expected??{status:'PASS',assertionCount:(context.gateResults||[]).length},
-   actual:fields.actual??declared.actual??context.lastGateResult?.actual??{status:terminalStatus,assertionCount:(context.gateResults||[]).length},
-   diagnosticSummary:{assertionCount:(context.gateResults||[]).length,failedAssertions:(context.gateResults||[]).filter(x=>x.status==='FAIL').length}
+   initialState,
+   inputData:mergeObservedGateInputs(inputData,context),
+   intermediateGateResults:terminalGates,
+   expected,
+   actual,
+   scenarioContextCompleteness:{
+    initialState:context.fixtureStateDeclared?'EXPLICIT_FIXTURE_STATE':'RUNTIME_AND_SOURCE_IDENTIFIERS_ONLY',
+    inputData:context.inputDataDeclared?'EXPLICIT_INPUTS_PLUS_OBSERVED_GATES':'CALLBACK_ARGUMENTS_PLUS_OBSERVED_GATES',
+    intermediateGateResults:gateSummary.omitted?'BOUNDED_WITH_OMISSIONS':(gateSummary.total?'CAPTURED':'NO_ASSERTION_GATES_OBSERVED'),
+    expectedActual:(context.expectedDeclared&&context.actualDeclared)?'EXPLICIT':'AGGREGATED_TEST_RESULT_AND_GATE_SUMMARY',
+    domainFixtureValues:context.fixtureStateDeclared?'DECLARED':'NOT_CAPTURED_BY_JAVASCRIPT_RUNNER'
+   },
+   diagnosticSummary:{
+    assertionCount:gateSummary.total,
+    recordedAssertionCount:gateSummary.recorded,
+    omittedGateResults:gateSummary.omitted,
+    passedAssertions:gateSummary.passed,
+    failedAssertions:gateSummary.failed,
+    skippedAssertions:gateSummary.skipped,
+    unclassifiedAssertions:gateSummary.unclassified,
+    gateOutcome:gateSummary.outcome
+   }
   };
  }
  const safeFields=snapshot(fields);
  // Keep per-test gate sequences as JSON arrays so consumers can iterate them.
  if(Array.isArray(fields.intermediateGateResults)){
   safeFields.intermediateGateResults=fields.intermediateGateResults.slice(0,500).map(item=>snapshot(item));
-  if(fields.intermediateGateResults.length>500)safeFields.intermediateGateResultsOmitted=fields.intermediateGateResults.length-500;
+  const omitted=Math.max(0,fields.intermediateGateResults.length-500)+(context?.gateResultsOmitted||0);
+  if(omitted)safeFields.intermediateGateResultsOmitted=omitted;
  }
  // Preserve the bounded list shape for observed assertion operands too; these
  // values are intended for machine consumption, not human-only display.
@@ -357,14 +433,26 @@ function createDiagnosticTest(register,options={}){
    return storage.run(context,async()=>{
     const automaticContext={
      scenario:context.scenario,
-     initialState:{...runtimeSnapshot(),sourceContext},
+     initialState:{
+      ...runtimeSnapshot(),
+      sourceContext,
+      fixtureStateCapture:{
+       status:'SOURCE_IDENTIFIERS_ONLY',
+       setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
+       knownFixtureBindingNames:snapshot(sourceContext?.nearbyFixtureBindingNames||[]),
+       reason:'JavaScript runner adapters cannot inspect lexical beforeEach/module-scope fixture values; declare reportTestContext(initialState) to capture those runtime values.'
+      }
+     },
      inputData:{
       scenarioName:context.name,testName:context.name,testFile:context.file,sourceLine:context.line,
-      sourceContext,callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false,
+      sourceContext,
+      setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
+      nearbyFixtureBindingNames:snapshot(sourceContext?.nearbyFixtureBindingNames||[]),
+      callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false,
       ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
      },
      intermediateGateResults:[],
-     expected:{status:'PASS',source:'test-completion-contract'},
+     expected:{status:'PASS',allRecordedGates:'PASS',source:'test-completion-contract'},
      actual:{status:'RUNNING'}
     };
     context.automaticContext=automaticContext;
@@ -374,17 +462,16 @@ function createDiagnosticTest(register,options={}){
      const result=await Reflect.apply(callback,this,callbackArgs);
      appendRecord('TEST_CASE_PASS',{
       status:'PASS',durationMs:Date.now()-started,
-      expected:context.declaredContext?.expected??context.lastGateResult?.expected??{status:'PASS',assertionCount:context.gateResults.length},
-      actual:context.declaredContext?.actual??context.lastGateResult?.actual??{status:'PASS',assertionCount:context.gateResults.length},
+      callbackResult:result===undefined?{present:false}:{present:true,value:result},
       contextReported:context.reportedContext
      },options);
      return result;
     }catch(error){
      appendRecord('TEST_CASE_FAIL',{
       status:'FAIL',durationMs:Date.now()-started,
-      expected:error?.expected??context.lastGateResult?.expected??{status:'PASS'},
-      actual:error?.actual??context.lastGateResult?.actual??{status:'FAIL'},
-      contextReported:context.reportedContext,error:serializeError(error)
+      contextReported:context.reportedContext,error:serializeError(error),
+      ...(error?.expected===undefined?{}:{expected:error.expected}),
+      ...(error?.actual===undefined?{}:{actual:error.actual})
      },options);
      throw error;
     }
@@ -460,6 +547,10 @@ function reportTestContext(testContext,details={}){
  );
  if(context){
   context.reportedContext=true;context.declaredContext=payload;
+  context.fixtureStateDeclared=Object.prototype.hasOwnProperty.call(details,'initialState')&&details.initialState!=null;
+  context.inputDataDeclared=Object.prototype.hasOwnProperty.call(details,'inputData')&&details.inputData!=null;
+  context.expectedDeclared=Object.prototype.hasOwnProperty.call(details,'expected')&&details.expected!=null;
+  context.actualDeclared=Object.prototype.hasOwnProperty.call(details,'actual')&&details.actual!=null;
   context.scenario={...(context.scenario||{}),...(details.scenario||{}),name:details.scenario?.name||context.name,source:details.scenario?.source||'explicit-reportTestContext'};
  }
  appendRecord('TEST_CONTEXT',{

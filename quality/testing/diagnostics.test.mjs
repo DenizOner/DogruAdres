@@ -342,3 +342,57 @@ test('parameterized each and for registrations receive isolated testcase identit
     assert.equal(record.scenario.parameterization.caseIndex, Number(record.testName.match(/case ([12])/)[1]));
   }
 });
+
+test('automatic testcase summaries aggregate callback results and every recorded gate', async t => {
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the shared runner must configure the JSONL output path');
+  reportTestContext(t, {
+    initialState: { fixture: 'synthetic outer diagnostics test' },
+    inputData: { purpose: 'verify automatic testcase aggregation' },
+    intermediateGateResults: [],
+    expected: { regression: 'aggregate all gates' },
+    actual: { regression: 'aggregate all gates' }
+  });
+
+  const registrations = [];
+  function fakeRegister(title, callback) {
+    registrations.push({ title, callback });
+  }
+  const diagnosticTest = diagnostics.createDiagnosticTest(fakeRegister, {
+    runner: 'diagnostics-aggregate-selftest',
+    testFile: fileURLToPath(import.meta.url)
+  });
+  diagnosticTest('automatic aggregate scenario', async scenario => {
+    assert.equal(scenario.scenarioId, 'synthetic-scenario-955');
+    assert.deepEqual({ accepted: true }, { accepted: true });
+    assert.equal(2 + 2, 4);
+    return { accepted: true };
+  });
+
+  assert.equal(registrations.length, 1);
+  await registrations[0].callback({ scenarioId: 'synthetic-scenario-955' });
+
+  const records = readFileSync(output, 'utf8')
+    .split(/\\r?\\n/).filter(Boolean).map(line => JSON.parse(line));
+  const terminal = records.findLast(record =>
+    record.event === 'TEST_CASE_PASS' &&
+    record.runner === 'diagnostics-aggregate-selftest' &&
+    record.testName === 'automatic aggregate scenario'
+  );
+  assert.ok(terminal, 'the wrapped testcase must emit a terminal record');
+  assert.equal(terminal.expected.allRecordedGates, 'PASS');
+  assert.equal(terminal.actual.status, 'PASS');
+  assert.equal(terminal.actual.gateSummary.total, 3);
+  assert.equal(terminal.actual.gateSummary.passed, 3);
+  assert.deepEqual(terminal.actual.callbackResult, {
+    present: true,
+    value: { accepted: true }
+  });
+  assert.equal(terminal.scenarioContextCompleteness.initialState, 'RUNTIME_AND_SOURCE_IDENTIFIERS_ONLY');
+  assert.equal(terminal.initialState.fixtureStateCapture.status, 'SOURCE_IDENTIFIERS_ONLY');
+  assert.deepEqual(terminal.inputData.callbackArguments.values[0], {
+    scenarioId: 'synthetic-scenario-955'
+  });
+  assert.equal(terminal.inputData.observedGateInputsTotal, 3);
+  assert.equal(terminal.inputData.observedGateInputsOmitted, 0);
+});
