@@ -5,6 +5,7 @@ import os
 import unittest
 from unittest.mock import patch
 
+from python_source_context import extract_python_test_context
 from unittest_diagnostics import (
     _record_assertion,
     _snapshot,
@@ -227,3 +228,61 @@ class TestUnittestDiagnostics(unittest.TestCase):
 
 if __name__ == "__main__":
     diagnostic_unittest_main(verbosity=2)
+
+
+class TestPythonSourceContextInventory(unittest.TestCase):
+    def test_ast_inventory_includes_module_class_setup_and_test_scope_bindings(self):
+        source = '''
+class VehiclePolicyTest(unittest.TestCase):
+    shared_fixture = {"organization_id": "org_alpha", "active": True}
+
+    @classmethod
+    def setUpClass(cls):
+        cls.service_factory = make_service({"mode": "isolated"})
+
+    def setUp(self):
+        self.request: Request = make_request({"role": "owner"})
+        self.rows = [{"id": "veh_1"}, {"id": "veh_2"}]
+
+    def test_rejects_foreign_organization(self):
+        organization_id = "org_beta"
+        payload: dict = {"organization_id": organization_id, "action": "delete"}
+        for vehicle in self.rows:
+            decision = authorize(payload, vehicle)
+            self.assertFalse(decision.allowed)
+
+'''
+        result = extract_python_test_context(source, "synthetic_test.py")
+        self.assertEqual(result["status"], "available")
+        self.assertEqual(result["methodCount"], 1)
+
+        case = result["methods"][0]
+        self.assertEqual(case["name"], "test_rejects_foreign_organization")
+        self.assertEqual(case["fixtureDeclarationInventory"]["status"], "DECLARATIONS_FOUND")
+        declarations = case["fixtureDeclarations"]
+        keys = {(item["name"], item["scope"]) for item in declarations}
+        self.assertIn(("shared_fixture", "class:VehiclePolicyTest"), keys)
+        self.assertIn(("cls.service_factory", "setup:setUpClass"), keys)
+        self.assertIn(("self.request", "setup:setUp"), keys)
+        self.assertIn(("self.rows", "setup:setUp"), keys)
+        self.assertIn(("organization_id", "test-body:test_rejects_foreign_organization"), keys)
+        self.assertIn(("payload", "test-body:test_rejects_foreign_organization"), keys)
+        self.assertIn(("vehicle", "test-body:test_rejects_foreign_organization"), keys)
+        self.assertTrue(case["callInputEvidence"])
+        self.assertIn("literalProperties", next(
+            item for item in declarations if item["name"] == "payload"
+        ) or {})
+
+    def test_ast_inventory_marks_confirmed_empty_local_fixture_scope(self):
+        source = '''
+class PureDecisionTest(unittest.TestCase):
+    def test_constant_policy_is_false(self):
+        self.assertFalse(policy_is_enabled())
+'''
+        result = extract_python_test_context(source, "pure_test.py")
+        case = result["methods"][0]
+        inventory = case["fixtureDeclarationInventory"]
+        self.assertEqual(inventory["status"], "NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES")
+        self.assertEqual(inventory["declarationCount"], 0)
+        self.assertTrue(inventory["noLocalDeclarationsIsValid"])
+        self.assertTrue(case["callInputEvidence"])
