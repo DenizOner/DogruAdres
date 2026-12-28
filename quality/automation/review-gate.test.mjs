@@ -2225,7 +2225,7 @@ test('final check accepts UNVERIFIED review and GAP identity; confirmed same-exe
     feedbackVersion: gapFeedbackVersion(s),
     ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
     learning_checkpoint_version: learningCheckpointVersion(s.body)
-  }, currentGap.id, currentGap.updated_at)
+  })
 
   const inventory = feedbackInventory(s)
   const assessment = {
