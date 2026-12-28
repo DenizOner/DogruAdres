@@ -127,7 +127,7 @@ jobs:
               -config network.localServers.mainProxy.port=8091 \
             -config api.key="${ZAP_API_KEY}" -config api.addrs.addr.name=127.0.0.1 -config api.addrs.addr.regex=true
           if ! REALAPP_BASE_URL="${BASE_URL}" ZAP_AUTH_REPORT="$RUNNER_TEMP/zap-auth-report.json" \
-            python3 quality/dast/zap-authenticated-scan.py; then
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 quality/dast/zap-authenticated-scan.py; then
             echo "--- zaproxy container logs (tail) ---"
             docker logs --tail 60 zaproxy || true
             exit 1

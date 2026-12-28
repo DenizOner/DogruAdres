@@ -15,15 +15,20 @@ class TestUnittestDiagnostics(unittest.TestCase):
             self,
             initial_state={"fixture": "synthetic"},
             input_data={"password": "not-for-logs", "attempt": 2},
+            gate_results=[],
             expected={"password": "[REDACTED]"},
             actual={"password": "[REDACTED]"},
         )
         result = _snapshot({
             "password": "not-for-logs",
+            "connection": "postgres://synthetic:secret-value@localhost/test",
+            "message": "password=secret-value api_token=fake-token-value",
             "nested": {"api_token": "fake-token-value"},
             "items": list(range(100)),
         })
         self.assertEqual(result["password"], "[REDACTED]")
+        self.assertEqual(_snapshot("password=secret-value").split("=")[-1], "[REDACTED]")
+        self.assertNotIn("secret-value", _snapshot("postgres://synthetic:secret-value@localhost/test"))
         self.assertEqual(result["nested"]["api_token"], "[REDACTED]")
         self.assertEqual(result["items"]["length"], 100)
         self.assertEqual(len(result["items"]["values"]), 20)
@@ -33,6 +38,7 @@ class TestUnittestDiagnostics(unittest.TestCase):
             self,
             initial_state={"fixture": "assertion-record"},
             input_data={"assertion": "assertEqual", "actual": 200, "expected": 403},
+            gate_results=[],
             expected={"gateStatus": "FAIL"},
             actual={"gateStatus": "FAIL"},
         )

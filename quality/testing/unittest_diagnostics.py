@@ -2,9 +2,9 @@
 import json,os,platform,re,sys,time,traceback,uuid,unittest
 from pathlib import Path
 _SECRET_KEY=re.compile(r"(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn)",re.I)
-_SECRET_VALUE=re.compile(r"(Bearer\s+[A-Za-z0-9._~+/=-]+|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})",re.I)
+_SECRET_VALUE=re.compile(r"(Bearer\s+[A-Za-z0-9._~+/=-]+|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|https?://[^/@\\s:]+:[^/@\\s]+@|((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\\s*[=:]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s,;]+))",re.I)
 _CONTEXT={}
-def _redact(value):return _SECRET_VALUE.sub("[REDACTED]",str(value))
+def _redact(value):return _SECRET_VALUE.sub(lambda m:(m.group(2)+"[REDACTED]")if m.group(2)else"[REDACTED]",str(value))
 def _snapshot(value,key="",depth=0,seen=None):
  if _SECRET_KEY.search(str(key)):return"[REDACTED]"
  if value is None or isinstance(value,(bool,int,float)):return value
@@ -17,7 +17,7 @@ def _snapshot(value,key="",depth=0,seen=None):
  if isinstance(value,dict):
   out={}
   for i,(name,item)in enumerate(value.items()):
-   if i>=40:out["__omittedKeys"]=len(value)-40;break
+   if i>=40:out["__omittedPropertyCount"]=len(value)-40;break
    out[str(name)]=_snapshot(item,str(name),depth+1,seen)
   seen.remove(id(value))
   return out

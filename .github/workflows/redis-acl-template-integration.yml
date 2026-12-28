@@ -137,7 +137,7 @@ jobs:
           set +e
           NODE_PATH="$SESSION_NPM_PREFIX/node_modules" \
             REDIS_SESSION_TEST_URL="redis://medusa_session:$SESSION_PASS@127.0.0.1:16379" \
-            node quality/ci/redis-session-acl.integration.cjs
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/redis-session-acl.integration.cjs
           session_status=$?
           set -e
           if [ "$session_status" -ne 0 ]; then

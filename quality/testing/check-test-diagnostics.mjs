@@ -11,7 +11,7 @@ export function isTestPath(path) { return TEST_PATH.test(path); }
 // A documentation sample or fixture string can therefore never count as a
 // real reportTestContext() call.
 function maskNonCode(source) {
-  const chars = [...String(source)];
+  const chars = String(source).split('');
   let state = 'code', quote = '';
   for (let i = 0; i < chars.length; i++) {
     const c = chars[i], next = chars[i + 1];
@@ -89,7 +89,12 @@ function extractJsTestBlocks(source) {
     if (body) {
       blocks.push({
         title: titleMatch?.[2] ?? null,
-        hasContext: /\breportTestContext\s*\(/.test(masked.slice(body.start, body.end))
+        hasContext: /\breportTestContext\s*\(/.test(masked.slice(body.start, body.end)),
+        hasInitialState: /\binitialState\s*:/.test(masked.slice(body.start, body.end)),
+        hasInputData: /\binputData\s*:/.test(masked.slice(body.start, body.end)),
+        hasGateResults: /\b(?:intermediateGateResults|gateResults)\s*:/.test(masked.slice(body.start, body.end)),
+        hasExpected: /\bexpected\s*:/.test(masked.slice(body.start, body.end)),
+        hasActual: /\bactual\s*:/.test(masked.slice(body.start, body.end))
       });
     }
     pattern.lastIndex = close + 1;
@@ -122,7 +127,12 @@ function pythonMethods(source) {
     }
     methods.push({
       name: match[2],
-      hasContext: /report_test_context\s*\(/.test(lines.slice(index, end).join('\n'))
+      hasContext: /report_test_context\s*\(/.test(lines.slice(index, end).join('\n')),
+      hasInitialState: /initial_state\s*=/.test(lines.slice(index, end).join('\n')),
+      hasInputData: /input_data\s*=/.test(lines.slice(index, end).join('\n')),
+      hasGateResults: /gate_results\s*=/.test(lines.slice(index, end).join('\n')),
+      hasExpected: /expected\s*=/.test(lines.slice(index, end).join('\n')),
+      hasActual: /actual\s*=/.test(lines.slice(index, end).join('\n'))
     });
   }
   return methods;
@@ -145,10 +155,10 @@ export function validateTestSource(path, source, diff = null) {
     const methods = pythonMethods(source);
     for (const name of addedCases) {
       const method = methods.find(item => item.name === name);
-      if (!method || !method.hasContext) {
+      if (!method || !method.hasContext || !method.hasInitialState || !method.hasInputData || !method.hasGateResults || !method.hasExpected || !method.hasActual) {
         issues.push({
           code: 'DA_TEST_CONTEXT_MISSING', path, testName: name,
-          message: 'Every newly added Python unittest method must call report_test_context(self, ...) inside that method.'
+          message: 'Every new Python unittest method must declare report_test_context(self, initial_state, input_data, gate_results, expected and actual) inside that method.'
         });
       }
     }
@@ -164,10 +174,10 @@ export function validateTestSource(path, source, diff = null) {
   const blocks = extractJsTestBlocks(source);
   for (const title of addedCases) {
     const block = blocks.find(item => item.title === title);
-    if (!block || !block.hasContext) {
+    if (!block || !block.hasContext || !block.hasInitialState || !block.hasInputData || !block.hasGateResults || !block.hasExpected || !block.hasActual) {
       issues.push({
         code: 'DA_TEST_CONTEXT_MISSING', path, testName: title,
-        message: 'Every newly added JavaScript test callback must call reportTestContext(t, ...) inside its own callback.'
+        message: 'Every new JavaScript test callback must declare initialState, inputData, gateResults/intermediateGateResults, expected and actual inside its own reportTestContext(t, ...).'
       });
     }
   }

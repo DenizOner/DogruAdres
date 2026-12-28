@@ -413,7 +413,7 @@ jobs:
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node quality/testing/check-test-diagnostics.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/testing/check-test-diagnostics.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
       - name: Test the shared diagnostic adapters and schema
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/diagnostics.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs
       - name: Test the shared Python diagnostic assertion adapter
@@ -773,7 +773,7 @@ jobs:
       - name: Native HTTP test syntax only
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
-        run: node --check integration-tests/http/dogruadres-foundation.native.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --check integration-tests/http/dogruadres-foundation.native.test.mjs
       - name: CI timing, CDP lifecycle, diagnostics, and acceptance gate contracts
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api

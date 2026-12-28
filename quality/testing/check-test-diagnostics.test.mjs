@@ -5,7 +5,7 @@ import { validateTestSource } from './check-test-diagnostics.mjs';
 const asAddedDiff = source => source.split('\n').map(line => '+' + line).join('\n');
 
 test('Node tests must use the shared adapter and declare context per callback', t => {
-  const valid = "import { test, reportTestContext } from '../testing/node-test.mjs';\ntest('case', t => { reportTestContext(t, { inputData: { fixture: 'synthetic' } }); });";
+  const valid = "import { test, reportTestContext } from '../testing/node-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: { fixture: 'synthetic' }, gateResults: [], expected: { status: 'PASS' }, actual: { status: 'PASS' } }); });";
   const invalid = "import { test } from '../testing/node-test.mjs';\ntest('case', () => {});";
   reportTestContext(t, { initialState: { checker: 'node' }, inputData: { addedTestCases: 1 }, expected: { missingContexts: 1 }, actual: { missingContexts: 1 } });
   assert.deepEqual(validateTestSource('quality/example.test.mjs', valid, asAddedDiff(valid)), []);
@@ -13,7 +13,7 @@ test('Node tests must use the shared adapter and declare context per callback', 
 });
 
 test('Python tests must declare context inside each new unittest method', t => {
-  const valid = "from unittest_diagnostics import report_test_context, diagnostic_unittest_main\nclass Example(unittest.TestCase):\n def test_case(self): report_test_context(self, input_data={'fixture':'synthetic'})\ndiagnostic_unittest_main()";
+  const valid = "from unittest_diagnostics import report_test_context, diagnostic_unittest_main\nclass Example(unittest.TestCase):\n def test_case(self): report_test_context(self, initial_state={}, input_data={'fixture':'synthetic'}, gate_results=[], expected={'status':'PASS'}, actual={'status':'PASS'})\ndiagnostic_unittest_main()";
   const invalid = "import unittest\nclass Example(unittest.TestCase):\n def test_case(self): pass\nunittest.main()";
   reportTestContext(t, { initialState: { checker: 'python-unittest' }, inputData: { addedMethods: 1 }, expected: { missingContextMethods: 1 }, actual: { missingContextMethods: 1 } });
   assert.deepEqual(validateTestSource('quality/dast/test_example.py', valid, asAddedDiff(valid)), []);
@@ -21,8 +21,8 @@ test('Python tests must declare context inside each new unittest method', t => {
 });
 
 test('Jest and Bun tests select their framework diagnostics integration', t => {
-  const jest = "import { test, reportTestContext } from 'quality/testing/jest-test.mjs';\ntest('case', t => { reportTestContext(t, {}); });";
-  const bun = "import { test, reportTestContext } from 'quality/testing/bun-test.mjs';\ntest('case', t => { reportTestContext(t, {}); });";
+  const jest = "import { test, reportTestContext } from 'quality/testing/jest-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";
+  const bun = "import { test, reportTestContext } from 'quality/testing/bun-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";
   reportTestContext(t, { initialState: { checker: 'framework-adapters' }, inputData: { runners: ['jest', 'bun'] }, expected: { contextsRequired: true }, actual: { contextsRequired: true } });
   assert.deepEqual(validateTestSource('packages/api/src/example/__tests__/example.unit.spec.ts', jest, asAddedDiff(jest)), []);
   assert.deepEqual(validateTestSource('apps/storefront/src/example/example.test.tsx', bun, asAddedDiff(bun)), []);
