@@ -1,4 +1,5 @@
 """Regression tests for shared Python test diagnostics."""
+import io
 import json
 import os
 import unittest
@@ -13,6 +14,7 @@ from unittest_diagnostics import (
     _CONTEXT,
     _FIXTURE_CAPTURED,
     report_test_context,
+    DiagnosticTextTestResult,
     diagnostic_unittest_main,
 )
 
@@ -79,6 +81,34 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(captured["inputData"]["testFixture"]["organization"]["password"], "[REDACTED]")
         _CONTEXT.pop(id(fixture), None)
         _FIXTURE_CAPTURED.discard(id(fixture))
+
+
+
+    def test_result_captures_fixture_for_test_without_assertions(self):
+        class NoAssertionCase(unittest.TestCase):
+            def test_without_assertions(self):
+                pass
+
+        fixture = NoAssertionCase("test_without_assertions")
+        result = DiagnosticTextTestResult(stream=io.StringIO(), descriptions=False, verbosity=0)
+        records = []
+        with patch("unittest_diagnostics._append", side_effect=lambda event, fields=None: records.append((event, fields))):
+            result.startTest(fixture)
+            fixture.business_input = {"id": "synthetic-no-assertion-input", "password": "not-for-logs"}
+            result.addSuccess(fixture)
+
+        fixture_record = next(fields for event, fields in records if event == "TEST_FIXTURE_SNAPSHOT")
+        self.assertEqual(
+            fixture_record["inputData"]["testFixture"]["business_input"]["id"],
+            "synthetic-no-assertion-input",
+        )
+        self.assertEqual(
+            fixture_record["inputData"]["testFixture"]["business_input"]["password"],
+            "[REDACTED]",
+        )
+        terminal = next(fields for event, fields in records if event == "TEST_CASE_PASS")
+        self.assertEqual(terminal["inputData"]["testFixture"]["business_input"]["id"], "synthetic-no-assertion-input")
+        self.assertEqual(terminal["sourceContext"]["testFile"], __file__)
 
     def test_assert_raises_context_preserves_exception_attribute(self):
         report_test_context(
