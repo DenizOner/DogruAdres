@@ -198,6 +198,33 @@ function contextTopLevelSegments(masked,start,end){
  if(segmentStart<end)segments.push({start:segmentStart,end});
  return segments;
 }
+function contextDynamicTitle(rawTitle){
+ const raw=String(rawTitle||'').trim();
+ if(!raw)return{kind:'unknown-expression',display:'dynamic test title'};
+ const tick=String.fromCharCode(96);
+ const redactPart=value=>redactString(String(value||'').replace(/\s+/g,' ').trim()).slice(0,140);
+ if(raw[0]===tick&&raw.at(-1)===tick){
+  const inner=raw.slice(1,-1);
+  const hasInterpolation=inner.includes('$'+'{');
+  if(!hasInterpolation)return{kind:'template-literal',display:redactPart(inner),staticParts:[redactPart(inner)],interpolationIdentifiers:[]};
+  const staticParts=inner.split(/\$\{[\s\S]*?\}/g).map(redactPart).filter(Boolean);
+  const interpolationIdentifiers=[...new Set([...inner.matchAll(/\$\{\s*([A-Za-z_$][\w$]*)/g)].map(match=>match[1]))].slice(0,12);
+  const display=staticParts.length===0?'dynamic template title':staticParts.length===1
+   ? staticParts[0]+' …'
+   : staticParts[0]+' … '+staticParts.at(-1);
+  return{kind:'template-expression',display,staticParts,interpolationIdentifiers};
+ }
+ const concatenated=raw.match(/^(['"])((?:\\.|[^\\])*?)\1\s*\+/s);
+ if(concatenated){
+  const prefix=redactPart(concatenated[2]);
+  const identifiers=[...new Set([...raw.slice(concatenated[0].length).matchAll(/\b([A-Za-z_$][\w$]*)\b/g)].map(match=>match[1]))]
+   .filter(name=>!['String','Number','Boolean','JSON'].includes(name)).slice(0,12);
+  return{kind:'concatenated-expression',display:prefix?prefix+' …':'dynamic concatenated title',staticParts:prefix?[prefix]:[],interpolationIdentifiers:identifiers};
+ }
+ const identifiers=[...new Set([...raw.matchAll(/\b([A-Za-z_$][\w$]*)\b/g)].map(match=>match[1]))].slice(0,12);
+ return{kind:'dynamic-expression',display:'dynamic test title'+(identifiers.length?' ('+identifiers.join(', ')+')':''),staticParts:[],interpolationIdentifiers:identifiers};
+}
+
 function contextCallBlocks(source,masked,names){
  const escaped=names.join('|');
  const pattern=new RegExp('(?<![A-Za-z0-9_$])(?:(?:t|ctx|context)\\.)?(?:'+escaped+')\\s*(?:\\.[A-Za-z_$][\\w$]*)*\\s*\\(','g');
@@ -228,6 +255,7 @@ function contextCallBlocks(source,masked,names){
     }
    }
   }
+  const titleExpression=titleMatch?null:contextDynamicTitle(titleRaw);
   const callKind=/^(?:(?:t|ctx|context)\.)?(?:test|it)(?:\.|$)/.test(callName)?'test':
    /^(?:describe|suite)(?:\.|$)/.test(callName)?'suite':
    /^(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(callName)?'hook':'other';
@@ -250,6 +278,7 @@ function contextCallBlocks(source,masked,names){
    name:callName,kind:callKind,line,
    endLine:source.slice(0,callClose+1).split(/\r?\n/).length,
    title:titleMatch?redactString(titleMatch[2]):null,
+   titleExpression,
    open:callOpen,close:callClose,bodyStart,bodyEnd,callbackArgIndex,
    parameterized:isTableFactory
   });
@@ -612,7 +641,9 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  }));
  const callInputEvidence=testBlock&&testBlock.bodyStart>=0?contextCallInputEvidence(original,masked,testBlock.bodyStart,testBlock.bodyEnd):[];
  const testBodyEvidence=testBlock?{
-  title:testBlock.title,line:testBlock.line,callbackParameters:callbackParameterNames,
+  title:testBlock.title??testBlock.titleExpression?.display??null,
+  titleDynamic:Boolean(!testBlock.title),titleExpression:testBlock.titleExpression??null,
+  line:testBlock.line,callbackParameters:callbackParameterNames,
   sourceRange:{startLine:testBlock.bodyStart>=0?original.slice(0,testBlock.bodyStart).split(/\r?\n/).length:testBlock.line,endLine:testBlock.bodyEnd>=0?original.slice(0,testBlock.bodyEnd).split(/\r?\n/).length:testBlock.endLine||testBlock.line},
   localBindings:testBodyBindings,actionCalls:contextCallNames(masked,testBlock.bodyStart,testBlock.bodyEnd),
   callInputEvidence,
@@ -643,7 +674,14 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  return{
   status:testBlock?'available':reportedLine!==null?'partial':'unavailable',sourceFile,
   testName:redactString(testName||''),registrationLine,reportedLine,registrationLineSource,
-  sourceMapping:{matched:Boolean(testBlock),matchMethod,reportedLine,registrationLine:testBlock?.line??null,scenarioTitle:testBlock?.title??null,scenarioName:redactString(testName||'')},suitePath,
+  sourceMapping:{
+   matched:Boolean(testBlock),matchMethod,reportedLine,
+   registrationLine:testBlock?.line??null,
+   scenarioTitle:testBlock?.title??testBlock?.titleExpression?.display??null,
+   scenarioTitleDynamic:Boolean(testBlock&&!testBlock.title),
+   scenarioTitleExpression:testBlock?.titleExpression??null,
+   scenarioName:redactString(testName||'')
+  },suitePath,
   setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
   setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,fixtureDeclarationInventory,
   nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
