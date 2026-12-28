@@ -2,8 +2,9 @@
 # Coverage upload runs in the Foundation workflow's required `static` job
 # (Jest/Bun --coverage -> codecov/codecov-action, fail_ci_if_error: true).
 # Patch status is blocking: every changed coverable line must be covered
-# (target 100%, threshold 0%, informational: false) and the resulting
-# codecov/patch check is a required status check on main.
+# (target 100%, threshold 0%, informational: false). The codecov/patch provider
+# check is a required coverage-evidence item in quality/ci/check-catalog.json;
+# it is intentionally separate from the active GitHub branch-ruleset contexts.
 # Project status stays informational until the legacy codebase itself
 # reaches full measured coverage; it must not block merges yet.
 #
