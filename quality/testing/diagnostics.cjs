@@ -326,6 +326,7 @@ function createDiagnosticTest(register,options={}){
   const baseTestName=redactString(copy[0]??callback.name??'anonymous test');
   const testFile=options.testFile||options.file||registrationContext.testFile||null;
   const testLine=registrationContext.line??null;
+  const registrationIdentity=crypto.randomUUID();
   let invocationCount=0;
 
   copy[index]=async function(...callbackArgs){
@@ -341,7 +342,7 @@ function createDiagnosticTest(register,options={}){
    const context={
     id:typeof options.testId==='function'
       ? options.testId(testName,callback,registrationContext,callbackArgs,parameterizedCaseIndex)
-      : stableTestId(testFile,testName,testLine),
+      : stableTestId(testFile,testName+'|'+registrationIdentity,testLine),
     name:testName,file:testFile,line:testLine,runner:options.runner||'unknown',
     reportedContext:false,startedAt:Date.now(),gateResults:[],lastGateResult:null,declaredContext:null,
     sourceContext,parameterizedCaseIndex,
