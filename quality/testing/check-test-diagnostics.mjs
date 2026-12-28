@@ -282,7 +282,7 @@ export function validateTestSource(path, source, diff = null) {
 
   const apiJest = path.startsWith('packages/api/src/');
   const usesVitest = /from\s+['"]vitest['"]/.test(source) || /vitest-test\.mjs/.test(source);
-  const usesBun = /from\s+['"]bun:test['"]/.test(source) || /\.bun\.test\./i.test(path);
+  const usesBun = /bun-test\.mjs/.test(source) || /from\s+['"]bun:test['"]/.test(source) || /\.bun\.test\./i.test(path);
   const usesNode = /from\s+['"]node:test['"]/.test(source);
   const nodeTest = usesNode || /(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path);
   if (hasAddedCases && apiJest && !/jest-test\.mjs|reportTestContext/.test(source)) {

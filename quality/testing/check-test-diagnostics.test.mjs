@@ -150,6 +150,23 @@ test('Vitest tests use the shared adapter and declare context per callback', t =
   assert.deepEqual(validateTestSource('apps/admin/example.test.tsx', vitest, asAddedDiff(vitest)), []);
 });
 
+test('relative Bun adapter imports are recognized as a framework adapter', t => {
+  const source = [
+    "import { test, reportTestContext } from './bun-test.mjs';",
+    "test('literal Bun test', t => {",
+    " reportTestContext(t, { initialState: {}, inputData: { fixture: 'synthetic' }, gateResults: [], expected: {}, actual: {} });",
+    "});"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'relative Bun adapter import' },
+    inputData: { adapterImport: './bun-test.mjs', testFile: 'diagnostics.bun.test.tsx' },
+    intermediateGateResults: [],
+    expected: { findings: 0 },
+    actual: { findings: 0 }
+  });
+  assert.deepEqual(validateTestSource('quality/testing/diagnostics.bun.test.tsx', source, asAddedDiff(source)), []);
+});
+
 test('Jest and Bun tests select their framework diagnostics integration', t => {
   const jest = "import { test, reportTestContext } from 'quality/testing/jest-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";
   const bun = "import { test, reportTestContext } from 'quality/testing/bun-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";

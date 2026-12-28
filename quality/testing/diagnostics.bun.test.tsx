@@ -3,7 +3,7 @@ import { expect, test, reportTestContext } from "./bun-test.mjs";
 
 const firstTestName = "Bun shared adapter records a real testcase identity and matcher gates";
 
-test(firstTestName, (t) => {
+test("Bun shared adapter records a real testcase identity and matcher gates", (t) => {
   reportTestContext(t, {
     initialState: { fixture: "synthetic Bun test process", services: "none" },
     inputData: { matcher: "toBe", actual: 42, expected: 42 },
