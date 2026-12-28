@@ -468,14 +468,18 @@ function classifyTagsLocal(filename) {
 function reviewStateResult(s) {
   const source = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
   const reportShaped = source.filter(reportLike)
-  const reports = reportShaped.filter(c => trusted(c))
+  const reports = reportShaped.filter(c => trustedAuditAuthor(c))
   const target = REPO + ' PR #' + s.pr
   const parsed = reports.map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
   const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
   const expectedFingerprint = reviewDiffFingerprint(s)
-  const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && r.target === target && r.verdict === 'PASS' &&
-    r.required_proof === 'VERIFIED' && r.findings === 'none' && r.findingRegistry?.every(f => f.status !== 'OPEN') &&
-    r.reviewFingerprint === expectedFingerprint && r.independence !== 'NOT_INDEPENDENT'
+  const expectedFeedbackVersion = feedbackSourceInventory(s).feedbackVersion
+  const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && r.target === target &&
+    r.HEAD_SHA === s.head && r.base_SHA === s.base && r.verdict === 'PASS' &&
+    r.required_proof === 'VERIFIED' && r.findings === 'none' &&
+    r.findingRegistry?.every(f => f.status !== 'OPEN') &&
+    r.feedbackVersion === expectedFeedbackVersion && feedbackDispositionCoverage(s, r) &&
+    r.learningRecord && r.reviewFingerprint === expectedFingerprint && r.independence !== 'NOT_INDEPENDENT'
   const passes = current.filter(validPass)
   const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
@@ -502,11 +506,15 @@ function reviewStateResult(s) {
       if (r.findings !== 'none') reasonCodes.add('REVIEW_FINDINGS_OPEN')
       if (r.independence === 'NOT_INDEPENDENT') reasonCodes.add('REVIEW_SESSION_NOT_INDEPENDENT')
     }
+    if (exactSource.some(({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && r.feedbackVersion !== expectedFeedbackVersion))
+      reasonCodes.add('REVIEW_FEEDBACK_VERSION_MISMATCH')
+    if (exactSource.some(({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && !feedbackDispositionCoverage(s, r)))
+      reasonCodes.add('REVIEW_FEEDBACK_DISPOSITION_INCOMPLETE')
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('REVIEW_PRIOR_REPORT_UNRESOLVED')
     if (!ledgerContinuous) reasonCodes.add('REVIEW_FINDING_LEDGER_DISCONTINUITY')
   }
   const diagnosticReports = reportShaped.map(c => {
-    const isTrusted = trusted(c)
+    const isTrusted = trustedAuditAuthor(c)
     const r = isTrusted ? (report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c)) : null
     const resolver = passes.find(({ c: p, r: pr }) => time(c.updated_at) &&
       Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
@@ -526,7 +534,8 @@ function reviewStateResult(s) {
     }
   })
   const diagnostics = { valid, reasonCodes: [...reasonCodes], target, head: s.head, base: s.base,
-    expectedFingerprint, reportCount: reportShaped.length, trustedReportCount: reports.length, reports: diagnosticReports }
+    expectedFingerprint, expectedFeedbackVersion, reportCount: reportShaped.length,
+    trustedReportCount: reports.length, reports: diagnosticReports }
   return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics, parsed, passes }
 }
 
