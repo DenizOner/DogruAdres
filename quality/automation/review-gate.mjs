@@ -1908,8 +1908,11 @@ export function feedbackInventory(s, options = {}) {
       // Provider status comments have authoritative check-run sources; the
       // exact Codex quota notice is delivery metadata, not review evidence.
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(String(c?.body ?? ''))
+      // Task-bound malformed replies are retained by the dedicated report
+      // history/diagnostics and reconciled by exact receipt version. They are
+      // neither source feedback nor duplicate generic feedback records.
       if ((presentationOnlyStatusComment(c) && !codexReviewStatusComment(c)) ||
-          qualityControlComment(c) || commandOnly) continue
+          qualityControlComment(c) || taskBoundAuditReply(c, s) || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
