@@ -18,7 +18,7 @@ function registrationLocation() {
   const stack = String(new Error().stack || '').split(/\r?\n/);
   for (const line of stack) {
     if (line.includes('node-preload.mjs') || line.includes('diagnostics.cjs')) continue;
-    const match = line.match(/(.*\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):(\d+)/i);
+    const match = line.match(/((?:file:\/\/\/|[A-Za-z]:[\\/]|\/).*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):(\d+)/i);
     if (match) {
       const location = match[1].replace(/^\s*at\s+/, '');
       let testFile = location;
