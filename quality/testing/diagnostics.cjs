@@ -1618,7 +1618,7 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
     correlatedHooks.push({...item,correlation:'SHARED_TEST_CONTEXT_OBJECT'});
     if(item.hookScopeId){
      const names=matchedHookNamesByScope.get(item.hookScopeId)||new Set();
-     names.add(String(item.hookName||'').split('.')[0]);
+     names.add(hookLifecycleName(item.hookName));
      matchedHookNamesByScope.set(item.hookScopeId,names);
     }
    }
