@@ -1385,39 +1385,39 @@ function createDiagnosticTest(register,options={}){
      initialState:{
       ...runtimeSnapshot(),
       sourceContext,
-      fixtureDeclarationInventory:snapshot(sourceContext?.fixtureDeclarationInventory||{
+      fixtureDeclarationInventory:sourceContext?.fixtureDeclarationInventory||{
        status:'UNRESOLVED',scopesInspected:[],declarationCount:0,declarations:[]
-      }),
+      },
       fixtureStateCapture:{
        status:sourceContext?.fixtureStateCapture?.status||'SOURCE_IDENTIFIERS_ONLY',
        runtimeValuesCaptured:false,
        fixtureDeclarationCount:sourceContext?.fixtureStateCapture?.fixtureDeclarationCount||0,
        literalFixtureValueCount:sourceContext?.fixtureStateCapture?.literalFixtureValueCount||0,
-       setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
-       setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
-       testBodyLocalBindings:snapshot(sourceContext?.testBodyEvidence?.localBindings||[]),
+       setupHookDeclarations:sourceContext?.setupHookDeclarations||[],
+       setupHookFixtureDeclarations:sourceContext?.setupHookFixtureDeclarations||[],
+       testBodyLocalBindings:sourceContext?.testBodyEvidence?.localBindings||[],
        reason:sourceContext?.fixtureStateCapture?.reason||'JavaScript runner adapters cannot inspect runtime lexical fixture values; reportTestContext(initialState) remains the live-value path.'
       }
      },
      inputData:{
       scenarioName:context.name,testName:context.name,testFile:context.file,sourceLine:context.line,
       sourceContext,
-      fixtureDeclarationInventory:snapshot(sourceContext?.fixtureDeclarationInventory||{
+      fixtureDeclarationInventory:sourceContext?.fixtureDeclarationInventory||{
        status:'UNRESOLVED',scopesInspected:[],declarationCount:0,declarations:[]
-      }),
-      fixtureDeclarations:snapshot(sourceContext?.fixtureDeclarations||[]),
-      moduleFixtureDeclarations:snapshot(sourceContext?.moduleFixtureDeclarations||[]),
-      suiteFixtureDeclarations:snapshot(sourceContext?.suiteFixtureDeclarations||[]),
-      callInputEvidence:snapshot(sourceContext?.testBodyEvidence?.callInputEvidence||[]),
-      safeLiteralInputEvidence:snapshot(sourceContext?.safeLiteralInputEvidence||[]),
+      },
+      fixtureDeclarations:sourceContext?.fixtureDeclarations||[],
+      moduleFixtureDeclarations:sourceContext?.moduleFixtureDeclarations||[],
+      suiteFixtureDeclarations:sourceContext?.suiteFixtureDeclarations||[],
+      callInputEvidence:sourceContext?.testBodyEvidence?.callInputEvidence||[],
+      safeLiteralInputEvidence:sourceContext?.safeLiteralInputEvidence||[],
       safeLiteralInputValueCount:sourceContext?.safeLiteralInputValueCount||0,
-      parameterizedInputEvidence:snapshot(sourceContext?.parameterizedInputEvidence||[]),
-      suitePath:snapshot(sourceContext?.suitePath||[]),
-      setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
-      setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
-      testBodyEvidence:snapshot(sourceContext?.testBodyEvidence||null),
-      nearbyFixtureBindingNames:snapshot(sourceContext?.nearbyFixtureBindingNames||[]),
-      callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false,
+      parameterizedInputEvidence:sourceContext?.parameterizedInputEvidence||[],
+      suitePath:sourceContext?.suitePath||[],
+      setupHookDeclarations:sourceContext?.setupHookDeclarations||[],
+      setupHookFixtureDeclarations:sourceContext?.setupHookFixtureDeclarations||[],
+      testBodyEvidence:sourceContext?.testBodyEvidence||null,
+      nearbyFixtureBindingNames:sourceContext?.nearbyFixtureBindingNames||[],
+      callbackArguments, captureSource:'diagnostic-test-adapter',declared:false,
       ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
      },
      intermediateGateResults:[],
@@ -1434,7 +1434,7 @@ function createDiagnosticTest(register,options={}){
      outerFixtureBindings:{},
      localSetupBindings:{},
      callbackParameters:{
-      values:snapshot(callbackArgs),
+      values:callbackArgs,
       argumentCount:callbackArgs.length,
       parameterizedCaseIndex
      },
