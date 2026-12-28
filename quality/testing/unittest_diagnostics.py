@@ -10,6 +10,15 @@ _ACTIVE_TEST_ID=None
 _ACTIVE_TEST_NAME=None
 _ACTIVE_TEST_FILE=None
 def _redact(value):return _SECRET_VALUE.sub(lambda m:(m.group(2)+"[REDACTED]")if m.group(2)else"[REDACTED]",str(value))
+def _merge_observed_gate_inputs(input_data,gate_results):
+ base=dict(input_data) if isinstance(input_data,dict) else ({} if input_data is None else {"declaredInput":input_data})
+ base["observedGateInputs"]=[{
+  "gate":gate.get("gate") or gate.get("method") or "unnamed-gate",
+  "status":gate.get("status","UNKNOWN"),
+  "expected":gate.get("expected"),
+  "actual":gate.get("actual"),
+ } for gate in (gate_results or [])[-100:] if "expected" in gate or "actual" in gate]
+ return base
 def _snapshot(value,key="",depth=0,seen=None):
  if _SECRET_KEY.search(str(key)):return"[REDACTED]"
  if value is None or isinstance(value,(bool,int,float)):return value
@@ -100,7 +109,7 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
   ctx=_CONTEXT.get(id(test),{});fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":getattr(self,"_test_file",test.__class__.__module__),"status":status,
    "durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),
    "initialState":ctx.get("initialState") or {"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
-   "inputData":ctx.get("inputData") or {"testName":test.id()},
+   "inputData":_merge_observed_gate_inputs(ctx.get("inputData") or {"testName":test.id()},ctx.get("intermediateGateResults") or []),
    "intermediateGateResults":ctx.get("intermediateGateResults") or [],
    "expected":ctx.get("expected") or {"status":"PASS","assertionCount":len(ctx.get("intermediateGateResults") or [])},
    "actual":ctx.get("actual") or {"status":status,"assertionCount":len(ctx.get("intermediateGateResults") or [])}}
