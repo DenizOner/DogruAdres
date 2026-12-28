@@ -70,6 +70,8 @@ def report_test_context(test_case,*,initial_state=None,input_data=None,gate_resu
  _CONTEXT[id(test_case)]=payload;_FIXTURE_CAPTURED.discard(id(test_case));_append("TEST_CONTEXT",payload)
 def _test_source_context(test_case, test_file=None):
     """Describe the unittest method and fixture lifecycle without recording source values."""
+    if test_file is None and _ACTIVE_TEST_KEY == id(test_case):
+        test_file = _ACTIVE_TEST_FILE
     method_name = getattr(test_case, "_testMethodName", None)
     method = getattr(test_case, method_name, None) if method_name else None
     try:
@@ -86,8 +88,8 @@ def _test_source_context(test_case, test_file=None):
         "contextLimitations": "Method location and fixture lifecycle are recorded; fixture values are captured from the live TestCase instance."
     }
 
-def _ensure_test_context(test_case):
-    """Capture fixture state after setUp while preserving explicitly declared scenario inputs."""
+def _ensure_test_context(test_case, test_file=None):
+    """Capture fixture state after setUp or at completion for tests without assertions."""
     key = id(test_case)
     existing = _CONTEXT.get(key)
     if existing is not None:
@@ -98,7 +100,7 @@ def _ensure_test_context(test_case):
             else:
                 input_data = {"declaredInputData": declared_input}
             fixture_state = _snapshot(getattr(test_case, "__dict__", {}))
-            source_context = existing.get("sourceContext") or _test_source_context(test_case)
+            source_context = existing.get("sourceContext") or _test_source_context(test_case, test_file)
             input_data["testFixture"] = fixture_state
             input_data["sourceContext"] = source_context
             existing["inputData"] = input_data
@@ -142,7 +144,7 @@ def _ensure_test_context(test_case):
             "platform": platform.platform(),
             "cwd": os.getcwd(),
             "sourceContext": source_context,
-            "fixtureStateAfterSetUpOrAtFirstAssertion": fixture_state,
+            "fixtureStateAtFirstAssertionOrTestCompletion": fixture_state,
         },
         "inputData": {
             "testFixture": fixture_state,
@@ -172,6 +174,7 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
    "inputData":{**(ctx.get("inputData") if isinstance(ctx.get("inputData"),dict) else {"testName":test.id()}),"sourceContext":source_context},
    "intermediateGateResults":ctx.get("intermediateGateResults",[]),"expected":ctx.get("expected") or {"status":"PASS"},"actual":ctx.get("actual") or {"status":"RUNNING"}})
  def _finish(self,test,status,err=None):
+  _ensure_test_context(test,getattr(self,"_test_file",None))
   ctx=_CONTEXT.get(id(test),{});source_context=ctx.get("sourceContext") or _test_source_context(test,getattr(self,"_test_file",None));fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":getattr(self,"_test_file",test.__class__.__module__),"status":status,
    "scenario":ctx.get("scenario") or {"name":test.id(),"source":"unittest-method-and-fixture-snapshot","sourceContext":source_context},"sourceContext":source_context,
    "durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),
