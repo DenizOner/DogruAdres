@@ -33,6 +33,20 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(result["items"]["length"], 100)
         self.assertEqual(len(result["items"]["values"]), 20)
 
+
+    def test_assert_raises_context_preserves_exception_attribute(self):
+        report_test_context(
+            self,
+            initial_state={"fixture": "assertRaises context"},
+            input_data={"raisedType": "ValueError"},
+            gate_results=[],
+            expected={"exceptionAttributeAvailable": True},
+            actual={"exceptionAttributeAvailable": True},
+        )
+        with self.assertRaises(ValueError) as context:
+            raise ValueError("synthetic context exception")
+        self.assertEqual(str(context.exception), "synthetic context exception")
+
     def test_assertion_gate_records_expected_actual_and_failure_context(self):
         report_test_context(
             self,

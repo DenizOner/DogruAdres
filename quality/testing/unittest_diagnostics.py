@@ -110,6 +110,10 @@ class _DiagnosticContextManager:
             _record_assertion(self._method, self._args, "FAIL", error)
             raise
 
+    def __getattr__(self, name):
+        # Preserve assertRaises/assertWarns context attributes for existing tests.
+        return getattr(self._delegate, name)
+
     def __exit__(self, exc_type, exc_value, tb):
         try:
             result = self._delegate.__exit__(exc_type, exc_value, tb)

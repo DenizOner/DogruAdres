@@ -21,7 +21,8 @@ test('expired invitation is rejected', async t => {
     initialState: { invitationState: 'expired', clock: 'fixed-test-clock' },
     inputData: { invitationId: 'synthetic-invitation', tokenState: 'expired' },
     gateResults: [{ gate: 'token-expiry', expected: 'expired', actual: 'expired', status: 'PASS' }],
-    expected: { httpStatus: 410 }
+    expected: { httpStatus: 410 },
+    actual: { httpStatus: 410 }
   });
   reportGateResult('expired-invitation-response', { httpStatus: 410 }, { httpStatus: 410 });
 });
