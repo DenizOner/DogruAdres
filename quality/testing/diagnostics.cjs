@@ -913,7 +913,29 @@ function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scen
  const masked=contextMaskSource(source);
  const fixtureDeclarations=contextBindingEvidence(source,masked,0,masked.length,'script-file');
  const callInputEvidence=contextCallInputEvidence(source,masked,0,masked.length);
- const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>sum+(item.literalProperties?.length||('value'in item?1:0)),0);
+ const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>
+  sum+(item.safeLiteralValues?.length||item.literalProperties?.length||('value'in item?1:0)),0);
+ const bindingSafeLiteralEvidence=fixtureDeclarations.flatMap(binding=>{
+  const direct=binding.safeLiteralValues||[];
+  const fallback=[
+   ...(binding.literalProperties||[]).map(property=>({path:(binding.name||'fixture')+'.'+property.key,kind:'legacy-object-literal-property',value:property.value})),
+   ...(!direct.length&&!binding.literalProperties?.length&&Object.hasOwn(binding,'value')?[{path:binding.name||'$fixture',kind:'legacy-literal-value',value:binding.value}]:[])
+  ];
+  return (direct.length?direct:fallback).map(item=>({...item,source:'binding:'+binding.scope+':'+binding.name,line:binding.line}));
+ });
+ const callSafeLiteralEvidence=callInputEvidence.flatMap(call=>
+  (call.arguments||[]).flatMap(argument=>{
+   const direct=argument.safeLiteralValues||[];
+   const fallback=[
+    ...(argument.literalProperties||[]).map(property=>({path:'argument['+argument.index+'].'+property.key,kind:'call-object-literal-property',value:property.value})),
+    ...(!direct.length&&!argument.literalProperties?.length&&Object.hasOwn(argument,'value')?[{path:'argument['+argument.index+']',kind:'legacy-literal-value',value:argument.value}]:[])
+   ];
+   return (direct.length?direct:fallback).map(item=>({...item,source:'call:'+call.callee,line:call.line}));
+  })
+ );
+ const safeLiteralInputEvidence=[...bindingSafeLiteralEvidence,...callSafeLiteralEvidence]
+  .filter(item=>item&&item.value!=='[REDACTED]').slice(0,240);
+ const safeLiteralInputValueCount=safeLiteralInputEvidence.length;
  const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd();
  const sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
  const inventoryStatus=fixtureDeclarations.length?'DECLARATIONS_FOUND':'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES';
@@ -923,6 +945,7 @@ function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scen
   declarationCount:fixtureDeclarations.length,
   declarations:fixtureDeclarations,
   scenarioInputEvidenceCount:callInputEvidence.length,
+  safeLiteralInputValueCount,safeLiteralInputEvidence,
   noLocalDeclarationsIsValid:fixtureDeclarations.length===0
  };
  return{
@@ -948,7 +971,7 @@ function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scen
    assertionMatchers:contextAssertionNames(masked,0,masked.length),
    controlFlow:{scriptLevel:true}
   },
-  fixtureDeclarations,
+  fixtureDeclarations,safeLiteralInputEvidence,safeLiteralInputValueCount,callInputEvidence,
   fixtureDeclarationInventory:inventory,
   nearbyFixtureBindingNames:fixtureDeclarations.map(item=>item.name).slice(0,80),
   sourceFingerprint:crypto.createHash('sha256').update(source).digest('hex').slice(0,16),
@@ -956,8 +979,8 @@ function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scen
    status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':inventoryStatus,
    runtimeValuesCaptured:false,
    fixtureDeclarationCount:fixtureDeclarations.length,
-   literalFixtureValueCount,
-   reason:'Standalone source inventory is static; it never claims that local variables were observed at runtime.'
+   literalFixtureValueCount,safeLiteralInputValueCount,
+   reason:'Standalone source inventory includes safe literals from local declarations and direct call arguments; it never claims that local variables were observed at runtime.'
   },
   contextLimitations:'One script-level inventory represents a standalone acceptance script, not a registered test() callback. Runtime assertions and live script inputs are recorded separately.'
  };
