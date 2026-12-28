@@ -105,6 +105,9 @@ jobs:
       - name: Verify dependency-cruiser contract unit test
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/architecture/dependency-cruiser.test.mjs
 
+      - name: Verify repository test scenario and setup-hook fixture diagnostics
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/diagnostics.test.mjs quality/testing/scenario-context-transform.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs quality/testing/audit-test-scenario-coverage.test.mjs
+
       - name: Install ephemeral quality CLIs in runner temp
         shell: bash
         run: |
