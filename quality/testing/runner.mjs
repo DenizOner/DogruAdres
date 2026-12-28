@@ -3,7 +3,7 @@ import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync}f
 import{basename,dirname,join}from'node:path';import{fileURLToPath}from'node:url';import{randomUUID}from'node:crypto';
 import d from'./diagnostics.cjs';import{recordJUnit}from'./junit.mjs';
 const raw=process.argv.slice(2),command=raw[0]==='--'?raw.slice(1):raw;
-if(!command.length){process.stderr.write('Usage: node quality/testing/runner.mjs -- <test-command> [args...]\\n');process.exit(2);}
+if(!command.length){process.stderr.write('Usage: node quality/testing/runner.mjs -- <test-command> [args...]\n');process.exit(2);}
 const runId=process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+randomUUID()),dir=join(process.env.RUNNER_TEMP||process.env.TMPDIR||tmpdir(),'dogruadres-test-diagnostics');
 mkdirSync(dir,{recursive:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-'),safe=runId.replace(/[^A-Za-z0-9_.-]/g,'_');
 const outputFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.jsonl'),junitFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.junit.xml');
