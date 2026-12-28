@@ -122,7 +122,7 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   const requestKey = ensureRequest(s, 'review', id + 1000)
   const inventory = feedbackSourceInventory(s)
   const priorReports = s.comments.filter(c =>
-    /^REVIEW-PROVENANCE(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('REVIEW-PROVENANCE'))
   const resolves = priorReports.length ? priorReports.map(version).join(',') : 'none'
   const feedbackDispositions = inventory.items.map(item => ({
     key:item.key, version:item.version, status:'informational',
@@ -141,7 +141,7 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
   const requestKey = ensureRequest(s, 'gap', id + 1000)
   const checkpointVersion = learningCheckpointVersion(s.body)
   const reports = s.comments.filter(c =>
-    /^TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('TASK-GAP-AUDIT'))
   const resolves = reports.length ? reports.map(version).join(',') : 'none'
   const dispositions = feedbackInventory(s).items
     .filter(item => !item.automaticDisposition)
@@ -173,7 +173,7 @@ function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
   if (!current) throw new Error('Fixture has no GAP receipt to update')
   const updatedAt = stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString()
   const reports = s.comments.filter(c =>
-    /^TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('TASK-GAP-AUDIT'))
   const resolves = reports.map(version).join(',')
   const latestId = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
   // New reports are appended; they never overwrite their historical receipt.
