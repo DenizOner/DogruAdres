@@ -70,7 +70,93 @@ const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDI
 const gap4Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v4(?:\r?\n|$)/.test(c.body)
 const gap3Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v3(?:\r?\n|$)/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
+
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
+
+// Canonical human-feedback ledger shared by REVIEW and GAP. Agent receipts,
+// status/request comments, Codecov summaries and @codex command comments are
+// not inputs to their own feedback digest; their immutable identities are
+// handled by the receipt/retry ledgers instead.
+export function feedbackSourceInventory(s) {
+  if (!Number.isSafeInteger(s.pr) || s.pr < 1 || !sha(s.head) || !sha(s.base) ||
+      !sha(s.main) || typeof s.draft !== 'boolean' ||
+      ![s.comments, s.inline, s.submitted, s.threads, s.reviews, s.timeline].every(Array.isArray))
+    throw Error('Incomplete PR feedback metadata')
+  const items = []
+  const keys = new Set()
+  const add = (kind, id, record, state = 'COMMENT') => {
+    const key = kind + ':' + id
+    if (keys.has(key)) throw Error('Duplicate feedback identity: ' + key)
+    keys.add(key)
+    items.push({ key, version: digest([kind, record]), state })
+  }
+  for (const [kind, records] of [['conversation', s.comments], ['inline', s.inline], ['submitted', s.submitted]]) {
+    for (const c of records) {
+      const body = String(c?.body ?? '')
+      const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(body)
+      if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
+          reportLike(c) || gapLike(c) || commandOnly) continue
+      if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
+          !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
+        throw Error('Incomplete ' + kind + ' feedback record')
+      add(kind, c.id, c, c.state ?? 'COMMENT')
+    }
+  }
+  for (const t of s.threads) {
+    if (!nonempty(t?.id) || typeof t.isResolved !== 'boolean') throw Error('Incomplete review thread')
+    add('thread', t.id, t, t.isResolved ? 'RESOLVED' : 'UNRESOLVED')
+  }
+  for (const r of s.reviews) {
+    if (!nonempty(r?.state) || !(nonempty(r.id) || (r.id == null && r.state === 'CHANGES_REQUESTED')))
+      throw Error('Incomplete latest review opinion')
+    add('opinion', r.id ?? 'aggregate', r, r.state)
+  }
+  items.sort((a, b) => a.key.localeCompare(b.key))
+  const identity = { pr: s.pr, head: s.head, base: s.base, main: s.main, baseRef: s.baseRef,
+    behind: s.behind, state: s.state, draft: s.draft, mergeable: s.mergeable }
+  const feedbackVersion = digest({
+    ...identity,
+    body: readSlot(s.body).prefix.trimEnd(),
+    items: items.map(({ key, version }) => ({ key, version })),
+    timeline: triggerEvents(s),
+    reactions: s.reactions ?? []
+  })
+  return { ...identity, feedbackVersion, items }
+}
+
+const FEEDBACK_DISPOSITION_STATUSES = [
+  'informational', 'fixed', 'not-a-defect', 'tracked-out-of-scope',
+  'awaiting-independent-confirmation'
+]
+export function parseFeedbackDispositions(value) {
+  let entries
+  try { entries = JSON.parse(value) } catch { return null }
+  if (!Array.isArray(entries) || entries.length > 500) return null
+  const keys = new Set()
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+        Object.keys(entry).some(k => !['key','version','status','evidence','issue','owner'].includes(k)) ||
+        !nonempty(entry.key) || !/^[a-f0-9]{64}$/.test(entry.version) ||
+        !FEEDBACK_DISPOSITION_STATUSES.includes(entry.status) ||
+        !nonempty(entry.evidence) || entry.evidence.length > 1200 || keys.has(entry.key)) return null
+    keys.add(entry.key)
+    if (entry.status === 'tracked-out-of-scope' &&
+        (!Number.isSafeInteger(entry.issue) || entry.issue < 1 || !nonempty(entry.owner))) return null
+    if (entry.status !== 'tracked-out-of-scope' &&
+        (Object.hasOwn(entry, 'issue') || Object.hasOwn(entry, 'owner'))) return null
+  }
+  return entries
+}
+export function feedbackDispositionCoverage(s, report) {
+  if (!Array.isArray(report?.feedbackDispositions)) return false
+  const source = feedbackSourceInventory(s).items
+  const received = new Map(report.feedbackDispositions.map(x => [x.key, x]))
+  if (received.size !== source.length) return false
+  return source.every(item => {
+    const disposition = received.get(item.key)
+    return !!disposition && disposition.version === item.version
+  })
+}
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 const fields3 = [...fields2, 'finding_registry', 'feedbackVersion', 'feedback_dispositions', 'learning_record']
