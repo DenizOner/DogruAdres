@@ -273,3 +273,72 @@ test('source scenario context reports source position, setup hooks and fixture i
   assert.match(sourceContext.contextLimitations, /live values come from callback arguments and assertion gates/);
   assert.equal(Object.hasOwn(sourceContext, 'fixtureValues'), false);
 });
+
+test('parameterized each and for registrations receive isolated testcase identities and gate histories', async () => {
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the shared runner must configure the JSONL output path');
+
+  const registrations = [];
+  function fakeRegister(title, callback) {
+    registrations.push({ title, callback });
+  }
+  fakeRegister.each = rows => (title, callback) => {
+    for (const row of rows) fakeRegister(title, () => callback(row));
+  };
+  fakeRegister.for = rows => (title, callback) => {
+    for (const row of rows) fakeRegister(title, () => callback(row));
+  };
+
+  const diagnosticTest = diagnostics.createDiagnosticTest(fakeRegister, {
+    runner: 'parameterized-adapter-selftest',
+    testFile: 'synthetic-parameterized.test.mjs'
+  });
+  diagnosticTest.each([{ rowId: 'each-a' }, { rowId: 'each-b' }])(
+    'each scenario',
+    async row => {
+      reportTestContext(null, {
+        scenario: { name: 'each row ' + row.rowId, source: 'parameterized-selftest' },
+        initialState: { fixture: 'each table row' },
+        inputData: { rowId: row.rowId },
+        intermediateGateResults: [],
+        expected: { rowId: row.rowId },
+        actual: { rowId: row.rowId }
+      });
+      assert.equal(row.rowId, row.rowId);
+    }
+  );
+  diagnosticTest.for([{ rowId: 'for-a' }, { rowId: 'for-b' }])(
+    'for scenario',
+    async row => {
+      reportTestContext(null, {
+        scenario: { name: 'for row ' + row.rowId, source: 'parameterized-selftest' },
+        initialState: { fixture: 'for table row' },
+        inputData: { rowId: row.rowId },
+        intermediateGateResults: [],
+        expected: { rowId: row.rowId },
+        actual: { rowId: row.rowId }
+      });
+      assert.equal(row.rowId, row.rowId);
+    }
+  );
+
+  assert.equal(registrations.length, 4);
+  for (const registration of registrations) await registration.callback();
+
+  const records = readFileSync(output, 'utf8')
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  const terminal = records.filter(record =>
+    record.event === 'TEST_CASE_PASS' &&
+    record.testFile === 'synthetic-parameterized.test.mjs' &&
+    /^(?:each scenario|for scenario) \[case [12]\]$/.test(record.testName)
+  );
+  assert.equal(terminal.length, 4);
+  assert.equal(new Set(terminal.map(record => record.testId)).size, 4);
+  for (const record of terminal) {
+    assert.equal(record.intermediateGateResults[0].gate, 'assertion:equal');
+    assert.equal(record.inputData.observedGateInputs[0].gate, 'assertion:equal');
+    assert.ok(record.inputData.callbackArguments.values[0].rowId);
+    assert.equal(record.parameterization, undefined);
+    assert.equal(record.scenario.parameterization.caseIndex, Number(record.testName.match(/case ([12])/)[1]));
+  }
+});
