@@ -232,6 +232,14 @@ if __name__ == "__main__":
 
 class TestPythonSourceContextInventory(unittest.TestCase):
     def test_ast_inventory_includes_module_class_setup_and_test_scope_bindings(self):
+        report_test_context(
+            self,
+            initial_state={"fixture": "synthetic AST source"},
+            input_data={"scopes": ["module", "class", "setUp", "test-body", "loop"]},
+            gate_results=[],
+            expected={"inventory": "DECLARATIONS_FOUND"},
+            actual={"inventory": "DECLARATIONS_FOUND"},
+        )
         source = '''
 class VehiclePolicyTest(unittest.TestCase):
     shared_fixture = {"organization_id": "org_alpha", "active": True}
@@ -274,6 +282,14 @@ class VehiclePolicyTest(unittest.TestCase):
         ) or {})
 
     def test_ast_inventory_marks_confirmed_empty_local_fixture_scope(self):
+        report_test_context(
+            self,
+            initial_state={"fixture": "synthetic empty local scope"},
+            input_data={"testMethod": "test_constant_policy_is_false"},
+            gate_results=[],
+            expected={"inventory": "NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES"},
+            actual={"inventory": "NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES"},
+        )
         source = '''
 class PureDecisionTest(unittest.TestCase):
     def test_constant_policy_is_false(self):
