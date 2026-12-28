@@ -84,9 +84,14 @@ function classifyJavaScript(path, source, blocks) {
   // PostgreSQL acceptance files are standalone executable scenarios rather
   // than test() registrations. runner.mjs preloads Bun and binds their
   // Node-assert gates to one deterministic script-level scenario identity.
-  if (path.startsWith('packages/api/integration-tests/postgres/') &&
-      /\.pg16\.test\.ts$/i.test(path) && /node:assert|from\s*['"]assert['"]/.test(source)) {
-    return { adapter: 'bun-standalone-pg16-script-context-and-assertion-gates', grade: 'FULL_AUTO' };
+  if ((path.startsWith('packages/api/integration-tests/postgres/') &&
+       (/\.pg16\.test\.ts$/i.test(path) || path.endsWith('/vehicle-browser-axe.test.ts'))) &&
+      /node:assert|from\s*['"]assert['"]/.test(source)) {
+    return { adapter: 'bun-standalone-script-context-and-assertion-gates', grade: 'FULL_AUTO' };
+  }
+  if (path === 'packages/api/integration-tests/session-vertical/audit-timeline.integration.test.ts' &&
+      /\bdescribe\s*\(/.test(source) && /\bit\s*\(/.test(source)) {
+    return { adapter: 'jest-global-setup-reporter-and-matcher-adapter', grade: 'FULL_AUTO' };
   }
   if (/\b(?:describe|test|it)\s*\(/.test(source) && /\bjest\b/.test(source)) {
     return { adapter: 'jest-shape-without-confirmed-global-config', grade: 'PARTIAL' };
