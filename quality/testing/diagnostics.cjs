@@ -606,9 +606,7 @@ function contextBindingEvidence(source,masked,start,end,scope){
    let expression={kind:'uninitialized'};
    if(equals>=0){
     const expressionStart=equals+1;
-    const rawExpression=source.slice(expressionStart,right).trim().replace(/;\s*$/,'');
-    const maskedExpression=masked.slice(expressionStart,right).trim().replace(/;\s*$/,'');
-    expression=contextDescribeExpression(rawExpression,maskedExpression);
+    expression=contextReadInitializer(source,masked,expressionStart,right);
    }
    const declarationKind=match[1];
    const declarationLine=source.slice(0,start+match.index).split(/\r?\n/).length;
@@ -629,9 +627,10 @@ function contextBindingEvidence(source,masked,start,end,scope){
   const iterableStart=start+match.index+match[0].lastIndexOf(match[3]);
   const iterableRaw=source.slice(iterableStart,Math.min(end,iterableStart+match[3].length)).trim();
   const iterable=contextDescribeExpression(iterableRaw,match[3].trim());
+  const safeLiteralValues=contextSafeLiteralEvidence(source,masked,iterableStart,Math.min(end,iterableStart+match[3].length),'iterationData');
   for(const name of names)bindings.push({
    name,line:source.slice(0,start+match.index).split(/\r?\n/).length,
-   scope,declarationKind:'loop-binding',iterationKind:match[2],...iterable
+   scope,declarationKind:'loop-binding',iterationKind:match[2],...iterable,safeLiteralValues
   });
  }
  for(const match of region.matchAll(/\b(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)){
