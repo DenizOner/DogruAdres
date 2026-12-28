@@ -65,7 +65,7 @@ export function recordJUnit(xml,meta={}) {
     actual:{status:'COMPLETED_FROM_JUNIT',junitStatus:x.status,expected:x.expected,actual:x.actual}
    },{runner:'bun:test',isolateTestContext:true});
    const event=x.status==='FAIL'?'TEST_CASE_FAIL':x.status==='SKIP'?'TEST_CASE_SKIP':x.status==='TODO'?'TEST_CASE_TODO':'TEST_CASE_PASS';
-   d.appendRecord(event,fields,{runner:'bun:test'});
+   d.appendRecord(event,fields,{runner:'bun:test',isolateTestContext:true});
   } else {
    d.appendRecord('JUNIT_TEST_CASE_RESULT',fields,{runner:'bun:test'});
   }
