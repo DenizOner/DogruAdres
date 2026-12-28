@@ -703,7 +703,7 @@ test('object methods named beforeEach are not treated as lifecycle registrations
     "};",
     "test('uses the sandbox', () => sandbox.beforeEach(() => {}));"
   ].join('\n');
-  const result = instrumentTestSource(source, 'quality/object-hook-methods.test.mjs');
+  const result = transformer.instrumentTestSource(source, 'quality/object-hook-methods.test.mjs');
   reportTestContext(t, {
     initialState: { transformer: 'hook-registration-classifier', fixture: 'object methods' },
     inputData: { methodDefinitions: 2, realLifecycleRegistrations: 0 },
