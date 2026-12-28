@@ -18,6 +18,17 @@ const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
 const early = '2026-01-01T00:00:00Z', done = '2026-01-01T00:01:00Z', late = '2026-01-01T00:02:00Z'
 const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, user, author_association: 'OWNER' })
+// Every correction receipt must be strictly later than every prior receipt in
+// its own ledger. Tests should model GitHub's immutable chronology, not create
+// ambiguous equal-timestamp versions.
+function nextReceiptTimestamp(s, kind, requested = late) {
+  const isTarget = kind === 'review'
+    ? c => /^(?:#{1,6}\\s+)?REVIEW-PROVENANCE(?:-v\\d+)?\\b/.test(String(c.body ?? ''))
+    : c => /^(?:#{1,6}\\s+)?TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? ''))
+  const prior = s.comments.filter(isTarget).map(c => Date.parse(c.updated_at ?? c.created_at ?? 0))
+    .filter(Number.isFinite)
+  return new Date(Math.max(Date.parse(requested), ...prior.map(value => value + 1000))).toISOString()
+}
 const reviewFp = reviewDiffFingerprint({ prFiles: [] })
 function learningInput() {
   return {
@@ -147,7 +158,7 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
 }
 function appendReview(s, overrides = {}, stamp = late, detail = '') {
   const id = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
-  const receipt = reviewFor(s, overrides, id, stamp)
+  const receipt = reviewFor(s, overrides, id, nextReceiptTimestamp(s, 'review', stamp))
   if (detail) receipt.body += '\n  ' + detail
   s.comments.push(receipt)
   return receipt
@@ -197,7 +208,8 @@ function latestGapComment(s) {
 function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
   const current = latestGapComment(s)
   if (!current) throw new Error('Fixture has no GAP receipt to update')
-  const updatedAt = stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString()
+  const updatedAt = nextReceiptTimestamp(s, 'gap',
+    stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString())
   const reports = s.comments.filter(c =>
     trustedAuditAuthor(c) && /^(?:#{1,6}\\s+)?TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
   const resolves = reports.map(version).join(',')
@@ -288,8 +300,7 @@ const restampGap = s => {
   const requestKey = qualityRequestKey(s, 'gap')
   if (!hasQualityRequest(s, 'gap', requestKey))
     s.comments.push(requestComment(s, 'gap', latestId + 1))
-  const laterThanPrevious = previous && Date.parse(previous.updated_at) >= Date.parse(late)
-    ? new Date(Date.parse(previous.updated_at) + 1000).toISOString() : late
+  const laterThanPrevious = nextReceiptTimestamp(s, 'gap', late)
   const gapReport = gapFor(s, {
     feedback_dispositions: JSON.stringify(feedback_dispositions),
     resolves,
@@ -453,7 +464,8 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     .join('\n')
   malformedReview.comments.push(correctedReview)
   assert.equal(reviewStateDiagnostics(malformedReview).valid, true,
-    'a later valid report may reconcile a malformed task-bound receipt by exact version')
+    'a later valid report may reconcile a malformed task-bound receipt by exact version: ' +
+      JSON.stringify(reviewStateDiagnostics(malformedReview)))
 
   const malformedGap = good()
   const gapRequestKey = ensureRequest(malformedGap, 'gap', 1004)
