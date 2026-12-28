@@ -33,7 +33,7 @@ learning_checkpoint: VERIFIED | FINDINGS | INCOMPLETE
 learning_checkpoint_version: <64-hex exact parsed checkpoint digest | NONE if missing/unreadable>
 findings: none | <real gaps only>
 finding_registry: <one-line JSON array; use stable GAP-... IDs and 64-hex fingerprints>
-feedback_dispositions: <one-line JSON array; every requested feedback key/version, status and evidence>
+feedback_dispositions: <one-line JSON array; every source-feedback key/64-hex version, status and evidence; use receipt_version only for an exact malformed task-bound receipt being reconciled>
 request_key: <copy the exact value from the current Automated quality handoff — Independent GAP Audit comment>
 required_proof: VERIFIED | INCOMPLETE
 independence: VERIFIED | UNVERIFIED | NOT_INDEPENDENT
@@ -43,6 +43,8 @@ resolves: none | <comma-separated adverse report versions this PASS reconciles>
 verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
 ```
 
+
+**Malformed task-bound receipt reconciliation:** A malformed report-shaped reply tied to an authentic GitHub-generated task is a separate audit receipt, not source feedback. If a later GAP report reconciles it, add one extra `feedback_dispositions` object with `key: "conversation:<commentId>"`, `receipt_version: "<commentId>:<sha256([updated_at, body])>"`, `status`, and substantive `evidence`; do not add a `version` field to that object. Use this only for a malformed reply with the exact request key from the real task comment. An ordinary or unbound malformed report remains source feedback and uses its normal 64-hex `version`.
 
 **GitHub task handoff:** When a current `Automated quality handoff — Independent GAP Audit` comment exists, it is the authoritative task identity. Copy its exact `request_key`, HEAD/base, feedbackVersion, CI evidence fingerprint, learning checkpoint version and feedback item versions. Perform the read-only audit yourself using the browser ChatGPT conversation or the chosen local agent; Codex is optional and is never invoked or awaited. Post the report as a **new PR conversation comment**. Do not dispatch a workflow, edit the request/status comment, or ask the user to trigger a check. The GitHub event orchestrator validates the new comment and advances the process automatically. A report for an obsolete HEAD, CI fingerprint, learning checkpoint or feedback version cannot advance the process.
 
