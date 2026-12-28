@@ -476,7 +476,7 @@ function appendRecord(event,fields={},options={}){
     }
    });
   }
-  }else if(context?.id){
+  else if(context?.id){
    context=getTestLedger(context.id,context);
   }else if(!context&&process.env.DA_TEST_CASE_ID){
    context=commandContextCache ||= {
