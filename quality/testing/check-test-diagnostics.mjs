@@ -214,7 +214,7 @@ export function validateTestSource(path, source, diff = null) {
   const effectiveDiff = diff ?? String(source).split('\n').map(line => '+' + line).join('\n');
   const issues = [];
   const isPython = /\.py$/i.test(path);
-  const addedCases = isPython ? addedPythonMethods(effectiveDiff) : addedJsTestTitles(effectiveDiff);
+  const addedCases = isPython ? addedPythonMethods(effectiveDiff) : [];
 
   if (isPython) {
     const methods = pythonMethods(source);
@@ -239,6 +239,7 @@ export function validateTestSource(path, source, diff = null) {
   const blocks = extractJsTestBlocks(source);
   const addedLines = addedLineNumbers(effectiveDiff);
   const addedBlocks = blocks.filter(block => addedLines.has(block.line));
+  const hasAddedCases = addedBlocks.length > 0;
 
   for (const block of addedBlocks) {
     if (block.isParameterized) {
@@ -277,12 +278,12 @@ export function validateTestSource(path, source, diff = null) {
   const bunTest = path.startsWith('apps/') || /\.bun\.test\./i.test(path) ||
     path.startsWith('quality/pr-gate-app/') || path.startsWith('quality/security/');
   const nodeTest = /(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path) && !bunTest;
-  if (addedCases.length && apiJest && !/jest-test\.mjs|reportTestContext/.test(source)) {
+  if (hasAddedCases && apiJest && !/jest-test\.mjs|reportTestContext/.test(source)) {
     // Jest diagnostics are guaranteed globally by packages/api/jest.config.js.
     // Explicit reportTestContext remains mandatory in the new callback above.
-  } else if (addedCases.length && bunTest && !/bun-test\.mjs|reportTestContext/.test(source)) {
+  } else if (hasAddedCases && bunTest && !/bun-test\.mjs|reportTestContext/.test(source)) {
     issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Bun tests must declare their shared test context.' });
-  } else if (addedCases.length && nodeTest && !/node-test\.mjs|createDiagnosticTest/.test(source)) {
+  } else if (hasAddedCases && nodeTest && !/node-test\.mjs|createDiagnosticTest/.test(source)) {
     issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Node tests must use the shared testing/node-test.mjs adapter.' });
   }
   return issues;
