@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -23,7 +23,7 @@ const review = (overrides = {}, id = 1, stamp = early) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'source',
     coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
-    finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'REV-FIXTURE', fingerprint: 'f'.repeat(64), status: 'OPEN', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }]) : '[]'),
+    finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'REV-FIXTURE', fingerprint: findingFingerprint({ id: 'REV-FIXTURE', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }), status: 'OPEN', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }]) : '[]'),
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
   return comment(['REVIEW-PROVENANCE-v3', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
@@ -586,7 +586,7 @@ test('adverse GAP reports require later resolving GAP PASS; edits invalidate res
   const s = good(); s.comments.push(adverse)
   blocked(s, 'PR-GAP-01')
   s.comments[3] = gap({ resolves: version(adverse), learning_checkpoint_version: learningCheckpointVersion(s.body),
-    finding_registry: JSON.stringify([{ id:'GAP-FIXTURE', fingerprint:'a'.repeat(64), status:'RESOLVED',
+    finding_registry: JSON.stringify([{ id:'GAP-FIXTURE', fingerprint:findingFingerprint({ id:'GAP-FIXTURE', severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.',
       resolutionEvidence:['B22 browser acceptance: journey now succeeds', 'packages/api/src/example.test.ts: regression test passes'] }]) }, 5, late)
   assert.ok(!evaluate(s).failures.includes('PR-GAP-01'))
@@ -617,7 +617,7 @@ test('adverse reports require explicit exact-version reconciliation; edits inval
   const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4)
   s.comments.push(negative, review({}, 5, late)); blocked(s, 'PR-READY-03')
   s.comments[3] = review({ resolves:version(negative), findings:'none',
-    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
+    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
       resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 5, late)
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
@@ -637,6 +637,12 @@ test('stable finding IDs must survive report-level reconciliation', () => {
   assert.equal(parseFindingRegistry('[]', 'REV')?.length, 0)
   assert.equal(parseFindingRegistry(badRegistry, 'REV'), null,
     'RESOLVED requires source/change and regression/acceptance references')
+  const validFingerprint = { id:'REV-HASH', severity:'P2', summary:'A stable finding whose fingerprint binds its content.',
+    status:'OPEN' }
+  validFingerprint.fingerprint = findingFingerprint(validFingerprint)
+  assert.deepEqual(parseFindingRegistry(JSON.stringify([validFingerprint]), 'REV'), [validFingerprint])
+  assert.equal(parseFindingRegistry(JSON.stringify([{ ...validFingerprint, summary:'Changed meaning without changing fingerprint.' }]), 'REV'), null,
+    'fingerprint must bind the stable ID, severity and canonical summary')
   const s = good()
   const negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 40, late)
   s.comments.push(negative)
@@ -664,7 +670,7 @@ test('stable finding IDs must survive report-level reconciliation', () => {
   // A closed historical finding is still carried forward, preventing silent
   // disappearance from the immutable finding ledger.
   const closedPrior = review({ findings:'none', finding_registry: JSON.stringify([{
-    id:'REV-OLDER', fingerprint:'c'.repeat(64), status:'RESOLVED', severity:'P3',
+    id:'REV-OLDER', fingerprint:findingFingerprint({ id:'REV-OLDER', severity:'P3', summary:'Earlier closed review finding remains in the audit ledger.' }), status:'RESOLVED', severity:'P3',
     summary:'Earlier closed review finding remains in the audit ledger.',
     resolutionEvidence:['src/older.ts: previous change', 'src/older.test.ts: prior regression proof']
   }]) }, 43, '2026-01-01T00:05:00Z')
