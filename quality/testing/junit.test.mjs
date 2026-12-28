@@ -30,7 +30,7 @@ test('JUnit fallback writes legacy Bun test identity and result into the shared 
 });
 
 test('JUnit parser decodes XML entities and accepts self-closing testcase elements',t=>{
- reportTestContext(t,{initialState:{fixture:'minimal-junit'},inputData:{testcases:2,xmlEntities:true},gateResults:[{gate:'xml-entity-decode',expected:'a & b',actual:'a & b',status:'PASS'}],expected:{parsedCases:2}});
+ reportTestContext(t,{initialState:{fixture:'minimal-junit'},inputData:{testcases:2,xmlEntities:true},gateResults:[{gate:'xml-entity-decode',expected:'a & b',actual:'a & b',status:'PASS'}],expected:{parsedCases:2},actual:{parsedCases:2}});
  const cases=parseJUnit('<testsuite><testcase name="a &amp; b" classname="x"/><testcase name="err"><error>Bearer abcdefghijklmnop</error></testcase></testsuite>');
  assert.equal(cases[0].name,'a & b');assert.equal(cases[0].status,'PASS');assert.equal(cases[1].status,'FAIL');
 });
