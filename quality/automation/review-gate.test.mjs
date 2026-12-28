@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -91,10 +91,19 @@ function planFixture(decisions = {}) {
     reason: 'impact_classified', jobs }
 }
 function requestComment(s, stage, id) {
+  const source = feedbackSourceInventory(s)
   const requestKey = qualityRequestKey(s, stage)
-  const meta = { schema:'DA-PR-QUALITY-REQUEST-v1', stage, pr:s.pr, head:s.head, base:s.base,
-    requestKey, attempt:1, issuedAt:early }
-  return { id, body: QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->\n@codex review\n' +
+  const meta = {
+    schema:'DA-PR-QUALITY-REQUEST-v2', stage, pr:s.pr, head:s.head, base:s.base,
+    requestKey, feedbackVersion:source.feedbackVersion,
+    feedbackItems:source.items.map(({key,version})=>({key,version})),
+    ...(stage === 'review' ? { reviewFingerprint:reviewDiffFingerprint(s) } : {
+      ciEvidenceFingerprint:ciEvidenceFingerprint(s.ci),
+      learningCheckpointVersion:learningCheckpointVersion(s.body) ?? 'NONE'
+    }),
+    attempt:1, issuedAt:early
+  }
+  return { id, body: '@codex review\n' + QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->\n\n' +
       'Complete the requested read-only ' + stage + ' audit and post the exact structured receipt as a new PR comment.',
     created_at:early, updated_at:early,
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID }, author_association:'NONE' }
