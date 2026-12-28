@@ -149,6 +149,8 @@ def _test_source_context(test_case, test_file=None):
             "reason": parsed.get("reason", "Python source AST could not map this test method."),
         },
         "callInputEvidence": ast_context.get("callInputEvidence", []) if ast_context else [],
+        "safeLiteralInputEvidence": ast_context.get("safeLiteralInputEvidence", []) if ast_context else [],
+        "safeLiteralInputValueCount": ast_context.get("safeLiteralInputValueCount", 0) if ast_context else 0,
         "callbackParameters": ast_context.get("callbackParameters", []) if ast_context else [],
         "sourceMapping": ast_context.get("sourceMapping", {
             "matched": False,
@@ -181,6 +183,8 @@ def _ensure_test_context(test_case, test_file=None, capture_phase="FIRST_ASSERTI
     input_data["fixtureDeclarationInventory"]=source_context.get("fixtureDeclarationInventory",{})
     input_data["fixtureDeclarations"]=source_context.get("fixtureDeclarations",[])
     input_data["callInputEvidence"]=source_context.get("callInputEvidence",[])
+    input_data["safeLiteralInputEvidence"]=source_context.get("safeLiteralInputEvidence",[])
+    input_data["safeLiteralInputValueCount"]=source_context.get("safeLiteralInputValueCount",0)
     existing["inputData"]=input_data
     initial_state=existing.get("initialState")
     if not isinstance(initial_state,dict):initial_state={"declaredInitialState":initial_state}
