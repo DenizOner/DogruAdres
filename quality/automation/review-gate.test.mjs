@@ -124,10 +124,18 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   const priorReports = s.comments.filter(c =>
     trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(String(c.body ?? '')))
   const resolves = priorReports.length ? priorReports.map(version).join(',') : 'none'
-  const feedbackDispositions = inventory.items.map(item => ({
-    key:item.key, version:item.version, status:'informational',
-    evidence:'Fixture: exact feedback record independently reviewed and adjudicated.'
-  }))
+  // Derive the disposition from the same authoritative feedback
+  // classifier used by the gate. In particular, malformed/legacy report-shaped
+  // comments remain actionable until this new receipt explicitly adjudicates them.
+  const classified = new Map(feedbackInventory(s).items.map(item => [item.key, item]))
+  const feedbackDispositions = inventory.items.map(item => {
+    const prior = classified.get(item.key)
+    return {
+      key:item.key, version:item.version,
+      status:prior?.adverse ? 'not-a-defect' : 'informational',
+      evidence:'Fixture: exact source feedback was independently inspected and explicitly adjudicated.'
+    }
+  })
   return review({
     feedbackVersion: inventory.feedbackVersion,
     reviewFingerprint: reviewDiffFingerprint(s),
@@ -159,11 +167,15 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
   const resolves = reports.length ? reports.map(version).join(',') : 'none'
   // Report receipts and orchestration comments are audit/control metadata.
   // REVIEW/GAP dispositions cover only the canonical source-feedback ledger.
-  const dispositions = feedbackSourceInventory(s).items.map(item => ({
-    key:item.key, version:item.version,
-    status:item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
-    evidence:'Fixture: exact source feedback was independently inspected and adjudicated.'
-  }))
+  const classified = new Map(feedbackInventory(s).items.map(item => [item.key, item]))
+  const dispositions = feedbackSourceInventory(s).items.map(item => {
+    const prior = classified.get(item.key)
+    return {
+      key:item.key, version:item.version,
+      status:prior?.adverse ? 'not-a-defect' : 'informational',
+      evidence:'Fixture: exact source feedback was independently inspected and explicitly adjudicated.'
+    }
+  })
   return gap({
     feedbackVersion: gapFeedbackVersion(s),
     ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
