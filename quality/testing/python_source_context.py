@@ -57,6 +57,51 @@ def _literal_value(node: ast.AST, key: str) -> tuple[bool, Any]:
     return False, None
 
 
+def _safe_literal_values(node: ast.AST | None, key: str = "", path: str = "$input", depth: int = 0) -> list[dict[str, Any]]:
+    """Extract only values proven literal by Python AST; never evaluate code."""
+    if node is None or depth > 8 or _SECRET_KEY.search(key or ""):
+        return []
+    result: list[dict[str, Any]] = []
+    if isinstance(node, ast.Dict):
+        for key_node, value_node in zip(node.keys, node.values):
+            if key_node is None:
+                continue
+            try:
+                property_name = str(ast.literal_eval(key_node))
+            except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+                continue
+            if _SECRET_KEY.search(property_name):
+                continue
+            result.extend(_safe_literal_values(
+                value_node, property_name, f"{path}.{property_name}", depth + 1
+            ))
+            if len(result) >= 80:
+                return result[:80]
+        return result
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        for index, item in enumerate(node.elts):
+            result.extend(_safe_literal_values(item, key, f"{path}[{index}]", depth + 1))
+            if len(result) >= 80:
+                return result[:80]
+        return result
+    if isinstance(node, ast.Call):
+        for index, argument in enumerate(node.args[:12]):
+            result.extend(_safe_literal_values(argument, key, f"{path}.argument[{index}]", depth + 1))
+        for keyword in node.keywords[:12]:
+            name = keyword.arg or "**"
+            if not _SECRET_KEY.search(name):
+                result.extend(_safe_literal_values(keyword.value, name, f"{path}.{name}", depth + 1))
+        return result[:80]
+    found, value = _literal_value(node, key)
+    if found and value != "[REDACTED]":
+        result.append({
+            "path": path,
+            "value": value,
+            "kind": type(value).__name__,
+            "line": getattr(node, "lineno", None),
+        })
+    return result
+
 def _describe_value(node: ast.AST | None, key: str) -> dict[str, Any]:
     if node is None:
         return {"valueKind": "uninitialized"}
@@ -116,12 +161,15 @@ class _BindingCollector(ast.NodeVisitor):
 
     def _add(self, target: ast.AST, value: ast.AST | None, kind: str, line: int | None):
         for name in _target_names(target):
+            description = _describe_value(value, name)
+            safe_literals = _safe_literal_values(value, name, f"{self.scope}.{name}")
             self.items.append({
                 "name": name,
                 "line": line,
                 "scope": self.scope,
                 "declarationKind": kind,
-                **_describe_value(value, name),
+                **description,
+                "safeLiteralValues": safe_literals,
             })
 
     def visit_Assign(self, node: ast.Assign):
@@ -242,11 +290,15 @@ def _call_evidence(method: ast.FunctionDef | ast.AsyncFunctionDef) -> list[dict[
             arguments.append({
                 "index": index,
                 **_describe_value(argument, ""),
+                "safeLiteralValues": _safe_literal_values(argument, "", f"argument[{index}]"),
             })
         for keyword in node.keywords[:12]:
             arguments.append({
                 "keyword": keyword.arg or "**",
                 **_describe_value(keyword.value, keyword.arg or ""),
+                "safeLiteralValues": _safe_literal_values(
+                    keyword.value, keyword.arg or "", f"keyword:{keyword.arg or '**'}"
+                ),
             })
         result.append({
             "callee": _callee_name(node.func),
@@ -324,6 +376,20 @@ def extract_python_test_context(source: str, test_file: str | None = None) -> di
             + (1 if "literalValue" in item else 0)
             for item in declarations
         )
+        binding_literal_evidence = [
+            {**literal, "source": f"binding:{item.get('scope')}:{item.get('name')}"}
+            for item in declarations
+            for literal in item.get("safeLiteralValues", [])
+        ]
+        call_evidence = _call_evidence(method)
+        call_literal_evidence = [
+            {**literal, "source": f"call:{call.get('callee')}", "line": call.get("line")}
+            for call in call_evidence
+            for argument in call.get("arguments", [])
+            for literal in argument.get("safeLiteralValues", [])
+        ]
+        safe_literal_evidence = (binding_literal_evidence + call_literal_evidence)[:240]
+        safe_literal_input_count = len(safe_literal_evidence)
         inventory_status = "DECLARATIONS_FOUND" if declarations else "NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES"
         methods.append({
             "name": method_name,
@@ -358,7 +424,9 @@ def extract_python_test_context(source: str, test_file: str | None = None) -> di
                 "literalFixtureValueCount": literal_count,
                 "reason": "Static Python AST declarations only. Live TestCase attributes are captured separately by DiagnosticTextTestResult.",
             },
-            "callInputEvidence": _call_evidence(method),
+            "callInputEvidence": call_evidence,
+            "safeLiteralInputEvidence": safe_literal_evidence,
+            "safeLiteralInputValueCount": safe_literal_input_count,
             "callbackParameters": _argument_names(method.args),
         })
 
