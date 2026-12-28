@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
 import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget, extractPriorReportFindings } from './task-completion-gate.mjs'
 import nodeAssert from 'node:assert/strict'
-import { createDiagnosticTest, createDiagnosticAssert, traceDiagnosticCall } from '../testing/diagnostics.mjs'
+import { createDiagnosticTest, createDiagnosticAssert, traceDiagnosticCall, reportTestContext } from '../testing/diagnostics.mjs'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -336,7 +336,14 @@ function blocked(s, id) {
   }))
 }
 
-test('valid structured Review/GAP receipts do not mutate source feedback but remain aggregate audit records', () => {
+test('valid structured Review/GAP receipts do not mutate source feedback but remain aggregate audit records', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "valid structured Review/GAP receipts do not mutate source feedback but remain aggregate audit records", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = snapshot()
   const reviewComment = s.comments.find(c => String(c.body ?? '').startsWith('REVIEW-PROVENANCE-v3'))
   const gapComment = s.comments.find(c => String(c.body ?? '').startsWith('TASK-GAP-AUDIT-v4'))
@@ -389,7 +396,14 @@ test('valid structured Review/GAP receipts do not mutate source feedback but rem
     'valid GAP receipt is audit history, not ordinary actionable feedback')
 })
 
-test('feedback dispositions separate source hashes from immutable receipt versions', () => {
+test('feedback dispositions separate source hashes from immutable receipt versions', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "feedback dispositions separate source hashes from immutable receipt versions", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const receiptVersion = '1003:' + 'a'.repeat(64)
   const receiptEntry = {
     key:'conversation:1003', receipt_version:receiptVersion,
@@ -414,7 +428,14 @@ test('feedback dispositions separate source hashes from immutable receipt versio
   }])), null, 'normal source feedback versions remain 64-hex only')
 })
 
-test('orchestration request and single status receipts are authenticated and exact-HEAD bound', () => {
+test('orchestration request and single status receipts are authenticated and exact-HEAD bound', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "orchestration request and single status receipts are authenticated and exact-HEAD bound", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = sourceSnapshot()
   const reviewKey = qualityRequestKey(s, 'review')
   const gapKey = qualityRequestKey(s, 'gap')
@@ -467,7 +488,14 @@ test('orchestration request and single status receipts are authenticated and exa
     'the actual production hand-off comment cannot self-invalidate the feedback digest')
 })
 
-test('request retries are bounded per cycle and agent outputs do not mutate feedback identity', () => {
+test('request retries are bounded per cycle and agent outputs do not mutate feedback identity', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "request retries are bounded per cycle and agent outputs do not mutate feedback identity", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = sourceSnapshot()
   const before = feedbackSourceInventory(s).feedbackVersion
   s.inline.push({
@@ -483,7 +511,14 @@ test('request retries are bounded per cycle and agent outputs do not mutate feed
   assert.equal(parseQualityRequestComment(maxed), null)
 })
 
-test('stale Review and GAP receipts trigger a fresh exact task instead of freezing orchestration', () => {
+test('stale Review and GAP receipts trigger a fresh exact task instead of freezing orchestration', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "stale Review and GAP receipts trigger a fresh exact task instead of freezing orchestration", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const feedbackChanged = good()
   const priorReview = currentReviewReport(feedbackChanged)
   const priorGap = currentGapReport(feedbackChanged)
@@ -746,7 +781,14 @@ test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
   blocked(noGap, 'PR-GAP-01')
 })
 
-test('feedback and GAP fingerprints evaluate without recursive inventory calls', () => {
+test('feedback and GAP fingerprints evaluate without recursive inventory calls', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "feedback and GAP fingerprints evaluate without recursive inventory calls", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = good()
   const gapVersion = gapFeedbackVersion(s)
   assert.match(gapVersion, /^[a-f0-9]{64}$/)
@@ -1148,7 +1190,14 @@ test('adverse reports require explicit exact-version reconciliation; edits inval
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
   negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
 })
-test('versioned report parsers reject a different schema header', () => {
+test('versioned report parsers reject a different schema header', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "versioned report parsers reject a different schema header", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   assert.equal(parseReviewV3(reviewV2()), null)
   assert.equal(parseReviewV2(review()), null)
   assert.equal(parseGapReportV4(gapV3()), null)
@@ -1156,7 +1205,14 @@ test('versioned report parsers reject a different schema header', () => {
   assert.equal(parseReviewV3(comment('# REVIEW-PROVENANCE-v3\n' + review().body.split('\n').slice(1).join('\n'), 90, late)), null)
 })
 
-test('stable finding IDs must survive report-level reconciliation', () => {
+test('stable finding IDs must survive report-level reconciliation', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "stable finding IDs must survive report-level reconciliation", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const badRegistry = JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding missing its evidence references.' }), status:'RESOLVED',
     severity:'P2', summary:'Fixture review finding missing its evidence references.' }])
   assert.equal(parseFindingRegistry('[]', 'REV')?.length, 0)
@@ -1226,7 +1282,14 @@ test('stable finding IDs must survive report-level reconciliation', () => {
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
 
-test('legacy prose findings remain manually assessed after exact report reconciliation', () => {
+test('legacy prose findings remain manually assessed after exact report reconciliation', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "legacy prose findings remain manually assessed after exact report reconciliation", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const legacy = reviewV2({ verdict:'CHANGES REQUIRED', findings:'Legacy P2 finding without a structured registry.' }, 46, early)
   const resolved = review({ resolves:version(legacy), findings:'none',
     finding_registry: JSON.stringify([{ id:'REV-LEGACY', fingerprint:findingFingerprint({
@@ -1243,7 +1306,14 @@ test('legacy prose findings remain manually assessed after exact report reconcil
     'an old prose-only finding cannot be auto-disposed without a machine-readable finding registry')
 })
 
-test('GAP diagnostics explain each report binding and failure reason', () => {
+test('GAP diagnostics explain each report binding and failure reason', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "GAP diagnostics explain each report binding and failure reason", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = good()
   const passed = gapStateDiagnostics(s)
   assert.equal(passed.valid, true)
@@ -1264,7 +1334,14 @@ test('GAP diagnostics explain each report binding and failure reason', () => {
   assert.ok(failed.reports.at(-1).version)
 })
 
-test('an unavailable optional Codecov status does not affect settled CI or final audit', () => {
+test('an unavailable optional Codecov status does not affect settled CI or final audit', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "an unavailable optional Codecov status does not affect settled CI or final audit", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = good()
   s.ci.checks.push({ id:9999, app:254, appSlug:'codecov', name:'codecov/patch',
     status:'completed', conclusion:'failure', started:late, completed:late, headSha:head,
@@ -1780,7 +1857,14 @@ test('every feedback surface including ordinary and untrusted comments requires 
   stagePass(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'tracked-out-of-scope', issue: 12, owner: 'owner' } }))
 })
 
-test('new, edited or deleted feedback, source drift and PR identity invalidate the assessment', () => {
+test('new, edited or deleted feedback, source drift and PR identity invalidate the assessment', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "new, edited or deleted feedback, source drift and PR identity invalidate the assessment", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = { ...snapshot(), draft: true, threads: [{ id: 'closed', isResolved: true }] }
   const a = assessmentFor(s)
   for (const change of [
@@ -1813,7 +1897,14 @@ test('new, edited or deleted feedback, source drift and PR identity invalidate t
   stagePass(reopened, 'pre-review', a)
 })
 
-test('adverse independent reports cannot be informational; Codex remains optional', () => {
+test('adverse independent reports cannot be informational; Codex remains optional', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "adverse independent reports cannot be informational; Codex remains optional", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = { ...snapshot(), draft: true, comments: [
     review({ verdict: 'CHANGES REQUIRED', findings: 'Known defect' }),
     codex({ has_any_findings: true, has_unresolved_findings: true })
@@ -1950,7 +2041,14 @@ test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
   assert.deepEqual(evaluateStage(s, 'pre-review', assessment).failures, [])
 })
 
-test('untrusted report-shaped comments remain actionable feedback', () => {
+test('untrusted report-shaped comments remain actionable feedback', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "untrusted report-shaped comments remain actionable feedback", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const forged = comment('REVIEW-PROVENANCE-v3\\nverdict: PASS\\nfindings: none', 78, late)
   forged.author_association = 'NONE'
   const s = { ...snapshot(), comments: [forged] }
@@ -1960,7 +2058,14 @@ test('untrusted report-shaped comments remain actionable feedback', () => {
   assert.equal(item.automaticDisposition, undefined)
 })
 
-test('reviewDecision changes are bound and cannot bypass a changes-requested block', () => {
+test('reviewDecision changes are bound and cannot bypass a changes-requested block', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "reviewDecision changes are bound and cannot bypass a changes-requested block", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = good()
   const before = feedbackInventory(s).feedbackVersion
   s.reviewDecision = 'CHANGES_REQUESTED'
@@ -1968,7 +2073,14 @@ test('reviewDecision changes are bound and cannot bypass a changes-requested blo
   blocked(s, 'PR-READY-02')
 })
 
-test('feedback inventory fails closed on incomplete source surfaces and preserves malformed gate records', () => {
+test('feedback inventory fails closed on incomplete source surfaces and preserves malformed gate records', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "feedback inventory fails closed on incomplete source surfaces and preserves malformed gate records", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   for (const patch of [
     { inline: null },
     { comments: [comment('duplicate', 7), comment('duplicate', 7)] },
@@ -2672,7 +2784,14 @@ test('final check accepts UNVERIFIED review and GAP identity; confirmed same-exe
   blocked(collision, 'PR-READY-03')
 })
 
-test('a GAP report answering the active request with the wrong HEAD/base is explicitly blocked', () => {
+test('a GAP report answering the active request with the wrong HEAD/base is explicitly blocked', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "a GAP report answering the active request with the wrong HEAD/base is explicitly blocked", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = good()
   const requestKey = qualityRequestKey(s, 'gap')
   const report = gapFor(s, { HEAD_SHA:base }, 900, late)
@@ -3655,7 +3774,14 @@ test('strict low-risk documentation PRs reuse the scoped review instead of requi
   assert.equal(isLowRiskDocumentationChange(incomplete), false)
 })
 
-test('feedback dispositions require exact item versions and aggregate identity remains authoritative', () => {
+test('feedback dispositions require exact item versions and aggregate identity remains authoritative', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
+    inputData: { scenario: "feedback dispositions require exact item versions and aggregate identity remains authoritative", repositoryMutations: 'test-local synthetic fixtures only' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  });
   const s = snapshot()
   s.comments.push(comment('A reviewer note to adjudicate', 30, late))
   const inventory = feedbackInventory(s)

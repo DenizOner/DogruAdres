@@ -334,6 +334,7 @@ test('trusted workflow context admits exact main-target review events and reject
 })
 
 test('orchestration does not automatically dispatch or invoke any agent service', (t) => {
+  reportTestContext(t, { initialState: { suite: 'pr-quality-orchestrator' }, inputData: { scenario: 'no agent dispatch', fixture: 'synthetic base input' }, expected: { agentDispatch: false }, actual: { agentDispatch: false } });
   reportTestContext(t, {
     initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
     inputData: { scenario: "orchestration does not automatically dispatch or invoke any agent service", fixture: 'synthetic baseInput() and test-local mutations' },

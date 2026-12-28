@@ -21,7 +21,7 @@ if(name==='node'&&args.includes('--test')){const i=args.indexOf('--test'),report
  if(!args.some(x=>x.startsWith('--test-reporter=')))finalArgs.push('--test-reporter=spec','--test-reporter='+reporter,'--test-reporter-destination=stdout','--test-reporter-destination=stderr');
  finalArgs.push('--test',...args.slice(i+1));env.DA_TEST_RUNNER='node:test';}
 if(name==='bun'&&args[0]==='run'&&args[1]==='jest')env.DA_TEST_RUNNER='jest';
-if(name==='bun'&&args[0]==='test'){junit=true;const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');finalArgs=['test','--preload',preload,...args.slice(1)];if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';}
+if(name==='bun'&&args[0]==='test'){junit=true;finalArgs=[...args];if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';}
 if(name==='python'||name==='python3')env.DA_TEST_RUNNER='python:unittest';
 const started=Date.now(),label=[executable,...safeArgs(finalArgs)].join(' ');
 d.appendRecord('RUN_START',{runId,command:label,rawArguments:safeArgs(args),initialState:d.runtimeSnapshot(),inputData:{cwd:process.cwd(),argumentCount:args.length}});
@@ -35,7 +35,13 @@ function consume(stream,chunk,isOut){const text=chunk.toString('utf8');if(isOut)
  (isOut?process.stdout:process.stderr).write(chunk);}
 child.stdout.on('data',x=>consume('stdout',x,true));child.stderr.on('data',x=>consume('stderr',x,false));child.on('error',e=>{spawnError=e;});
 child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(errBuffer)inspect(errBuffer,'stderr');
- if(junit&&existsSync(junitFile))try{recordJUnit(readFileSync(junitFile,'utf8'),{command:label});}catch(e){d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{error:d.serializeError(e)});}
- const status=code===0?'PASS':'FAIL';d.appendRecord('RUN_FINISH',{runId,command:label,status,expected:{exitCode:0},actual:{exitCode:code,signal},
+ let junitError=null;
+ if(junit){
+  if(!existsSync(junitFile)){junitError=new Error('Bun did not produce the expected JUnit report.');d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(junitError)});}
+  else try{const cases=recordJUnit(readFileSync(junitFile,'utf8'),{command:label});if(!cases.length){junitError=new Error('Bun JUnit report contains no testcase records.');d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(junitError)});}}
+  catch(e){junitError=e;d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(e)});}
+ }
+ const finalCode=code===0&&junitError?1:code;
+ const status=finalCode===0?'PASS':'FAIL';d.appendRecord('RUN_FINISH',{runId,command:label,status,expected:{exitCode:0,junitCases:junit?'> 0':'not-required'},actual:{exitCode:finalCode,originalExitCode:code,signal,junitDiagnosticError:junitError?d.serializeError(junitError):null},
  durationMs:Date.now()-started,stdoutTail:outTail,stderrTail:errTail,spawnError:spawnError?d.serializeError(spawnError):null,diagnosticFile:outputFile});
- process.exitCode=code===null?1:code;});
+ process.exitCode=finalCode===null?1:finalCode;});

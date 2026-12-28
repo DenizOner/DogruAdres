@@ -6,6 +6,7 @@ from unittest_diagnostics import (
     _record_assertion,
     _snapshot,
     report_test_context,
+    diagnostic_unittest_main,
 )
 
 class TestUnittestDiagnostics(unittest.TestCase):
@@ -48,4 +49,4 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertIn("synthetic assertion mismatch", payload["error"]["message"])
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    diagnostic_unittest_main(verbosity=2)
