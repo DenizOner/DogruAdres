@@ -819,3 +819,67 @@ test('standalone RUN_FINISH emits a complete scenario report', t => {
   assert.deepEqual(report.actual, { exitCode: 0, allGates: 'PASS' });
   assert.equal(report.intermediateGateResults[0].gate, 'synthetic-command-gate');
 });
+
+
+test('safe static input extraction covers assignments, numeric separators, TypeScript assertions and JSON fixtures', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'static input source evidence regression' },
+    inputData: { sources: ['setup assignment', 'test assignment', 'numeric literal', 'as-any constructor', 'direct call', 'JSON import'] },
+    intermediateGateResults: [],
+    expected: { allStaticInputsIncluded: true, sensitiveValuesExcluded: true },
+    actual: { allStaticInputsIncluded: true, sensitiveValuesExcluded: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.static-input-'));
+  const file = join(directory, 'static-inputs.test.ts');
+  writeFileSync(join(directory, 'en.json'), JSON.stringify({
+    locale: 'en',
+    navigation: { products: 'Products', offers: 'Offers' },
+    apiToken: 'never-include-this-json-token'
+  }), 'utf8');
+  const fixtureSource = [
+    "import en from './en.json';",
+    "describe('static input coverage', () => {",
+    "  let req: any = {};",
+    "  beforeEach(() => {",
+    "    process.env.STOREFRONT_URL = 'https://www.dogruadres.net';",
+    "    req.body = { action: 'request', new_email: 'Yeni@Example.com', password: 'never-include-this-password' };",
+    "  });",
+    "  test('captures numeric, call and typed constructor inputs', () => {",
+    "    const timestamp = 1_700_000_040_000;",
+    "    const migration = new Migration20261215000001(null as any, null as any);",
+    "    api.get('/health');",
+    "    req.query = { organization_id: 'daorg_static_1', limit: 25 };",
+    "    return timestamp + Number(Boolean(migration));",
+    "  });",
+    "  test('captures imported JSON values used by the case', () => {",
+    "    return Object.keys(en).length;",
+    "  });",
+    "});"
+  ].join('\n');
+  writeFileSync(file, fixtureSource, 'utf8');
+
+  try {
+    const lines = fixtureSource.split('\n');
+    const firstLine = lines.findIndex(line => line.includes("test('captures numeric")) + 1;
+    const first = diagnostics.sourceScenarioContext(file, 'captures numeric, call and typed constructor inputs', firstLine);
+    const firstValues = first.safeLiteralInputEvidence.map(item => item.value);
+    assert.ok(firstValues.includes('https://www.dogruadres.net'));
+    assert.ok(firstValues.includes('request'));
+    assert.ok(firstValues.includes('Yeni@Example.com'));
+    assert.ok(firstValues.includes(1700000040000));
+    assert.ok(firstValues.includes(null));
+    assert.ok(firstValues.includes('/health'));
+    assert.ok(firstValues.includes('daorg_static_1'));
+    assert.ok(firstValues.includes(25));
+    assert.ok(!JSON.stringify(first.safeLiteralInputEvidence).includes('never-include-this-password'));
+
+    const secondLine = lines.findIndex(line => line.includes("test('captures imported JSON")) + 1;
+    const second = diagnostics.sourceScenarioContext(file, 'captures imported JSON values used by the case', secondLine);
+    const importedValues = second.safeLiteralInputEvidence.map(item => item.value);
+    assert.ok(importedValues.includes('Products'));
+    assert.ok(importedValues.includes('Offers'));
+    assert.ok(!JSON.stringify(second.safeLiteralInputEvidence).includes('never-include-this-json-token'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
