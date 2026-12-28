@@ -250,6 +250,15 @@ function findingRegistryCovers(prior, passing) {
     return ['RESOLVED','NOT_A_FINDING','ACCEPTED'].includes(replacement.status)
   })
 }
+function resolvedFindingLedgersAreContinuous(passes, reports) {
+  return passes.every(({ c: pass, r }) => {
+    const resolvedVersions = new Set(resolveVersions(r.resolves))
+    return reports.filter(({ c: prior }) => time(prior.updated_at) &&
+      Date.parse(pass.updated_at) > Date.parse(prior.updated_at) &&
+      resolvedVersions.has(version(prior)))
+      .every(({ r: prior }) => findingRegistryCovers(prior, r))
+  })
+}
 export function parseReviewV3(c) {
   if (!trusted(c) || !report3Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'REVIEW-PROVENANCE-v3' }
@@ -365,7 +374,8 @@ function reviewStateResult(s) {
   const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
     resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr)))
-  const valid = passes.length > 0 && unresolved.length === 0
+  const ledgerContinuous = resolvedFindingLedgersAreContinuous(passes, parsed)
+  const valid = passes.length > 0 && unresolved.length === 0 && ledgerContinuous
   const exactTarget = parsed.filter(({ r }) => r?.target === target)
   const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
   const reasonCodes = new Set()
@@ -387,6 +397,7 @@ function reviewStateResult(s) {
       if (r.independence === 'NOT_INDEPENDENT') reasonCodes.add('REVIEW_SESSION_NOT_INDEPENDENT')
     }
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('REVIEW_PRIOR_REPORT_UNRESOLVED')
+    if (!ledgerContinuous) reasonCodes.add('REVIEW_FINDING_LEDGER_DISCONTINUITY')
   }
   const diagnosticReports = reportShaped.map(c => {
     const isTrusted = trusted(c)
@@ -553,7 +564,8 @@ function gapStateResult(s) {
   const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
     resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr)))
-  const valid = passes.length > 0 && unresolved.length === 0
+  const ledgerContinuous = resolvedFindingLedgersAreContinuous(passes, parsed)
+  const valid = passes.length > 0 && unresolved.length === 0 && ledgerContinuous
   const exactTarget = parsed.filter(({ r }) => r?.target === target)
   const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
   const reasonCodes = new Set()
@@ -578,6 +590,7 @@ function gapStateResult(s) {
     }
     if (!ciIsSettled) reasonCodes.add('GAP_CI_NOT_SETTLED')
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('GAP_PRIOR_REPORT_UNRESOLVED')
+    if (!ledgerContinuous) reasonCodes.add('GAP_FINDING_LEDGER_DISCONTINUITY')
   }
   const diagnosticReports = reports.map(c => {
     const r = trusted(c) ? mapReport(c) : null
