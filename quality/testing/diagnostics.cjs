@@ -500,7 +500,7 @@ function appendRecord(event,fields={},options={}){
    expected,
    actual,
    scenarioContextCompleteness:{
-    initialState:context.fixtureStateDeclared?'EXPLICIT_FIXTURE_STATE':'RUNTIME_AND_SOURCE_IDENTIFIERS_ONLY',
+    initialState:context.fixtureStateDeclared?'EXPLICIT_FIXTURE_STATE':(context.sourceContext?.fixtureStateCapture?.status||'RUNTIME_AND_SOURCE_IDENTIFIERS_ONLY'),
     inputData:context.inputDataDeclared?'EXPLICIT_INPUTS_PLUS_OBSERVED_GATES':'CALLBACK_ARGUMENTS_PLUS_OBSERVED_GATES',
     intermediateGateResults:gateSummary.omitted?'BOUNDED_WITH_OMISSIONS':(gateSummary.total?'CAPTURED':'NO_ASSERTION_GATES_OBSERVED'),
     expectedActual:(context.expectedDeclared&&context.actualDeclared)?'EXPLICIT':'AGGREGATED_TEST_RESULT_AND_GATE_SUMMARY',
@@ -616,16 +616,24 @@ function createDiagnosticTest(register,options={}){
       ...runtimeSnapshot(),
       sourceContext,
       fixtureStateCapture:{
-       status:'SOURCE_IDENTIFIERS_ONLY',
+       status:sourceContext?.fixtureStateCapture?.status||'SOURCE_IDENTIFIERS_ONLY',
+       runtimeValuesCaptured:false,
+       fixtureDeclarationCount:sourceContext?.fixtureStateCapture?.fixtureDeclarationCount||0,
+       literalFixtureValueCount:sourceContext?.fixtureStateCapture?.literalFixtureValueCount||0,
        setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
-       knownFixtureBindingNames:snapshot(sourceContext?.nearbyFixtureBindingNames||[]),
-       reason:'JavaScript runner adapters cannot inspect lexical beforeEach/module-scope fixture values; declare reportTestContext(initialState) to capture those runtime values.'
+       setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
+       testBodyLocalBindings:snapshot(sourceContext?.testBodyEvidence?.localBindings||[]),
+       reason:sourceContext?.fixtureStateCapture?.reason||'JavaScript runner adapters cannot inspect runtime lexical fixture values; reportTestContext(initialState) remains the live-value path.'
       }
      },
      inputData:{
       scenarioName:context.name,testName:context.name,testFile:context.file,sourceLine:context.line,
       sourceContext,
+      suitePath:snapshot(sourceContext?.suitePath||[]),
       setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
+      setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
+      testBodyEvidence:snapshot(sourceContext?.testBodyEvidence||null),
+      fixtureDeclarations:snapshot(sourceContext?.fixtureDeclarations||[]),
       nearbyFixtureBindingNames:snapshot(sourceContext?.nearbyFixtureBindingNames||[]),
       callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false,
       ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
