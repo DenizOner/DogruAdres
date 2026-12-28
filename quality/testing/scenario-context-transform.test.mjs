@@ -642,3 +642,47 @@ test('captures fixtures from setup hooks invoked through a context alias', async
     item.capturedBindings.localSetup.value.id === 'context-hook-local-955'
   ));
 });
+
+
+test('captures only outer lexical fixtures and excludes sibling testcase locals', () => {
+  const source = [
+    "const moduleFixture = { id: 'module-fixture-955', ready: true };",
+    "test('first sibling scenario', () => {",
+    "  const siblingOnly = { id: 'sibling-local-955' };",
+    "  return siblingOnly.id;",
+    "});",
+    "test('second sibling scenario', () => moduleFixture.id);"
+  ].join('\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/lexical-fixture-scope.test.mjs');
+  assert.equal(transformed.callbacks, 2);
+
+  const registrations = [];
+  const captures = [];
+  const sandbox = {
+    test(name, callback) { registrations.push({ name, callback }); },
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: {
+      captureScenarioBindings(metadata, getters) {
+        const bindings = {};
+        for (const [name, getter] of Object.entries(getters)) {
+          try { bindings[name] = getter(); } catch (error) {
+            bindings[name] = { captureError: error.name };
+          }
+        }
+        captures.push({ metadata, bindings });
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/lexical-fixture-scope.test.mjs' });
+  assert.equal(registrations.length, 2);
+  assert.equal(registrations[1].callback(), 'module-fixture-955');
+
+  const secondEntry = captures.find(record =>
+    record.metadata.phase === 'CALLBACK_ENTRY' &&
+    record.metadata.sourceLine === 6
+  );
+  assert.ok(secondEntry);
+  assert.equal(secondEntry.bindings.moduleFixture.id, 'module-fixture-955');
+  assert.equal(Object.hasOwn(secondEntry.bindings, 'siblingOnly'), false);
+});
