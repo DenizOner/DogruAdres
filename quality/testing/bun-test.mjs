@@ -1,4 +1,5 @@
 import { test as bunTest, describe, it as bunIt, expect, mock, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
+export * from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import diagnostics from './diagnostics.cjs';
