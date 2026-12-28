@@ -135,8 +135,9 @@ function auditFile(head, path, changed) {
   const contextBlocks = blocks.filter(block => block.hasContext);
   return {
     path, changedInPr: changed, ...classification,
-    testCaseRegistrations: blocks.length || (classification.adapter === 'bun-standalone-pg16-script-context-and-assertion-gates' ? 1 : 0),
-    explicitScenarioContexts: contextBlocks.length,
+    testCaseRegistrations: blocks.length || (classification.adapter === 'bun-standalone-script-context-and-assertion-gates' ? 1 : 0),
+    explicitScenarioContexts: contextBlocks.length ||
+      (classification.adapter === 'bun-standalone-script-context-and-assertion-gates' ? Math.min(1, explicitContexts) : 0),
     missingDeclaredContexts: blocks.filter(block => !block.hasContext).map(block => ({
       name: block.title, line: block.line
     })),
