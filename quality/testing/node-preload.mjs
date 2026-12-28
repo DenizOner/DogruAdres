@@ -1,5 +1,5 @@
-import { createRequire } from 'node:module';
-import { syncBuiltinESMExports } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import diagnostics from './diagnostics.cjs';
 
 const require = createRequire(import.meta.url);
@@ -7,19 +7,24 @@ const strictAssert = require('node:assert/strict');
 const assertModule = require('node:assert');
 const nativeTest = require('node:test');
 
-// Patch the shared Node built-in assertion objects before test files import them.
 diagnostics.installDiagnosticAssertions(strictAssert, { runner: 'node:test' });
 if (assertModule.strict) {
   diagnostics.installDiagnosticAssertions(assertModule.strict, { runner: 'node:test' });
 }
 
-// Existing named imports are routed through the diagnostic adapter before test modules load.
+// Wrap named Node test registrations before test modules load. This includes
+// legacy tests that import directly from node:test instead of node-test.mjs.
 function registrationLocation() {
-  const stack = String(new Error().stack || '').split('\\n');
+  const stack = String(new Error().stack || '').split(/\\r?\\n/);
   for (const line of stack) {
-    if (/node-preload\\.mjs|diagnostics\\.cjs/.test(line)) continue;
-    const match = line.match(/(file:\\/\\/\\/.*?\\.(?:test|spec)\\.[cm]?[jt]sx?):(\\d+):(\\d+)/i);
-    if (match) return { testFile: match[1], line: Number(match[2]) };
+    if (line.includes('node-preload.mjs') || line.includes('diagnostics.cjs')) continue;
+    const match = line.match(/(.*\\.(?:test|spec)\\.[cm]?[jt]sx?):(\\d+):(\\d+)/i);
+    if (match) {
+      const location = match[1].replace(/^\\s*at\\s+/, '');
+      let testFile = location;
+      try { if (location.startsWith('file:')) testFile = fileURLToPath(location); } catch { /* keep source URL */ }
+      return { testFile, line: Number(match[2]) };
+    }
   }
   return {};
 }
@@ -28,21 +33,11 @@ const diagnosticTest = diagnostics.createDiagnosticTest(nativeTest.test, {
   runner: 'node:test',
   resolveContext: registrationLocation
 });
-try {
-  nativeTest.test = diagnosticTest;
-  nativeTest.it = diagnosticTest;
-  syncBuiltinESMExports();
-  diagnostics.appendRecord('NODE_TEST_REGISTRATION_ADAPTER', {
-    status: 'PASS',
-    patchedNamedExports: ['test', 'it'],
-    mechanism: 'node:module.syncBuiltinESMExports'
-  }, { runner: 'node:test' });
-} catch (error) {
-  diagnostics.appendRecord('NODE_TEST_REGISTRATION_ADAPTER', {
-    status: 'FAIL',
-    expected: 'Named node:test registrations use the shared case wrapper',
-    actual: 'Failed to patch builtin exports',
-    error: diagnostics.serializeError(error)
-  }, { runner: 'node:test' });
-  throw error;
-}
+nativeTest.test = diagnosticTest;
+nativeTest.it = diagnosticTest;
+syncBuiltinESMExports();
+diagnostics.appendRecord('NODE_TEST_REGISTRATION_ADAPTER', {
+  status: 'PASS',
+  patchedNamedExports: ['test', 'it'],
+  mechanism: 'node:module.syncBuiltinESMExports'
+}, { runner: 'node:test' });
