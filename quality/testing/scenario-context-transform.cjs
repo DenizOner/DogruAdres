@@ -248,7 +248,7 @@ function findSuiteCalls(masked, source) {
 
 function findHookCalls(masked, source) {
   const calls = [];
-  const pattern = /(?<![\w$.])(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  const pattern = /(?<![\w$.])(?:(?:t|ctx|context)\.)?(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   for (const match of masked.matchAll(pattern)) {
     const open = masked.indexOf('(', match.index);
     const close = findMatching(masked, open, '(', ')');
@@ -527,7 +527,8 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
   }));
   const beforeEachCounts = new Map();
   for (const hook of hookScopes) {
-    if (!/^beforeEach(?:\.|$)/.test(hook.name)) continue;
+    const hookType = String(hook.name).split('.').findLast(part => /^(?:beforeEach|beforeAll|afterEach|afterAll)$/.test(part));
+    if (hookType !== 'beforeEach') continue;
     const scopeId = hook.suiteScopeIds.at(-1) || '__root__';
     beforeEachCounts.set(scopeId, (beforeEachCounts.get(scopeId) || 0) + 1);
   }
@@ -622,7 +623,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
       });
       hookCaptures++;
     }
-    if (/^before(?:Each|All)/.test(hook.name)) {
+    if (/^before(?:Each|All)$/.test(String(hook.name).split('.').at(-1))) {
       insertions.push({
         offset: hook.body.end - 1,
         code: captureCall([...new Set([...outer, ...metadata.callbackParameterNames, ...localNames])], metadata, 'HOOK_EXIT', locals.length)
