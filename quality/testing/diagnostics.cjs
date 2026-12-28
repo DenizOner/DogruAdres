@@ -703,7 +703,17 @@ function contextBindingsInScope(source,masked,start,end,children,scope){
 function contextCallInputEvidence(source,masked,start,end){
  if(start<0||end<0||end<=start)return[];
  const region=masked.slice(start,end),pattern=/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g;
- const ignored=new Set(['if','for','while','switch','catch','function','describe','suite','context','test','it','beforeEach','beforeAll','afterEach','afterAll','expect','assert','require','import','return','throw','super']);
+ const ignored=new Set([
+  'if','for','while','switch','catch','function','describe','suite','context','test','it',
+  'beforeEach','beforeAll','afterEach','afterAll','expect','assert','require','import','return','throw','super',
+  // Assertion matchers carry expected/output values, not scenario input values.
+  'toBe','toEqual','toStrictEqual','toMatchObject','toHaveBeenCalledWith','toHaveBeenLastCalledWith',
+  'toHaveBeenNthCalledWith','toContain','toContainEqual','toMatch','toThrow','toHaveLength',
+  'toBeTruthy','toBeFalsy','toBeNull','toBeUndefined','toBeDefined','toBeGreaterThan',
+  'toBeGreaterThanOrEqual','toBeLessThan','toBeLessThanOrEqual','toBeInstanceOf',
+  'toHaveProperty','toBeCloseTo','toHaveBeenCalled','toHaveBeenCalledTimes',
+  'equal','strictEqual','deepEqual','deepStrictEqual','ok','fail','throws','rejects','doesNotThrow'
+ ]);
  const results=[];
  for(const match of region.matchAll(pattern)){
   const callee=match[1],short=callee.split('.').at(-1);
