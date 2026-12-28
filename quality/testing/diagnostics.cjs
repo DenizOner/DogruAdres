@@ -751,6 +751,54 @@ function contextAssertionNames(masked,start,end){
  for(const match of region.matchAll(/\bassert\.([A-Za-z_$][\w$]*)\s*\(/g))names.add('assert.'+match[1]);
  return[...names].slice(0,40);
 }
+function contextJsonLiteralEvidence(value,basePath='',depth=0,key=''){
+ if(depth>8||SECRET_KEY.test(String(key||'')))return[];
+ const pathName=basePath||'$json';
+ if(value===null||typeof value==='boolean'||typeof value==='number'){
+  return[{path:pathName,kind:value===null?'null-literal':typeof value,value}];
+ }
+ if(typeof value==='string'){
+  const safe=redactString(value);
+  return safe==='[REDACTED]'?[]:[{path:pathName,kind:'json-string-literal',value:safe}];
+ }
+ if(Array.isArray(value)){
+  const result=[];
+  for(let index=0;index<value.length&&result.length<240;index++){
+   result.push(...contextJsonLiteralEvidence(value[index],pathName+'['+index+']',depth+1,String(index)));
+  }
+  return result.slice(0,240);
+ }
+ if(value&&typeof value==='object'){
+  const result=[];
+  for(const [name,child] of Object.entries(value)){
+   if(SECRET_KEY.test(name))continue;
+   result.push(...contextJsonLiteralEvidence(child,pathName+'.'+name,depth+1,name));
+   if(result.length>=240)break;
+  }
+  return result.slice(0,240);
+ }
+ return[];
+}
+function contextImportedJsonEvidence(source,testFile,testBlock){
+ if(!testFile||!testBlock||testBlock.bodyStart<0||testBlock.bodyEnd<=testBlock.bodyStart)return[];
+ const body=contextMaskSource(source.slice(testBlock.bodyStart,testBlock.bodyEnd));
+ const imported=[];
+ const pattern=/\bimport\s+([A-Za-z_$][\w$]*)\s+from\s*(['"])([^'"]+\.json)\2/g;
+ for(const match of source.matchAll(pattern)){
+  const binding=match[1],specifier=match[3];
+  const identifierPattern=new RegExp('\\b'+binding+'\\b');
+  if(!identifierPattern.test(body))continue;
+  try{
+   const resolved=path.resolve(path.dirname(testFile),specifier);
+   const roots=[process.env.GITHUB_WORKSPACE,process.cwd()].filter(Boolean).map(root=>path.resolve(root));
+   if(!roots.some(root=>resolved===root||resolved.startsWith(root+path.sep)))continue;
+   const parsed=JSON.parse(fs.readFileSync(resolved,'utf8'));
+   imported.push(...contextJsonLiteralEvidence(parsed,'json:'+specifier+'.'+binding,0,binding));
+   if(imported.length>=240)break;
+  }catch{/* Unreadable/dynamic imports are not literal evidence. */}
+ }
+ return imported.slice(0,240);
+}
 function sourceScenarioContext(testFile,testName,sourceLine=null){
  const fallback={
   status:'unavailable',sourceFile:testFile?redactString(testFile):null,registrationLine:null,
@@ -864,6 +912,8 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  for(const match of nearby.matchAll(fixturePattern)){if(relevantName.test(match[1])&&!fixtureNames.includes(match[1]))fixtureNames.push(match[1]);if(fixtureNames.length>=30)break;}
  const fixtureDeclarations=[...moduleFixtureDeclarations,...suiteFixtureDeclarations,...setupHookFixtureDeclarations,...testBodyBindings,...callbackParameterBindings].slice(0,240);
  const parameterizedInputEvidence=testBlock?.tableInputEvidence||[];
+ const importedJsonInputEvidence=contextImportedJsonEvidence(original,absolute,testBlock)
+  .map(item=>({...item,source:'static-json-import',line:testBlock?.line}));
  const bindingSafeLiteralEvidence=fixtureDeclarations.flatMap(binding=>{
   const direct=binding.safeLiteralValues||[];
   const fallback=(binding.literalProperties||[]).map(property=>({
@@ -887,7 +937,8 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   })
  );
  const safeLiteralInputEvidence=[...bindingSafeLiteralEvidence,...callSafeLiteralEvidence,
-  ...parameterizedInputEvidence.map(item=>({...item,source:'parameterized-case-data',line:testBlock?.line}))
+  ...parameterizedInputEvidence.map(item=>({...item,source:'parameterized-case-data',line:testBlock?.line})),
+  ...importedJsonInputEvidence
  ].filter(item=>item&&item.value!=='[REDACTED]').slice(0,240);
  const safeLiteralInputValueCount=safeLiteralInputEvidence.length;
  const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>
@@ -917,7 +968,8 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   },suitePath,
   setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
   setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,fixtureDeclarationInventory,
-  callInputEvidence,parameterizedInputEvidence,safeLiteralInputEvidence,safeLiteralInputValueCount,
+  callInputEvidence,parameterizedInputEvidence,importedJsonInputEvidence,
+  safeLiteralInputEvidence,safeLiteralInputValueCount,
   nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
   fixtureStateCapture:{
    status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':testBlock?'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES':'SOURCE_IDENTIFIERS_ONLY',
