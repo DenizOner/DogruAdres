@@ -489,9 +489,10 @@ function summarize(files, baseCount, changedCount) {
     safeLiteralInputScanCoveragePercent: registrations
       ? Number((safeLiteralInputScannedCases / registrations * 100).toFixed(1))
       : 100,
-    safeLiteralInputExtractionCoveragePercent: safeLiteralInputScannedCases
-      ? Number((safeLiteralInputEvidenceCases / safeLiteralInputEvidenceCases * 100).toFixed(1))
+    safeLiteralInputExtractionCoveragePercent: registrations
+      ? Number((safeLiteralInputScannedCases / registrations * 100).toFixed(1))
       : 100,
+    safeLiteralInputExtractionTargetPercent: 100,
     safeLiteralInputNoValueCases: Math.max(0, safeLiteralInputScannedCases - safeLiteralInputEvidenceCases),
     sourceSetupHookFixtureCases,
     sourceTestBodyEvidenceCases,
@@ -534,23 +535,30 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       expected: {
         sourceReadFailures: 0,
         sourceContextScenarioMatchCoveragePercent: 100,
-        sourceFixtureInventoryCoveragePercent: 100
+        sourceFixtureInventoryCoveragePercent: 100,
+        safeLiteralInputExtractionCoveragePercent: 100
       },
       actual: {
         sourceReadFailures: summary.sourceReadFailures,
         sourceContextScenarioMatchCoveragePercent: summary.sourceContextScenarioMatchCoveragePercent,
-        sourceFixtureInventoryCoveragePercent: summary.sourceFixtureInventoryCoveragePercent
+        sourceFixtureInventoryCoveragePercent: summary.sourceFixtureInventoryCoveragePercent,
+        safeLiteralInputExtractionCoveragePercent: summary.safeLiteralInputExtractionCoveragePercent,
+        safeLiteralInputEvidenceCases: summary.safeLiteralInputEvidenceCases,
+        safeLiteralInputValueCount: summary.safeLiteralInputValueCount
       },
       status: summary.sourceReadFailures ||
         summary.sourceContextScenarioMatchCoveragePercent < 100 ||
-        summary.sourceFixtureInventoryCoveragePercent < 100 ? 'FAIL' : 'PASS'
+        summary.sourceFixtureInventoryCoveragePercent < 100 ||
+        summary.safeLiteralInputExtractionCoveragePercent < 100 ? 'FAIL' : 'PASS'
     });
     process.stdout.write(JSON.stringify({
       schema: report.schema, baseSha, headSha, summary, reportPath,
       partial: files.filter(file => file.grade === 'PARTIAL').map(file => ({ path: file.path, adapter: file.adapter })),
       unverified: files.filter(file => file.grade === 'UNVERIFIED').map(file => ({ path: file.path, adapter: file.adapter }))
     }, null, 2) + '\n');
-    if (summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100 || summary.sourceFixtureInventoryCoveragePercent < 100) process.exitCode = 1;
+    if (summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100 ||
+        summary.sourceFixtureInventoryCoveragePercent < 100 ||
+        summary.safeLiteralInputExtractionCoveragePercent < 100) process.exitCode = 1;
   } catch (error) {
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT_ERROR', {
       baseSha, headSha, status: 'ERROR',
