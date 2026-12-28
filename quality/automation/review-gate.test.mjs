@@ -1308,7 +1308,7 @@ test('every feedback surface including ordinary and untrusted comments requires 
   stagePass(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'tracked-out-of-scope', issue: 12, owner: 'owner' } }))
 })
 
-test('new, edited, deleted or reopened feedback, source drift and PR identity invalidate the assessment', () => {
+test('new, edited or deleted feedback, source drift and PR identity invalidate the assessment', () => {
   const s = { ...snapshot(), draft: true, threads: [{ id: 'closed', isResolved: true }] }
   const a = assessmentFor(s)
   for (const change of [
@@ -1333,6 +1333,12 @@ test('new, edited, deleted or reopened feedback, source drift and PR identity in
   const t = structuredClone(s); t.ci.runs[0].updated = late
   assert.equal(feedbackInventory(t).feedbackVersion, a.feedbackVersion)
   stagePass(t, 'pre-review', a)
+
+  // Reopen/Ready are operational lifecycle events, not new feedback.
+  const reopened = structuredClone(s)
+  reopened.timeline.push({ event:'reopened', created_at:late })
+  assert.equal(feedbackInventory(reopened).feedbackVersion, a.feedbackVersion)
+  stagePass(reopened, 'pre-review', a)
 })
 
 test('adverse independent reports cannot be informational; Codex remains optional', () => {
@@ -1428,10 +1434,10 @@ test('presentation-only status comments do not churn feedback/evidence; substant
   assert.notEqual(feedbackInventory(codexReview).feedbackVersion, feedbackInventory(s).feedbackVersion)
   assert.notEqual(evidenceVersion(codexReview), evidenceVersion(s))
 
-  // Codecov's comment is presentation only; its required check-run remains authoritative.
+  // Codecov is advisory; its status does not enter the required CI fingerprint.
   const changedCheck = structuredClone(s)
   changedCheck.ci.checks.find(c => c.name === 'codecov/patch').conclusion = 'failure'
-  assert.notEqual(ciEvidenceFingerprint(changedCheck.ci), ciEvidenceFingerprint(s.ci))
+  assert.equal(ciEvidenceFingerprint(changedCheck.ci), ciEvidenceFingerprint(s.ci))
 })
 
 test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
