@@ -179,11 +179,11 @@ function contextTopLevelSegments(masked,start,end){
 }
 function contextCallBlocks(source,masked,names){
  const escaped=names.join('|');
- const pattern=new RegExp('(?<![A-Za-z0-9_$.])(?:'+escaped+')\\s*(?:\\.[A-Za-z_$][\\w$]*)*\\s*\\(','g');
+ const pattern=new RegExp('(?<![A-Za-z0-9_$])(?:(?:t|ctx|context)\\.)?(?:'+escaped+')\\s*(?:\\.[A-Za-z_$][\\w$]*)*\\s*\\(','g');
  const blocks=[];
  for(const match of masked.matchAll(pattern)){
   const open=masked.indexOf('(',match.index);
-  let close=contextMatchingDelimiter(masked,open,'(',')');
+  const close=contextMatchingDelimiter(masked,open,'(',')');
   if(close<0)continue;
   const line=source.slice(0,match.index).split(/\r?\n/).length;
   const callName=match[0].slice(0,match[0].lastIndexOf('(')).trim();
@@ -192,9 +192,7 @@ function contextCallBlocks(source,masked,names){
   let titleArg=args[0]||null;
   let titleRaw=titleArg?source.slice(titleArg.start,titleArg.end).trim():'';
   let titleMatch=titleRaw.match(/^(['"])([\s\S]*?)\1$/);
-  // test.each(table)('name %s', callback) and test.for(table)(...).
-  // The actual test registration is the chained call after the table factory.
-  const isTableFactory=/^(?:test|it)\.(?:each|for)$/.test(callName);
+  const isTableFactory=/^(?:(?:t|ctx|context)\.)?(?:test|it)\.(?:each|for)$/.test(callName);
   if(isTableFactory){
    let chainOpen=close+1;
    while(chainOpen<masked.length&&/\s/.test(masked[chainOpen]))chainOpen++;
@@ -209,7 +207,10 @@ function contextCallBlocks(source,masked,names){
     }
    }
   }
-  const callbackArgIndex=/^(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(callName)?0:1;
+  const callKind=/^(?:(?:t|ctx|context)\.)?(?:test|it)(?:\.|$)/.test(callName)?'test':
+   /^(?:describe|suite)(?:\.|$)/.test(callName)?'suite':
+   /^(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(callName)?'hook':'other';
+  const callbackArgIndex=callKind==='hook'?0:1;
   let bodyStart=-1,bodyEnd=-1;
   const callbackSegment=args[callbackArgIndex];
   if(callbackSegment){
@@ -225,7 +226,9 @@ function contextCallBlocks(source,masked,names){
    }
   }
   blocks.push({
-   name:callName,line,title:titleMatch?redactString(titleMatch[2]):null,
+   name:callName,kind:callKind,line,
+   endLine:source.slice(0,callClose+1).split(/\r?\n/).length,
+   title:titleMatch?redactString(titleMatch[2]):null,
    open:callOpen,close:callClose,bodyStart,bodyEnd,callbackArgIndex,
    parameterized:isTableFactory
   });
@@ -364,7 +367,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  if(!cached.masked)cached.masked=contextMaskSource(original);
  if(!cached.callBlocks)cached.callBlocks=contextCallBlocks(original,cached.masked,['describe','suite','test','it','beforeEach','beforeAll','afterEach','afterAll']);
  const masked=cached.masked,allBlocks=cached.callBlocks;
- const testBlocks=allBlocks.filter(block=>/^(?:test|it)(?:\.|$)/.test(block.name));
+ const testBlocks=allBlocks.filter(block=>block.kind==='test');
  const requestedName=String(testName||'').split(/\s+›\s+/).pop().replace(/\s+\[case\s+\d+\]$/i,'').trim();
  const titleMatches=(title,name)=>{
   if(!title||!name)return false;
@@ -373,12 +376,37 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   const escaped=template.split('__DA_PARAM__').map(part=>part.replace(/[.*+?^{}|[\]\\]/g,'\\$&')).join('.*');
   try{return new RegExp('^'+escaped+'(?:\\s+\\[case\\s+\\d+\\])?$').test(name);}catch{return false;}
  };
+ const sourceOffsetForLine=line=>{
+  if(!Number.isInteger(line)||line<1||line>lines.length)return -1;
+  let offset=0;
+  for(let index=0;index<line-1;index++)offset+=lines[index].length+1;
+  return offset;
+ };
+ const reportedOffset=sourceOffsetForLine(sourceLine);
  let testBlock=testBlocks.find(block=>block.line===sourceLine);
- if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>titleMatches(block.title,requestedName));
- let registrationLine=Number.isInteger(sourceLine)&&sourceLine>0&&sourceLine<=lines.length?sourceLine:null;
- let registrationLineSource=registrationLine?'framework-registration-location':'test-title-search';
- if(!testBlock&&requestedName){testBlock=testBlocks.find(block=>block.title===requestedName);if(testBlock){registrationLine=testBlock.line;registrationLineSource='test-title-search';}}
- if(testBlock){registrationLine=testBlock.line;registrationLineSource=sourceLine===testBlock.line?'framework-registration-location':'test-title-search';}
+ let matchMethod=testBlock?'EXACT_REGISTRATION_LINE':null;
+ if(!testBlock&&reportedOffset>=0){
+  const containing=testBlocks.filter(block=>block.open<=reportedOffset&&block.close>=reportedOffset);
+  if(containing.length){
+   testBlock=containing.sort((left,right)=>(left.close-left.open)-(right.close-right.open))[0];
+   matchMethod='SOURCE_LINE_WITHIN_TEST_CALLBACK';
+  }
+ }
+ if(!testBlock&&requestedName){
+  const titleCandidates=testBlocks.filter(block=>titleMatches(block.title,requestedName));
+  if(titleCandidates.length===1){
+   testBlock=titleCandidates[0];
+   matchMethod='UNIQUE_SCENARIO_TITLE';
+  }else if(titleCandidates.length>1&&reportedOffset>=0){
+   testBlock=titleCandidates.find(block=>block.open<=reportedOffset&&block.close>=reportedOffset)||
+    titleCandidates.find(block=>block.line===sourceLine)||null;
+   if(testBlock)matchMethod='DUPLICATE_TITLE_DISAMBIGUATED_BY_SOURCE_LINE';
+  }
+ }
+ let registrationLine=testBlock?.line??(Number.isInteger(sourceLine)?sourceLine:null);
+ let registrationLineSource=testBlock
+  ? (matchMethod==='EXACT_REGISTRATION_LINE'?'framework-registration-location':'source-context-resolution')
+  : 'unresolved';
  const lineIndex=registrationLine?registrationLine-1:lines.length-1,registrationOffset=testBlock?.open??(registrationLine?original.split(/\r?\n/).slice(0,lineIndex).join('\n').length:-1);
  const suiteBlocks=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.bodyEnd>registrationOffset&&block.bodyStart<registrationOffset).sort((a,b)=>a.bodyStart-b.bodyStart);
  const suitePath=suiteBlocks.map(block=>({name:block.title||'unnamed suite',line:block.line}));
@@ -421,8 +449,9 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const fingerprintStart=Math.max(0,lineIndex-100),fingerprintEnd=Math.min(lines.length,lineIndex+140);
  const sourceFingerprint=crypto.createHash('sha256').update(lines.slice(fingerprintStart,fingerprintEnd).join('\n')).digest('hex').slice(0,16);
  return{
-  status:registrationLine&&testBlock?'available':registrationLine?'partial':'unavailable',sourceFile,
-  testName:redactString(testName||''),registrationLine,registrationLineSource,suitePath,
+  status:testBlock?'available':'unavailable',sourceFile,
+  testName:redactString(testName||''),registrationLine,registrationLineSource,
+  sourceMapping:{matched:Boolean(testBlock),matchMethod,reportedLine:Number.isInteger(sourceLine)?sourceLine:null,registrationLine:testBlock?.line??null,scenarioTitle:testBlock?.title??null,scenarioName:redactString(testName||'')},suitePath,
   setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
   setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,
   nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
