@@ -504,7 +504,7 @@ function auditFile(head, path, changed, adapterContracts) {
   };
 }
 
-function summarize(files, baseCount, changedCount, adapterContracts) {
+export function summarize(files, baseCount, changedCount, adapterContracts) {
   const count = grade => files.filter(file => file.grade === grade).length;
   const registrations = files.reduce((sum, file) => sum + (file.testCaseRegistrations || 0), 0);
   const explicitContexts = files.reduce((sum, file) => sum + (file.explicitScenarioContexts || 0), 0);
@@ -558,7 +558,7 @@ function summarize(files, baseCount, changedCount, adapterContracts) {
       : 100,
     automaticStructuredContextCases,
     testRegistrationsMissingExplicitScenarioContext: missingContexts,
-    sourceMissingExplicitScenarioContexts: sourceMissingExplicitContexts,
+    sourceMissingExplicitContexts,
     automaticStructuredContextCoveragePercent: registrations
       ? Number((automaticStructuredContextCases / registrations * 100).toFixed(1))
       : 100,
