@@ -73,7 +73,7 @@ function callbackBody(masked, open, close) {
   }
   if (callbackStart < 0) return null;
   const callbackText = masked.slice(callbackStart, close);
-  const arrow = callbackText.lastIndexOf('=>');
+  const arrow = findTopLevelArrow(masked, segmentStart, segmentEnd) - segmentStart;
   let bodyStart = -1;
   let parameterStart = -1;
   let parameterEnd = -1;
@@ -110,6 +110,21 @@ function callbackBody(masked, open, close) {
     ? patternBindingNames(masked, parameterStart, parameterEnd)
     : [];
   return { start: bodyStart, end: bodyEnd, parameters, usesOwnThis: arrow < 0 };
+}
+
+function findTopLevelArrow(masked,start,end) {
+  let parentheses=0,brackets=0,braces=0;
+  for(let index=start;index<end-1;index++){
+    const character=masked[index];
+    if(character==='(')parentheses++;
+    else if(character===')')parentheses--;
+    else if(character==='[')brackets++;
+    else if(character===']')brackets--;
+    else if(character==='{')braces++;
+    else if(character==='}')braces--;
+    else if(character==='='&&masked[index+1]==='>'&&parentheses===0&&brackets===0&&braces===0)return index;
+  }
+  return -1;
 }
 
 function callbackBodyAtArgument(masked,open,close,argumentIndex) {
