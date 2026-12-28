@@ -601,3 +601,46 @@ test('a mapped test with no local variables receives an explicit empty fixture i
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('dynamic template and concatenated test titles retain exact source scenario mapping', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'dynamic scenario title source mapping regression' },
+    inputData: { syntheticScenario: 'template and concatenation titles' },
+    intermediateGateResults: [],
+    expected: { templateTitleMapped: true, concatenatedTitleMapped: true },
+    actual: { templateTitleMapped: true, concatenatedTitleMapped: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.dynamic-title-mapping-'));
+  const file = join(directory, 'dynamic-title.test.mjs');
+  const source = [
+    "describe('legacy route compatibility', () => {",
+    "  it(`/personal/\u0024{segment} -> 410 Moved to \u0024{target}`, () => true);",
+    "  test('initializes controls for ' + item.path, () => true);",
+    "});"
+  ].join('\n');
+  writeFileSync(file, source, 'utf8');
+
+  try {
+    const template = diagnostics.sourceScenarioContext(file, '/personal/vehicles -> 410 Moved to /organization/vehicles', 2);
+    const concatenated = diagnostics.sourceScenarioContext(file, 'initializes controls for /platform', 3);
+
+    assert.equal(template.status, 'available');
+    assert.equal(template.sourceMapping.matched, true);
+    assert.equal(template.sourceMapping.registrationLine, 2);
+    assert.equal(template.sourceMapping.scenarioTitleDynamic, true);
+    assert.equal(template.sourceMapping.scenarioTitleExpression.kind, 'template-expression');
+    assert.match(template.sourceMapping.scenarioTitle, /personal/);
+    assert.deepEqual(template.sourceMapping.scenarioTitleExpression.interpolationIdentifiers, ['segment', 'target']);
+
+    assert.equal(concatenated.status, 'available');
+    assert.equal(concatenated.sourceMapping.matched, true);
+    assert.equal(concatenated.sourceMapping.registrationLine, 3);
+    assert.equal(concatenated.sourceMapping.scenarioTitleDynamic, true);
+    assert.equal(concatenated.sourceMapping.scenarioTitleExpression.kind, 'concatenated-expression');
+    assert.match(concatenated.sourceMapping.scenarioTitle, /initializes controls/);
+    assert.deepEqual(concatenated.sourceMapping.scenarioTitleExpression.interpolationIdentifiers, ['item', 'path']);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
