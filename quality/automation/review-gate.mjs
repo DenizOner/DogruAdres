@@ -1164,50 +1164,70 @@ export function feedbackInventory(s) {
     throw Error('Incomplete PR feedback metadata')
   const items = []
   const keys = new Set()
-  function add(kind, id, record, state, adverse = false, active = false) {
+  // Valid receipt state allows the gate to derive a disposition for the audit
+  // record itself. Its underlying open findings remain individual actionable
+  // feedback items until an exact later PASS reconciles their stable IDs.
+  const reviewEvidence = reviewStateResult(s)
+  const gapEvidence = gapStateResult(s)
+  const target = REPO + ' PR #' + s.pr
+  const reportParser = c => report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c)
+  const gapParser = c => gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
+    gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
+  function matchingResolver(c, report, state) {
+    if (!state?.diagnostics?.valid) return null
+    return state.passes.find(({ c: pass, r }) => time(c.updated_at) &&
+      Date.parse(pass.updated_at) > Date.parse(c.updated_at) &&
+      resolveVersions(r.resolves).includes(version(c)) && findingRegistryCovers(report, r)) ?? null
+  }
+  function currentPassingReceipt(c, report, state, schema) {
+    return !!state?.diagnostics?.valid && state.passes.some(({ c: pass, r }) =>
+      pass.id === c.id && r.schema === schema && r.target === target &&
+      r.HEAD_SHA === s.head && r.base_SHA === s.base)
+  }
+  function dispositionForFinding(finding, c, report, state, schema) {
+    const resolver = matchingResolver(c, report, state)
+    const isCurrentPass = currentPassingReceipt(c, report, state, schema)
+    const replacement = resolver?.r.findingRegistry?.find(x =>
+      x.id === finding.id && x.fingerprint === finding.fingerprint) ??
+      (isCurrentPass ? finding : null)
+    if (!replacement || replacement.status === 'OPEN') return null
+    if (replacement.status === 'RESOLVED') return {
+      status: 'fixed', evidence: replacement.resolutionEvidence.join(' | ')
+    }
+    if (replacement.status === 'NOT_A_FINDING') return {
+      status: 'not-a-defect', evidence: replacement.adjudicationEvidence.join(' | ')
+    }
+    if (replacement.status === 'ACCEPTED') return {
+      status: 'tracked-out-of-scope', issue: replacement.trackingIssue,
+      owner: replacement.owner, evidence: replacement.acceptanceEvidence.join(' | ')
+    }
+    return null
+  }
+  function add(kind, id, record, state, adverse = false, active = false,
+    category = 'ACTIONABLE', automaticDisposition = null) {
     const key = kind + ':' + id
     if (keys.has(key)) throw Error('Duplicate feedback identity: ' + key)
     keys.add(key)
-    items.push({ key, version: digest([kind, record]), state, adverse, active })
+    items.push({ key, version: digest([kind, record]), state, adverse, active, category,
+      ...(automaticDisposition ? { automaticDisposition } : {}) })
   }
   function isAdverse(c) {
     if (c.state === 'CHANGES_REQUESTED') return true
     if (trusted(c) && reportLike(c)) {
-      if (report2Like(c)) {
-        const r = parseReviewV2({ ...c, updated_at: timestamp(c) })
-        return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'PASS' ||
-          r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-          r.reviewFingerprint !== reviewDiffFingerprint(s)
-      }
-      const r = parseReview({ ...c, updated_at: timestamp(c) })
-      return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'PASS' ||
+      const r = reportParser({ ...c, updated_at: timestamp(c) })
+      return !r || r.target !== target || r.verdict !== 'PASS' ||
         r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-        r.reviewFingerprint !== reviewDiffFingerprint(s) ||
-        /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+        (Array.isArray(r.findingRegistry) && r.findingRegistry.some(x => x.status === 'OPEN')) ||
+        r.reviewFingerprint !== reviewDiffFingerprint(s) || r.independence === 'NOT_INDEPENDENT'
     }
     if (trusted(c) && gapLike(c)) {
-      if (gap3Like(c)) {
-        const r = parseGapReportV3({ ...c, updated_at: timestamp(c) })
-        return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
-          r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-          r.independence === 'NOT_INDEPENDENT' || r.read_only !== 'true' ||
-          r.feedbackVersion !== gapFeedbackVersion(s) ||
-          r.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci)
-      }
-      if (gap2Like(c)) {
-        const r = parseGapReportV2({ ...c, updated_at: timestamp(c) })
-        return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
-          r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-          r.independence !== 'VERIFIED' || r.read_only !== 'true' ||
-          r.feedbackVersion !== gapFeedbackVersion(s) ||
-          r.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci) ||
-          /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
-      }
-      const r = parseGapReport({ ...c, updated_at: timestamp(c) })
-      return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
+      const r = gapParser({ ...c, updated_at: timestamp(c) })
+      return !r || r.target !== target || r.verdict !== 'GAP PASS' ||
         r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-        r.independence !== 'VERIFIED' || r.read_only !== 'true' ||
-        /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+        (Array.isArray(r.findingRegistry) && r.findingRegistry.some(x => x.status === 'OPEN')) ||
+        r.independence === 'NOT_INDEPENDENT' || r.read_only !== 'true' ||
+        r.feedbackVersion !== gapFeedbackVersion(s) ||
+        r.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci)
     }
     if (bot(c) && marked(c, CODEX)) {
       const lines = c.body.split('\n').filter(line => line.startsWith('<!-- codex-review-state:v1 '))
@@ -1222,25 +1242,62 @@ export function feedbackInventory(s) {
   }
   for (const [kind, records] of [['conversation', s.comments], ['inline', s.inline], ['submitted', s.submitted]]) {
     for (const c of records) {
-      // Status-only comments are represented by their authoritative sources:
-      // Codecov by its required check-run; Codex quota notices by no review evidence.
-      // Neither is a finding or a new human/reviewer decision.
+      // Provider status comments have authoritative check-run sources; the
+      // exact Codex quota notice is delivery metadata, not review evidence.
       if (kind === 'conversation' && presentationOnlyStatusComment(c)) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
-        throw Error('Incomplete ' + kind + ' feedback record')
-      add(kind, c.id, c, c.state ?? 'COMMENT', isAdverse(c))
+        throw Error('Incomplete ' + kind + ' feedback record)
+      const adverse = isAdverse(c)
+      if (trusted(c) && reportLike(c)) {
+        const r = reportParser({ ...c, updated_at: timestamp(c) })
+        const resolver = r ? matchingResolver(c, r, reviewEvidence) : null
+        const currentPass = r && currentPassingReceipt(c, r, reviewEvidence, 'REVIEW-PROVENANCE-v3')
+        const auto = currentPass ? { status: 'informational', evidence: 'Current exact-target independent REVIEW-PROVENANCE-v3 PASS receipt.' } :
+          resolver ? { status: 'fixed', evidence: 'A later valid PASS reconciles immutable report version ' + version(c) + ' and its stable finding IDs.' } : null
+        add(kind, c.id, c, c.state ?? 'AUDIT_RECORD', adverse, false, 'AUDIT_RECORD', auto)
+        for (const finding of r?.findingRegistry ?? []) {
+          const findingAuto = dispositionForFinding(finding, c, r, reviewEvidence, 'REVIEW-PROVENANCE-v3')
+          add('finding', c.id + ':' + finding.id, { reportVersion: version(c), finding }, finding.status,
+            finding.status === 'OPEN', false, finding.status === 'OPEN' ? 'ACTIONABLE' : 'AUDIT_RECORD', findingAuto)
+        }
+        continue
+      }
+      if (trusted(c) && gapLike(c)) {
+        const r = gapParser({ ...c, updated_at: timestamp(c) })
+        const resolver = r ? matchingResolver(c, r, gapEvidence) : null
+        const currentPass = r && currentPassingReceipt(c, r, gapEvidence, 'TASK-GAP-AUDIT-v4')
+        const auto = currentPass ? { status: 'informational', evidence: 'Current exact-target independent TASK-GAP-AUDIT-v4 PASS receipt.' } :
+          resolver ? { status: 'fixed', evidence: 'A later valid GAP PASS reconciles immutable report version ' + version(c) + ' and its stable finding IDs.' } : null
+        add(kind, c.id, c, c.state ?? 'AUDIT_RECORD', adverse, false, 'AUDIT_RECORD', auto)
+        for (const finding of r?.findingRegistry ?? []) {
+          const findingAuto = dispositionForFinding(finding, c, r, gapEvidence, 'TASK-GAP-AUDIT-v4')
+          add('finding', c.id + ':' + finding.id, { reportVersion: version(c), finding }, finding.status,
+            finding.status === 'OPEN', false, finding.status === 'OPEN' ? 'ACTIONABLE' : 'AUDIT_RECORD', findingAuto)
+        }
+        continue
+      }
+      const category = bot(c) && !adverse ? 'INFORMATIONAL' : 'ACTIONABLE'
+      const automatic = category === 'INFORMATIONAL'
+        ? { status: 'informational', evidence: 'Non-adverse optional bot feedback; no unresolved finding marker was present.' }
+        : null
+      add(kind, c.id, c, c.state ?? 'COMMENT', adverse, false, category, automatic)
     }
   }
   for (const t of s.threads) {
     if (!nonempty(t?.id) || typeof t.isResolved !== 'boolean') throw Error('Incomplete review thread')
-    add('thread', t.id, t, t.isResolved ? 'RESOLVED' : 'UNRESOLVED', !t.isResolved, !t.isResolved)
+    add('thread', t.id, t, t.isResolved ? 'RESOLVED' : 'UNRESOLVED', !t.isResolved, !t.isResolved,
+      t.isResolved ? 'AUDIT_RECORD' : 'ACTIONABLE',
+      t.isResolved ? { status: 'informational', evidence: 'GitHub review thread is explicitly resolved.' } : null)
   }
   for (const r of s.reviews) {
     if (!nonempty(r?.state) || !(nonempty(r.id) || (r.id == null && r.state === 'CHANGES_REQUESTED')))
       throw Error('Incomplete latest review opinion')
     const active = !['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)
-    add('opinion', r.id ?? 'aggregate', r, r.state, active, active)
+    const recorded = ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)
+    add('opinion', r.id ?? 'aggregate', r, r.state, active, active,
+      recorded ? 'AUDIT_RECORD' : 'ACTIONABLE',
+      recorded ? { status: 'informational', evidence: 'GitHub submitted review state is recorded as ' + r.state + '.' } : null)
   }
   items.sort((a, b) => a.key.localeCompare(b.key))
   const identity = { pr: s.pr, head: s.head, base: s.base, main: s.main, baseRef: s.baseRef,
@@ -1266,13 +1323,29 @@ export function evaluateStage(s, stage, assessment) {
     if (!entry || !nonempty(entry.key) || byKey.has(entry.key)) failures.push('PR-FEEDBACK-DUPLICATE-OR-INVALID')
     else byKey.set(entry.key, entry)
   }
-  fail(Array.isArray(a?.dispositions) && entries.length === inventory.items.length &&
-    byKey.size === inventory.items.length, 'PR-FEEDBACK-COVERAGE')
+  const itemKeys = new Set(inventory.items.map(item => item.key))
+  fail(entries.every(entry => itemKeys.has(entry.key)), 'PR-FEEDBACK-UNKNOWN-ITEM')
+  const requiredItems = inventory.items.filter(item => !item.automaticDisposition)
+  const automaticItems = inventory.items.filter(item => item.automaticDisposition)
+  const suppliedAutomatic = automaticItems.filter(item => byKey.has(item.key))
+  fail(entries.length === requiredItems.length + suppliedAutomatic.length &&
+    requiredItems.every(item => byKey.has(item.key)), 'PR-FEEDBACK-COVERAGE')
   let awaiting = 0
   const allowed = ['informational', 'fixed', 'not-a-defect', 'tracked-out-of-scope', 'awaiting-independent-confirmation']
   const reconciliation = stage === 'pre-review' && mode === 'reconcile'
   for (const item of inventory.items) {
     const entry = byKey.get(item.key)
+    if (item.automaticDisposition) {
+      if (entry) {
+        fail(entry.version === undefined || entry.version === item.version, 'PR-FEEDBACK-AUTO-VERSION:' + item.key)
+        fail(entry.status === item.automaticDisposition.status &&
+          entry.evidence === item.automaticDisposition.evidence &&
+          (item.automaticDisposition.issue === undefined || entry.issue === item.automaticDisposition.issue) &&
+          (item.automaticDisposition.owner === undefined || entry.owner === item.automaticDisposition.owner),
+        'PR-FEEDBACK-AUTO-DISPOSITION:' + item.key)
+      }
+      continue
+    }
     const waiting = entry?.status === 'awaiting-independent-confirmation'
     if (waiting) awaiting++
     fail(!!entry && (entry.version === undefined || entry.version === item.version) && allowed.includes(entry.status) &&
@@ -1281,15 +1354,12 @@ export function evaluateStage(s, stage, assessment) {
       (entry.status !== 'tracked-out-of-scope' ||
         (Number.isSafeInteger(entry.issue) && entry.issue > 0 && nonempty(entry.owner))) &&
       (!waiting || reconciliation) &&
-      (!item.active || (waiting && reconciliation &&
-        ['UNRESOLVED', 'CHANGES_REQUESTED'].includes(item.state))),
+      (!item.active || (waiting && reconciliation && ['UNRESOLVED', 'CHANGES_REQUESTED'].includes(item.state))),
     'PR-FEEDBACK-OPEN-OR-UNVERIFIED:' + item.key)
   }
   if (reconciliation) fail(awaiting > 0, 'PR-FEEDBACK-RECONCILIATION-EMPTY')
   const required = stage === 'pre-review' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-05', 'PR-READY-06'] :
     stage === 'pre-ready' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-03', 'PR-READY-05', 'PR-READY-06'] : null
-  // Avoid evaluating downstream evidence before the stage that produces it.
-  // Feedback inventory above still covers every live record at every stage.
   const stageEvidence = evaluate(s, {
     requireLearning: stage === 'check',
     requireReview: stage !== 'pre-review',
@@ -1297,11 +1367,7 @@ export function evaluateStage(s, stage, assessment) {
   })
   for (const id of stageEvidence.failures) {
     if (required && !required.includes(id)) continue
-    // Final GAP is the last pre-merge step (after CI settles); pre-ci must not demand it yet.
     if (stage === 'pre-ci' && id === 'PR-GAP-01') continue
-    // A reviewer may be required to confirm a correction before a native request/thread can close.
-    // Only the explicit reconciliation mode may pass this step; the exact active records above
-    // must each have correction/challenge evidence. All subsequent delivery gates remain strict.
     if (reconciliation && ['PR-READY-01', 'PR-READY-02'].includes(id)) continue
     failures.push(id)
   }
