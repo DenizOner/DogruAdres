@@ -356,9 +356,11 @@ function statementEnd(masked, start, limit) {
       const nextToken = masked.slice(nextIndex, Math.min(limit, nextIndex + 16));
       // Preserve JavaScript line continuations such as a leading-dot method chain.
       const nextContinuesExpression =
-        /^(?:\?\.|&&|\|\||\?\?|\*\*|[.([+\-*/%&|?,])/.test(nextToken) ||
-        /^(?:in|instanceof|as|satisfies)\b/.test(nextToken) ||
-        nextToken.startsWith(String.fromCharCode(96));
+        nextToken.startsWith('?.') ||
+        ['&&', '||', '??', '**'].some(operator => nextToken.startsWith(operator)) ||
+        '.([+-*/%&|?,'.includes(nextToken[0]) ||
+        nextToken[0] === String.fromCharCode(96) ||
+        /^(?:in|instanceof|as|satisfies)\b/.test(nextToken);
       if (!/[=,.?+\-&|:]$/.test(previous) && !nextContinuesExpression) return i;
     }
   }

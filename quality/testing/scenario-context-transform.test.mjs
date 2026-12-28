@@ -515,15 +515,15 @@ test('keeps leading-dot chains inside a local initializer before inserting fixtu
   });
 
   const source = [
-    "const acl = 'user default off\\\\nuser medusa_session on';",
+    "const acl = 'user default off\\nuser medusa_session on';",
     "test('leading-dot initializer', async () => {",
     "  const activeRules = acl",
-    "    .split(/\\\\r?\\\\n/)",
+    "    .split(/\\r?\\n/)",
     "    .filter(Boolean)",
-    "    .join('\\\\n');",
+    "    .join('\\n');",
     "  return activeRules;",
     "});"
-  ].join('\\\\n');
+  ].join('\n');
   const transformed = transformer.instrumentTestSource(source, '/repo/leading-dot.test.mjs');
   assert.equal(transformed.changed, true);
   assert.equal(transformed.callbacks, 1);
@@ -550,7 +550,7 @@ test('keeps leading-dot chains inside a local initializer before inserting fixtu
   vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/leading-dot.test.mjs' });
   assert.equal(typeof registeredCallback, 'function');
   const result = await registeredCallback();
-  assert.equal(result, 'user default off\\\\nuser medusa_session on');
+  assert.equal(result, 'user default off\nuser medusa_session on');
 
   const localCapture = captures.find(item =>
     item.metadata.phase === 'CALLBACK_LOCAL_DECLARATION' &&
