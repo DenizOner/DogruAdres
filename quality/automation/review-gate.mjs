@@ -237,8 +237,8 @@ export function parseQualityStatusComment(comment) {
         !Number.isSafeInteger(state.pr) || state.pr < 1 ||
         !sha(state.head) || !sha(state.base) ||
         !['DRAFT','WAITING_FOR_CI','REVIEW_REQUESTED','WAITING_FOR_REVIEW',
-          'REVIEW_CHANGES_REQUIRED','LEARNING_CHECKPOINT','GAP_REQUESTED','WAITING_FOR_GAP',
-          'GAP_CHANGES_REQUIRED','READY','BLOCKED','CLOSED','AUTOMATION_ERROR'].includes(state.phase) ||
+          'REVIEW_CHANGES_REQUIRED','REVIEW_REPORT_INVALID','LEARNING_CHECKPOINT','GAP_REQUESTED','WAITING_FOR_GAP',
+          'GAP_CHANGES_REQUIRED','GAP_REPORT_INVALID','CI_BLOCKED','READY','COMPLETE','BLOCKED','CLOSED','AUTOMATION_ERROR'].includes(state.phase) ||
         !time(state.updatedAt) ||
         (state.checkRunId != null && (!Number.isSafeInteger(state.checkRunId) || state.checkRunId < 1)))
       return null
@@ -1517,6 +1517,8 @@ export function feedbackInventory(s, options = {}) {
       ...(automaticDisposition ? { automaticDisposition } : {}) })
   }
   function isAdverse(c) {
+    // Codex is an optional advisory source, never a required quality actor.
+    if (bot(c) && marked(c, CODEX)) return false
     if (c.state === 'CHANGES_REQUESTED') return true
     if (trustedAuditAuthor(c) && reportLike(c)) {
       const r = reportParser({ ...c, updated_at: timestamp(c) })
@@ -1550,7 +1552,8 @@ export function feedbackInventory(s, options = {}) {
       // Provider status comments have authoritative check-run sources; the
       // exact Codex quota notice is delivery metadata, not review evidence.
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(String(c?.body ?? ''))
-      if (presentationOnlyStatusComment(c) || qualityControlComment(c) || commandOnly) continue
+      if ((presentationOnlyStatusComment(c) && !codexReviewStatusComment(c)) ||
+          qualityControlComment(c) || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
@@ -1585,9 +1588,9 @@ export function feedbackInventory(s, options = {}) {
         }
         continue
       }
-      const category = bot(c) && !adverse ? 'INFORMATIONAL' : 'ACTIONABLE'
+      const category = bot(c) ? 'INFORMATIONAL' : 'ACTIONABLE'
       const automatic = category === 'INFORMATIONAL'
-        ? { status: 'informational', evidence: 'Non-adverse optional bot feedback; no unresolved finding marker was present.' }
+        ? { status: 'informational', evidence: 'Optional provider feedback is advisory only and never blocks the independent human audit gate.' }
         : null
       add(kind, c.id, c, c.state ?? 'COMMENT', adverse, false, category, automatic)
     }
@@ -2099,11 +2102,13 @@ export function client(run = gh, runBuffer = ghBuffer) {
   }
   function record(pr, input, phase, { orchestrated = false } = {}) {
     const s = load(pr)
-    const trustedOrchestrator = orchestrated &&
-      process.env.GITHUB_ACTIONS === 'true' &&
-      process.env.GITHUB_REPOSITORY === REPO &&
-      process.env.GITHUB_REF === 'refs/heads/main' &&
-      process.env.GITHUB_WORKFLOW_REF === REPO + '/.github/workflows/pr-feedback-preflight.yml@refs/heads/main'
+    const trustedWorkflowRefs = new Set([
+      REPO + '/.github/workflows/pr-feedback-preflight.yml@refs/heads/main',
+      REPO + '/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
+    ])
+    const trustedOrchestrator = orchestrated && process.env.GITHUB_ACTIONS === 'true' &&
+      process.env.GITHUB_REPOSITORY === REPO && process.env.GITHUB_REF === 'refs/heads/main' &&
+      trustedWorkflowRefs.has(process.env.GITHUB_WORKFLOW_REF)
     if (!trustedOrchestrator && s.author !== api('user').login)
       throw Error('Only the accountable PR author or trusted main-branch PR orchestrator may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
@@ -2118,7 +2123,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
     run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
     const after = load(pr)
     if (after.body !== body || evidenceVersion(after) !== value.evidenceVersion ||
-        (phase === 'final' && evaluate(after, { requireGap: false }).failures.length)) throw Error('Evidence changed during write')
+        (phase === 'final' && evaluate(after, { requireGap: false }).failures
+          .some(id => id !== 'PR-READY-04'))) throw Error('Evidence changed during write')
     return 'updated'
   }
   return { load, record }
