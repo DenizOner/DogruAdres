@@ -122,7 +122,7 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   const requestKey = ensureRequest(s, 'review', id + 1000)
   const inventory = feedbackSourceInventory(s)
   const priorReports = s.comments.filter(c =>
-    trustedAuditAuthor(c) && /^(?:#{1,6}\\s+)?REVIEW-PROVENANCE(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+    trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(String(c.body ?? '')))
   const resolves = priorReports.length ? priorReports.map(version).join(',') : 'none'
   const feedbackDispositions = inventory.items.map(item => ({
     key:item.key, version:item.version, status:'informational',
@@ -155,7 +155,7 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
   const requestKey = ensureRequest(s, 'gap', id + 1000)
   const checkpointVersion = learningCheckpointVersion(s.body)
   const reports = s.comments.filter(c =>
-    trustedAuditAuthor(c) && /^(?:#{1,6}\\s+)?TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(String(c.body ?? '')))
+    trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
   const resolves = reports.length ? reports.map(version).join(',') : 'none'
   // Report receipts and orchestration comments are audit/control metadata.
   // REVIEW/GAP dispositions cover only the canonical source-feedback ledger.
