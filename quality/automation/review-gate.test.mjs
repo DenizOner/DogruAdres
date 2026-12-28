@@ -850,8 +850,10 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   const s = good()
   s.prFiles = [{ filename: 'src/example.ts', status: 'modified', sha: 'd'.repeat(40) }]
   const expected = reviewDiffFingerprint(s)
-  const stale = reviewFor(s, { reviewFingerprint: '0'.repeat(64) }, 10, early)
-  s.comments[0] = stale
+  const stale = reviewFor(s, { reviewFingerprint: '0'.repeat(64) }, 10, late)
+  // Preserve the original receipt in history; the corrected report must
+  // reconcile exact immutable versions, never a version overwritten in place.
+  s.comments.push(stale)
 
   const blockedState = reviewStateDiagnostics(s)
   assert.equal(blockedState.valid, false)
@@ -862,7 +864,7 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   blocked(s, 'PR-READY-03')
 
   const corrected = reviewFor(s, { reviewFingerprint: expected, resolves: version(stale) }, 11, late)
-  s.comments.splice(1, 0, corrected)
+  s.comments.push(corrected)
   const acceptedState = reviewStateDiagnostics(s)
   assert.equal(acceptedState.valid, true)
   assert.deepEqual(acceptedState.reasonCodes, [])
@@ -1091,8 +1093,8 @@ function makeZip(name, text, method = 0) {
 function fixture(options = {}) {
   let s = snapshot(), writes = 0, reads = 0
   if (options.noGap) {
+    // Keep the original immutable review receipt; simply remove GAP evidence.
     s.comments = [s.comments[0], s.comments[2]]
-    s.comments[0] = reviewFor(s, {}, s.comments[0].id, s.comments[0].updated_at)
   }
   const calls = []
   const run = (args, payload) => {
