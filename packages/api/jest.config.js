@@ -1,4 +1,4 @@
-const { loadEnv } = require("@medusajs/framework/utils");
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest config is synchronous CommonJS.\nconst { loadEnv } = require("@medusajs/framework/utils");
 loadEnv("test", process.cwd());
 
 module.exports = {
