@@ -1301,7 +1301,7 @@ test('legacy or native adverse reports must be reconciled instead of ignored', (
   const legacy = comment('# REVIEW-PROVENANCE-v1\nverdict: BLOCKED',7,early)
   s.comments.push(legacy)
   blocked(s,'PR-READY-03')
-  s.comments.push(review({resolves:version(legacy)},8,late))
+  s.comments.push(reviewFor(s, {}, 8, late))
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
   const native = good()
   native.submitted.push({...review({verdict:'BLOCKED'},9,late),submitted_at:late})
@@ -1332,7 +1332,6 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
   const forgedItem = feedbackSourceInventory(t).items.find(item => item.key === 'conversation:9')
   const nextReviewId = Math.max(...t.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
   t.comments.push(reviewFor(t, {
-    resolves:version(previousReview),
     feedback_dispositions:JSON.stringify([{key:forgedItem.key,version:forgedItem.version,
       status:'informational',evidence:'Untrusted report-shaped content has no audit authority and was independently assessed.'}])
   }, nextReviewId, late))
@@ -1344,17 +1343,21 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
 })
 test('submitted GAP PASS counts only when trusted and current', () => {
   const s = snapshot()
-  s.comments = [review(), requestComment(sourceSnapshot(), 'review', 101), requestComment(sourceSnapshot(), 'gap', 102)]
+  s.comments = [s.comments[0], s.comments[2]]
   const final = makeRecord(s, analyzed(s), 'final')
   s.body = writeSlot(s.body, final)
-  s.submitted.push({ ...gapFor(s, {}, 9, late), submitted_at: late })
+  // Publish the downstream GAP request only after the learning checkpoint is exact.
+  const latestId = Math.max(...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
+  s.comments.push(requestComment(s, 'gap', latestId))
+  const submittedGap = gapFor(s, {}, latestId + 1, late)
+  s.submitted.push({ ...submittedGap, submitted_at: late })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
   s.submitted[0] = { ...gap({ HEAD_SHA: base }, 9, late), submitted_at: late }
   blocked(s, 'PR-GAP-01')
 })
 test('record input cannot be relabeled with new review or CI evidence', () => {
   const s = snapshot(), old = analyzed(s)
-  s.comments.push(review({},8,late))
+  s.comments.push(reviewFor(s, {}, 8, late))
   assert.throws(() => makeRecord(s,old,'interim'),/Analyzed evidence changed/)
   assert.throws(() => makeRecord(s,{...analyzed(s),head:base},'interim'),/Analyzed evidence changed/)
   const t = good(), oldInput = analyzed(t)
@@ -1390,13 +1393,12 @@ test('response lost after successful write: fresh retry leaves one unchanged slo
 test('trusted ordinary feedback invalidates final learning until reanalysis', () => {
   const s = good(), old = analyzed(s)
   const feedback = comment('Material finding requires reconsideration', 31, late)
-  const priorReview = s.comments[0]
+  const priorReview = latestReviewComment(s)
   s.comments.push(feedback)
   blocked(s,'PR-READY-08')
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
   const item = feedbackSourceInventory(s).items.find(x => x.key === 'conversation:31')
   s.comments.push(reviewFor(s, {
-    resolves:version(priorReview),
     feedback_dispositions: JSON.stringify([{ key:item.key, version:item.version, status:'fixed',
       evidence:'The new feedback was checked against the current source and regression proof.' }])
   }, 32, late))
@@ -1406,11 +1408,10 @@ test('trusted ordinary feedback invalidates final learning until reanalysis', ()
   feedback.body = 'Updated finding disposition'
   blocked(s,'PR-READY-08')
   const fresh = good()
-  const freshPriorReview = fresh.comments[0]
+  const freshPriorReview = latestReviewComment(fresh)
   fresh.comments.push({...feedback,author_association:'NONE'})
   const externalItem = feedbackSourceInventory(fresh).items.find(x => x.key === 'conversation:31')
   fresh.comments.push(reviewFor(fresh, {
-    resolves:version(freshPriorReview),
     feedback_dispositions: JSON.stringify([{ key:externalItem.key, version:externalItem.version, status:'informational',
       evidence:'External feedback was reviewed and does not establish an actionable defect.' }])
   }, 32, late))
