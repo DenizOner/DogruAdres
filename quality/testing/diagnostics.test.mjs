@@ -467,3 +467,45 @@ test('source scenario context includes suite, setup fixture and test-body input 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('source mapping resolves parameterized test titles despite regex literals in the callback', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'source mapping regression for regex callbacks' },
+    inputData: { fixture: 'synthetic regex expression' },
+    intermediateGateResults: [],
+    expected: { sourceScenarioMatched: true },
+    actual: { sourceScenarioMatched: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.source-map-regex-'));
+  const file = join(directory, 'regex-callback.test.mjs');
+  const source = [
+    "describe('HTTP header parsing', () => {",
+    "  test.each(['x-test', 'x-demo'])('matches %s header', async () => {",
+    "    const pattern = /(?:x-test|x-demo)\\s*\\)/;",
+    "    expect(pattern.test('x-test)')).toBe(true);",
+    "  });",
+    "  test('rejects malformed header syntax', () => {",
+    "    const invalid = /^x-(?:test|demo)\\(/;",
+    "    expect(invalid.test('x-')).toBe(false);",
+    "  });",
+    "});"
+  ].join('\n');
+  writeFileSync(file, source, 'utf8');
+  try {
+    const lines = source.split('\n');
+    const parameterLine = lines.findIndex(line => line.includes("test.each(")) + 1;
+    const regularLine = lines.findIndex(line => line.includes("test('rejects malformed header syntax'")) + 1;
+    const parameterContext = diagnostics.sourceScenarioContext(file, 'matches x-test header', parameterLine);
+    const regularContext = diagnostics.sourceScenarioContext(file, 'rejects malformed header syntax', regularLine);
+
+    assert.equal(parameterContext.sourceMapping.matched, true);
+    assert.equal(parameterContext.sourceMapping.registrationLine, parameterLine);
+    assert.equal(parameterContext.sourceMapping.scenarioTitle, 'matches %s header');
+    assert.equal(regularContext.sourceMapping.matched, true);
+    assert.equal(regularContext.sourceMapping.registrationLine, regularLine);
+    assert.equal(regularContext.sourceMapping.scenarioTitle, 'rejects malformed header syntax');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
