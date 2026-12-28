@@ -198,6 +198,11 @@ export function parseReviewV2(c) {
 
 // Stable finding IDs are reviewer-owned; fingerprints make accidental ID
 // reuse detectable. Structural validation does not replace semantic review.
+// A finding fingerprint binds its stable ID, severity and canonical summary.
+// Changing the finding's identity or meaning requires an explicitly new record.
+export function findingFingerprint({ id, severity, summary }) {
+  return digest(['DA-AUDIT-FINDING-v1', id, severity, String(summary ?? '').trim()])
+}
 export function parseFindingRegistry(value, expectedPrefix) {
   let entries
   try { entries = JSON.parse(value) } catch { return null }
@@ -209,9 +214,11 @@ export function parseFindingRegistry(value, expectedPrefix) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
         Object.keys(entry).some(key => !['id','fingerprint','status','severity','summary','resolutionEvidence','adjudicationEvidence','trackingIssue','owner','authorizationReference','acceptanceEvidence'].includes(key)) ||
         typeof entry.id !== 'string' || !new RegExp('^' + expectedPrefix + '-[A-Z0-9][A-Z0-9._-]{2,63}$').test(entry.id) ||
-        ids.has(entry.id) || !/^[a-f0-9]{64}$/.test(entry.fingerprint) ||
-        !statuses.includes(entry.status) || !severities.includes(entry.severity) ||
-        typeof entry.summary !== 'string' || entry.summary.trim().length < 10 || entry.summary.length > 500) return null
+        ids.has(entry.id) || typeof entry.summary !== 'string' ||
+        entry.summary.trim().length < 10 || entry.summary.length > 500 ||
+        !severities.includes(entry.severity) ||
+        entry.fingerprint !== findingFingerprint(entry) ||
+        !statuses.includes(entry.status)) return null
     ids.add(entry.id)
     if (entry.status === 'RESOLVED' &&
         (!Array.isArray(entry.resolutionEvidence) || entry.resolutionEvidence.length < 2 ||
@@ -1224,6 +1231,12 @@ export function feedbackInventory(s) {
       pass.id === c.id && r.schema === schema && r.target === target &&
       r.HEAD_SHA === s.head && r.base_SHA === s.base)
   }
+  // Older receipt schemas have prose findings but no finding registry. Their
+  // report version may be explicitly resolved, but the receipt itself must
+  // remain manually assessed because the old finding inventory cannot be
+  // reconstructed safely from free-form prose.
+  const canAutoReconcileReceipt = report =>
+    !!report && (Array.isArray(report.findingRegistry) || report.findings === 'none')
   function dispositionForFinding(finding, c, report, state, schema) {
     const resolver = matchingResolver(c, report, state)
     const isCurrentPass = currentPassingReceipt(c, report, state, schema)
@@ -1293,8 +1306,9 @@ export function feedbackInventory(s) {
         const r = reportParser({ ...c, updated_at: timestamp(c) })
         const resolver = r ? matchingResolver(c, r, reviewEvidence) : null
         const currentPass = r && currentPassingReceipt(c, r, reviewEvidence, 'REVIEW-PROVENANCE-v3')
-        const auto = currentPass ? { status: 'informational', evidence: 'Current exact-target independent REVIEW-PROVENANCE-v3 PASS receipt.' } :
-          resolver ? { status: 'fixed', evidence: 'A later valid PASS reconciles immutable report version ' + version(c) + ' and its stable finding IDs.' } : null
+        const auto = canAutoReconcileReceipt(r) ? (currentPass
+          ? { status: 'informational', evidence: 'Current exact-target independent REVIEW-PROVENANCE-v3 PASS receipt.' }
+          : resolver ? { status: 'fixed', evidence: 'A later valid PASS reconciles immutable report version ' + version(c) + ' and its stable finding IDs.' } : null) : null
         add(kind, c.id, c, c.state ?? 'AUDIT_RECORD', adverse, false, 'AUDIT_RECORD', auto)
         for (const finding of r?.findingRegistry ?? []) {
           const findingAuto = dispositionForFinding(finding, c, r, reviewEvidence, 'REVIEW-PROVENANCE-v3')
@@ -1307,8 +1321,9 @@ export function feedbackInventory(s) {
         const r = gapParser({ ...c, updated_at: timestamp(c) })
         const resolver = r ? matchingResolver(c, r, gapEvidence) : null
         const currentPass = r && currentPassingReceipt(c, r, gapEvidence, 'TASK-GAP-AUDIT-v4')
-        const auto = currentPass ? { status: 'informational', evidence: 'Current exact-target independent TASK-GAP-AUDIT-v4 PASS receipt.' } :
-          resolver ? { status: 'fixed', evidence: 'A later valid GAP PASS reconciles immutable report version ' + version(c) + ' and its stable finding IDs.' } : null
+        const auto = canAutoReconcileReceipt(r) ? (currentPass
+          ? { status: 'informational', evidence: 'Current exact-target independent TASK-GAP-AUDIT-v4 PASS receipt.' }
+          : resolver ? { status: 'fixed', evidence: 'A later valid GAP PASS reconciles immutable report version ' + version(c) + ' and its stable finding IDs.' } : null) : null
         add(kind, c.id, c, c.state ?? 'AUDIT_RECORD', adverse, false, 'AUDIT_RECORD', auto)
         for (const finding of r?.findingRegistry ?? []) {
           const findingAuto = dispositionForFinding(finding, c, r, gapEvidence, 'TASK-GAP-AUDIT-v4')
