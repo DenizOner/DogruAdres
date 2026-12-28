@@ -1,5 +1,5 @@
 """Shared, secret-safe, machine-readable diagnostics for Python unittest."""
-import json,os,platform,re,sys,time,traceback,uuid,unittest
+import inspect,json,os,platform,re,sys,time,traceback,uuid,unittest
 from pathlib import Path
 _SECRET_KEY=re.compile(r"(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn)",re.I)
 _SECRET_VALUE=re.compile(r"(Bearer\s+[A-Za-z0-9._~+/=-]+|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:https?|postgres(?:ql)?|mysql|redis|mongodb)://[^/@\s:]+:[^/@\s]+@|((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+))",re.I)
@@ -85,11 +85,13 @@ def _ensure_test_context(test_case):
 class DiagnosticTextTestResult(unittest.TextTestResult):
  def startTest(self,test):
   super().startTest(test);self._started=time.monotonic();self._id=str(uuid.uuid4());ctx=_CONTEXT.get(id(test),{})
-  _append("TEST_CASE_START",{"testId":self._id,"testName":test.id(),"testFile":test.__class__.__module__,
+  try:self._test_file=str(Path(inspect.getfile(test.__class__)).resolve())
+  except (TypeError,OSError):self._test_file=test.__class__.__module__
+  _append("TEST_CASE_START",{"testId":self._id,"testName":test.id(),"testFile":self._test_file,
    "initialState":ctx.get("initialState",{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()}),
    "inputData":ctx.get("inputData") or {"testName":test.id()},"intermediateGateResults":ctx.get("intermediateGateResults",[]),"expected":ctx.get("expected") or {"status":"PASS"},"actual":ctx.get("actual") or {"status":"RUNNING"}})
  def _finish(self,test,status,err=None):
-  ctx=_CONTEXT.get(id(test),{});fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":test.__class__.__module__,"status":status,
+  ctx=_CONTEXT.get(id(test),{});fields={"testId":getattr(self,"_id",None),"testName":test.id(),"testFile":getattr(self,"_test_file",test.__class__.__module__),"status":status,
    "durationMs":round((time.monotonic()-getattr(self,"_started",time.monotonic()))*1000),
    "initialState":ctx.get("initialState") or {"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
    "inputData":ctx.get("inputData") or {"testName":test.id()},
@@ -122,6 +124,7 @@ def _record_assertion(method, args, status, error=None):
         "assertEqual", "assertNotEqual", "assertAlmostEqual", "assertNotAlmostEqual",
         "assertSequenceEqual", "assertListEqual", "assertTupleEqual",
         "assertSetEqual", "assertDictEqual", "assertMultiLineEqual",
+        "assertCountEqual", "assertIn", "assertNotIn", "assertRegex", "assertNotRegex",
     } else None
     if method in {"assertTrue", "assertIsNotNone"}:
         expected = True
@@ -179,7 +182,7 @@ def install_unittest_assertion_diagnostics():
     _PATCHED_ASSERTIONS = True
 
     for name in dir(unittest.TestCase):
-        if not name.startswith("assert"):
+        if not name.startswith("assert") and name != "fail":
             continue
         original = getattr(unittest.TestCase, name)
         if not callable(original):

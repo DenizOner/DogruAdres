@@ -138,7 +138,7 @@ function traceDiagnosticCall(name,implementation){
  };
 }
 function createDiagnosticAssert(assertionLibrary, options = {}) {
-  const equalityMethods = new Set(['equal', 'strictEqual', 'deepEqual', 'deepStrictEqual', 'match', 'doesNotMatch']);
+  const equalityMethods = new Set(['equal', 'strictEqual', 'deepEqual', 'deepStrictEqual', 'partialDeepStrictEqual', 'match', 'doesNotMatch', 'notEqual', 'notStrictEqual', 'notDeepEqual', 'notDeepStrictEqual']);
   function recordGate(method, args, status, error) {
     appendRecord('GATE_RESULT', {
       gate: 'assertion:' + method,
@@ -248,7 +248,7 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  if (instrumentedAssertionLibraries.has(assertionLibrary)) return assertionLibrary;
  instrumentedAssertionLibraries.add(assertionLibrary);
  const methods = Object.getOwnPropertyNames(assertionLibrary).filter(key =>
-  key.startsWith('assert') || ['ok','equal','notEqual','strictEqual','notStrictEqual','deepEqual','notDeepEqual','deepStrictEqual','notDeepStrictEqual','match','doesNotMatch','throws','rejects','doesNotThrow','ifError'].includes(key)
+  key.startsWith('assert') || ['fail','ok','equal','notEqual','strictEqual','notStrictEqual','deepEqual','notDeepEqual','deepStrictEqual','notDeepStrictEqual','partialDeepStrictEqual','match','doesNotMatch','throws','rejects','doesNotThrow','doesNotReject','ifError'].includes(key)
  );
  for (const method of methods) {
   const original = assertionLibrary[method];
