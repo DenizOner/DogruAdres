@@ -263,6 +263,19 @@ test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
   blocked(noGap, 'PR-GAP-01')
 })
 
+test('feedback and GAP fingerprints evaluate without recursive inventory calls', () => {
+  const s = good()
+  const gapVersion = gapFeedbackVersion(s)
+  assert.match(gapVersion, /^[a-f0-9]{64}$/)
+  const inventory = feedbackInventory(s)
+  assert.match(inventory.feedbackVersion, /^[a-f0-9]{64}$/)
+  assert.equal(gapFeedbackVersion(s), gapVersion,
+    'GAP receipts and learning-slot changes must not self-invalidate the feedback fingerprint')
+  const gapReceipt = inventory.items.find(item => item.key === 'conversation:' + s.comments[1].id)
+  assert.equal(gapReceipt.category, 'AUDIT_RECORD')
+  assert.equal(gapReceipt.automaticDisposition.status, 'informational')
+})
+
 test('GAP v2 bindings: feedback or CI change invalidates, posting GAP does not', () => {
   const s0 = snapshot()
   const fv0 = gapFeedbackVersion(s0), ci0 = ciEvidenceFingerprint(s0.ci)
