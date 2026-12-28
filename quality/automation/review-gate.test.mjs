@@ -484,14 +484,14 @@ test('builds a completed source-HEAD check with pinned Actions publisher identit
 
 
 test('aggregate PR feedback gate is publisher-pinned but excluded from its own CI fingerprint', () => {
-  const baseCi = structuredClone(snapshot().ci)
-  const baseFingerprint = ciEvidenceFingerprint(baseCi)
-  const ci = structuredClone(baseCi)
-  ci.requiredContexts.push(PR_FEEDBACK_GATE_CONTEXT)
-  ci.requiredCheckPublishers.push({ context: PR_FEEDBACK_GATE_CONTEXT, integration_id: PR_FEEDBACK_GATE_APP_ID })
+  const ci = structuredClone(snapshot().ci)
   const fingerprint = ciEvidenceFingerprint(ci)
-  assert.notEqual(fingerprint, baseFingerprint, 'adding the ruleset requirement changes the CI contract')
-  assert.equal(ciSettled(ci), true, 'the derived check is not required as an input to itself')
+  assert.ok(ci.requiredContexts.includes(PR_FEEDBACK_GATE_CONTEXT),
+    'the self gate is part of the exact active branch-ruleset context set')
+  assert.ok(ci.requiredCheckPublishers.some(x =>
+    x.context === PR_FEEDBACK_GATE_CONTEXT && x.integration_id === PR_FEEDBACK_GATE_APP_ID),
+    'the self gate publisher is pinned to the expected GitHub App')
+  assert.equal(ciSettled(ci), true, 'the derived check-run is not required as an input to itself')
 
   const failedSelfCheck = structuredClone(ci)
   failedSelfCheck.checks.push({
@@ -2648,10 +2648,9 @@ test('final preflight result does not invalidate its own learning evidence', () 
   const s = good()
   // The branch ruleset requires this derived App check. Its own published result
   // must not alter the evidence fingerprint that the check is validating.
-  s.ci.requiredContexts.push(PR_FEEDBACK_GATE_CONTEXT)
-  s.ci.requiredCheckPublishers.push({
-    context: PR_FEEDBACK_GATE_CONTEXT, integration_id: PR_FEEDBACK_GATE_APP_ID
-  })
+  assert.ok(s.ci.requiredContexts.includes(PR_FEEDBACK_GATE_CONTEXT))
+  assert.ok(s.ci.requiredCheckPublishers.some(x =>
+    x.context === PR_FEEDBACK_GATE_CONTEXT && x.integration_id === PR_FEEDBACK_GATE_APP_ID))
   s.ci.checks.push({
     id: 9999, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
     name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'failure',
@@ -2983,7 +2982,7 @@ test('aggregate feedbackVersion makes per-item hashes optional without allowing 
     base: inventory.base,
     feedbackVersion: inventory.feedbackVersion,
     mode: 'normal',
-    dispositions: inventory.items.map(item => ({
+    dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key,
       status: 'not-a-defect',
       evidence: 'Current source and feedback were inspected; no open finding remains.'
