@@ -134,28 +134,29 @@ test('closed PR terminates the state machine', () => {
   assert.equal(deriveQualityPlan(input).action, 'CLOSED')
 })
 
-test('event routing processes PR and report/feedback events but ignores its own task and status comments', () => {
+test('event routing processes trusted PR feedback and required CI, ignoring self-trigger events', () => {
   const prs = [
     { number:955, head:{sha:head} },
     { number:956, head:{sha:'f'.repeat(40)} }
   ]
+  const owner = { user:{ type:'User' }, author_association:'OWNER' }
   assert.deepEqual(selectPullRequestNumbers('pull_request_target', { pull_request:{number:955} }, prs), [955])
-  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{body:'REVIEW-PROVENANCE-v3'} }, prs), [955])
-  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{body:'<!-- da-pr-quality-status:v1 -->'} }, prs), [])
-  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{body:'task\n<!-- da-pr-quality-request:v2 {"x":1} -->'} }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'REVIEW-PROVENANCE-v3'} }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'<!-- da-pr-quality-status:v1 -->'} }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'task\\n<!-- da-pr-quality-request:v2 {"x":1} -->'} }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{user:{type:'User'},author_association:'NONE',body:'spam'} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:3} }, prs), [])
-  assert.deepEqual(selectPullRequestNumbers('pull_request_review', { pull_request:{number:955} }, prs), [955])
-  assert.deepEqual(selectPullRequestNumbers('pull_request_review_comment', { pull_request:{number:955} }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('pull_request_review', { pull_request:{number:955}, review:owner }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('pull_request_review', { pull_request:{number:955}, review:{...owner,author_association:'NONE'} }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('pull_request_review_comment', { pull_request:{number:955}, comment:owner }, prs), [955])
   assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{
     name:'PR Feedback Preflight — exact HEAD review, GAP & learning', head_sha:head
   } }, prs), [])
-  assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'Foundation static checks',head_sha:head} }, prs), [955])
-  assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{
-    name:'Unrelated nightly job',head_sha:head
+  assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{
+    name:'PR Quality Orchestrator', head_sha:head
   } }, prs), [])
-  assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{
-    name:'Identity Organization Foundation',head_sha:head
-  } }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'Foundation static checks',head_sha:head} }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'Unknown external check',head_sha:head} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('schedule', {}, prs), [])
   assert.deepEqual(selectPullRequestNumbers('workflow_dispatch', {}, prs), [])
 })
