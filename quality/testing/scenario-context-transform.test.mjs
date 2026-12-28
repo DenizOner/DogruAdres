@@ -22,6 +22,7 @@ test('captures real outer fixture and test-local inputs from transformed callbac
     "  const request = { method: 'POST', body: { enabled: true } };",
     "  const response = { status: 201 };",
     "  const { payload: requestPayload, actor } = { payload: { accepted: true }, actor: { role: 'seller' } };",
+    "  const actualStatus = 201, isEnabled = true;",
     "  await Promise.resolve();",
     "  return response.status + (request.body.enabled ? 1 : 0) + (requestPayload.accepted && actor.role === 'seller' ? 0 : 1);",
     "});"
@@ -63,6 +64,7 @@ test('captures real outer fixture and test-local inputs from transformed callbac
   assert.ok(locals.some(record => record.bindings.response?.status === 201));
   assert.ok(locals.some(record => record.bindings.requestPayload?.accepted === true));
   assert.ok(locals.some(record => record.bindings.actor?.role === 'seller'));
+  assert.ok(locals.some(record => record.bindings.actualStatus === 201 && record.bindings.isEnabled === true));
 });
 
 test('records real parameterized test data as callback input', async t => {
