@@ -154,9 +154,9 @@ export function parseReview(c) {
 // explicit, opaque session-ID fields. `writer_session_ids` is a comma-separated
 // list; `reviewer_session_id` is a single opaque token. Dates, URLs and
 // execution descriptions belong in `reviewer_provenance`, never in an ID field.
-// v1 reports do NOT authorize a new merge under the v2 gate.
+// v1/v2 receipts remain historical evidence; only v3 authorizes a new review PASS.
 export function parseReviewV2(c) {
-  if (!trusted(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !report2Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'REVIEW-PROVENANCE-v2' }
   const lines = c.body.split('\n')
   for (const name of fields2) {
@@ -244,7 +244,7 @@ function findingRegistryCovers(prior, passing) {
   })
 }
 export function parseReviewV3(c) {
-  if (!trusted(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !report3Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'REVIEW-PROVENANCE-v3' }
   const lines = c.body.split('\n')
   for (const name of fields3) {
@@ -450,10 +450,10 @@ export function parseGapReportV2(c) {
   return r
 }
 // TASK-GAP-AUDIT-v3: v2 fields plus explicit session-ID fields
-// (writer_session_ids / reviewer_session_id / reviewer_provenance). v1 and v2
-// reports do NOT authorize a new merge under the v3 gate.
+// (writer_session_ids / reviewer_session_id / reviewer_provenance). v1-v3
+// reports remain historical evidence; only v4 authorizes a new GAP PASS.
 export function parseGapReportV3(c) {
-  if (!trusted(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !gap3Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'TASK-GAP-AUDIT-v3' }
   const lines = c.body.split('\n')
   const hasLearningCheckpoint = lines.some(line => line.startsWith('learning_checkpoint:'))
@@ -488,7 +488,7 @@ export function parseGapReportV3(c) {
 }
 
 export function parseGapReportV4(c) {
-  if (!trusted(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !gap4Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'TASK-GAP-AUDIT-v4' }
   const lines = c.body.split('\n')
   for (const name of gap4Fields) {
