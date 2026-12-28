@@ -5,10 +5,12 @@ import {
   buildQualityStatusComment, qualityRequestKey, currentReviewReport, currentGapReport,
   currentFinalLearningCheckpoint, qualityAssessmentFromAuditReports,
   reviewStateDiagnostics, gapStateDiagnostics, feedbackInventory,
-  evaluate, evaluateStage, ciSettled, analysisContext
+  evaluate, evaluateStage, ciSettled, analysisContext,
+  PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID, PR_QUALITY_ORCHESTRATOR_CONTEXT
 } from './review-gate.mjs'
 import { deriveQualityPlan, selectPullRequestNumbers } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
+import { buildOrchestratorCheckRunPayload } from './publish-pr-feedback-check.mjs'
 
 const gh = createGhRunner()
 const gates = client(gh)
@@ -24,6 +26,7 @@ function currentCiFailures(ci, head) {
   ])
   const latest = new Map()
   for (const check of ci.checks ?? []) {
+    if (check.name === PR_FEEDBACK_GATE_CONTEXT || check.name === PR_QUALITY_ORCHESTRATOR_CONTEXT) continue
     if (check.headSha !== head || !names.has(check.name)) continue
     const key = String(check.app) + ':' + check.name
     const previous = latest.get(key)
@@ -125,14 +128,15 @@ function sameStatus(existing, state, detail) {
   return JSON.stringify(normalize(old)) === JSON.stringify(normalize(state)) && oldDetail === detail
 }
 
-function publishStatus(snapshot, phase, plan, detail) {
+function publishStatus(snapshot, phase, plan, detail, checkRunId = null) {
   const state = {
     schema: 'DA-PR-QUALITY-STATE-v1',
     pr: snapshot.pr, head: snapshot.head, base: snapshot.base,
     phase, updatedAt: new Date().toISOString(),
     ...(plan.requestKey ? { requestKey: plan.requestKey } : {}),
     ...(plan.reportId ? { reportId: plan.reportId } : {}),
-    ...(plan.blockers?.length ? { blockers: plan.blockers } : {})
+    ...(plan.blockers?.length ? { blockers: plan.blockers } : {}),
+    ...(checkRunId ? { checkRunId } : {})
   }
   const current = snapshot.comments
     .filter(comment => parseQualityStatusComment(comment))
@@ -156,6 +160,30 @@ function createTaskRequest(snapshot, stage) {
     body: buildQualityRequestComment(snapshot, stage)
   })
   return true
+}
+function publishQualityCheck(snapshot, phase, runId, runAttempt, summary) {
+  if (phase === 'CLOSED') return null
+  const complete = phase === 'COMPLETE'
+  const latest = (snapshot.ci?.checks ?? [])
+    .filter(check => check.name === PR_FEEDBACK_GATE_CONTEXT &&
+      check.app === PR_FEEDBACK_GATE_APP_ID && check.headSha === snapshot.head)
+    .sort((a, b) => Date.parse(b.started ?? 0) - Date.parse(a.started ?? 0))[0] ?? null
+  if (complete && latest?.status === 'completed' && latest.conclusion === 'success')
+    return latest.id
+  if (!complete && latest?.status === 'in_progress')
+    return latest.id
+  const payload = buildOrchestratorCheckRunPayload({
+    repo: REPO, pr: snapshot.pr, head: snapshot.head,
+    status: complete ? 'completed' : 'in_progress',
+    runId, runAttempt, phase, summary
+  })
+  const created = api('repos/' + REPO + '/check-runs', 'POST', payload)
+  if (created?.name !== PR_FEEDBACK_GATE_CONTEXT || created.head_sha !== snapshot.head ||
+      created.app?.id !== PR_FEEDBACK_GATE_APP_ID ||
+      (complete && (created.status !== 'completed' || created.conclusion !== 'success')) ||
+      (!complete && created.status !== 'in_progress'))
+    throw Error('GitHub did not confirm the exact-head PR quality gate check run')
+  return created.id
 }
 
 function statusDetail(snapshot, plan, derived) {
@@ -197,7 +225,7 @@ function listOpenPullRequests() {
 function eventPullRequests() {
   const eventName = process.env.GITHUB_EVENT_NAME
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
-  const open = ['check_run', 'workflow_run'].includes(eventName) ? listOpenPullRequests() : []
+  const open = eventName === 'check_run' ? listOpenPullRequests() : []
   return selectPullRequestNumbers(eventName, event, open)
 }
 
@@ -242,9 +270,11 @@ function runForPullRequest(pr) {
 
   const phase = phaseToStatus(plan)
   const detail = statusDetail(snapshot, plan, derived)
-  publishStatus(snapshot, phase, plan, detail)
+  const checkRunId = publishQualityCheck(snapshot, phase,
+    Number(process.env.GITHUB_RUN_ID), Number(process.env.GITHUB_RUN_ATTEMPT), detail)
+  publishStatus(snapshot, phase, plan, detail, checkRunId)
   process.stdout.write(JSON.stringify({
-    pr, head: snapshot.head, base: snapshot.base, phase,
+    pr, head: snapshot.head, base: snapshot.base, phase, checkRunId,
     action: plan.action, blockers: plan.blockers ?? [],
     review: derived.reviewDiagnostics.valid ? 'PASS' : derived.reviewDiagnostics.reasonCodes,
     gap: derived.gapDiagnostics.valid ? 'PASS' : derived.gapDiagnostics.reasonCodes
