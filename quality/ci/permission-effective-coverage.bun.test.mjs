@@ -1,7 +1,7 @@
 // Bun-native line coverage for the effective-permission fail-closed branches.
 // Kept outside packages/api so the production Medusa TypeScript project does not
 // attempt to resolve the Bun-only test module.
-import { expect, test } from "bun:test"
+import { expect, test } from '../testing/bun-test.mjs'
 import { PermissionGroupOperations } from "../../packages/api/src/modules/dogruadres-access/authorization/permission-groups.ts"
 
 const membershipId = "damem_coverage_guard"
