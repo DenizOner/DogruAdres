@@ -154,6 +154,12 @@ function auditFile(head, path, changed) {
   );
   const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
   const sourceContextSupportedCases = sourceContexts.filter(context => context.status === 'available').length;
+  const sourceFixtureDeclarationCases = sourceContexts.filter(context => (context.fixtureDeclarations?.length || 0) > 0).length;
+  const sourceLiteralFixtureEvidenceCases = sourceContexts.filter(context => (context.fixtureStateCapture?.literalFixtureValueCount || 0) > 0).length;
+  const sourceSetupHookFixtureCases = sourceContexts.filter(context => (context.setupHookFixtureDeclarations?.length || 0) > 0).length;
+  const sourceTestBodyEvidenceCases = sourceContexts.filter(context => context.testBodyEvidence?.status !== 'unresolved' && context.testBodyEvidence !== null).length;
+  const sourceFixtureDeclarationCount = sourceContexts.reduce((sum, context) => sum + (context.fixtureStateCapture?.fixtureDeclarationCount || 0), 0);
+  const sourceLiteralFixtureValueCount = sourceContexts.reduce((sum, context) => sum + (context.fixtureStateCapture?.literalFixtureValueCount || 0), 0);
   const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
   const scriptScenarioSupported = isStandaloneCommand;
   const registrations = blocks.length || (isStandaloneCommand ? 1 : 0);
@@ -185,6 +191,12 @@ function auditFile(head, path, changed) {
       unavailable: sourceContexts.filter(context => context.status === 'unavailable').length,
       outsideWorkspace: sourceContexts.filter(context => context.status === 'outside-workspace').length
     },
+    sourceFixtureDeclarationCases,
+    sourceLiteralFixtureEvidenceCases,
+    sourceSetupHookFixtureCases,
+    sourceTestBodyEvidenceCases,
+    sourceFixtureDeclarationCount,
+    sourceLiteralFixtureValueCount,
     assertionInstrumentation: classification.grade === 'FULL_AUTO'
   };
 }
@@ -202,6 +214,12 @@ function summarize(files, baseCount, changedCount) {
   const sourceContextSupportedCases = files.reduce((sum, file) => sum + (file.sourceContextSupportedCases || 0), 0);
   const sourceContextUnavailableCases = files.reduce((sum, file) => sum + (file.sourceContextUnavailableCases || 0), 0);
   const sourceContextDenominator = sourceContextSupportedCases + sourceContextUnavailableCases;
+  const sourceFixtureDeclarationCases = files.reduce((sum, file) => sum + (file.sourceFixtureDeclarationCases || 0), 0);
+  const sourceLiteralFixtureEvidenceCases = files.reduce((sum, file) => sum + (file.sourceLiteralFixtureEvidenceCases || 0), 0);
+  const sourceSetupHookFixtureCases = files.reduce((sum, file) => sum + (file.sourceSetupHookFixtureCases || 0), 0);
+  const sourceTestBodyEvidenceCases = files.reduce((sum, file) => sum + (file.sourceTestBodyEvidenceCases || 0), 0);
+  const sourceFixtureDeclarationCount = files.reduce((sum, file) => sum + (file.sourceFixtureDeclarationCount || 0), 0);
+  const sourceLiteralFixtureValueCount = files.reduce((sum, file) => sum + (file.sourceLiteralFixtureValueCount || 0), 0);
   return {
     baseTestFiles: baseCount,
     headTestFiles: files.length,
@@ -236,6 +254,18 @@ function summarize(files, baseCount, changedCount) {
       ? Number((sourceContextSupportedCases / sourceContextDenominator * 100).toFixed(1))
       : 100,
     filesWithSourceContextMetadata: files.filter(file => (file.sourceContextSupportedCases || 0) > 0).length,
+    sourceFixtureDeclarationCases,
+    sourceFixtureDeclarationCoveragePercent: registrations
+      ? Number((sourceFixtureDeclarationCases / registrations * 100).toFixed(1))
+      : 100,
+    sourceLiteralFixtureEvidenceCases,
+    sourceLiteralFixtureEvidenceCoveragePercent: registrations
+      ? Number((sourceLiteralFixtureEvidenceCases / registrations * 100).toFixed(1))
+      : 100,
+    sourceSetupHookFixtureCases,
+    sourceTestBodyEvidenceCases,
+    sourceFixtureDeclarationCount,
+    sourceLiteralFixtureValueCount,
     parameterizedRegistrations: files.reduce((sum, file) => sum + (file.parameterizedRegistrations || 0), 0),
     sourceReadFailures: files.filter(file => file.adapter === 'source-unavailable').length,
     coveragePercent: files.length ? Number((count('FULL_AUTO') / files.length * 100).toFixed(1)) : 0
