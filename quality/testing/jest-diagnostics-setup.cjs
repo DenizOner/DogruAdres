@@ -14,6 +14,8 @@ function currentCase() {
   };
 }
 
+diagnostics.setTestContextResolver(currentCase);
+
 if (typeof nativeExpect === 'function') {
   // The same deterministic testcase identity is used by this matcher wrapper
   // and the reporter, so each assertion is traceable to its owning test.
