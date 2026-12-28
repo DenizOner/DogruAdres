@@ -264,7 +264,7 @@ export function parseReview(c) {
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
-      !validResolves(r.resolves)) return null
+      !/^[a-f0-9]{64}$/.test(r.request_key) || !validResolves(r.resolves)) return null
   const lines = c.body.split('\n')
   const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
   const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
@@ -516,6 +516,7 @@ function reviewStateResult(s) {
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.findingRegistry?.every(f => f.status !== 'OPEN') &&
     r.feedbackVersion === expectedFeedbackVersion && feedbackDispositionCoverage(s, r) &&
+    r.request_key === qualityRequestKey(s, 'review') && hasQualityRequest(s, 'review', r.request_key) &&
     r.learningRecord && r.reviewFingerprint === expectedFingerprint && r.independence !== 'NOT_INDEPENDENT'
   const passes = current.filter(validPass)
   const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
@@ -673,7 +674,8 @@ export function parseGapReportV4(c) {
       !['VERIFIED', 'FINDINGS', 'INCOMPLETE'].includes(r.learning_checkpoint) ||
       (r.learning_checkpoint_version !== 'NONE' && !/^[a-f0-9]{64}$/.test(r.learning_checkpoint_version)) ||
       (r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === 'NONE') ||
-      !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) || !validResolves(r.resolves)) return null
+      !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
+      !/^[a-f0-9]{64}$/.test(r.request_key) || !validResolves(r.resolves)) return null
   const registry = parseFindingRegistry(r.finding_registry, 'GAP')
   if (!registry) return null
   r.findingRegistry = registry
@@ -716,6 +718,7 @@ function gapStateResult(s) {
     r.required_proof === 'VERIFIED' && r.findings === 'none' && r.findingRegistry?.every(f => f.status !== 'OPEN') &&
     r.feedbackDispositions?.every(x => x.status !== 'awaiting-independent-confirmation') &&
     feedbackDispositionCoverage(s, r) &&
+    r.request_key === qualityRequestKey(s, 'gap') && hasQualityRequest(s, 'gap', r.request_key) &&
     r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciIsSettled &&
     r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi
   const passes = current.filter(validPass)
