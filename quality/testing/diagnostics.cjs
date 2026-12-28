@@ -705,7 +705,7 @@ function contextBindingEvidence(source,masked,start,end,scope){
   for(const part of parts){
    let left=part.start,right=part.end;
    while(left<right&&/\s/.test(masked[left]))left++;
-   while(right>left&&/\s/.test(masked[right-1]))right--;
+   while(right>left&&/\s/.test(source[right-1]))right--;
    if(left>=right)continue;
    const equals=contextFindTopLevelChar(masked,left,right,'=');
    const patternEnd=equals>=0?equals:right;
