@@ -15,8 +15,9 @@ test('captures real outer fixture and test-local inputs from transformed callbac
     "test('runtime scenario', async () => {",
     "  const request = { method: 'POST', body: { enabled: true } };",
     "  const response = { status: 201 };",
+    "  const { payload: requestPayload, actor } = { payload: { accepted: true }, actor: { role: 'seller' } };",
     "  await Promise.resolve();",
-    "  return response.status + (request.body.enabled ? 1 : 0);",
+    "  return response.status + (request.body.enabled ? 1 : 0) + (requestPayload.accepted && actor.role === 'seller' ? 0 : 1);",
     "});"
   ].join('\n');
   const transformed = transformer.instrumentTestSource(source, '/repo/runtime.test.mjs');
@@ -52,6 +53,8 @@ test('captures real outer fixture and test-local inputs from transformed callbac
   assert.deepEqual(entry.bindings.fixture, { id: 'fixture-955', state: 'ready' });
   assert.ok(locals.some(record => record.bindings.request?.body?.enabled === true));
   assert.ok(locals.some(record => record.bindings.response?.status === 201));
+  assert.ok(locals.some(record => record.bindings.requestPayload?.accepted === true));
+  assert.ok(locals.some(record => record.bindings.actor?.role === 'seller'));
 });
 
 test('does not rewrite expression-bodied callbacks or test-like comments', () => {
