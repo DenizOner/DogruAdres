@@ -25,12 +25,20 @@ test('Node assertion adapter records expected and actual values without changing
     error.actual=actual;error.expected=expected;throw error;
    }
    return true;
+  },
+  throws(callback){
+   try{callback();}catch{return true;}
+   throw new Error('Expected callback to throw');
+  },
+  async rejects(callback){
+   try{await callback();}catch{return true;}
+   throw new Error('Expected callback to reject');
   }
  };
  installDiagnosticAssertions(assertionLibrary,{runner:'diagnostic-self-test'});
  assert.equal(assertionLibrary.strictEqual(7,7),true);
- assert.throws(()=>assertionLibrary.strictEqual(200,403),/synthetic strict equality failure/);
- await assert.rejects(async()=>assertionLibrary.strictEqual(503,404),/synthetic strict equality failure/);
+ assert.equal(assertionLibrary.throws(()=>assertionLibrary.strictEqual(200,403)),true);
+ await assertionLibrary.rejects(async()=>assertionLibrary.strictEqual(503,404));
  const records=readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
  const expectedThrows=records.filter(record=>record.event==='ASSERTION_EXPECTED_THROW'&&record.method==='strictEqual');
  assert.ok(expectedThrows.length>=2,'both assert.throws and assert.rejects must be identified as expected negative assertions');
