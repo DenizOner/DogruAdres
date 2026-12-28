@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -97,7 +97,7 @@ function requestComment(s, stage, id) {
   return { id, body: QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->\n@codex review\n' +
       'Complete the requested read-only ' + stage + ' audit and post the exact structured receipt as a new PR comment.',
     created_at:early, updated_at:early,
-    user:{ login:'github-actions[bot]', type:'Bot' }, author_association:'NONE' }
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID }, author_association:'NONE' }
 }
 function sourceSnapshot() {
   return { pr:1, head, base, main:base, baseRef:'main', behind:0, state:'OPEN', draft:false,
@@ -156,6 +156,51 @@ const restampGap = s => {
 }
 const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return restampGap(s) }
 function blocked(s, id) { assert.ok(evaluate(s).failures.includes(id), id) }
+
+test('orchestration request and single status receipts are authenticated and exact-HEAD bound', () => {
+  const s = sourceSnapshot()
+  const reviewKey = qualityRequestKey(s, 'review')
+  const gapKey = qualityRequestKey(s, 'gap')
+  assert.notEqual(reviewKey, gapKey)
+  const request = requestComment(s, 'review', 90)
+  assert.equal(parseQualityRequestComment(request).requestKey, reviewKey)
+  assert.equal(hasQualityRequest({ ...s, comments:[request] }, 'review', reviewKey), true)
+  assert.equal(parseQualityRequestComment({ ...request, user:{ login:'github-actions[bot]', type:'Bot', id:1 } }), null)
+  const stale = { ...s, head:'c'.repeat(40) }
+  assert.notEqual(qualityRequestKey(stale, 'review'), reviewKey)
+
+  const status = {
+    schema:'DA-PR-QUALITY-STATE-v1', pr:s.pr, head:s.head, base:s.base,
+    phase:'WAITING_FOR_REVIEW', updatedAt:late, checkRunId:123
+  }
+  const body = buildQualityStatusComment(status,
+    '## PR Quality Automation\n- Current stage: waiting for independent review.')
+  const commentRecord = {
+    id:91, body, updated_at:late,
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID }
+  }
+  assert.deepEqual(parseQualityStatusComment(commentRecord), status)
+  assert.equal(parseQualityStatusComment({ ...commentRecord, user:{ login:'maintainer', type:'User' } }), null)
+  assert.equal(parseQualityStatusComment({ ...commentRecord, body:body.replace(status.head, 'c'.repeat(40)) })?.head, 'c'.repeat(40))
+  assert.equal(qualityControlComment(commentRecord), true)
+  assert.equal(qualityControlComment(request), true)
+})
+
+test('request retries are bounded per cycle and agent outputs do not mutate feedback identity', () => {
+  const s = sourceSnapshot()
+  const before = feedbackSourceInventory(s).feedbackVersion
+  s.inline.push({
+    id:501, body:'Codex finding output should be reconciled through its audit receipt, not self-invalidate its request.',
+    created_at:late, updated_at:late,
+    user:{ login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID },
+    author_association:'NONE'
+  })
+  assert.equal(feedbackSourceInventory(s).feedbackVersion, before)
+  const request = requestComment(sourceSnapshot(), 'review', 90)
+  assert.equal(parseQualityRequestComment(request).attempt, 1)
+  const maxed = { ...request, body:request.body.replace('"attempt":1','"attempt":4') }
+  assert.equal(parseQualityRequestComment(maxed), null)
+})
 
 test('canonical snapshot exposes the same feedbackVersion as its paired feedback inventory', () => {
   const s = snapshot()
