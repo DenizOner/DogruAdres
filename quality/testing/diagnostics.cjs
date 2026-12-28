@@ -1259,6 +1259,28 @@ function appendRecord(event,fields={},options={}){
   };
  }
  const safeFields=snapshot(fields);
+ // Keep semantic lists as JSON arrays so consumers can use array operations.
+ // Arbitrary payload arrays remain size-bounded snapshot descriptors.
+ const preserveArray=(target,source,key,limit=100)=>{
+  if(!target||!source||!Array.isArray(source[key]))return;
+  target[key]=source[key].slice(0,limit).map(item=>snapshot(item));
+  if(source[key].length>limit)target[key+'Omitted']=source[key].length-limit;
+ };
+ preserveArray(safeFields,fields,'reportMissingSections',100);
+ preserveArray(safeFields,fields,'callbackParameterNames',100);
+ preserveArray(safeFields,fields,'outerBindingNames',100);
+ preserveArray(safeFields,fields,'suiteScopeIds',100);
+ preserveArray(safeFields,fields,'unavailableBindings',100);
+ for(const section of ['initialState','inputData','metadata']){
+  const sourceSection=fields[section],targetSection=safeFields[section];
+  if(!sourceSection||typeof sourceSection!=='object'||!targetSection||typeof targetSection!=='object')continue;
+  for(const key of ['hookFixtureBindings','fixtureBindingCheckpoints','callbackParameterNames','outerBindingNames','suiteScopeIds','parameterNames','reportMissingSections']){
+   preserveArray(targetSection,sourceSection,key,100);
+  }
+  if(sourceSection.callbackArgumentCapture&&targetSection.callbackArgumentCapture){
+   preserveArray(targetSection.callbackArgumentCapture,sourceSection.callbackArgumentCapture,'parameterNames',100);
+  }
+ }
  // Keep per-test gate sequences as JSON arrays so consumers can iterate them.
  if(Array.isArray(fields.intermediateGateResults)){
   safeFields.intermediateGateResults=fields.intermediateGateResults.slice(0,500).map(item=>snapshot(item));
