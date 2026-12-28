@@ -199,7 +199,7 @@ export function qualityRequestKey(s, stage) {
   if (stage === 'review') identity.reviewFingerprint = reviewDiffFingerprint(s)
   else {
     identity.ciEvidenceFingerprint = ciEvidenceFingerprint(s.ci)
-    identity.learningCheckpointVersion = learningCheckpointVersion(s.body) ?? 'NONE'
+    identity.learningCheckpointVersion = currentFinalLearningCheckpoint(s)?.version ?? 'NONE'
   }
   return digest(identity)
 }
