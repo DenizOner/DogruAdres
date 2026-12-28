@@ -257,34 +257,87 @@ function isParameterizedRegistration(masked, sourceLine) {
   return false;
 }
 
+function maskPythonNonCode(source) {
+  const chars = String(source).split('');
+  let state = 'code', quote = '', triple = false;
+  for (let index = 0; index < chars.length; index++) {
+    const character = chars[index], next = chars[index + 1], third = chars[index + 2];
+    if (state === 'code') {
+      if (character === '#') {
+        chars[index] = ' ';
+        state = 'comment';
+      } else if (character === '"' || character === "'") {
+        quote = character;
+        triple = next === quote && third === quote;
+        chars[index] = ' ';
+        if (triple) {
+          chars[index + 1] = chars[index + 2] = ' ';
+          index += 2;
+        }
+        state = 'string';
+      }
+    } else if (state === 'comment') {
+      if (character === '\n') state = 'code';
+      else chars[index] = ' ';
+    } else if (state === 'string') {
+      if (character === '\\') {
+        chars[index] = ' ';
+        if (next !== undefined && next !== '\n') chars[++index] = ' ';
+      } else if (character === quote && (!triple || (next === quote && third === quote))) {
+        chars[index] = ' ';
+        if (triple) {
+          chars[index + 1] = chars[index + 2] = ' ';
+          index += 2;
+        }
+        state = 'code';
+        triple = false;
+      } else if (character !== '\n') {
+        chars[index] = ' ';
+      }
+    }
+  }
+  return chars.join('');
+}
+
 export function pythonMethods(source) {
-  const lines = String(source).split(/\r?\n/);
+  const originalLines = String(source).split(/\r?\n/);
+  // Python test-looking definitions inside triple-quoted source fixtures or
+  // comments are examples, not executable unittest methods.
+  const maskedLines = maskPythonNonCode(source).split(/\r?\n/);
   const methods = [];
-  for (let index = 0; index < lines.length; index++) {
-    const match = lines[index].match(/^(\s*)def\s+(test_[A-Za-z0-9_]+)\s*\(/);
+  for (let index = 0; index < maskedLines.length; index++) {
+    const match = maskedLines[index].match(/^(\s*)def\s+(test_[A-Za-z0-9_]+)\s*\(/);
     if (!match) continue;
     const indent = match[1].length;
     let end = index + 1;
-    while (end < lines.length) {
-      const line = lines[end];
+    while (end < maskedLines.length) {
+      const line = maskedLines[end];
       if (line.trim() && line.match(/^\s*/)[0].length <= indent) break;
       end++;
     }
+    const body = maskedLines.slice(index, end).join('\n');
     methods.push({
       name: match[2],
       line: index + 1,
-      hasContext: /report_test_context\s*\(/.test(lines.slice(index, end).join('\n')),
-      hasInitialState: /initial_state\s*=/.test(lines.slice(index, end).join('\n')),
-      hasInputData: /input_data\s*=/.test(lines.slice(index, end).join('\n')),
-      hasGateResults: /gate_results\s*=/.test(lines.slice(index, end).join('\n')),
-      hasExpected: /expected\s*=/.test(lines.slice(index, end).join('\n')),
-      hasActual: /actual\s*=/.test(lines.slice(index, end).join('\n'))
+      sourceLine: originalLines[index],
+      hasContext: /report_test_context\s*\(/.test(body),
+      hasInitialState: /initial_state\s*=/.test(body),
+      hasInputData: /input_data\s*=/.test(body),
+      hasGateResults: /gate_results\s*=/.test(body),
+      hasExpected: /expected\s*=/.test(body),
+      hasActual: /actual\s*=/.test(body)
     });
   }
   return methods;
 }
 
-function addedPythonMethods(diff) {
+function addedPythonMethods(diff, source = null) {
+  if (typeof source === 'string') {
+    const addedLines = addedLineNumbers(diff);
+    return pythonMethods(source)
+      .filter(method => addedLines.has(method.line))
+      .map(method => method.name);
+  }
   return String(diff).split('\n')
     .filter(line => line.startsWith('+') && !line.startsWith('+++'))
     .map(line => line.slice(1).match(/^\s*def\s+(test_[A-Za-z0-9_]+)\s*\(/)?.[1])
@@ -295,7 +348,7 @@ export function validateTestSource(path, source, diff = null) {
   const effectiveDiff = diff ?? String(source).split('\n').map(line => '+' + line).join('\n');
   const issues = [];
   const isPython = /\.py$/i.test(path);
-  const addedCases = isPython ? addedPythonMethods(effectiveDiff) : [];
+  const addedCases = isPython ? addedPythonMethods(effectiveDiff, source) : [];
 
   if (isPython) {
     const methods = pythonMethods(source);
