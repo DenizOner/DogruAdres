@@ -139,6 +139,21 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
     ...overrides
   }, id, stamp)
 }
+function latestGapComment(s) {
+  return [...(s.comments ?? [])]
+    .filter(c => /^TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
+    .sort((a, b) => Date.parse(a.updated_at ?? a.created_at ?? 0) -
+      Date.parse(b.updated_at ?? b.created_at ?? 0))
+    .at(-1) ?? null
+}
+function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
+  const current = latestGapComment(s)
+  if (!current) throw new Error('Fixture has no GAP receipt to update')
+  const updatedAt = stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString()
+  const replacement = gapFor(s, overrides, current.id, updatedAt)
+  s.comments[s.comments.indexOf(current)] = replacement
+  return replacement
+}
 function ciFixture() {
   const contexts = [...RULESET_REQUIRED_CONTEXTS]
   const checkNames = [...new Set([
@@ -340,7 +355,7 @@ test('final learning precedes GAP and GAP binds the exact checkpoint digest', ()
   assert.ok(checkpointVersion)
   restampGap(s)
   assert.equal(analysisContext(s).evidenceVersion, boundEvidence)
-  const report = parseGapReportV4(s.comments[1])
+  const report = parseGapReportV4(latestGapComment(s))
   assert.equal(report.learning_checkpoint, 'VERIFIED')
   assert.equal(report.learning_checkpoint_version, checkpointVersion)
   assert.deepEqual(evaluate(s).failures, [])
@@ -401,7 +416,7 @@ test('feedback and GAP fingerprints evaluate without recursive inventory calls',
   assert.match(inventory.feedbackVersion, /^[a-f0-9]{64}$/)
   assert.equal(gapFeedbackVersion(s), gapVersion,
     'GAP receipts and learning-slot changes must not self-invalidate the feedback fingerprint')
-  const gapReceipt = inventory.items.find(item => item.key === 'conversation:' + s.comments[1].id)
+  const gapReceipt = inventory.items.find(item => item.key === 'conversation:' + latestGapComment(s).id)
   assert.equal(gapReceipt.category, 'AUDIT_RECORD')
   assert.equal(gapReceipt.automaticDisposition.status, 'informational')
 })
@@ -420,7 +435,7 @@ test('GAP v2 bindings: feedback or CI change invalidates, posting GAP does not',
   // Settled-CI requirement: pending check blocks GAP acceptance even with matching fingerprints.
   const pending = good()
   pending.ci = { ...pending.ci, checks: [...pending.ci.checks, { id: 99, app: 1, name: 'extra', status: 'in_progress', conclusion: null, started: late, completed: null }] }
-  pending.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(pending), ciEvidenceFingerprint: ciEvidenceFingerprint(pending.ci) })
+  pending.comments.push(gapFor(pending, {}, 108, late))
   blocked(pending, 'PR-GAP-01')
   // Feedback change after GAP invalidates it.
   const drifted = good()
@@ -870,20 +885,21 @@ test('GAP diagnostics explain each report binding and failure reason', () => {
   const s = good()
   const passed = gapStateDiagnostics(s)
   assert.equal(passed.valid, true)
-  assert.equal(passed.reportCount, 1)
-  assert.equal(passed.reports[0].schema, 'TASK-GAP-AUDIT-v4')
-  assert.equal(passed.reports[0].feedbackMatches, true)
-  assert.equal(passed.reports[0].ciFingerprintMatches, true)
-  assert.equal(passed.reports[0].learningCheckpointMatches, true)
-  assert.equal(passed.reports[0].resolvedByCommentId, null)
-  s.comments[1].body = s.comments[1].body.replace(/feedbackVersion: [a-f0-9]{64}/,
+  assert.equal(passed.reportCount, 2, 'both the original and checkpoint-bound reports are retained')
+  const current = passed.reports.at(-1)
+  assert.equal(current.schema, 'TASK-GAP-AUDIT-v4')
+  assert.equal(current.feedbackMatches, true)
+  assert.equal(current.ciFingerprintMatches, true)
+  assert.equal(current.learningCheckpointMatches, true)
+  assert.equal(current.resolvedByCommentId, null)
+  latestGapComment(s).body = latestGapComment(s).body.replace(/feedbackVersion: [a-f0-9]{64}/,
     'feedbackVersion: ' + '0'.repeat(64))
   const failed = gapStateDiagnostics(s)
   assert.equal(failed.valid, false)
   assert.ok(failed.reasonCodes.includes('GAP_FEEDBACK_VERSION_MISMATCH'))
-  assert.equal(failed.reports[0].feedbackMatches, false)
-  assert.ok(failed.reports[0].commentId)
-  assert.ok(failed.reports[0].version)
+  assert.equal(failed.reports.at(-1).feedbackMatches, false)
+  assert.ok(failed.reports.at(-1).commentId)
+  assert.ok(failed.reports.at(-1).version)
 })
 
 test('an unavailable optional Codecov status does not affect settled CI or final audit', () => {
@@ -909,7 +925,7 @@ test('learning follows review feedback; GAP separately binds the checkpoint dige
     const s = good(); change(s); blocked(s, 'PR-READY-08')
   }
   const changedGap = good()
-  changedGap.comments[1].body = changedGap.comments[1].body.replace('learning_checkpoint: VERIFIED', 'learning_checkpoint: FINDINGS')
+  latestGapComment(changedGap).body = latestGapComment(changedGap).body.replace('learning_checkpoint: VERIFIED', 'learning_checkpoint: FINDINGS')
   blocked(changedGap, 'PR-GAP-01')
   const s = snapshot(); blocked(s, 'PR-READY-08')
   assert.deepEqual(evaluate(s, { requireLearning:false }).failures, ['PR-GAP-01'])
@@ -1493,7 +1509,7 @@ test('presentation-only status comments do not churn feedback/evidence; substant
 
 test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
   const s = good()
-  const gapComment = s.comments[1]
+  const gapComment = latestGapComment(s)
   gapComment.body = gapComment.body.split('\n')
     .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:']
       .some(prefix => line.startsWith(prefix)))
@@ -2200,8 +2216,8 @@ test('final check accepts UNVERIFIED review and GAP identity; confirmed same-exe
     independence: 'UNVERIFIED'
   })
   restampGap(s)
-  const currentGap = s.comments[1]
-  s.comments[1] = gapFor(s, {
+  const currentGap = latestGapComment(s)
+  updateLatestGapComment(s, {
     writer_session_ids: 'UNVERIFIED',
     reviewer_session_id: '',
     reviewer_provenance: 'UNKNOWN',
@@ -2242,10 +2258,10 @@ test('final check accepts UNVERIFIED review and GAP identity; confirmed same-exe
 
 test('GAP gate: only a positively identified same execution blocks; UNVERIFIED identity is informational', () => {
   const same = good()
-  same.comments[1] = gapFor(same, { writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
+  updateLatestGapComment(same, { writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
   blocked(same, 'PR-GAP-01')
   const distinct = good()
-  distinct.comments[1] = gapFor(distinct, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  updateLatestGapComment(distinct, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(distinct, { requireLearning: false }).failures.includes('PR-GAP-01'))
   for (const fields of [
     { writer_session_ids: '', reviewer_session_id: '', independence: 'UNVERIFIED' },
@@ -2255,27 +2271,27 @@ test('GAP gate: only a positively identified same execution blocks; UNVERIFIED i
       reviewer_provenance: 'UNKNOWN', independence: 'VERIFIED' }
   ]) {
     const unverified = good()
-    unverified.comments[1] = gapFor(unverified, fields)
+    updateLatestGapComment(unverified, fields)
     assert.ok(!evaluate(unverified, { requireLearning: false }).failures.includes('PR-GAP-01'))
-    assert.equal(parseGapReportV4(unverified.comments[1]).independence, 'UNVERIFIED')
+    assert.equal(parseGapReportV4(latestGapComment(unverified)).independence, 'UNVERIFIED')
   }
   const omitted = good()
-  omitted.comments[1] = gapFor(omitted)
-  omitted.comments[1].body = omitted.comments[1].body.split('\n')
+  updateLatestGapComment(omitted)
+  latestGapComment(omitted).body = latestGapComment(omitted).body.split('\n')
     .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:'].some(prefix => line.startsWith(prefix)))
     .join('\n')
   assert.ok(!evaluate(omitted, { requireLearning: false }).failures.includes('PR-GAP-01'))
-  const parsedOmitted = parseGapReportV4(omitted.comments[1])
+  const parsedOmitted = parseGapReportV4(latestGapComment(omitted))
   assert.equal(parsedOmitted.independence, 'UNVERIFIED')
 })
 test('GAP gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
   const s = good()
-  s.comments[1] = gapFor(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
-  s.comments[1].body = s.comments[1].body.split('\n')
+  updateLatestGapComment(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  latestGapComment(s).body = latestGapComment(s).body.split('\n')
     .filter(line => !line.startsWith('reviewer_provenance:'))
     .join('\n')
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
-  assert.equal(parseGapReportV4(s.comments[1]).independence, 'UNVERIFIED')
+  assert.equal(parseGapReportV4(latestGapComment(s)).independence, 'UNVERIFIED')
 })
 
 test('review gate: malformed reviewer identity is UNVERIFIED and non-blocking', () => {
@@ -2294,13 +2310,13 @@ test('review gate: reviewer description in separate provenance field with clean 
 })
 test('GAP gate: malformed reviewer identity is UNVERIFIED and non-blocking', () => {
   const s = good()
-  s.comments[1] = gapFor(s, { writer_session_ids: 'writer-session',
+  updateLatestGapComment(s, { writer_session_ids: 'writer-session',
     reviewer_session_id: 'writer-session https://ci.example.com/exec/123',
     independence: 'UNVERIFIED' })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 test('gap gate: distinct opaque sessions pass PR-GAP-01', () => {
-  const s = good(); s.comments[1] = gapFor(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  const s = good(); updateLatestGapComment(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 
@@ -3294,7 +3310,7 @@ test('GAP report validator accepts a fully bound current GAP PASS', () => {
   const s = snapshot()
   const finalRecord = makeRecord(s, analyzed(s), 'final')
   s.body = writeSlot(s.body, finalRecord)
-  const priorGapVersion = version(s.comments[1])
+  const priorGapVersion = version(latestGapComment(s))
   const body = gapFor(s, { resolves: priorGapVersion }, 10, late).body
   const result = validateGapReportBody(s, body, late)
   assert.equal(result.valid, true, JSON.stringify(result.errors))
