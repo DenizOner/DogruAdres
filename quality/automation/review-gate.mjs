@@ -141,7 +141,7 @@ export function feedbackSourceInventory(s) {
       // inventory; they are reconciled separately by receipt_version.
       const malformedTaskReply = !trustedReceipt && taskBoundAuditReply(c, s)
       if (bot(c) || presentationOnlyStatusComment(c) || qualityControlComment(c) ||
-          trustedReceipt && false || malformedTaskReply || commandOnly) continue
+          malformedTaskReply || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
