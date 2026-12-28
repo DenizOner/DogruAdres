@@ -369,3 +369,86 @@ test('captures persistent beforeAll suite fixtures for every testcase in the sui
     assert.equal(terminal.initialState.fixtureStateCapture.runtimeValuesCaptured, true);
   }
 });
+
+
+test('captures synchronous and asynchronous expression-bodied setup hook fixtures', async t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'verify expression-bodied setup hook fixture capture' },
+    inputData: { syntheticCaseId: 'expression-hook-fixture-955' },
+    intermediateGateResults: [],
+    expected: { beforeEach: 'captured', beforeAll: 'captured-after-resolution' },
+    actual: { beforeEach: 'captured', beforeAll: 'captured-after-resolution' }
+  });
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the shared runner must configure machine-readable diagnostics');
+
+  const source = [
+    "describe('expression-bodied setup hooks', () => {",
+    "  let shared;",
+    "  let perTest;",
+    "  beforeAll(async () => shared = await Promise.resolve({ id: 'expression-before-all-955' }));",
+    "  beforeEach(() => perTest = { id: 'expression-before-each-955' });",
+    "  test('reads both expression hook fixtures', (t) => {",
+    "    assert.equal(shared.id, 'expression-before-all-955');",
+    "    assert.equal(perTest.id, 'expression-before-each-955');",
+    "    return { shared: shared.id, perTest: perTest.id };",
+    "  });",
+    "});"
+  ].join('\n');
+
+  const transformed = transformer.instrumentTestSource(source, '/repo/expression-hooks.test.mjs');
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.callbacks, 1);
+  assert.equal(transformed.hooks, 2);
+  assert.ok(transformed.hookCaptures >= 4, 'each expression hook must emit entry and terminal fixture snapshots');
+
+  const registrations = [], hooks = [];
+  const diagnosticTest = diagnostics.createDiagnosticTest(
+    (name, callback) => registrations.push({ name, callback }),
+    { runner: 'expression-hook-regression', testFile: '/repo/expression-hooks.test.mjs' }
+  );
+  const sandbox = {
+    test: diagnosticTest,
+    describe(_name, callback) { callback(); },
+    beforeAll(callback) { hooks.push({ name: 'beforeAll', callback }); },
+    beforeEach(callback) { hooks.push({ name: 'beforeEach', callback }); },
+    Promise,
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: diagnostics
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/expression-hooks.test.mjs' });
+
+  const beforeAll = hooks.find(hook => hook.name === 'beforeAll');
+  const beforeEach = hooks.find(hook => hook.name === 'beforeEach');
+  assert.ok(beforeAll && beforeEach);
+  await beforeAll.callback();
+  const frameworkContext = { name: 'reads both expression hook fixtures' };
+  await beforeEach.callback(frameworkContext);
+  const result = await registrations[0].callback(frameworkContext);
+  assert.deepEqual({ ...result }, {
+    shared: 'expression-before-all-955',
+    perTest: 'expression-before-each-955'
+  });
+
+  const records = readFileSync(output, 'utf8')
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  const terminal = records.findLast(record =>
+    record.event === 'TEST_CASE_PASS' &&
+    record.runner === 'expression-hook-regression' &&
+    record.testName === 'reads both expression hook fixtures'
+  );
+  assert.ok(terminal, 'the testcase must emit a terminal record');
+  assert.ok(terminal.initialState.hookFixtureBindings.some(item =>
+    item.phase === 'HOOK_EXIT' &&
+    item.hookName === 'beforeAll' &&
+    item.capturedBindings.shared.value.id === 'expression-before-all-955'
+  ));
+  assert.ok(terminal.initialState.hookFixtureBindings.some(item =>
+    item.phase === 'HOOK_EXIT' &&
+    item.hookName === 'beforeEach' &&
+    item.capturedBindings.perTest.value.id === 'expression-before-each-955'
+  ));
+  assert.equal(terminal.initialState.fixtureStateCapture.runtimeValuesCaptured, true);
+  assert.equal(terminal.initialState.fixtureStateCapture.hookFixtureCaptureCount, 2);
+});
