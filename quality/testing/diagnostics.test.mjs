@@ -237,7 +237,12 @@ test('framework matcher gates are merged into reporter-owned terminal testcase r
   assert.deepEqual(gate.expected, { status: 'ready' });
   assert.deepEqual(gate.actual, { status: 'ready' });
   assert.equal(terminal.scenario.name, 'declared payment readiness scenario');
-  assert.deepEqual(terminal.inputData, { action: 'confirm', paymentId: 'synthetic-payment-1' });
+  assert.equal(terminal.inputData.action, 'confirm');
+  assert.equal(terminal.inputData.paymentId, 'synthetic-payment-1');
+  assert.equal(terminal.inputData.observedGateInputs.length, 1);
+  assert.equal(terminal.inputData.observedGateInputs[0].gate, 'assertion:toEqual');
+  assert.deepEqual(terminal.inputData.observedGateInputs[0].expected, { status: 'ready' });
+  assert.deepEqual(terminal.inputData.observedGateInputs[0].actual, { status: 'ready' });
   assert.equal(terminal.diagnosticSummary.assertionCount, 1);
   diagnostics.setTestContextResolver(null);
 });
