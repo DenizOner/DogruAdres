@@ -393,15 +393,17 @@ function localDeclarations(masked, body) {
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
     const start = match.index;
     if (start <= body.start || start >= body.end) continue;
-    const keyword = match[0];
-    const patternStart = start + keyword.length;
-    const assignment = findTopLevelAssignment(masked, patternStart, body.end);
-    if (assignment < 0) continue;
-    const names = patternBindingNames(masked, patternStart, assignment)
-      .filter(name => /^[A-Za-z_$][\w$]*$/.test(name) && !name.startsWith('__daScenario'));
-    if (!names.length) continue;
+    const patternStart = start + match[0].length;
     const end = statementEnd(masked, start, body.end);
-    output.push({ end, names });
+    const names = [];
+    for (const [segmentStart, segmentEnd] of splitTopLevel(masked, patternStart, end)) {
+      const assignment = findTopLevelAssignment(masked, segmentStart, segmentEnd);
+      if (assignment < 0) continue;
+      names.push(...patternBindingNames(masked, segmentStart, assignment));
+    }
+    const uniqueNames = [...new Set(names)]
+      .filter(name => /^[A-Za-z_$][\w$]*$/.test(name) && !name.startsWith('__daScenario'));
+    if (uniqueNames.length) output.push({ end, names: uniqueNames });
     pattern.lastIndex = end;
   }
   return output;
