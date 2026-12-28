@@ -745,7 +745,7 @@ test('adverse reports require explicit exact-version reconciliation; edits inval
   s.comments.push(reviewFor(s, { resolves:version(negative), findings:'none',
     finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
-      resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 5, late))
+      resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 6, late))
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
   negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
 })
