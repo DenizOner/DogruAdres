@@ -414,7 +414,7 @@ function reviewState(s) {
   return reviewStateResult(s).versions
 }
 
-// Final per-PR GAP audit (TASK-GAP-AUDIT-v1). Codex is optional feedback and
+// Final per-PR GAP audit (TASK-GAP-AUDIT-v4). Codex is optional feedback and
 // never a merge gate; GAP PASS from a genuinely separate read-only execution
 // is required at the final `check` stage (failure id PR-GAP-01).
 const gapFields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport',
@@ -450,8 +450,8 @@ export function parseGapReportV2(c) {
   return r
 }
 // TASK-GAP-AUDIT-v3: v2 fields plus explicit session-ID fields
-// (writer_session_ids / reviewer_session_id / reviewer_provenance). v1-v3
-// reports remain historical evidence; only v4 authorizes a new GAP PASS.
+// (writer_session_ids / reviewer_session_id / reviewer_provenance). v1/v2
+// reports do not authorize a new merge under the v4 gate.
 export function parseGapReportV3(c) {
   if (!trusted(c) || !gap3Like(c) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'TASK-GAP-AUDIT-v3' }
