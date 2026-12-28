@@ -305,7 +305,7 @@ function suiteScopeIds(suites, offset) {
   return scopes;
 }
 
-function declarationBindingNames(masked, body) {
+function declarationBindingNames(masked, body, includeAll = false) {
   const names = new Set();
   const pattern = /\b(?:const|let|var)\b/g;
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
@@ -316,21 +316,21 @@ function declarationBindingNames(masked, body) {
     const declarationEnd = statementEnd(masked, start, body.end);
     const patternEnd = assignment >= 0 ? assignment : declarationEnd;
     for (const name of patternBindingNames(masked, patternStart, patternEnd)) {
-      if (RELEVANT_BINDING.test(name)) names.add(name);
+      if (includeAll || RELEVANT_BINDING.test(name)) names.add(name);
     }
     pattern.lastIndex = Math.max(patternStart, declarationEnd);
   }
   return [...names].slice(0, 40);
 }
 
-function nearbyBindings(source, offset) {
+function nearbyBindings(source, offset, includeAll = false) {
   const line = source.slice(0, offset).split(/\r?\n/).length - 1;
   const lines = source.split(/\r?\n/);
   const windowText = lines.slice(Math.max(0, line - 90), Math.min(lines.length, line + 120)).join('\n');
   const names = [];
   for (const match of windowText.matchAll(/\b(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/g)) {
     const name = match[1];
-    if (RELEVANT_BINDING.test(name) && !names.includes(name)) names.push(name);
+    if ((includeAll || RELEVANT_BINDING.test(name)) && !names.includes(name)) names.push(name);
     if (names.length >= 30) break;
   }
   return names;
@@ -497,12 +497,12 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
   const insertions = [];
   let localCaptures = 0, hookCaptures = 0;
 
-  const scopeNames = (offset, nearby) => {
+  const scopeNames = (offset, nearby, includeAll = false) => {
     const names = new Set(nearby);
     for (const suite of suites.filter(item => item.body.start < offset && item.body.end > offset)) {
-      for (const name of declarationBindingNames(masked, suite.body)) names.add(name);
+      for (const name of declarationBindingNames(masked, suite.body, includeAll)) names.add(name);
     }
-    return [...names].filter(name => RELEVANT_BINDING.test(name)).slice(0, 30);
+    return [...names].filter(name => includeAll || RELEVANT_BINDING.test(name)).slice(0, 40);
   };
 
   const hookScopes = hooks.map(hook => ({
@@ -561,7 +561,9 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
       suiteScopeIds: hook.suiteScopeIds,
       callbackParameterNames: hook.body.parameters || []
     };
-    const outer = scopeNames(hook.index, nearbyBindings(source, hook.index));
+    // Setup hooks must capture all declared outer fixtures, including names
+    // such as "shared" or "perTest" that do not match the legacy relevance heuristic.
+    const outer = scopeNames(hook.index, nearbyBindings(source, hook.index, true), true);
     const localNames = [];
     const entryNames = [...new Set([...outer, ...metadata.callbackParameterNames])];
     if (hook.expressionBody) {
