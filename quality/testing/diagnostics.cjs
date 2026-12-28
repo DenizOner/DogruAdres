@@ -853,6 +853,14 @@ function attachHookFixture(context,item){
  pushBounded(inputs,item);
  context.hookFixtureCaptureCount=(context.hookFixtureCaptureCount||0)+1;
  context.fixtureStateRuntimeCaptured=true;
+ if(context.sourceContext?.fixtureStateCapture){
+  context.sourceContext.fixtureStateCapture={
+   ...context.sourceContext.fixtureStateCapture,
+   status:'RUNTIME_CAPTURED',
+   runtimeValuesCaptured:true,
+   hookFixtureCaptureCount:context.hookFixtureCaptureCount
+  };
+ }
  return true;
 }
 function takePendingHookFixtures(metadata,skipHookNamesByScope=new Map()){
@@ -886,7 +894,8 @@ function takePendingHookFixtures(metadata,skipHookNamesByScope=new Map()){
 function captureScenarioBindings(metadata={},bindingGetters={}){
  const phase=metadata.phase||'CALLBACK_ENTRY';
  let context=storage.getStore(),resolved={};
- if(!context&&typeof defaultTestContextResolver==='function'){
+ const suiteLevelSetup=phase.startsWith('HOOK_')&&/^beforeAll(?:\.|$)/.test(String(metadata.hookName||''));
+ if(!context&&!suiteLevelSetup&&typeof defaultTestContextResolver==='function'){
   try{resolved=defaultTestContextResolver()||{};}catch(error){
    appendRecord('TEST_CONTEXT_RESOLVER_ERROR',{status:'WARN',error:serializeError(error)});
   }
@@ -1036,9 +1045,15 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
   const pending=takePendingHookFixtures(metadata,matchedHookNamesByScope);
   correlatedHooks.push(...pending.fixtures);
   if(correlatedHooks.length){
-   initial.hookFixtureBindings=correlatedHooks;
-   input.hookFixtureBindings=correlatedHooks;
+   const existingInitial=initial.hookFixtureBindings||[];
+   const existingInput=input.hookFixtureBindings||[];
+   initial.hookFixtureBindings=[...existingInitial,...correlatedHooks];
+   input.hookFixtureBindings=[...existingInput,...correlatedHooks];
   }
+  const totalHookFixtureCaptures=Math.max(
+   context.hookFixtureCaptureCount||0,
+   initial.hookFixtureBindings?.length||0
+  );
   if(pending.ambiguous.length){
    initial.hookFixtureCaptureWarnings=pending.ambiguous;
    input.hookFixtureCaptureWarnings=pending.ambiguous;
@@ -1046,11 +1061,11 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
   initial.fixtureBindings=capturedBindings;
   initial.fixtureStateCapture={
    ...(initial.fixtureStateCapture||context.sourceContext?.fixtureStateCapture||{}),
-   status:Object.keys(capturedBindings).length||correlatedHooks.length?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
-   runtimeValuesCaptured:Object.keys(capturedBindings).length>0||correlatedHooks.length>0,
+   status:Object.keys(capturedBindings).length||totalHookFixtureCaptures?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
+   runtimeValuesCaptured:Object.keys(capturedBindings).length>0||totalHookFixtureCaptures>0,
    capturedBindingCount:Object.keys(capturedBindings).length,
    unavailableBindingCount:unavailableBindings.length,
-   hookFixtureCaptureCount:correlatedHooks.length,
+   hookFixtureCaptureCount:totalHookFixtureCaptures,
    hookFixtureCaptureWarnings:pending.ambiguous.length,
    sourceLine:metadata.sourceLine
   };
@@ -1078,7 +1093,7 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
     unavailableBindingCount:unavailableBindings.length
    };
   }
-  context.fixtureStateRuntimeCaptured=Object.keys(capturedBindings).length>0||correlatedHooks.length>0;
+  context.fixtureStateRuntimeCaptured=Object.keys(capturedBindings).length>0||totalHookFixtureCaptures>0;
  }else{
   const checkpoints=initial.fixtureBindingCheckpoints||(initial.fixtureBindingCheckpoints=[]);
   if(checkpoints.length<25)checkpoints.push({phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,bindings:capturedBindings,unavailableBindings});
