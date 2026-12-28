@@ -1166,7 +1166,8 @@ test('learning write source-only recheck does not re-fetch CI evidence', () => {
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
   const f = fixture(); f.restamp()
   assert.equal(f.c.load(1).comments.filter(c =>
-    /^(?:REVIEW-PROVENANCE|TASK-GAP-AUDIT)/.test(String(c.body ?? ''))).length, 2)
+    /^(?:REVIEW-PROVENANCE|TASK-GAP-AUDIT)/.test(String(c.body ?? ''))).length, 3,
+    'the original GAP receipt remains in history beside the new resolver')
   const payload = {...analyzed(f.c.load(1)),
     summary:'A separately validated learning summary used to exercise the adapter write path.'}
   assert.equal(f.c.record(1,payload,'final'),'updated')
@@ -1228,7 +1229,7 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
   blocked(s,'PR-READY-03')
   const t = good()
   const previousReview = t.comments.find(c =>
-    /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? '')))
+    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('REVIEW-PROVENANCE-v3'))
   const forged = {...review({verdict:'BLOCKED'},9,late),author_association:'NONE'}
   t.comments.push(forged)
   const forgedItem = feedbackSourceInventory(t).items.find(item => item.key === 'conversation:9')
@@ -1353,7 +1354,7 @@ test('material PR body changes invalidate learning without hashing the slot itse
   // Material scope text is feedback: establish a new Review receipt for it
   // before refreshing learning and the dependent GAP evidence.
   const priorReview = s.comments.find(c =>
-    /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? '')))
+    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('REVIEW-PROVENANCE-v3'))
   s.comments.push(reviewFor(s, {resolves:version(priorReview)}, 3, late))
   restampGap(s)
   const fresh = analyzed(s)
