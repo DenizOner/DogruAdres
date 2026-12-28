@@ -137,77 +137,256 @@ function runtimeSnapshot(){
  return{runtime:process.version,versions:{node:process.versions?.node,bun:process.versions?.bun||null},platform:process.platform,arch:process.arch,os:os.release(),cwd:process.cwd(),pid:process.pid,environment};
 }
 const sourceContextCache=new Map();
+function contextMaskSource(source){
+ const chars=String(source).split('');let state='code',quote='';
+ for(let i=0;i<chars.length;i++){
+  const c=chars[i],next=chars[i+1];
+  if(state==='code'){
+   if(c==='/'&&next==='/'){chars[i]=chars[i+1]=' ';i++;state='line';}
+   else if(c==='/'&&next==='*'){chars[i]=chars[i+1]=' ';i++;state='block';}
+   else if(c==='"'||c==="'"||c.charCodeAt(0)===96){quote=c;chars[i]=' ';state='string';}
+  }else if(state==='line'){if(c==='\n')state='code';else chars[i]=' ';}
+  else if(state==='block'){
+   if(c==='*'&&next==='/'){chars[i]=chars[i+1]=' ';i++;state='code';}
+   else if(c!=='\n')chars[i]=' ';
+  }else if(state==='string'){
+   if(c==='\\'){chars[i]=' ';if(next!==undefined&&next!=='\n')chars[++i]=' ';}
+   else if(c===quote){chars[i]=' ';state='code';}
+   else if(c!=='\n')chars[i]=' ';
+  }
+ }
+ return chars.join('');
+}
+function contextMatchingDelimiter(masked,start,open,close){
+ let depth=0;
+ for(let i=start;i<masked.length;i++){
+  if(masked[i]===open)depth++;
+  else if(masked[i]===close&&--depth===0)return i;
+ }
+ return -1;
+}
+function contextTopLevelSegments(masked,start,end){
+ const segments=[];let segmentStart=start,round=0,square=0,curly=0;
+ for(let i=start;i<end;i++){
+  const c=masked[i];
+  if(c==='(')round++;else if(c===')')round--;
+  else if(c==='[')square++;else if(c===']')square--;
+  else if(c==='{')curly++;else if(c==='}')curly--;
+  else if(c===','&&round===0&&square===0&&curly===0){segments.push({start:segmentStart,end:i});segmentStart=i+1;}
+ }
+ if(segmentStart<end)segments.push({start:segmentStart,end});
+ return segments;
+}
+function contextCallBlocks(source,masked,names){
+ const escaped=names.join('|');
+ const pattern=new RegExp('(?<![A-Za-z0-9_$.])(?:'+escaped+')\\s*(?:\\.[A-Za-z_$][\\w$]*)*\\s*\\(','g');
+ const blocks=[];
+ for(const match of masked.matchAll(pattern)){
+  const open=masked.indexOf('(',match.index),close=contextMatchingDelimiter(masked,open,'(',')');
+  if(close<0)continue;
+  const line=source.slice(0,match.index).split(/\r?\n/).length;
+  const args=contextTopLevelSegments(masked,open+1,close);
+  const rawTitle=args[0]?source.slice(args[0].start,args[0].end).trim():'';
+  const titleMatch=rawTitle.match(/^(['"])([\s\S]*?)\1$/);
+  let bodyStart=-1,bodyEnd=-1;
+  if(args.length>1){
+   const second=args[1],candidate=masked.slice(second.start,close);
+   const arrow=candidate.indexOf('=>'),functionAt=candidate.indexOf('function');
+   const marker=arrow>=0?second.start+arrow+2:functionAt>=0?second.start+functionAt:-1;
+   if(marker>=0){
+    const brace=masked.indexOf('{',marker);
+    if(brace>=0&&brace<close){
+     const braceClose=contextMatchingDelimiter(masked,brace,'{','}');
+     if(braceClose>=0&&braceClose<close){bodyStart=brace;bodyEnd=braceClose;}
+    }
+   }
+  }
+  blocks.push({
+   name:match[0].split('(')[0].trim(),line,title:titleMatch?redactString(titleMatch[2]):null,
+   open,close,bodyStart,bodyEnd
+  });
+ }
+ return blocks;
+}
+function contextDescribeLiteral(raw,key){
+ const value=String(raw||'').trim();
+ if(SECRET_KEY.test(String(key||'')))return'[REDACTED]';
+ if(/^(['"])[\s\S]*\1$/.test(value))return redactString(value.slice(1,-1)).slice(0,120);
+ if(/^-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(value))return Number(value);
+ if(value==='true')return true;if(value==='false')return false;if(value==='null')return null;
+ return undefined;
+}
+function contextDescribeExpression(raw,masked){
+ const text=String(raw||'').trim(),code=String(masked||'').trim();
+ if(!text)return{kind:'empty'};
+ if(text[0]==='{'){
+  const close=code.lastIndexOf('}'),segments=contextTopLevelSegments(code,1,close>=0?close:code.length);
+  const propertyNames=[],literalProperties=[];
+  for(const segment of segments){
+   const part=raw.slice(segment.start,segment.end).trim(),partMask=masked.slice(segment.start,segment.end).trim();
+   const colon=partMask.indexOf(':');if(colon<0)continue;
+   const key=part.slice(0,colon).trim().replace(/^['"]|['"]$/g,'');
+   if(!/^[A-Za-z_$][\w$-]*$/.test(key))continue;
+   propertyNames.push(key);
+   const literal=contextDescribeLiteral(part.slice(colon+1),key);
+   if(literal!==undefined&&literalProperties.length<16)literalProperties.push({key,value:literal});
+  }
+  return{kind:'object-literal',propertyNames:[...new Set(propertyNames)].slice(0,40),literalProperties};
+ }
+ if(text[0]==='['){
+  const close=code.lastIndexOf(']'),elements=contextTopLevelSegments(code,1,close>=0?close:code.length).filter(x=>masked.slice(x.start,x.end).trim());
+  return{kind:'array-literal',elementCount:elements.length};
+ }
+ const literal=contextDescribeLiteral(text);
+ if(literal!==undefined)return{kind:typeof literal==='string'?'string-literal':'primitive-literal',value:literal};
+ const tick=String.fromCharCode(96);
+ if(text[0]===tick&&text.at(-1)===tick){
+  return{kind:text.includes('$'+'{')?'template-expression':'template-literal',...(text.includes('$'+'{')?{}:{value:redactString(text.slice(1,-1)).slice(0,120)})};
+ }
+ const call=code.match(/^((?:new\s+)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/);
+ if(call)return{kind:'call-expression',callee:call[1].replace(/^new\s+/,'')};
+ if(/^\s*(?:async\s+)?function\b|^\s*(?:async\s*)?\([^)]*\)\s*=>|^\s*[A-Za-z_$][\w$]*\s*=>/.test(code))return{kind:'function-expression'};
+ const identifier=code.match(/^([A-Za-z_$][\w$]*)$/);
+ if(identifier)return{kind:'identifier-reference',identifier:identifier[1]};
+ return{kind:'expression'};
+}
+function contextReadInitializer(source,masked,start,end){
+ let cursor=start;while(cursor<end&&/\s/.test(masked[cursor]))cursor++;
+ if(cursor>=end)return{kind:'uninitialized'};
+ const first=masked[cursor];let finish=cursor;
+ if(first==='{'||first==='['){
+  finish=contextMatchingDelimiter(masked,cursor,first,first==='{'?'}':']');
+  if(finish<0||finish>=end)finish=end-1;
+ }else{
+  let round=0,square=0,curly=0;
+  for(let i=cursor;i<end;i++){
+   const c=masked[i];
+   if(c==='(')round++;else if(c===')'){if(round===0)break;round--;}
+   else if(c==='[')square++;else if(c===']'){if(square===0)break;square--;}
+   else if(c==='{')curly++;else if(c==='}'){if(curly===0)break;curly--;}
+   if((c===';'||c==='\n')&&round===0&&square===0&&curly===0){finish=i-1;break;}
+   finish=i;
+  }
+ }
+ const raw=source.slice(cursor,Math.max(cursor,finish+1)).trim();
+ return contextDescribeExpression(raw,masked.slice(cursor,Math.max(cursor,finish+1)));
+}
+function contextBindingEvidence(source,masked,start,end,scope){
+ if(start<0||end<0||end<=start)return[];
+ const region=masked.slice(start,end),pattern=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*/g,bindings=[];
+ for(const match of region.matchAll(pattern)){
+  const name=match[1],initializerStart=start+match.index+match[0].length;
+  const expression=contextReadInitializer(source,masked,initializerStart,end);
+  bindings.push({name,line:source.slice(0,start+match.index).split(/\r?\n/).length,scope,...expression});
+  if(bindings.length>=40)break;
+ }
+ return bindings;
+}
+function contextCallbackParameters(masked,block){
+ if(!block||block.bodyStart<0)return[];
+ const args=contextTopLevelSegments(masked,block.open+1,block.close);
+ if(args.length<2)return[];
+ const signature=masked.slice(args[1].start,block.bodyStart),parens=signature.lastIndexOf(')');
+ if(parens>=0){
+  const open=signature.lastIndexOf('(',parens);
+  if(open>=0)return signature.slice(open+1,parens).split(',').map(x=>x.trim().replace(/^\.\.\./,'')).filter(x=>/^[A-Za-z_$][\w$]*$/.test(x));
+ }
+ const arrow=signature.match(/\b([A-Za-z_$][\w$]*)\s*$/);
+ return arrow?[arrow[1]]:[];
+}
+function contextCallNames(masked,start,end){
+ if(start<0||end<0)return[];
+ const names=new Set(),region=masked.slice(start,end);
+ const pattern=/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g;
+ const ignored=new Set(['if','for','while','switch','catch','function','describe','suite','test','it','beforeEach','beforeAll','afterEach','afterAll','expect','assert','require','import','return','throw','super']);
+ for(const match of region.matchAll(pattern)){
+  const name=match[1];if(!ignored.has(name.split('.').at(-1)))names.add(name);
+  if(names.size>=40)break;
+ }
+ return[...names];
+}
+function contextAssertionNames(masked,start,end){
+ if(start<0||end<0)return[];
+ const region=masked.slice(start,end),names=new Set();
+ for(const match of region.matchAll(/\.(to[A-Z][A-Za-z0-9_$]*)\s*\(/g))names.add(match[1]);
+ for(const match of region.matchAll(/\bassert\.([A-Za-z_$][\w$]*)\s*\(/g))names.add('assert.'+match[1]);
+ return[...names].slice(0,40);
+}
 function sourceScenarioContext(testFile,testName,sourceLine=null){
- const fallback={status:'unavailable',sourceFile:testFile?redactString(testFile):null,registrationLine:null,registrationLineSource:'unresolved',setupHookDeclarations:[],nearbyFixtureBindingNames:[],contextLimitations:'Only source identifiers and hook declarations are collected; live values come from callback arguments and assertion gates.'};
+ const fallback={
+  status:'unavailable',sourceFile:testFile?redactString(testFile):null,registrationLine:null,
+  registrationLineSource:'unresolved',suitePath:[],setupHookDeclarations:[],
+  setupHookFixtureDeclarations:[],testBodyEvidence:null,fixtureDeclarations:[],
+  fixtureStateCapture:{status:'SOURCE_IDENTIFIERS_ONLY',runtimeValuesCaptured:false,reason:'Live lexical fixture values are not visible to external JavaScript test adapters.'},
+  nearbyFixtureBindingNames:[],
+  contextLimitations:'Static declaration metadata is not a runtime fixture snapshot. Live callback inputs and assertion operands are captured separately.'
+ };
  if(!testFile)return fallback;
  let absolute;
- try{
-  const raw=String(testFile);
-  absolute=raw.startsWith('file:')?require('node:url').fileURLToPath(raw):path.resolve(raw);
- }catch(error){return{...fallback,reason:redactString(error.message)};}
+ try{const raw=String(testFile);absolute=raw.startsWith('file:')?require('node:url').fileURLToPath(raw):path.resolve(raw);}
+ catch(error){return{...fallback,reason:redactString(error.message)};}
  const roots=[process.env.GITHUB_WORKSPACE,process.cwd()].filter(Boolean).map(root=>path.resolve(root));
- if(!roots.some(root=>absolute===root||absolute.startsWith(root+path.sep))){
-  return{...fallback,status:'outside-workspace'};
- }
+ if(!roots.some(root=>absolute===root||absolute.startsWith(root+path.sep)))return{...fallback,status:'outside-workspace'};
  let stat;
  try{stat=fs.statSync(absolute);if(!stat.isFile())return fallback;}
  catch(error){return{...fallback,reason:redactString(error.message)};}
  let cached=sourceContextCache.get(absolute);
  if(!cached||cached.mtimeMs!==stat.mtimeMs||cached.size!==stat.size){
-  try{
-   const content=fs.readFileSync(absolute,'utf8');
-   cached={mtimeMs:stat.mtimeMs,size:stat.size,content,lines:content.split(/\r?\n/)};
-   sourceContextCache.set(absolute,cached);
-   if(sourceContextCache.size>500)sourceContextCache.delete(sourceContextCache.keys().next().value);
-  }catch(error){return{...fallback,reason:redactString(error.message)};}
+  try{const content=fs.readFileSync(absolute,'utf8');cached={mtimeMs:stat.mtimeMs,size:stat.size,content,lines:content.split(/\r?\n/)};sourceContextCache.set(absolute,cached);if(sourceContextCache.size>500)sourceContextCache.delete(sourceContextCache.keys().next().value);}
+  catch(error){return{...fallback,reason:redactString(error.message)};}
  }
- const lines=cached.lines;
+ const original=cached.content,masked=contextMaskSource(original),lines=cached.lines;
+ const allBlocks=contextCallBlocks(original,masked,['describe','suite','test','it','beforeEach','beforeAll','afterEach','afterAll']);
+ const testBlocks=allBlocks.filter(block=>/^(?:test|it)(?:\.|$)/.test(block.name));
+ const requestedName=String(testName||'').split(/\s+›\s+/).pop().trim();
+ let testBlock=testBlocks.find(block=>block.line===sourceLine);
+ if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>block.title===requestedName||block.title?.includes(requestedName));
  let registrationLine=Number.isInteger(sourceLine)&&sourceLine>0&&sourceLine<=lines.length?sourceLine:null;
  let registrationLineSource=registrationLine?'framework-registration-location':'test-title-search';
- if(!registrationLine){
-  const names=[String(testName||'').split(/\s+›\s+/).pop().trim(),String(testName||'').trim()].filter(Boolean);
-  for(const name of names){
-   const found=lines.findIndex(line=>line.includes(name));
-   if(found>=0){
-    let candidate=found;
-    for(let offset=1;offset<=5&&found-offset>=0;offset++){
-     if(/\b(?:test|it)\b(?:\.[A-Za-z_$][\w$]*)*\s*\(/.test(lines[found-offset])){candidate=found-offset;break;}
-    }
-    registrationLine=candidate+1;
-    break;
-   }
+ if(!testBlock&&requestedName){testBlock=testBlocks.find(block=>block.title===requestedName);if(testBlock){registrationLine=testBlock.line;registrationLineSource='test-title-search';}}
+ if(testBlock){registrationLine=testBlock.line;registrationLineSource=sourceLine===testBlock.line?'framework-registration-location':'test-title-search';}
+ const lineIndex=registrationLine?registrationLine-1:lines.length-1,registrationOffset=testBlock?.open??(registrationLine?original.split(/\r?\n/).slice(0,lineIndex).join('\n').length:-1);
+ const suiteBlocks=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.bodyEnd>registrationOffset&&block.bodyStart<registrationOffset).sort((a,b)=>a.bodyStart-b.bodyStart);
+ const suitePath=suiteBlocks.map(block=>({name:block.title||'unnamed suite',line:block.line}));
+ const setupBlocks=allBlocks.filter(block=>
+  /^(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.line<=(registrationLine||lines.length)&&block.close<registrationOffset&&
+  (suiteBlocks.length===0||suiteBlocks.some(suite=>block.open>suite.bodyStart&&block.close<suite.bodyEnd))
+ ).slice(-20);
+ const setupHookDeclarations=setupBlocks.map(block=>({hook:block.name,line:block.line}));
+ const setupHookFixtureDeclarations=setupBlocks.flatMap(block=>contextBindingEvidence(original,masked,block.bodyStart,block.bodyEnd,block.name));
+ const testBodyBindings=testBlock?contextBindingEvidence(original,masked,testBlock.bodyStart,testBlock.bodyEnd,'test-body'):[];
+ const testBodyEvidence=testBlock?{
+  title:testBlock.title,line:testBlock.line,callbackParameters:contextCallbackParameters(masked,testBlock),
+  sourceRange:{startLine:original.slice(0,testBlock.bodyStart).split(/\r?\n/).length,endLine:original.slice(0,testBlock.bodyEnd).split(/\r?\n/).length},
+  localBindings:testBodyBindings,actionCalls:contextCallNames(masked,testBlock.bodyStart,testBlock.bodyEnd),
+  assertionMatchers:contextAssertionNames(masked,testBlock.bodyStart,testBlock.bodyEnd),
+  controlFlow:{
+   ifCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bif\s*\(/g)||[]).length,
+   switchCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bswitch\s*\(/g)||[]).length,
+   tryCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\btry\s*\{/g)||[]).length,
+   awaitCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bawait\b/g)||[]).length,
+   throwCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bthrow\b/g)||[]).length
   }
- }
- const lineIndex=registrationLine?registrationLine-1:lines.length-1;
- const setupHookDeclarations=[];
- for(let i=Math.max(0,lineIndex-400);i<=lineIndex;i++){
-  const match=lines[i].match(/\b(beforeEach|beforeAll|afterEach|afterAll)\s*\(/);
-  if(match)setupHookDeclarations.push({hook:match[1],line:i+1});
- }
+ }:{status:'unresolved',reason:'Could not map the test title/registration line to a source callback.'};
  const nearby=lines.slice(Math.max(0,lineIndex-100),Math.min(lines.length,lineIndex+140)).join('\n');
- const fixturePattern=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g;
- const relevantName=/(?:mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario)/i;
- const fixtureNames=[];
- for(const match of nearby.matchAll(fixturePattern)){
-  const name=match[1];
-  if(relevantName.test(name)&&!fixtureNames.includes(name))fixtureNames.push(name);
-  if(fixtureNames.length>=30)break;
- }
- const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd();
- const sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
- const fingerprintStart=Math.max(0,lineIndex-100);
- const fingerprintEnd=Math.min(lines.length,lineIndex+140);
+ const fixturePattern=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g,relevantName=/(?:mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario)/i,fixtureNames=[];
+ for(const match of nearby.matchAll(fixturePattern)){if(relevantName.test(match[1])&&!fixtureNames.includes(match[1]))fixtureNames.push(match[1]);if(fixtureNames.length>=30)break;}
+ const fixtureDeclarations=[...setupHookFixtureDeclarations,...testBodyBindings].slice(0,80);
+ const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>sum+(item.literalProperties?.length||('value'in item?1:0)),0);
+ const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd(),sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
+ const fingerprintStart=Math.max(0,lineIndex-100),fingerprintEnd=Math.min(lines.length,lineIndex+140);
  const sourceFingerprint=crypto.createHash('sha256').update(lines.slice(fingerprintStart,fingerprintEnd).join('\n')).digest('hex').slice(0,16);
  return{
-  status:registrationLine?'available':'partial',
-  sourceFile,
-  testName:redactString(testName||''),
-  registrationLine,
-  registrationLineSource,
-  setupHookDeclarations:setupHookDeclarations.slice(-20),
-  nearbyFixtureBindingNames:fixtureNames,
-  sourceFingerprint,
-  contextLimitations:'Only source identifiers and hook declarations are collected; live values come from callback arguments and assertion gates.'
+  status:registrationLine&&testBlock?'available':registrationLine?'partial':'unavailable',sourceFile,
+  testName:redactString(testName||''),registrationLine,registrationLineSource,suitePath,
+  setupHookDeclarations,setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,
+  nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
+  fixtureStateCapture:{
+   status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':'SOURCE_IDENTIFIERS_ONLY',
+   runtimeValuesCaptured:false,fixtureDeclarationCount:fixtureDeclarations.length,literalFixtureValueCount,
+   reason:'These are static source declarations only. Runtime lexical values remain unavailable unless the test explicitly reports its initialState.'
+  },
+  contextLimitations:'Static source declarations describe fixture construction and scenario operations, not their runtime values. Callback arguments, assertion operands and actual runtime fixtures are recorded separately when available.'
  };
 }
 function stableTestId(testFile,testName,sourceLine=null){
