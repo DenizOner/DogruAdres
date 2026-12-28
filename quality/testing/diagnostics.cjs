@@ -936,7 +936,8 @@ function contextImportedMemberLiteralEvidence(source,testFile,testBlock,callInpu
   if(expressionEnd<=expressionStart)continue;
   const values=contextSafeLiteralEvidence(moduleSource,moduleMasked,expressionStart,expressionEnd,'import:'+reference.specifier+'.'+reference.exported);
   for(const value of values){
-   const tail=value.path.replace(/^.*?\./,'');
+   const prefix='import:'+reference.specifier+'.'+reference.exported+'.';
+   const tail=value.path.startsWith(prefix)?value.path.slice(prefix.length):'';
    if(reference.references.has(tail))evidence.push({...value,source:'static-imported-constant:'+reference.exported,line:testBlock.line,localBinding:local});
   }
  }
