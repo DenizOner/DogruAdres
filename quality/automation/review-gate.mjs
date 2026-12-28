@@ -512,21 +512,25 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
   // Every requested immutable receipt must exist earlier than this report.
   // Keep each comparison visible so CI diagnostics identify the exact failure.
   const reportAt = timestamp(c)
-  const earlier = new Map(reports
-    .filter(({ c: prior }) => time(timestamp(prior)) && time(reportAt) &&
-      Date.parse(reportAt) > Date.parse(timestamp(prior)))
-    .map(({ c: prior, r: priorReport }) => [version(prior), { c: prior, r: priorReport }]))
+  const allReceipts = new Map(reports.map(({ c: prior, r: priorReport }) =>
+    [version(prior), { c: prior, r: priorReport }]))
   const sourceItems = s ? feedbackSourceInventory(s).items : []
   const items = requested.map(receiptVersion => {
-    const prior = earlier.get(receiptVersion)
+    const prior = allReceipts.get(receiptVersion)
     if (!prior) return {
       receiptVersion, foundEarlier: false, registryCovered:false,
       candidateUpdatedAt: reportAt,
-      availablePriorReceipts: reports.map(({ c: prior }) => ({
-        commentId:prior.id, updatedAt:timestamp(prior), version:version(prior),
-        earlierThanCandidate:time(timestamp(prior)) && time(reportAt) &&
-          Date.parse(reportAt) > Date.parse(timestamp(prior))
+      availablePriorReceipts: reports.map(({ c: item }) => ({
+        commentId:item.id, updatedAt:timestamp(item), version:version(item),
+        earlierThanCandidate:time(timestamp(item)) && time(reportAt) &&
+          Date.parse(reportAt) > Date.parse(timestamp(item))
       }))
+    }
+    if (!time(timestamp(prior.c)) || !time(reportAt) ||
+        Date.parse(reportAt) <= Date.parse(timestamp(prior.c))) return {
+      receiptVersion, foundEarlier:false, registryCovered:false,
+      priorCommentId:prior.c.id, priorUpdatedAt:timestamp(prior.c),
+      candidateUpdatedAt:reportAt, reason:'PRIOR_RECEIPT_NOT_STRICTLY_EARLIER'
     }
     if (prior.r) return {
       receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
@@ -1198,10 +1202,12 @@ export function currentReviewReport(s) {
     .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c, r }) => {
-    if (r?.schema === 'REVIEW-PROVENANCE-v3') return r.request_key === requestKey
-    if (r) return false
     const lines = String(c.body ?? '').split(/\r?\n/)
+    // Prefer the exact request marker even when the parser rejects the
+    // response. This is how malformed replies become INVALID, not invisible.
     if (lines.includes('request_key: ' + requestKey)) return true
+    if (r?.schema === 'REVIEW-PROVENANCE-v3') return false
+    if (r) return false
     return report3Like(c) && requestIssuedAt !== null &&
       Date.parse(timestamp(c)) >= requestIssuedAt
   })
@@ -1235,10 +1241,10 @@ export function currentGapReport(s) {
     .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c, r }) => {
-    if (r?.schema === 'TASK-GAP-AUDIT-v4') return r.request_key === requestKey
-    if (r) return false
     const lines = String(c.body ?? '').split(/\r?\n/)
     if (lines.includes('request_key: ' + requestKey)) return true
+    if (r?.schema === 'TASK-GAP-AUDIT-v4') return false
+    if (r) return false
     return gap4Like(c) && requestIssuedAt !== null &&
       Date.parse(timestamp(c)) >= requestIssuedAt
   })
