@@ -584,7 +584,7 @@ function appendRecord(event,fields={},options={}){
    actual,
    scenarioContextCompleteness:{
     initialState:context.fixtureStateDeclared?'EXPLICIT_FIXTURE_STATE':(context.sourceContext?.fixtureStateCapture?.status||'RUNTIME_AND_SOURCE_IDENTIFIERS_ONLY'),
-    inputData:context.inputDataDeclared?'EXPLICIT_INPUTS_PLUS_OBSERVED_GATES':(context.fixtureStateRuntimeCaptured?'CALLBACK_ARGUMENTS_PLUS_RUNTIME_FIXTURE_BINDINGS_AND_GATES':'CALLBACK_ARGUMENTS_PLUS_OBSERVED_GATES'),
+    inputData:context.inputDataDeclared?'EXPLICIT_INPUTS_PLUS_OBSERVED_GATES':(context.fixtureStateRuntimeCaptured?'CALLBACK_ARGUMENTS_PLUS_RUNTIME_FIXTURE_BINDINGS_AND_GATES':(context.runtimeCallbackArgumentsCaptured?'RUNTIME_CALLBACK_ARGUMENTS_PLUS_OBSERVED_GATES':'CALLBACK_ARGUMENTS_PLUS_OBSERVED_GATES')),
     intermediateGateResults:gateSummary.omitted?'BOUNDED_WITH_OMISSIONS':(gateSummary.total?'CAPTURED':'NO_ASSERTION_GATES_OBSERVED'),
     expectedActual:(context.expectedDeclared&&context.actualDeclared)?'EXPLICIT':'AGGREGATED_TEST_RESULT_AND_GATE_SUMMARY',
     domainFixtureValues:context.fixtureStateDeclared?'DECLARED':(context.fixtureStateRuntimeCaptured?'RUNTIME_CAPTURED':'NOT_CAPTURED_BY_JAVASCRIPT_RUNNER')
@@ -1082,6 +1082,7 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
    parameterNames:metadata.callbackParameterNames||[],
    capturedParameterCount:Object.keys(callbackArguments).length
   };
+  context.runtimeCallbackArgumentsCaptured=Object.keys(callbackArguments).length>0;
   input.fixtureBindingCapture={
    phase,sourceLine:metadata.sourceLine,unavailableBindings,
    hookFixtureCaptureCount:correlatedHooks.length,hookFixtureCaptureWarnings:pending.ambiguous
