@@ -607,6 +607,57 @@ test('adverse reports require explicit exact-version reconciliation; edits inval
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
   negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
 })
+test('stable finding IDs must survive report-level reconciliation', () => {
+  const badRegistry = JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
+    severity:'P2', summary:'Fixture review finding missing its evidence references.' }])
+  assert.equal(parseFindingRegistry('[]', 'REV')?.length, 0)
+  assert.equal(parseFindingRegistry(badRegistry, 'REV'), null,
+    'RESOLVED requires source/change and regression/acceptance references')
+  const s = good()
+  const negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 40, late)
+  s.comments.push(negative)
+  const reportOnlyResolution = review({ resolves:version(negative), findings:'none', finding_registry:'[]' }, 41,
+    '2026-01-01T00:03:00Z')
+  s.comments.push(reportOnlyResolution)
+  blocked(s, 'PR-READY-03')
+  const stableResolution = review({ resolves:version(negative), findings:'none',
+    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:'f'.repeat(64), status:'RESOLVED',
+      severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
+      resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
+        'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 42,
+    '2026-01-01T00:04:00Z')
+  s.comments[3] = stableResolution
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  const inventory = feedbackInventory(s)
+  const oldReceipt = inventory.items.find(item => item.key === 'conversation:40')
+  const oldFinding = inventory.items.find(item => item.key === 'finding:conversation:40:REV-FIXTURE')
+  assert.equal(oldReceipt.category, 'AUDIT_RECORD')
+  assert.equal(oldReceipt.automaticDisposition.status, 'fixed')
+  assert.equal(oldFinding.category, 'ACTIONABLE')
+  assert.equal(oldFinding.automaticDisposition.status, 'fixed')
+  assert.ok(inventory.items.every(item => ['ACTIONABLE','INFORMATIONAL','AUDIT_RECORD'].includes(item.category)))
+})
+
+test('GAP diagnostics explain each report binding and failure reason', () => {
+  const s = good()
+  const passed = gapStateDiagnostics(s)
+  assert.equal(passed.valid, true)
+  assert.equal(passed.reportCount, 1)
+  assert.equal(passed.reports[0].schema, 'TASK-GAP-AUDIT-v4')
+  assert.equal(passed.reports[0].feedbackMatches, true)
+  assert.equal(passed.reports[0].ciFingerprintMatches, true)
+  assert.equal(passed.reports[0].learningCheckpointMatches, true)
+  assert.equal(passed.reports[0].resolvedByCommentId, null)
+  s.comments[1].body = s.comments[1].body.replace(/feedbackVersion: [a-f0-9]{64}/,
+    'feedbackVersion: ' + '0'.repeat(64))
+  const failed = gapStateDiagnostics(s)
+  assert.equal(failed.valid, false)
+  assert.ok(failed.reasonCodes.includes('GAP_FEEDBACK_VERSION_MISMATCH'))
+  assert.equal(failed.reports[0].feedbackMatches, false)
+  assert.ok(failed.reports[0].commentId)
+  assert.ok(failed.reports[0].version)
+})
+
 test('all readiness constraints remain fail closed', () => {
   for (const [patch, id] of [
     [{ threads:[{ isResolved:false }] },'PR-READY-01'], [{ threads:[{}] },'PR-READY-01'],
