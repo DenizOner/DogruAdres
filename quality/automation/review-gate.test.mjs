@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -19,11 +19,20 @@ const user = { login: 'maintainer', type: 'User' }
 const early = '2026-01-01T00:00:00Z', done = '2026-01-01T00:01:00Z', late = '2026-01-01T00:02:00Z'
 const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, user, author_association: 'OWNER' })
 const reviewFp = reviewDiffFingerprint({ prFiles: [] })
+function learningInput() {
+  return {
+    schema: 'da-learning-checkpoint-v2', outcome: 'no-material-learning', dedupChecked: true,
+    disposition: 'no-proposal', summary: 'No material reusable engineering or delivery-process lesson emerged from this PR.',
+    rationale: 'The change stayed within an already-covered behavior; source, tests, feedback and CI exposed no repeatable defect or process gap.',
+    search: 'Searched current AGENTS.md, relevant skills and existing Issue/PR proposals by changed mechanism; no matching gap or duplicate proposal was found.'
+  }
+}
 const review = (overrides = {}, id = 1, stamp = early) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'source',
     coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
-    finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'REV-FIXTURE', fingerprint: findingFingerprint({ id: 'REV-FIXTURE', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }), status: 'OPEN', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }]) : '[]'),
+    feedbackVersion: feedbackSourceInventory(sourceSnapshot()).feedbackVersion, feedback_dispositions: '[]',
+    learning_record: JSON.stringify(learningInput()), finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'REV-FIXTURE', fingerprint: findingFingerprint({ id: 'REV-FIXTURE', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }), status: 'OPEN', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }]) : '[]'),
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
   return comment(['REVIEW-PROVENANCE-v3', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
@@ -48,7 +57,7 @@ const codex = (overrides = {}) => ({
   ...comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ' +
     JSON.stringify({ code_review: { commit_sha: head, status: 'completed', has_any_findings: false,
       has_unresolved_findings: false, ...overrides } }) + ' -->\n| Code Review | Completed <relative-time datetime="' + done + '">done</relative-time> |', 2, done),
-  user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' }
+  user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot', id: CODEX_REVIEW_BOT_ID }
 })
 const gap = (overrides = {}, id = 2, stamp = done) => {
   const baseSnap = { pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
@@ -57,7 +66,7 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     feedbackVersion: gapFeedbackVersion(baseSnap), ciEvidenceFingerprint: ciEvidenceFingerprint(baseSnap.ci),
     writer_session_ids: 'writer-session', reviewer_session_id: 'gap-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'complete diff',
-    coverage: 'requirements traced end to end', evidence: 'executed tests and CI',
+    coverage: 'requirements traced end to end', evidence: 'executed tests and CI', feedback_dispositions: '[]',
     finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'GAP-FIXTURE', fingerprint: findingFingerprint({ id: 'GAP-FIXTURE', severity: 'P2', summary: 'Fixture GAP finding that requires tracked resolution.' }), status: 'OPEN', severity: 'P2', summary: 'Fixture GAP finding that requires tracked resolution.' }]) : '[]'),
     learning_checkpoint: 'VERIFIED', learning_checkpoint_version: '0'.repeat(64), findings: 'none',
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
@@ -80,6 +89,11 @@ function planFixture(decisions = {}) {
     baseSha: base, mainSha: base, mergeTreeId: 'e'.repeat(40), mode: 'impact-scoped',
     reason: 'impact_classified', jobs }
 }
+function sourceSnapshot() {
+  return { pr:1, head, base, main:base, baseRef:'main', behind:0, state:'OPEN', draft:false,
+    mergeable:'MERGEABLE', reviews:[], threads:[], inline:[], submitted:[], comments:[], timeline:[],
+    reactions:[], ci:ciFixture(), createdAt:early, author:user.login, body:'Scope', prFiles:[] }
+}
 function ciFixture() {
   const contexts = [...RULESET_REQUIRED_CONTEXTS]
   const checkNames = [...new Set([...REQUIRED_CHECKS.map(r => r.context), ...RULESET_REQUIRED_CONTEXTS])]
@@ -100,12 +114,7 @@ function ciFixture() {
       context: rule.context, integration_id: rule.integrationId
     })), checks, runs, statuses: [], plan: planFixture(), proofVerifications: {} }
 }
-const input = {
-  schema: 'da-learning-checkpoint-v2', outcome: 'no-material-learning', dedupChecked: true,
-  disposition: 'no-proposal', summary: 'No material reusable engineering or delivery-process lesson emerged from this PR.',
-  rationale: 'The change stayed within an already-covered behavior; source, tests, feedback and CI exposed no repeatable defect or process gap.',
-  search: 'Searched current AGENTS.md, relevant skills and existing Issue/PR proposals by changed mechanism; no matching gap or duplicate proposal was found.'
-}
+const input = learningInput()
 const ci = ciFixture
 const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
   draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
@@ -120,7 +129,12 @@ const restampGap = s => {
   }
   const checkpointVersion = refreshed ? learningCheckpointVersion(s.body) : null
   const previous = s.comments[1] ?? comment('', 2, done)
+  const feedback_dispositions = feedbackSourceInventory(s).items.map(item => ({
+    key: item.key, version: item.version, status: item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
+    evidence: 'Fixture: exact source feedback was inspected and adjudicated.'
+  }))
   s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    feedback_dispositions: JSON.stringify(feedback_dispositions),
     learning_checkpoint: checkpointVersion ? 'VERIFIED' : 'INCOMPLETE',
     learning_checkpoint_version: checkpointVersion ?? 'NONE' }, previous.id, previous.updated_at)
   return s
