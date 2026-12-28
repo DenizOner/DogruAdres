@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory, feedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey, currentReviewReport, currentGapReport, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, validateReviewReportBody, validateGapReportBody, gapStateDiagnostics, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -1484,8 +1484,8 @@ test('trusted CI classification and validation precede PR-authored review code',
 
 // Proactive preflight tests use the existing gate predicates and exact feedback inventory.
 const assessmentFor = (s, statuses = {}, mode = 'normal') => {
-  const { pr, head, base, feedbackVersion, items } = feedbackInventory(s)
-  return { pr, head, base, feedbackVersion, mode, dispositions: items.filter(x => !x.automaticDisposition).map(x => ({
+  const { pr, head, base, main, feedbackVersion, items } = feedbackInventory(s)
+  return { pr, head, base, main, feedbackVersion, mode, dispositions: items.filter(x => !x.automaticDisposition).map(x => ({
     key: x.key, version: x.version, status: x.adverse ? 'fixed' : 'informational',
     evidence: 'Fixture: reviewed source and applicable regression proof', ...statuses[x.key]
   })) }
@@ -1550,7 +1550,7 @@ test('new, edited or deleted feedback, source drift and PR identity invalidate t
   for (const change of [
     t => t.comments.push(comment('New defect', 10, late)),
     t => { t.comments[0].body += '\nNew concern' },
-    t => t.comments.pop(),
+    t => t.threads.pop(), // Removing an actual feedback thread changes the source inventory; an orchestration request is metadata.
     t => t.inline.push(comment('New inline', 11, late)),
     t => t.submitted.push({ ...comment('New review', 12, late), state: 'COMMENTED', submitted_at:late }),
     t => { t.threads[0].isResolved = false },
