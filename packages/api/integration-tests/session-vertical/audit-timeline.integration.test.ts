@@ -3,7 +3,7 @@ import diagnostics from '../../../../quality/testing/diagnostics.cjs';
 const { reportTestContext } = diagnostics;
 import { randomBytes } from 'node:crypto';
 import { projectFoundationAuditEvent, matchesAuditIndexProjection } from '../../src/modules/dogruadres-audit-index/envelope';
-import { decodeCursor, timelinePage, TimelineError } from '../../src/infrastructure/http/audit-timeline';
+import { cursorKey, decodeCursor, timelinePage, TimelineError } from '../../src/infrastructure/http/audit-timeline';
 import { requireOrganizationAccess } from '../../src/infrastructure/http/authorization';
 import {
   claimAuditDelivery,
