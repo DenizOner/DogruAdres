@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Run unittest discovery with the shared DogruAdres diagnostics result class."""
+"""Run unittest discovery with the common DogruAdres diagnostic runner."""
 import argparse
 import sys
 import unittest

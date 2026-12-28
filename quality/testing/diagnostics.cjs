@@ -55,7 +55,9 @@ function createDiagnosticTest(register,options={}){
   if(typeof callback!=='function'){appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);return Reflect.apply(registrar,undefined,copy);}
   const context={id:crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||null,runner:options.runner||'unknown',reportedContext:false,startedAt:Date.now()};
   copy[index]=async function(...callbackArgs){const started=Date.now();return storage.run(context,async()=>{
-   appendRecord('TEST_CASE_START',{initialState:runtimeSnapshot(),inputData:{callbackArguments:callbackArgs,declared:false,note:'Use reportTestContext() for explicit scenario inputs.'},intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}},options);
+   const automaticContext={initialState:runtimeSnapshot(),inputData:{testName:context.name,testFile:context.file,callbackArguments:snapshot(callbackArgs),declared:false},intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}};
+   appendRecord('TEST_CONTEXT_AUTO',automaticContext,options);
+   appendRecord('TEST_CASE_START',{...automaticContext},options);
    try{const result=await Reflect.apply(callback,this,callbackArgs);appendRecord('TEST_CASE_PASS',{status:'PASS',durationMs:Date.now()-started,expected:{status:'PASS'},actual:{status:'PASS'},contextReported:context.reportedContext},options);return result;}
    catch(error){appendRecord('TEST_CASE_FAIL',{status:'FAIL',durationMs:Date.now()-started,expected:error?.expected??{status:'PASS'},actual:error?.actual??{status:'FAIL'},contextReported:context.reportedContext,error:serializeError(error)},options);throw error;}
   });};
@@ -158,4 +160,64 @@ function createDiagnosticAssert(assertionLibrary, options = {}) {
     }
   });
 }
-module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,createDiagnosticTest,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,redactString};
+
+function createTestContext(fields = {}) {
+ return {
+  id: fields.id || crypto.randomUUID(),
+  name: redactString(fields.name || 'anonymous test'),
+  file: fields.file || null,
+  runner: fields.runner || process.env.DA_TEST_RUNNER || 'unknown',
+  startedAt: Date.now(),
+  reportedContext: false
+ };
+}
+function withTestContext(context, callback) {
+ return storage.run(context, callback);
+}
+function currentTestContext() {
+ const context = storage.getStore();
+ return context ? snapshot(context) : null;
+}
+const instrumentedAssertionLibraries = new WeakSet();
+function installDiagnosticAssertions(assertionLibrary, options = {}) {
+ if (!assertionLibrary || (typeof assertionLibrary !== 'object' && typeof assertionLibrary !== 'function')) {
+  throw new TypeError('An assertion library object is required.');
+ }
+ if (instrumentedAssertionLibraries.has(assertionLibrary)) return assertionLibrary;
+ instrumentedAssertionLibraries.add(assertionLibrary);
+ const methods = Object.keys(assertionLibrary).filter(key =>
+  key.startsWith('assert') || ['ok','equal','notEqual','strictEqual','notStrictEqual','deepEqual','notDeepEqual','deepStrictEqual','notDeepStrictEqual','match','doesNotMatch','throws','rejects','doesNotThrow','ifError'].includes(key)
+ );
+ for (const method of methods) {
+  const original = assertionLibrary[method];
+  if (typeof original !== 'function' || method === 'AssertionError') continue;
+  const wrapped = function (...args) {
+   const started = Date.now();
+   const equality = /^(?:equal|strictEqual|deepEqual|deepStrictEqual|match|doesNotMatch|notEqual|notStrictEqual|notDeepEqual|notDeepStrictEqual)$/.test(method);
+   const expected = equality ? args[1] : null;
+   const actual = args[0];
+   appendRecord('ASSERTION_BEGIN',{method,expected,actual,arguments:args},options);
+   const pass = value => {
+    appendRecord('ASSERTION_PASS',{method,durationMs:Date.now()-started},options);
+    appendRecord('GATE_RESULT',{gate:'assertion:'+method,status:'PASS',expected:expected??{assertion:method,outcome:'success'},actual},options);
+    return value;
+   };
+   const fail = error => {
+    appendRecord('ASSERTION_FAIL',{method,durationMs:Date.now()-started,expected:error?.expected??expected,actual:error?.actual??actual,error:serializeError(error)},options);
+    appendRecord('GATE_RESULT',{gate:'assertion:'+method,status:'FAIL',expected:error?.expected??expected,actual:error?.actual??actual,error:serializeError(error)},options);
+    throw error;
+   };
+   try {
+    const result = Reflect.apply(original, assertionLibrary, args);
+    return result && typeof result.then === 'function' ? result.then(pass,fail) : pass(result);
+   } catch (error) {
+    return fail(error);
+   }
+  };
+  try { Object.defineProperty(assertionLibrary,method,{...Object.getOwnPropertyDescriptor(assertionLibrary,method),value:wrapped}); }
+  catch { try { assertionLibrary[method] = wrapped; } catch { /* frozen assertion library: reporter still records failures */ } }
+ }
+ return assertionLibrary;
+}
+
+module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,createDiagnosticTest,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
