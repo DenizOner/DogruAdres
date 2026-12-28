@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { reportTestContext } from './node-test.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
@@ -9,7 +10,12 @@ const require = createRequire(import.meta.url);
 const transformer = require('./scenario-context-transform.cjs');
 const diagnostics = require('./diagnostics.cjs');
 
-test('captures real outer fixture and test-local inputs from transformed callbacks', async () => {
+test('captures real outer fixture and test-local inputs from transformed callbacks', async t => {
+  reportTestContext(t, {
+    initialState: { fixture: { id: 'fixture-955', state: 'ready' } },
+    inputData: { request: { method: 'POST', body: { enabled: true } }, response: { status: 201 }, actor: { role: 'seller' } },
+    intermediateGateResults: [], expected: { result: 202 }, actual: { result: 202 }
+  });
   const source = [
     "const fixture = { id: 'fixture-955', state: 'ready' };",
     "test('runtime scenario', async () => {",
@@ -28,7 +34,8 @@ test('captures real outer fixture and test-local inputs from transformed callbac
   const captures = [];
   let callback;
   const sandbox = {
-    test(_name, run) { callback = run; },
+    register(_name, run) { callback = run; },
+
     Promise,
     globalThis: null,
     __DA_TEST_DIAGNOSTICS__: {
@@ -43,6 +50,7 @@ test('captures real outer fixture and test-local inputs from transformed callbac
       }
     }
   };
+  sandbox.test = sandbox.register;
   sandbox.globalThis = sandbox;
   vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/runtime.test.mjs' });
   assert.equal(await callback(), 202);
@@ -57,7 +65,12 @@ test('captures real outer fixture and test-local inputs from transformed callbac
   assert.ok(locals.some(record => record.bindings.actor?.role === 'seller'));
 });
 
-test('records real parameterized test data as callback input', async () => {
+test('records real parameterized test data as callback input', async t => {
+  reportTestContext(t, {
+    initialState: { parameterRows: [{ id: 'case-955', expected: true }] },
+    inputData: { caseId: 'case-955', expected: true },
+    intermediateGateResults: [], expected: { callbackResult: true }, actual: { callbackResult: true }
+  });
   const rows = [{ id: 'case-955', expected: true }];
   const source = [
     "test.each(rows)('parameterized scenario', ({ id, expected }) => {",
@@ -93,7 +106,12 @@ test('records real parameterized test data as callback input', async () => {
   assert.ok(captures.some(record => record.bindings.requestPayload?.id === 'case-955'));
 });
 
-test('does not rewrite expression-bodied callbacks or test-like comments', () => {
+test('does not rewrite expression-bodied callbacks or test-like comments', t => {
+  reportTestContext(t, {
+    initialState: { parserFixture: 'comment and expression-bodied source' },
+    inputData: { sourceCases: ['comment-only test-like text', 'expression-bodied callback'] },
+    intermediateGateResults: [], expected: { changed: false, callbacks: 0 }, actual: { changed: false, callbacks: 0 }
+  });
   const source = [
     "// test('comment only', () => { const fixture = 1; });",
     "test('expression callback', () => fixture.value);"
@@ -104,6 +122,11 @@ test('does not rewrite expression-bodied callbacks or test-like comments', () =>
 });
 
 test('runtime fixture values are propagated into a testcase terminal record', async t => {
+  reportTestContext(t, {
+    initialState: { diagnosticsOutputConfigured: true },
+    inputData: { captureId: 'capture-regression', fixture: { id: 'runtime-fixture-955', state: 'ready' } },
+    intermediateGateResults: [], expected: { terminalRecord: 'PASS', fixtureValues: 'RUNTIME_CAPTURED' }, actual: { terminalRecord: 'PASS', fixtureValues: 'RUNTIME_CAPTURED' }
+  });
   const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
   assert.ok(output, 'the shared runner must configure the JSONL output path');
   const registrations = [];
