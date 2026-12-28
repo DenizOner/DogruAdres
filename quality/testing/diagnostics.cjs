@@ -1401,6 +1401,14 @@ function reportTestContext(testContext,details={}){
 const pendingHookFixtureCaptures = new Map();
 const hookFixtureCapturesByContext = new WeakMap();
 
+function hookLifecycleName(name){
+ const parts=String(name||'').split('.');
+ for(let index=parts.length-1;index>=0;index--){
+  if(/^(?:beforeEach|beforeAll|afterEach|afterAll)$/.test(parts[index]))return parts[index];
+ }
+ return parts.at(-1)||'unknown-hook';
+}
+
 function hookFixtureScopeKey(metadata,scopeId){
  const file=metadata.testFile||metadata.sourceFile||'unknown-test-file';
  return path.resolve(file)+'::'+String(scopeId||'__root__');
@@ -1462,7 +1470,7 @@ function takePendingHookFixtures(metadata,skipHookNamesByScope=new Map()){
 function captureScenarioBindings(metadata={},bindingGetters={}){
  const phase=metadata.phase||'CALLBACK_ENTRY';
  let context=storage.getStore(),resolved={};
- const suiteLevelSetup=phase.startsWith('HOOK_')&&/^beforeAll(?:\.|$)/.test(String(metadata.hookName||''));
+ const suiteLevelSetup=phase.startsWith('HOOK_')&&hookLifecycleName(metadata.hookName)==='beforeAll';
  if(!context&&!suiteLevelSetup&&typeof defaultTestContextResolver==='function'){
   try{resolved=defaultTestContextResolver()||{};}catch(error){
    appendRecord('TEST_CONTEXT_RESOLVER_ERROR',{status:'WARN',error:serializeError(error)});
@@ -1539,7 +1547,7 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
      intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}
     };
    }
-   if(phase==='HOOK_EXIT'&&/^before(?:Each|All)(?:\.|$)/.test(item.hookName)){
+   if(phase==='HOOK_EXIT'&&['beforeEach','beforeAll'].includes(hookLifecycleName(item.hookName))){
     attachHookFixture(context,{...item,correlation:'ACTIVE_TEST_CONTEXT'});
    }else{
     const initial=context.automaticContext.initialState||(context.automaticContext.initialState={...runtimeSnapshot()});
@@ -1556,11 +1564,11 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
   // Keep a suite/file queue even when another ALS context is active. The
   // testcase consumes this only if the shared test context matches or the
   // expected serial beforeEach hook count is unambiguous.
-  if(phase==='HOOK_EXIT'&&/^before(?:Each|All)(?:\.|$)/.test(item.hookName)){
+  if(phase==='HOOK_EXIT'&&['beforeEach','beforeAll'].includes(hookLifecycleName(item.hookName))){
    const scopeId=item.hookScopeId||'__root__';
    const key=hookFixtureScopeKey(metadata,scopeId);
    const pending=pendingHookFixtureCaptures.get(key)||{beforeAll:[],beforeEach:[]};
-   if(/^beforeAll/.test(item.hookName))pushBounded(pending.beforeAll,item);
+   if(hookLifecycleName(item.hookName)==='beforeAll')pushBounded(pending.beforeAll,item);
    else pushBounded(pending.beforeEach,item);
    pendingHookFixtureCaptures.set(key,pending);
    if(pendingHookFixtureCaptures.size>500){
