@@ -142,6 +142,7 @@ test('runtime fixture values are propagated into a testcase terminal record', as
         phase: 'CALLBACK_ENTRY',
         sourceLine: 1,
         captureId: 'capture-regression',
+        outerBindingNames: ['fixture'],
         callbackParameterNames: ['caseInput', 'expected']
       },
       {
