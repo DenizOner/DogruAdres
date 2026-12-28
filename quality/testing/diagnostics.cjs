@@ -631,16 +631,19 @@ function contextFindTopLevelChar(masked,start,end,needle){
  }
  return -1;
 }
-function contextStatementEnd(masked,start,end){
+function contextStatementEnd(masked,start,end,source=masked){
  let round=0,square=0,curly=0,angle=0;
  for(let i=start;i<end;i++){
   const c=masked[i];
   if(c===';'&&round===0&&square===0&&curly===0&&angle===0)return i;
   if(c==='\n'&&round===0&&square===0&&curly===0&&angle===0){
-   let before=i-1;while(before>=start&&/\s/.test(masked[before]))before--;
-   let after=i+1;while(after<end&&/\s/.test(masked[after]))after++;
-   const previous=before>=start?masked[before]:'';
-   const next=after<end?masked[after]:'';
+   // Use original characters for ASI boundaries. The masked view deliberately
+   // blanks literal bodies, so its last visible character may be '=' even
+   // when the source statement is a complete string/template literal.
+   let before=i-1;while(before>=start&&/\s/.test(source[before]))before--;
+   let after=i+1;while(after<end&&/\s/.test(source[after]))after++;
+   const previous=before>=start?source[before]:'';
+   const next=after<end?source[after]:'';
    if('=,:.?+-*/&|'.includes(previous)||'.([,?:'.includes(next))continue;
    return i;
   }
@@ -700,7 +703,7 @@ function contextBindingEvidence(source,masked,start,end,scope){
  const declaration=/\b(const|let|var)\s+/g;
  for(const match of region.matchAll(declaration)){
   const declarationStart=start+match.index+match[0].length;
-  const statementEnd=contextStatementEnd(masked,declarationStart,end);
+  const statementEnd=contextStatementEnd(masked,declarationStart,end,source);
   const parts=contextTopLevelSegments(masked,declarationStart,statementEnd);
   for(const part of parts){
    let left=part.start,right=part.end;
@@ -756,7 +759,7 @@ function contextBindingEvidence(source,masked,start,end,scope){
   if(/\b(?:const|let|var)\s*$/.test(before))continue;
   const left=match[1];
   const rhsStart=start+match.index+match[0].length;
-  const rhsEnd=contextStatementEnd(masked,rhsStart,end);
+  const rhsEnd=contextStatementEnd(masked,rhsStart,end,source);
   const safeLiteralValues=contextSafeLiteralEvidence(source,masked,rhsStart,rhsEnd,'assignment:'+left);
   if(!safeLiteralValues.length)continue;
   const line=source.slice(0,start+match.index).split(/\r?\n/).length;
@@ -917,7 +920,7 @@ function contextLocalHelperDefinitions(source,masked){
   const name=match[1];
   if(seen.has(name))continue;
   const expressionStart=match.index+match[0].length;
-  const statementEnd=contextStatementEnd(masked,expressionStart,masked.length);
+  const statementEnd=contextStatementEnd(masked,expressionStart,masked.length,source);
   const region=masked.slice(expressionStart,statementEnd);
   const arrow=region.indexOf('=>');
   if(arrow<0)continue;
@@ -981,7 +984,7 @@ function contextHelperReturnEvidence(source,masked,testBlock,callInputEvidence){
    let returnStart=definition.start+match.index+match[0].length;
    while(returnStart<definition.end&&/\s/.test(source[returnStart]))returnStart++;
    if(returnStart>=definition.end)continue;
-   const returnEnd=contextStatementEnd(masked,returnStart,definition.end);
+   const returnEnd=contextStatementEnd(masked,returnStart,definition.end,source);
    if(returnEnd<=returnStart)continue;
    const evidence=contextSafeLiteralEvidence(source,masked,returnStart,returnEnd,'helper-return:'+name);
    for(const item of evidence){
