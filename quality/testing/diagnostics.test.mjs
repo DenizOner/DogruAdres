@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
@@ -245,4 +246,30 @@ test('framework matcher gates are merged into reporter-owned terminal testcase r
   assert.deepEqual(terminal.inputData.observedGateInputs[0].actual, { status: 'ready' });
   assert.equal(terminal.diagnosticSummary.assertionCount, 1);
   diagnostics.setTestContextResolver(null);
+});
+
+
+test('source scenario context reports source position, setup hooks and fixture identifiers without guessing values', t => {
+  const sourceScenarioFixtureInput = { organizationId: 'synthetic-source-context-org' };
+  reportTestContext(t, {
+    initialState: { checker: 'source-derived scenario context' },
+    inputData: { fixture: sourceScenarioFixtureInput },
+    intermediateGateResults: [],
+    expected: { sourceLine: true, setupHooks: true, fixtureNames: true },
+    actual: { sourceLine: true, setupHooks: true, fixtureNames: true }
+  });
+
+  const sourceContext = diagnostics.sourceScenarioContext(
+    fileURLToPath(import.meta.url),
+    'source scenario context reports source position, setup hooks and fixture identifiers without guessing values'
+  );
+  assert.equal(sourceContext.status, 'available');
+  assert.match(sourceContext.sourceFile, /quality\\/testing\\/diagnostics\\.test\\.mjs$/);
+  assert.ok(Number.isInteger(sourceContext.registrationLine) && sourceContext.registrationLine > 0);
+  assert.equal(sourceContext.registrationLineSource, 'test-title-search');
+  assert.ok(Array.isArray(sourceContext.setupHookDeclarations));
+  assert.ok(sourceContext.nearbyFixtureBindingNames.includes('sourceScenarioFixtureInput'));
+  assert.match(sourceContext.sourceFingerprint, /^[a-f0-9]{16}$/);
+  assert.match(sourceContext.contextLimitations, /live values come from callback arguments and assertion gates/);
+  assert.equal(Object.hasOwn(sourceContext, 'fixtureValues'), false);
 });
