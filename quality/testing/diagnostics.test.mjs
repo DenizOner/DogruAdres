@@ -1058,3 +1058,32 @@ test('safe literal inventory resolves imported named constants and callback retu
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('safe literal inventory retains empty secret slots but redacts populated credential values', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'empty vs populated secret input' },
+    inputData: { emptySecretFieldIsSafe: true, populatedSecretFieldIsRedacted: true },
+    intermediateGateResults: [],
+    expected: { emptyStringAndNullCaptured: true, secretValueExcluded: true },
+    actual: { emptyStringAndNullCaptured: true, secretValueExcluded: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.empty-secret-inputs-'));
+  const file = join(directory, 'empty-secret-inputs.test.mjs');
+  const source = [
+    "test('rejects empty invitation token', () => {",
+    "  validate({ token: '', apiKey: null, refreshToken: 'real-secret-material' });",
+    "});"
+  ].join('\n');
+  writeFileSync(file, source, 'utf8');
+  try {
+    const line = source.split('\n').findIndex(item => item.includes("test('rejects empty invitation token")) + 1;
+    const context = diagnostics.sourceScenarioContext(file, 'rejects empty invitation token', line);
+    const evidence = JSON.stringify(context.safeLiteralInputEvidence);
+    assert.ok(context.safeLiteralInputEvidence.some(item => item.value === '' && item.path.endsWith('.token')));
+    assert.ok(context.safeLiteralInputEvidence.some(item => item.value === null && item.path.endsWith('.apiKey')));
+    assert.ok(!evidence.includes('real-secret-material'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
