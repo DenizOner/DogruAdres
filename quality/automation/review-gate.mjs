@@ -1002,11 +1002,9 @@ export function ciSettled(ci) {
       new Set(ci.requiredContexts).size !== ci.requiredContexts.length) return false
   // The observed live ruleset must match the repository-owned catalog exactly;
   // the planner catalog and Codecov evidence are deliberately separate lists.
-  const observedRulesetContexts = ci.requiredContexts.filter(context =>
-    context !== PR_GATE_FRESHNESS_CONTEXT && context !== PR_FEEDBACK_GATE_CONTEXT)
+  const observedRulesetContexts = ci.requiredContexts.filter(context => context !== PR_GATE_FRESHNESS_CONTEXT)
   if (JSON.stringify([...observedRulesetContexts].sort()) !== JSON.stringify([...RULESET_REQUIRED_CONTEXTS].sort())) return false
   const freshnessRequired = ci.requiredContexts.includes(PR_GATE_FRESHNESS_CONTEXT)
-  const selfGateRequired = ci.requiredContexts.includes(PR_FEEDBACK_GATE_CONTEXT)
   if (!Array.isArray(ci.requiredCheckPublishers) || !ci.requiredCheckPublishers.length) return false
   const publisherPairs = new Set()
   for (const requirement of ci.requiredCheckPublishers) {
@@ -1017,18 +1015,13 @@ export function ciSettled(ci) {
     if (publisherPairs.has(pair)) return false
     publisherPairs.add(pair)
   }
-  if (ci.requiredCheckPublishers.length !== RULESET_REQUIRED_CHECKS.length + (freshnessRequired ? 1 : 0) + (selfGateRequired ? 1 : 0)) return false
+  if (ci.requiredCheckPublishers.length !== RULESET_REQUIRED_CHECKS.length + (freshnessRequired ? 1 : 0)) return false
   for (const expected of RULESET_REQUIRED_CHECKS) {
     if (!ci.requiredCheckPublishers.some(x => x.context === expected.context &&
         x.integration_id === expected.integrationId)) return false
   }
   if (freshnessRequired && !ci.requiredCheckPublishers.some(x =>
       x.context === PR_GATE_FRESHNESS_CONTEXT && x.integration_id === Number(process.env.PR_GATE_APP_ID))) return false
-  // The aggregate feedback check is itself protected by the ruleset, but its
-  // outcome is derived from these inputs. Pin its publisher without making the
-  // check-run a prerequisite of the evidence it is publishing.
-  if (selfGateRequired && !ci.requiredCheckPublishers.some(x =>
-      x.context === PR_FEEDBACK_GATE_CONTEXT && x.integration_id === PR_FEEDBACK_GATE_APP_ID)) return false
   if (!validPlan(ci)) return false
   const duplicateIds = items => {
     const ids = items.map(x => x.id).filter(Number.isSafeInteger)
