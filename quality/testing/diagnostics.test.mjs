@@ -972,3 +972,48 @@ test('literal inputs from module, suite, setup-hook and test-body bindings share
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('safe literal inputs flow through locally called fixture and source helpers', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'local helper return source evidence' },
+    inputData: { helperChain: ['persisted', 'source'] },
+    intermediateGateResults: [],
+    expected: { helperReturnValuesIncluded: true },
+    actual: { helperReturnValuesIncluded: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.helper-return-inputs-'));
+  const file = join(directory, 'helper-return-inputs.test.mjs');
+  const fixtureSource = [
+    "const source = () => ({",
+    "  id: 'daaud_helper_example',",
+    "  organization_id: 'daorg_helper_example',",
+    "  actor_role: 'owner',",
+    "  occurred_at: '2026-12-29T00:00:00.000Z'",
+    "});",
+    "function persisted() {",
+    "  const event = source();",
+    "  return { event_id: event.id, resource: 'membership', target_id: 'damem_helper_example' };",
+    "}",
+    "test('uses a fixed source projection', () => {",
+    "  const row = persisted();",
+    "  persistAuditRow(row);",
+    "});"
+  ].join('\n');
+  writeFileSync(file, fixtureSource, 'utf8');
+  try {
+    const line = fixtureSource.split('\n').findIndex(value => value.includes("test('uses a fixed source projection")) + 1;
+    const context = diagnostics.sourceScenarioContext(file, 'uses a fixed source projection', line);
+    const values = context.safeLiteralInputEvidence.map(item => item.value);
+    assert.ok(values.includes('daaud_helper_example'));
+    assert.ok(values.includes('daorg_helper_example'));
+    assert.ok(values.includes('owner'));
+    assert.ok(values.includes('2026-12-29T00:00:00.000Z'));
+    assert.ok(values.includes('membership'));
+    assert.ok(values.includes('damem_helper_example'));
+    assert.ok(context.safeLiteralInputEvidence.some(item => item.source === 'local-helper-return:source'));
+    assert.ok(context.safeLiteralInputEvidence.some(item => item.source === 'local-helper-return:persisted'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
