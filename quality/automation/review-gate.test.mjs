@@ -327,7 +327,22 @@ test('orchestration request and single status receipts are authenticated and exa
   const baseFeedback = feedbackSourceInventory(source).feedbackVersion
   source.comments.push(request)
   assert.equal(feedbackSourceInventory(source).feedbackVersion, baseFeedback,
-    'a valid trailing request marker is control metadata, not source feedback')
+    'a valid request marker is control metadata, not source feedback')
+
+  // Exercise the production hand-off builder: unlike the compact fixture,
+  // its machine marker is deliberately appended after the human-readable task.
+  const builtBody = buildQualityRequestComment(source, 'review')
+  const builtRequest = {
+    id:92, body:builtBody, created_at:late, updated_at:late,
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
+    author_association:'NONE'
+  }
+  assert.equal(builtBody.split(/\r?\n/).at(-1).startsWith(QUALITY_REQUEST_MARKER), true)
+  assert.equal(parseQualityRequestComment(builtRequest)?.stage, 'review')
+  assert.equal(qualityControlComment(builtRequest), true)
+  const withBuiltRequest = { ...source, comments:[builtRequest] }
+  assert.equal(feedbackSourceInventory(withBuiltRequest).feedbackVersion, baseFeedback,
+    'the actual production hand-off comment cannot self-invalidate the feedback digest')
 })
 
 test('request retries are bounded per cycle and agent outputs do not mutate feedback identity', () => {
