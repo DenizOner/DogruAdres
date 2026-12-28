@@ -1,5 +1,6 @@
 """Shared, secret-safe, machine-readable diagnostics for Python unittest."""
 import inspect,json,os,platform,re,sys,time,traceback,uuid,unittest
+from python_source_context import extract_python_test_context
 from pathlib import Path
 _SECRET_KEY=re.compile(r"(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn)",re.I)
 _SECRET_VALUE=re.compile(r"(Bearer\s+[A-Za-z0-9._~+/=-]+|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(?:https?|postgres(?:ql)?|mysql|redis|mongodb)://[^/@\s:]+:[^/@\s]+@|((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+))",re.I)
@@ -96,7 +97,7 @@ def report_test_context(test_case,*,initial_state=None,input_data=None,gate_resu
   "initialStateDeclared":initial_state is not None,"inputDataDeclared":input_data is not None}
  _CONTEXT[key]=payload;_append("TEST_CONTEXT",payload)
 def _test_source_context(test_case, test_file=None):
-    """Describe the unittest method and fixture lifecycle without recording source values."""
+    """Describe this unittest method and its statically declared fixture/input inventory."""
     if test_file is None and _ACTIVE_TEST_KEY == id(test_case):
         test_file = _ACTIVE_TEST_FILE
     method_name = getattr(test_case, "_testMethodName", None)
@@ -106,13 +107,59 @@ def _test_source_context(test_case, test_file=None):
     except (TypeError, OSError):
         method_line = None
     test_class = type(test_case)
+    parsed = {"status": "unavailable", "methods": []}
+    if test_file:
+        try:
+            with open(test_file, "r", encoding="utf-8") as source_file:
+                parsed = extract_python_test_context(source_file.read(), str(test_file))
+        except (OSError, UnicodeError, ValueError, TypeError):
+            parsed = {"status": "source-read-error", "methods": []}
+    candidates = [
+        item for item in parsed.get("methods", [])
+        if item.get("name") == method_name
+        and (item.get("className") in (None, test_class.__name__))
+    ]
+    ast_context = next(
+        (item for item in candidates if item.get("line") == method_line),
+        candidates[0] if candidates else None,
+    )
+    fixture_inventory = (
+        ast_context.get("fixtureDeclarationInventory")
+        if ast_context else {
+            "status": "UNRESOLVED",
+            "scopesInspected": [],
+            "declarationCount": 0,
+            "declarations": [],
+            "noLocalDeclarationsIsValid": False,
+        }
+    )
     return {
         "methodName": method_name,
         "methodLine": method_line,
         "testFile": test_file,
+        "className": test_class.__name__,
         "setUpDeclared": getattr(test_class, "setUp", None) is not unittest.TestCase.setUp,
         "tearDownDeclared": getattr(test_class, "tearDown", None) is not unittest.TestCase.tearDown,
-        "contextLimitations": "Method location and fixture lifecycle are recorded; fixture values are captured from the live TestCase instance."
+        "fixtureDeclarations": ast_context.get("fixtureDeclarations", []) if ast_context else [],
+        "setupHookFixtureDeclarations": ast_context.get("setupHookFixtureDeclarations", []) if ast_context else [],
+        "fixtureDeclarationInventory": fixture_inventory,
+        "fixtureStateCapture": ast_context.get("fixtureStateCapture", {}) if ast_context else {
+            "status": "UNRESOLVED",
+            "runtimeValuesCaptured": False,
+            "reason": parsed.get("reason", "Python source AST could not map this test method."),
+        },
+        "callInputEvidence": ast_context.get("callInputEvidence", []) if ast_context else [],
+        "callbackParameters": ast_context.get("callbackParameters", []) if ast_context else [],
+        "sourceMapping": ast_context.get("sourceMapping", {
+            "matched": False,
+            "matchMethod": "PYTHON_METHOD_NOT_MAPPED",
+            "registrationLine": method_line,
+        }) if ast_context else {
+            "matched": False,
+            "matchMethod": "PYTHON_METHOD_NOT_MAPPED",
+            "registrationLine": method_line,
+        },
+        "contextLimitations": "Static Python AST declarations are separate from the live TestCase instance snapshot captured at setUp/test entry.",
     }
 
 def _ensure_test_context(test_case, test_file=None, capture_phase="FIRST_ASSERTION_OR_TEST_COMPLETION"):
@@ -131,6 +178,9 @@ def _ensure_test_context(test_case, test_file=None, capture_phase="FIRST_ASSERTI
     input_data=existing.get("inputData")
     if not isinstance(input_data,dict):input_data={"declaredInputData":input_data}
     input_data["testFixtureAtTestEntry"]=fixture_state;input_data["testFixture"]=fixture_state;input_data["sourceContext"]=source_context
+    input_data["fixtureDeclarationInventory"]=source_context.get("fixtureDeclarationInventory",{})
+    input_data["fixtureDeclarations"]=source_context.get("fixtureDeclarations",[])
+    input_data["callInputEvidence"]=source_context.get("callInputEvidence",[])
     existing["inputData"]=input_data
     initial_state=existing.get("initialState")
     if not isinstance(initial_state,dict):initial_state={"declaredInitialState":initial_state}
