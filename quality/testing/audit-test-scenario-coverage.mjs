@@ -70,6 +70,13 @@ function classifyJavaScript(path, source, blocks) {
   if (/from\s*['"]vitest['"]/.test(source)) {
     return { adapter: 'vitest-native-import-without-shared-adapter', grade: 'UNVERIFIED' };
   }
+  // PostgreSQL acceptance files are standalone executable scenarios rather
+  // than test() registrations. runner.mjs preloads Bun and binds their
+  // Node-assert gates to one deterministic script-level scenario identity.
+  if (path.startsWith('packages/api/integration-tests/postgres/') &&
+      /\.pg16\.test\.ts$/i.test(path) && /node:assert|from\s*['"]assert['"]/.test(source)) {
+    return { adapter: 'bun-standalone-pg16-script-context-and-assertion-gates', grade: 'FULL_AUTO' };
+  }
   if (/\b(?:describe|test|it)\s*\(/.test(source) && /\bjest\b/.test(source)) {
     return { adapter: 'jest-shape-without-confirmed-global-config', grade: 'PARTIAL' };
   }
@@ -112,7 +119,7 @@ function auditFile(head, path, changed) {
   const contextBlocks = blocks.filter(block => block.hasContext);
   return {
     path, changedInPr: changed, ...classification,
-    testCaseRegistrations: blocks.length,
+    testCaseRegistrations: blocks.length || (classification.adapter === 'bun-standalone-pg16-script-context-and-assertion-gates' ? 1 : 0),
     explicitScenarioContexts: contextBlocks.length,
     missingDeclaredContexts: blocks.filter(block => !block.hasContext).map(block => ({
       name: block.title, line: block.line
