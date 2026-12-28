@@ -139,6 +139,55 @@ function sourceLineAt(source, offset) {
   return String(source).slice(0, offset).split(/\r?\n/).length;
 }
 
+function splitTopLevelSegments(masked, start, end) {
+  const segments = [];
+  let segmentStart = start;
+  let depth = 0;
+  for (let index = start; index < end; index++) {
+    const character = masked[index];
+    if (character === '(' || character === '[' || character === '{') depth++;
+    else if (character === ')' || character === ']' || character === '}') depth--;
+    else if (character === ',' && depth === 0) {
+      segments.push(masked.slice(segmentStart, index).trim());
+      segmentStart = index + 1;
+    }
+  }
+  if (segmentStart < end) segments.push(masked.slice(segmentStart, end).trim());
+  return segments;
+}
+
+function objectLiteralKeys(masked, openIndex, closeIndex) {
+  const keys = new Set();
+  for (const segment of splitTopLevelSegments(masked, openIndex + 1, closeIndex)) {
+    // A property must start the segment. This excludes an identifier used as
+    // another property's value (for example actual: expected) from being
+    // counted as a shorthand expected property.
+    const property = segment.match(/^([A-Za-z_$][\w$]*)\s*(?::|$)/);
+    if (property) keys.add(property[1]);
+  }
+  return keys;
+}
+
+function reportTestContextArgumentKeys(masked, bodyStart, bodyEnd) {
+  const keys = new Set();
+  const callPattern = /\breportTestContext\s*\(/g;
+  callPattern.lastIndex = bodyStart;
+  for (const match of masked.slice(0, bodyEnd).matchAll(callPattern)) {
+    if (match.index < bodyStart) continue;
+    const open = masked.indexOf('(', match.index);
+    const close = findMatching(masked, open, '(', ')');
+    if (close < 0 || close > bodyEnd) continue;
+    const args = splitTopLevelSegments(masked, open + 1, close);
+    const details = args[1];
+    if (!details || details[0] !== '{') continue;
+    const detailsOpen = open + 1 + masked.slice(open + 1, close).indexOf(details);
+    const detailsClose = findMatching(masked, detailsOpen, '{', '}');
+    if (detailsClose < 0 || detailsClose > close) continue;
+    for (const key of objectLiteralKeys(masked, detailsOpen, detailsClose)) keys.add(key);
+  }
+  return keys;
+}
+
 function findDiagnosticContextHelpers(masked) {
   const helpers = new Set();
   const pattern = /\bfunction\s+([A-Za-z_$][\w$]*)\s*\(/g;
@@ -151,13 +200,13 @@ function findDiagnosticContextHelpers(masked) {
     if (bodyOpen < 0) continue;
     const bodyClose = findMatching(masked, bodyOpen, '{', '}');
     if (bodyClose < 0) continue;
-    const body = masked.slice(bodyOpen + 1, bodyClose);
-    const completeContext = /\breportTestContext\s*\(/.test(body) &&
-      /\binitialState\s*:/.test(body) &&
-      /\binputData\s*(?::|,|})/.test(body) &&
-      /\b(?:intermediateGateResults|gateResults)\s*:/.test(body) &&
-      /\bexpected\s*(?::|,|})/.test(body) &&
-      /\bactual\s*:/.test(body);
+
+    const keys = reportTestContextArgumentKeys(masked, bodyOpen + 1, bodyClose);
+    const completeContext = keys.has('initialState') &&
+      keys.has('inputData') &&
+      (keys.has('intermediateGateResults') || keys.has('gateResults')) &&
+      keys.has('expected') &&
+      keys.has('actual');
     if (completeContext) helpers.add(name);
   }
   return helpers;
