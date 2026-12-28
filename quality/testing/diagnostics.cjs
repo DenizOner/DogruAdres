@@ -774,8 +774,8 @@ function appendRecord(event,fields={},options={}){
  if(!options.isolateTestContext){
   const explicitTestId=fields?.testId==null?null:String(fields.testId);
   if(explicitTestId&&String(context?.id||'')!==explicitTestId){
-   const reporterTestName=fields.testName||'unnamed test';
-   const reporterTestFile=fields.testFile||null;
+   const reporterTestName=fields.testName||fields.name||'unnamed test';
+   const reporterTestFile=fields.testFile||fields.file||null;
    const reporterTestLine=fields.testLine??fields.line??null;
    const reporterSourceContext=sourceScenarioContext(reporterTestFile,reporterTestName,reporterTestLine);
    const reporterScenario=fields.scenario||{
@@ -785,10 +785,14 @@ function appendRecord(event,fields={},options={}){
    const reporterInputData={
     ...(fields.inputData||{testName:reporterTestName,testFile:reporterTestFile,captureSource:'framework-test-reporter'}),
     sourceContext:reporterSourceContext,
-    suitePath:reporterSourceContext.suitePath||[],
+    fixtureDeclarationInventory:reporterSourceContext.fixtureDeclarationInventory||{status:'UNRESOLVED',declarationCount:0,declarations:[]},
+    fixtureDeclarations:reporterSourceContext.fixtureDeclarations||[],
+    moduleFixtureDeclarations:reporterSourceContext.moduleFixtureDeclarations||[],
+    suiteFixtureDeclarations:reporterSourceContext.suiteFixtureDeclarations||[],
     setupHookFixtureDeclarations:reporterSourceContext.setupHookFixtureDeclarations||[],
-    testBodyEvidence:reporterSourceContext.testBodyEvidence||null,
-    fixtureDeclarations:reporterSourceContext.fixtureDeclarations||[]
+    callInputEvidence:reporterSourceContext.testBodyEvidence?.callInputEvidence||[],
+    suitePath:reporterSourceContext.suitePath||[],
+    testBodyEvidence:reporterSourceContext.testBodyEvidence||null
    };
    context=getTestLedger(explicitTestId,{
     id:explicitTestId,name:reporterTestName,file:reporterTestFile,
@@ -800,6 +804,7 @@ function appendRecord(event,fields={},options={}){
      initialState:{
       ...runtimeSnapshot(),
       sourceContext:reporterSourceContext,
+      fixtureDeclarationInventory:reporterSourceContext.fixtureDeclarationInventory||{status:'UNRESOLVED',declarationCount:0,declarations:[]},
       fixtureStateCapture:reporterSourceContext.fixtureStateCapture
      },
      inputData:reporterInputData,
@@ -1023,7 +1028,6 @@ function createDiagnosticTest(register,options={}){
       setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
       setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
       testBodyEvidence:snapshot(sourceContext?.testBodyEvidence||null),
-      fixtureDeclarations:snapshot(sourceContext?.fixtureDeclarations||[]),
       nearbyFixtureBindingNames:snapshot(sourceContext?.nearbyFixtureBindingNames||[]),
       callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false,
       ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
@@ -1443,6 +1447,7 @@ function reportAutomaticTestContext(scenarioName,details={}){
   initialState:{
    ...runtimeSnapshot(),
    sourceContext,
+   fixtureDeclarationInventory:sourceContext?.fixtureDeclarationInventory||{status:'UNRESOLVED',declarationCount:0,declarations:[]},
    fixtureCapture:{
     status:'RUNTIME_VALUES_CAPTURED',
     runtimeValuesCaptured:true,
@@ -1458,6 +1463,9 @@ function reportAutomaticTestContext(scenarioName,details={}){
    localSetupBindings,
    fixtureBindings:allFixtures,
    sourceContext,
+   fixtureDeclarationInventory:sourceContext?.fixtureDeclarationInventory||{status:'UNRESOLVED',declarationCount:0,declarations:[]},
+   fixtureDeclarations:sourceContext?.fixtureDeclarations||[],
+   callInputEvidence:sourceContext?.testBodyEvidence?.callInputEvidence||[],
    testFile,
    registrationLine,
    parameterized:Boolean(details.parameterized),
