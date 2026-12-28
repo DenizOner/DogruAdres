@@ -9,6 +9,7 @@ from unittest_diagnostics import (
     _snapshot,
     _ensure_test_context,
     _merge_observed_gate_inputs,
+    _append,
     _CONTEXT,
     _FIXTURE_CAPTURED,
     report_test_context,
@@ -151,6 +152,11 @@ class TestUnittestDiagnostics(unittest.TestCase):
             terminal_inputs["observedGateInputs"],
             [{"gate": "assertion:assertEqual", "status": "PASS", "expected": 200, "actual": 200}],
         )
+        _append("DIAGNOSTIC_INPUT_ARRAY_SELFTEST", {"inputData": terminal_inputs})
+        with open(diagnostics_path, encoding="utf-8") as handle:
+            last_record = json.loads(list(handle)[-1])
+        self.assertIsInstance(last_record["inputData"]["observedGateInputs"], list)
+        self.assertEqual(last_record["inputData"]["observedGateInputs"][0]["gate"], "assertion:assertEqual")
 
 if __name__ == "__main__":
     diagnostic_unittest_main(verbosity=2)
