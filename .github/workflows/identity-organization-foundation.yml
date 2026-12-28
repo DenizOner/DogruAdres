@@ -643,8 +643,8 @@ jobs:
           test "$type_status" -eq 0 && test "$lint_status" -eq 0 && test "$build_status" -eq 0
           if [ "$GITHUB_HEAD_REF" = "fix/storefront-image-allowlist-175" ]; then
             node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test next.config.image.test.ts
-            node scripts/verify-image-optimizer.mjs
-            node scripts/verify-image-dev.mjs
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/verify-image-optimizer.mjs
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/verify-image-dev.mjs
           fi
       - name: Admin DogruAdres unit coverage (first CI execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
@@ -861,7 +861,7 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.docs_classify.outputs.application_tests == 'true' }}
         run: |
           node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/normalize-focused-lcov.test.mjs
-          node quality/ci/normalize-focused-lcov.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/normalize-focused-lcov.mjs
       # Strip only comment/blank-only LCOV counters after focused-source ownership
       # has been verified. AST coverage completeness still checks executable code.
       - name: Normalize comment-only LCOV rows for Codecov
@@ -870,7 +870,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node quality/ci/lcov-comment-normalizer.mjs \
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/lcov-comment-normalizer.mjs \
             --reports "${{ steps.coverage_reports.outputs.files }}" \
             --output-dir "$RUNNER_TEMP/dogruadres-lcov-normalized"
       # Short-lived diagnostic copy of the exact normalized LCOV payload.
@@ -895,7 +895,7 @@ jobs:
         run: |
           # Fetch base and head SHAs so git diff can resolve merge-base in CI.
           git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
-          node quality/ci/coverage-completeness.mjs \
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/coverage-completeness.mjs \
             --base-sha ${{ github.event.pull_request.base.sha }} \
             --head-sha ${{ github.event.pull_request.head.sha }} \
             --lcov-reports ${{ steps.coverage_reports.outputs.files }}

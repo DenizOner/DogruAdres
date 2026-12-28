@@ -66,7 +66,7 @@ jobs:
         shell: bash
         env:
           REALAPP_BASE_URL: ${{ steps.runtime.outputs.base-url }}
-        run: node quality/dast/real-api-security-headers.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/dast/real-api-security-headers.mjs
 
       - name: Anonymous passive baseline scan (OWASP ZAP)
         shell: bash
