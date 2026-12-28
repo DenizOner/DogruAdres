@@ -27,6 +27,14 @@ const review = (overrides = {}, id = 1, stamp = early) => {
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
   return comment(['REVIEW-PROVENANCE-v3', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
+const reviewV2 = (overrides = {}, id = 1, stamp = early) => {
+  const current = review(overrides, id, stamp)
+  const body = current.body.split('\n')
+    .filter(line => !line.startsWith('finding_registry:'))
+    .map((line, index) => index === 0 ? 'REVIEW-PROVENANCE-v2' : line)
+    .join('\n')
+  return { ...current, body }
+}
 // v1-format review report: used only by the legacy parseReview() transition tests
 // (R1-R12). v1 reports do NOT authorize a new merge under the v2 gate.
 const reviewV1 = (overrides = {}, id = 1, stamp = early) => {
@@ -55,6 +63,14 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
     verdict: 'GAP PASS', ...overrides }
   return comment(['TASK-GAP-AUDIT-v4', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
+}
+const gapV3 = (overrides = {}, id = 2, stamp = done) => {
+  const current = gap(overrides, id, stamp)
+  const body = current.body.split('\n')
+    .filter(line => !line.startsWith('finding_registry:'))
+    .map((line, index) => index === 0 ? 'TASK-GAP-AUDIT-v3' : line)
+    .join('\n')
+  return { ...current, body }
 }
 function planFixture(decisions = {}) {
   const jobs = {}
@@ -197,7 +213,7 @@ test('final learning precedes GAP and GAP binds the exact checkpoint digest', ()
   assert.ok(checkpointVersion)
   restampGap(s)
   assert.equal(analysisContext(s).evidenceVersion, boundEvidence)
-  const report = parseGapReportV3(s.comments[1])
+  const report = parseGapReportV4(s.comments[1])
   assert.equal(report.learning_checkpoint, 'VERIFIED')
   assert.equal(report.learning_checkpoint_version, checkpointVersion)
   assert.deepEqual(evaluate(s).failures, [])
@@ -220,8 +236,8 @@ test('absence of Codex never blocks; unresolved Codex findings stay adverse inve
 })
 
 test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
-  assert.notEqual(parseGapReportV3(gap()), null)
-  const legacyGap = gap()
+  assert.notEqual(parseGapReportV4(gap()), null)
+  const legacyGap = gapV3()
   legacyGap.body = legacyGap.body.split('\n').filter(line => !line.startsWith('learning_checkpoint:') && !line.startsWith('learning_checkpoint_version:')).join('\n')
   const legacyParsed = parseGapReportV3(legacyGap)
   assert.equal(legacyParsed.learning_checkpoint, 'INCOMPLETE')
@@ -534,7 +550,7 @@ test('review fingerprint is canonical across REST file ordering and binds path, 
 })
 
 test('REST user.type is the trusted review-author contract; author.login-only CLI projection fails closed', () => {
-  const restComment = review()
+  const restComment = reviewV2()
   assert.equal(parseReviewV2(restComment).verdict, 'PASS')
   const authorOnlyProjection = { ...restComment, user: undefined, author: { login: 'maintainer' } }
   assert.equal(parseReviewV2(authorOnlyProjection), null)
@@ -1204,7 +1220,7 @@ test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
       .some(prefix => line.startsWith(prefix)))
     .join('\n')
 
-  const parsed = parseGapReportV3(gapComment)
+  const parsed = parseGapReportV4(gapComment)
   assert.equal(parsed.independence, 'UNVERIFIED')
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 
@@ -1940,7 +1956,7 @@ test('GAP gate: only a positively identified same execution blocks; UNVERIFIED i
     const unverified = good()
     unverified.comments[1] = gap({ ...fields, learning_checkpoint_version: learningCheckpointVersion(unverified.body) })
     assert.ok(!evaluate(unverified, { requireLearning: false }).failures.includes('PR-GAP-01'))
-    assert.equal(parseGapReportV3(unverified.comments[1]).independence, 'UNVERIFIED')
+    assert.equal(parseGapReportV4(unverified.comments[1]).independence, 'UNVERIFIED')
   }
   const omitted = good()
   omitted.comments[1] = gap({ learning_checkpoint_version: learningCheckpointVersion(omitted.body) })
@@ -1948,7 +1964,7 @@ test('GAP gate: only a positively identified same execution blocks; UNVERIFIED i
     .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:'].some(prefix => line.startsWith(prefix)))
     .join('\n')
   assert.ok(!evaluate(omitted, { requireLearning: false }).failures.includes('PR-GAP-01'))
-  const parsedOmitted = parseGapReportV3(omitted.comments[1])
+  const parsedOmitted = parseGapReportV4(omitted.comments[1])
   assert.equal(parsedOmitted.independence, 'UNVERIFIED')
 })
 test('GAP gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
@@ -1959,7 +1975,7 @@ test('GAP gate: distinct IDs without reviewer provenance remain UNVERIFIED', () 
     .filter(line => !line.startsWith('reviewer_provenance:'))
     .join('\n')
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
-  assert.equal(parseGapReportV3(s.comments[1]).independence, 'UNVERIFIED')
+  assert.equal(parseGapReportV4(s.comments[1]).independence, 'UNVERIFIED')
 })
 
 test('review gate: malformed reviewer identity is UNVERIFIED and non-blocking', () => {
@@ -2850,10 +2866,10 @@ test('report validator output separates publishable evidence from merge readines
 test('review and GAP report parsers accept comma-space separated immutable versions', () => {
   const resolves = '101:' + 'a'.repeat(64) + ', 102:' + 'b'.repeat(64)
   const reviewBody = review({ resolves }, 101, late).body
-  assert.notEqual(parseReviewV2(comment(reviewBody, 101, late)), null)
+  assert.notEqual(parseReviewV3(comment(reviewBody, 101, late)), null)
 
   const gapBody = gap({ resolves }, 102, late).body
-  assert.notEqual(parseGapReportV3(comment(gapBody, 102, late)), null)
+  assert.notEqual(parseGapReportV4(comment(gapBody, 102, late)), null)
 })
 
 test('strict low-risk documentation PRs reuse the scoped review instead of requiring duplicate GAP and learning records', () => {
