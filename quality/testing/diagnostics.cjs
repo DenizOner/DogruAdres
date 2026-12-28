@@ -177,6 +177,21 @@ function appendRecord(event,fields={},options={}){
  const line=JSON.stringify(record)+'\n',target=process.env.DA_TEST_DIAGNOSTICS_FILE;
  if(target){fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,line,{flag:'a',mode:0o600});}
  else try{process.stderr.write('[DA_TEST_DIAG] '+line);}catch{/* never mask the original test result */}
+ if(context&&event==='RUN_FINISH'&&context.declaredContext){
+  const declared=context.declaredContext;
+  // Standalone acceptance scripts have one runner-owned scenario rather than
+  // framework test cases. Preserve its explicit fixture and input context on
+  // the command's terminal record as well.
+  const terminalFields={
+   ...declared,
+   ...fields,
+   scenario:{...(context.scenario||{}),...(declared.scenario||{})},
+   initialState:declared.initialState??context.automaticContext?.initialState??fields.initialState??runtimeSnapshot(),
+   inputData:declared.inputData??context.automaticContext?.inputData??fields.inputData??null,
+   intermediateGateResults:[...(declared.intermediateGateResults||[]),...(fields.intermediateGateResults||[]),...(context.gateResults||[])]
+  };
+  Object.assign(record,terminalFields);
+ }
  if(context&&/^TEST_CASE_(?:PASS|FAIL|SKIP|TODO|ERROR|EXPECTED_FAILURE|UNEXPECTED_SUCCESS)$/.test(event))testLedgers.delete(String(context.id));
  return record;
 }
@@ -245,6 +260,13 @@ function reportTestContext(testContext,details={}){
  let resolved={};
  if(!active&&typeof defaultTestContextResolver==='function'){
   try{resolved=defaultTestContextResolver()||{};}catch(error){appendRecord('TEST_CONTEXT_RESOLVER_ERROR',{status:'WARN',error:serializeError(error)});}
+ }
+ if(!active&&!resolved.testId&&process.env.DA_TEST_CASE_ID){
+  resolved={
+   testId:process.env.DA_TEST_CASE_ID,
+   testName:process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario',
+   testFile:process.env.DA_TEST_CASE_FILE||null
+  };
  }
  const context=active||(
   resolved.testId?getTestLedger(resolved.testId,{
