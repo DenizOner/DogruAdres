@@ -2,7 +2,7 @@
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const RELEVANT_BINDING = /(mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario|context|actor|record|item|row|account|member|product|quote|offer|permission|policy|role|status)/i;
+const RELEVANT_BINDING = /(mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario|context|actor|record|item|row|account|member|product|quote|offer|permission|policy|role|status|seller|buyer|supplier|company|contact|business|tax|branch|price|payment|catalog|sku|oem|stock|shipment|delivery|invoice|workflow|gate|schema|config|credential|identity|subscription|membership|role|currency|address|warehouse|ledger|policy|settings|metadata|fixture|seed|payload|params|query)/i;
 
 function maskNonCode(source) {
   const chars = String(source).split('');
@@ -164,7 +164,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
       registrationOffset: call.index
     };
     const outer = nearbyBindings(source, call.index);
-    if (outer.length) insertions.push({
+    insertions.push({
       offset: call.body.start + 1,
       code: captureCall(outer, metadata, 'CALLBACK_ENTRY', i)
     });
