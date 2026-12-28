@@ -1338,6 +1338,9 @@ function reportTestContext(testContext,details={}){
 
 
 
+const pendingHookFixtureCaptures = new Map();
+const hookFixtureCapturesByContext = new WeakMap();
+
 function hookFixtureScopeKey(metadata,scopeId){
  const file=metadata.testFile||metadata.sourceFile||'unknown-test-file';
  return path.resolve(file)+'::'+String(scopeId||'__root__');
