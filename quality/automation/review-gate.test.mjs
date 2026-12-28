@@ -863,7 +863,7 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   assert.equal(blockedState.reports.find(r => r.commentId === 10).fingerprintMatches, false)
   blocked(s, 'PR-READY-03')
 
-  const corrected = reviewFor(s, { reviewFingerprint: expected, resolves: version(stale) }, 11, late)
+  const corrected = reviewFor(s, { reviewFingerprint: expected }, 11, late)
   s.comments.push(corrected)
   const acceptedState = reviewStateDiagnostics(s)
   assert.equal(acceptedState.valid, true)
@@ -876,7 +876,7 @@ test('adverse GAP reports require later resolving GAP PASS; edits invalidate res
   const adverse = gapFor(s, { verdict: 'GAP FINDINGS', findings: 'Missing journey' }, 4, early)
   s.comments.push(adverse)
   blocked(s, 'PR-GAP-01')
-  const resolver = gapFor(s, { resolves: version(adverse),
+  const resolver = gapFor(s, {
     finding_registry: JSON.stringify([{ id:'GAP-FIXTURE', fingerprint:findingFingerprint({ id:'GAP-FIXTURE', severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.',
       resolutionEvidence:['B22 browser acceptance: journey now succeeds', 'packages/api/src/example.test.ts: regression test passes'] }]) }, 5, late)
@@ -887,7 +887,7 @@ test('adverse GAP reports require later resolving GAP PASS; edits invalidate res
 })
 
 test('GAP is required only at final check stage, not pre-ci/pre-ready', () => {
-  const s = snapshot(); s.comments = [review(), requestComment(sourceSnapshot(), 'review', 101)]
+  const s = snapshot(); s.comments = [s.comments[0], s.comments[2]]
   stagePass(s, 'pre-ci')
   stageBlocked(s, 'check')
 })
@@ -898,17 +898,19 @@ test('independent proof must be current and explicit', () => {
     review({ required_proof:'INCOMPLETE' }), review({ findings:'Open defect' }),
     comment(review().body.replace('coverage: tested scenarios\n', '')),
     { ...review(), author_association:'NONE' }]) {
-    const s = good(); s.comments[0] = r; blocked(s, 'PR-READY-03')
+    const s = good()
+    s.comments.push({...r, id:Math.max(...s.comments.map(c => c.id)) + 1, updated_at:late})
+    blocked(s, 'PR-READY-03')
   }
   const unverifiedIdentity = good()
-  unverifiedIdentity.comments[0] = review({ writer_session_ids:'UNVERIFIED' })
+  appendReview(unverifiedIdentity, { writer_session_ids:'UNVERIFIED' })
   assert.ok(!evaluate(unverifiedIdentity).failures.includes('PR-READY-03'))
-  assert.equal(reviewStateDiagnostics(unverifiedIdentity).reports[0].independence, 'UNVERIFIED')
+  assert.equal(reviewStateDiagnostics(unverifiedIdentity).reports.at(-1).independence, 'UNVERIFIED')
 })
 test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
-  const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4)
+  const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4, late)
   s.comments.push(negative, review({}, 5, late)); blocked(s, 'PR-READY-03')
-  s.comments.push(reviewFor(s, { resolves:version(negative), findings:'none',
+  s.comments.push(reviewFor(s, { findings:'none',
     finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
       resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 6, late))
