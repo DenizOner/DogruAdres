@@ -119,6 +119,14 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(terminal["inputData"]["testFixture"]["business_input"]["id"], "synthetic-no-assertion-input")
         self.assertEqual(terminal["sourceContext"]["testFile"], __file__)
 
+        scenario_report = next(fields for event, fields in records if event == "TEST_SCENARIO_REPORT")
+        self.assertEqual(scenario_report["scenarioReportSchema"], "da-test-scenario-report-v1")
+        self.assertEqual(scenario_report["reportStatus"], "COMPLETE")
+        self.assertEqual(scenario_report["reportMissingSections"], [])
+        for field in ("scenario", "initialState", "inputData", "intermediateGateResults", "expected", "actual"):
+            self.assertIn(field, scenario_report)
+        self.assertEqual(scenario_report["actual"]["status"], "PASS")
+
     def test_assert_raises_context_preserves_exception_attribute(self):
         report_test_context(
             self,

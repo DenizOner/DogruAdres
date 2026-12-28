@@ -728,3 +728,47 @@ test('safe literal extraction excludes escaped, dynamic and secret-key values ra
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('shared terminal adapter emits a complete scenario report for each testcase', async t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'synthetic scenario report adapter' },
+    inputData: { requestId: 'synthetic-report-1', input: { action: 'approve' } },
+    intermediateGateResults: [],
+    expected: { status: 'PASS', reportRequired: true },
+    actual: { status: 'PASS', reportRequired: true }
+  });
+
+  let registeredCallback;
+  const fakeRegister = (_title, callback) => { registeredCallback = callback; return 'registered'; };
+  const wrapped = diagnostics.createDiagnosticTest(fakeRegister, {
+    runner: 'scenario-report-self-test',
+    resolveContext: () => ({ testFile: 'synthetic-scenario-report.test.mjs', line: 42 })
+  });
+  assert.equal(wrapped('synthetic complete scenario report', async input => {
+    diagnostics.reportGateResult('synthetic-approval-gate', 'approved', 'approved');
+    return { accepted: input.payload.action === 'approve' };
+  }), 'registered');
+
+  const result = await registeredCallback({
+    requestId: 'synthetic-report-1',
+    payload: { action: 'approve' }
+  });
+  assert.deepEqual(result, { accepted: true });
+
+  const records = readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE, 'utf8')
+    .split(/\\r?\\n/).filter(Boolean).map(line => JSON.parse(line));
+  const report = records.findLast(record =>
+    record.event === 'TEST_SCENARIO_REPORT' &&
+    record.testName === 'synthetic complete scenario report'
+  );
+  assert.ok(report);
+  assert.equal(report.scenarioReportSchema, 'da-test-scenario-report-v1');
+  assert.equal(report.reportStatus, 'COMPLETE');
+  assert.deepEqual(report.reportMissingSections, []);
+  assert.ok(report.scenario.name);
+  assert.ok(Object.keys(report.initialState).length > 0);
+  assert.equal(report.inputData.callbackArguments[0].payload.action, 'approve');
+  assert.ok(Array.isArray(report.intermediateGateResults));
+  assert.ok(report.intermediateGateResults.some(gate => gate.gate === 'synthetic-approval-gate'));
+  assert.equal(report.actual.status, 'PASS');
+});

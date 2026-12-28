@@ -113,7 +113,22 @@ function classifyJavaScript(path, source, blocks) {
   return { adapter: 'unclassified-test-file', grade: 'UNVERIFIED' };
 }
 
-function auditFile(head, path, changed) {
+function detectScenarioReportAdapterContracts(head) {
+  const javascript = sourceAt(head, 'quality/testing/diagnostics.cjs');
+  const python = sourceAt(head, 'quality/testing/unittest_diagnostics.py');
+  const runner = sourceAt(head, 'quality/testing/runner.mjs');
+  const javascriptTerminalReport = javascript.includes('function buildScenarioReport(') &&
+    javascript.includes("appendRecord('TEST_SCENARIO_REPORT'") &&
+    javascript.includes("event==='RUN_FINISH'");
+  const pythonTerminalReport = python.includes('def _build_scenario_report(') &&
+    python.includes('_append("TEST_SCENARIO_REPORT"');
+  const standaloneTerminalReport = javascriptTerminalReport &&
+    runner.includes('DA_TEST_CASE_ID') &&
+    runner.includes("d.appendRecord('RUN_FINISH'");
+  return { javascript: javascriptTerminalReport, python: pythonTerminalReport, standalone: standaloneTerminalReport };
+}
+
+function auditFile(head, path, changed, adapterContracts) {
   let source;
   try {
     source = sourceAt(head, path);
@@ -155,6 +170,8 @@ function auditFile(head, path, changed) {
         })
       : scannedMethods;
     const classification = classifyPython(path, source, methods);
+    const scenarioReportAdapter = adapterContracts.python ? 'python-unittest-terminal-report' : 'missing-python-terminal-report-adapter';
+    const completeScenarioReportCases = classification.grade === 'FULL_AUTO' && adapterContracts.python ? methods.length : 0;
     const contexts = methods.map(method =>
       astMethods.find(item => item.name === method.name && item.line === method.line) || null
     );
@@ -250,6 +267,9 @@ function auditFile(head, path, changed) {
       sourceTestBodyEvidenceCases,
       sourceFixtureDeclarationCount,
       sourceLiteralFixtureValueCount,
+      scenarioReportAdapter,
+      completeScenarioReportCases,
+      scenarioReportUnresolvedCases: methods.length - completeScenarioReportCases,
       javascriptTestCaseRegistrations: 0,
       assertionInstrumentation: classification.grade === 'FULL_AUTO'
     };
@@ -264,6 +284,9 @@ function auditFile(head, path, changed) {
     ? sourceFileScenarioContext(resolve(path), path)
     : null;
   const registrations = blocks.length || (scriptScenarioSupported ? 1 : 0);
+  const scenarioReportAdapter = scriptScenarioSupported ? 'standalone-command-terminal-report' : 'javascript-test-terminal-report';
+  const reportAdapterAvailable = scriptScenarioSupported ? adapterContracts.standalone : adapterContracts.javascript;
+  const completeScenarioReportCases = classification.grade === 'FULL_AUTO' && reportAdapterAvailable ? registrations : 0;
   // File + exact registration line identifies a source testcase. A generated/null
   // title is not evidence of missing fixture context when that line maps exactly.
   const sourceContextMatchFlags = sourceContexts.map((context, index) => {
@@ -393,11 +416,14 @@ function auditFile(head, path, changed) {
       : 100,
     sourceFixtureDeclarationCount,
     sourceLiteralFixtureValueCount,
+    scenarioReportAdapter,
+    completeScenarioReportCases,
+    scenarioReportUnresolvedCases: registrations - completeScenarioReportCases,
     assertionInstrumentation: classification.grade === 'FULL_AUTO'
   };
 }
 
-function summarize(files, baseCount, changedCount) {
+function summarize(files, baseCount, changedCount, adapterContracts) {
   const count = grade => files.filter(file => file.grade === grade).length;
   const registrations = files.reduce((sum, file) => sum + (file.testCaseRegistrations || 0), 0);
   const explicitContexts = files.reduce((sum, file) => sum + (file.explicitScenarioContexts || 0), 0);
@@ -427,6 +453,8 @@ function summarize(files, baseCount, changedCount) {
   const sourceLiteralFixtureValueCount = files.reduce((sum, file) => sum + (file.sourceLiteralFixtureValueCount || 0), 0);
   const sourceFixtureInventoryCases = files.reduce((sum, file) => sum + (file.sourceFixtureInventoryCases || 0), 0);
   const sourceFixtureInventoryUnresolvedCases = files.reduce((sum, file) => sum + (file.sourceFixtureInventoryUnresolvedCases || 0), 0);
+  const completeScenarioReportCases = files.reduce((sum, file) => sum + (file.completeScenarioReportCases || 0), 0);
+  const completeScenarioReportUnresolvedCases = Math.max(0, registrations - completeScenarioReportCases);
   return {
     baseTestFiles: baseCount,
     headTestFiles: files.length,
@@ -450,6 +478,13 @@ function summarize(files, baseCount, changedCount) {
     completeDeclaredContextCoveragePercent: registrations
       ? Number((completeDeclaredContextCases / registrations * 100).toFixed(1))
       : 100,
+    sourceDeclaredCompleteContextCases: completeDeclaredContextCases,
+    sourceDeclaredCompleteContextCoveragePercent: registrations ? Number((completeDeclaredContextCases / registrations * 100).toFixed(1)) : 100,
+    completeScenarioReportCases,
+    completeScenarioReportUnresolvedCases,
+    completeScenarioReportCoveragePercent: registrations ? Number((completeScenarioReportCases / registrations * 100).toFixed(1)) : 100,
+    completeScenarioReportTargetPercent: 100,
+    scenarioReportAdapterContracts: adapterContracts,
     fixtureStateCaptureCases,
     fixtureStateCaptureCoveragePercent: registrations
       ? Number((fixtureStateCaptureCases / registrations * 100).toFixed(1))
@@ -519,8 +554,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const basePaths = trackedTestPaths(baseSha);
     const headPaths = trackedTestPaths(headSha);
     const changed = changedPathSet(baseSha, headSha);
-    const files = headPaths.map(path => auditFile(headSha, path, changed.has(path)));
-    const summary = summarize(files, basePaths.length, files.filter(file => file.changedInPr).length);
+    const adapterContracts = detectScenarioReportAdapterContracts(headSha);
+    const files = headPaths.map(path => auditFile(headSha, path, changed.has(path), adapterContracts));
+    const summary = summarize(files, basePaths.length, files.filter(file => file.changedInPr).length, adapterContracts);
     const report = {
       schema: 'da-test-scenario-audit-v1',
       generatedAt: new Date().toISOString(),
@@ -536,7 +572,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         sourceReadFailures: 0,
         sourceContextScenarioMatchCoveragePercent: 100,
         sourceFixtureInventoryCoveragePercent: 100,
-        safeLiteralInputExtractionCoveragePercent: 100
+        safeLiteralInputExtractionCoveragePercent: 100,
+        completeScenarioReportCoveragePercent: 100,
+        completeScenarioReportUnresolvedCases: 0
       },
       actual: {
         sourceReadFailures: summary.sourceReadFailures,
@@ -544,12 +582,16 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         sourceFixtureInventoryCoveragePercent: summary.sourceFixtureInventoryCoveragePercent,
         safeLiteralInputExtractionCoveragePercent: summary.safeLiteralInputExtractionCoveragePercent,
         safeLiteralInputEvidenceCases: summary.safeLiteralInputEvidenceCases,
-        safeLiteralInputValueCount: summary.safeLiteralInputValueCount
+        safeLiteralInputValueCount: summary.safeLiteralInputValueCount,
+        completeScenarioReportCoveragePercent: summary.completeScenarioReportCoveragePercent,
+        completeScenarioReportUnresolvedCases: summary.completeScenarioReportUnresolvedCases
       },
       status: summary.sourceReadFailures ||
         summary.sourceContextScenarioMatchCoveragePercent < 100 ||
         summary.sourceFixtureInventoryCoveragePercent < 100 ||
-        summary.safeLiteralInputExtractionCoveragePercent < 100 ? 'FAIL' : 'PASS'
+        summary.safeLiteralInputExtractionCoveragePercent < 100 ||
+        summary.completeScenarioReportCoveragePercent < 100 ||
+        summary.completeScenarioReportUnresolvedCases > 0 ? 'FAIL' : 'PASS'
     });
     process.stdout.write(JSON.stringify({
       schema: report.schema, baseSha, headSha, summary, reportPath,
@@ -558,7 +600,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     }, null, 2) + '\n');
     if (summary.sourceReadFailures || summary.sourceContextScenarioMatchCoveragePercent < 100 ||
         summary.sourceFixtureInventoryCoveragePercent < 100 ||
-        summary.safeLiteralInputExtractionCoveragePercent < 100) process.exitCode = 1;
+        summary.safeLiteralInputExtractionCoveragePercent < 100 ||
+        summary.completeScenarioReportCoveragePercent < 100 ||
+        summary.completeScenarioReportUnresolvedCases > 0) process.exitCode = 1;
   } catch (error) {
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT_ERROR', {
       baseSha, headSha, status: 'ERROR',

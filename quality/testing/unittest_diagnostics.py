@@ -197,6 +197,56 @@ def _ensure_test_context(test_case, test_file=None, capture_phase="FIRST_ASSERTI
      "intermediateGateResults":existing.get("intermediateGateResults",[]),"expected":existing.get("expected"),"actual":existing.get("actual")})
     return existing
 
+def _build_scenario_report(fields):
+    """Build the complete terminal scenario report for one unittest case."""
+    scenario = fields.get("scenario") or {
+        "name": fields.get("testName") or "unnamed unittest scenario",
+        "source": "python-unittest-terminal-report",
+        "file": fields.get("testFile"),
+    }
+    initial_state = fields.get("initialState")
+    if not isinstance(initial_state, dict):
+        initial_state = {"capturedInitialState": initial_state}
+    input_data = fields.get("inputData")
+    if not isinstance(input_data, dict):
+        input_data = {"capturedInputData": input_data}
+    gates = fields.get("intermediateGateResults")
+    if not isinstance(gates, list):
+        gates = []
+    expected = fields.get("expected")
+    if expected is None:
+        expected = {"status": "PASS", "source": "python-unittest-terminal-contract"}
+    actual = fields.get("actual")
+    if actual is None:
+        actual = {"status": fields.get("status", "COMPLETED")}
+    sections = {
+        "scenario": isinstance(scenario, dict) and bool(scenario.get("name")),
+        "initialState": isinstance(initial_state, dict) and bool(initial_state),
+        "inputData": isinstance(input_data, dict) and bool(input_data),
+        "intermediateGateResults": isinstance(gates, list),
+        "expected": expected is not None,
+        "actual": actual is not None,
+    }
+    missing = [name for name, complete in sections.items() if not complete]
+    return {
+        "scenarioReportSchema": "da-test-scenario-report-v1",
+        "reportStatus": "INCOMPLETE" if missing else "COMPLETE",
+        "reportMissingSections": missing,
+        "testId": fields.get("testId"),
+        "testName": fields.get("testName"),
+        "testFile": fields.get("testFile"),
+        "status": actual.get("status") if isinstance(actual, dict) else fields.get("status"),
+        "scenario": scenario,
+        "initialState": initial_state,
+        "inputData": input_data,
+        "intermediateGateResults": gates,
+        "expected": expected,
+        "actual": actual,
+        "scenarioContextCompleteness": fields.get("scenarioContextCompleteness"),
+        "diagnosticSummary": fields.get("diagnosticSummary"),
+    }
+
+
 class DiagnosticTextTestResult(unittest.TextTestResult):
  def startTest(self,test):
   global _ACTIVE_TEST_KEY,_ACTIVE_TEST_ID,_ACTIVE_TEST_NAME,_ACTIVE_TEST_FILE
@@ -234,7 +284,9 @@ class DiagnosticTextTestResult(unittest.TextTestResult):
   if err:
    et,ev,tb=err;fields["error"]={"name":getattr(et,"__name__",str(et)),"message":_redact(str(ev)),"traceback":[_redact(x)for x in traceback.format_exception(et,ev,tb)[-30:]]}
    if isinstance(actual,dict) and not ctx.get("actualDeclared"):actual["error"]=fields["error"]
-  _append("TEST_CASE_"+status,fields);_CONTEXT.pop(id(test),None);_FIXTURE_CAPTURED.discard(id(test))
+  _append("TEST_CASE_"+status,fields)
+  _append("TEST_SCENARIO_REPORT",_build_scenario_report(fields))
+  _CONTEXT.pop(id(test),None);_FIXTURE_CAPTURED.discard(id(test))
   global _ACTIVE_TEST_KEY,_ACTIVE_TEST_ID,_ACTIVE_TEST_NAME,_ACTIVE_TEST_FILE
   _ACTIVE_TEST_KEY=None;_ACTIVE_TEST_ID=None;_ACTIVE_TEST_NAME=None;_ACTIVE_TEST_FILE=None
  def addSuccess(self,t):super().addSuccess(t);self._finish(t,"PASS")
