@@ -402,35 +402,41 @@ function appendRecord(event,fields={},options={}){
  if(!options.isolateTestContext){
   const explicitTestId=fields?.testId==null?null:String(fields.testId);
   if(explicitTestId&&String(context?.id||'')!==explicitTestId){
+   const reporterTestName=fields.testName||'unnamed test';
+   const reporterTestFile=fields.testFile||null;
+   const reporterTestLine=fields.testLine??fields.line??null;
+   const reporterSourceContext=sourceScenarioContext(reporterTestFile,reporterTestName,reporterTestLine);
+   const reporterScenario=fields.scenario||{
+    name:reporterTestName,source:'framework-test-reporter-and-source-index',
+    file:reporterTestFile,sourceContext:reporterSourceContext
+   };
+   const reporterInputData={
+    ...(fields.inputData||{testName:reporterTestName,testFile:reporterTestFile,captureSource:'framework-test-reporter'}),
+    sourceContext:reporterSourceContext,
+    suitePath:reporterSourceContext.suitePath||[],
+    setupHookFixtureDeclarations:reporterSourceContext.setupHookFixtureDeclarations||[],
+    testBodyEvidence:reporterSourceContext.testBodyEvidence||null,
+    fixtureDeclarations:reporterSourceContext.fixtureDeclarations||[]
+   };
    context=getTestLedger(explicitTestId,{
-    id:explicitTestId,
-    name:fields.testName||'unnamed test',
-    file:fields.testFile||null,
-    line:fields.testLine??fields.line??null,
-    runner:options.runner||fields.runner||process.env.DA_TEST_RUNNER||'unknown',
-    sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null),
-    scenario:fields.scenario||{
-     name:fields.testName||'unnamed test',source:'framework-test-reporter-and-source-index',
-     file:fields.testFile||null,sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null)
-    },
-    gateResults:[],
-    lastGateResult:null,
-    reportedContext:false,
+    id:explicitTestId,name:reporterTestName,file:reporterTestFile,
+    line:reporterTestLine,runner:options.runner||fields.runner||process.env.DA_TEST_RUNNER||'unknown',
+    sourceContext:reporterSourceContext,scenario:reporterScenario,
+    gateResults:[],lastGateResult:null,reportedContext:false,
     automaticContext:{
-     scenario:fields.scenario||{
-      name:fields.testName||'unnamed test',source:'framework-test-reporter-and-source-index',
-      file:fields.testFile||null,sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null)
+     scenario:reporterScenario,
+     initialState:{
+      ...runtimeSnapshot(),
+      sourceContext:reporterSourceContext,
+      fixtureStateCapture:reporterSourceContext.fixtureStateCapture
      },
-     initialState:{...runtimeSnapshot(),sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null)},
-     inputData:{
-      ...(fields.inputData||{testName:fields.testName||'unnamed test',testFile:fields.testFile||null,captureSource:'framework-test-reporter'}),
-      sourceContext:sourceScenarioContext(fields.testFile||null,fields.testName||'unnamed test',fields.testLine??fields.line??null)
-     },
+     inputData:reporterInputData,
      intermediateGateResults:[],
      expected:{status:'PASS'},
      actual:{status:'RUNNING'}
     }
    });
+  }
   }else if(context?.id){
    context=getTestLedger(context.id,context);
   }else if(!context&&process.env.DA_TEST_CASE_ID){
