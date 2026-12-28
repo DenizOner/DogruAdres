@@ -181,6 +181,20 @@ test('framework matcher gates are merged into reporter-owned terminal testcase r
     actual: { status: 'RUNNING' }
   }, { runner: 'jest' });
 
+  diagnostics.setTestContextResolver(() => ({
+    testId,
+    testName,
+    testFile: 'synthetic-jest-ledger.test.mjs'
+  }));
+  diagnostics.withTestContext(null, () => diagnostics.reportTestContext(null, {
+    scenario: { name: 'declared payment readiness scenario', source: 'jest-explicit-test-context' },
+    initialState: { payment: { status: 'pending' } },
+    inputData: { action: 'confirm', paymentId: 'synthetic-payment-1' },
+    intermediateGateResults: [],
+    expected: { status: 'ready' },
+    actual: { status: 'ready' }
+  }));
+
   const fakeExpect = actual => ({
     toEqual(expected) {
       if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -222,5 +236,8 @@ test('framework matcher gates are merged into reporter-owned terminal testcase r
   assert.ok(gate, 'the testcase terminal summary must include its earlier matcher gate');
   assert.deepEqual(gate.expected, { status: 'ready' });
   assert.deepEqual(gate.actual, { status: 'ready' });
+  assert.equal(terminal.scenario.name, 'declared payment readiness scenario');
+  assert.deepEqual(terminal.inputData, { action: 'confirm', paymentId: 'synthetic-payment-1' });
   assert.equal(terminal.diagnosticSummary.assertionCount, 1);
+  diagnostics.setTestContextResolver(null);
 });
