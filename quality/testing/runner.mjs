@@ -11,10 +11,14 @@ function safeArgs(items){const out=[];let mask=false;for(const rawArg of items){
  if(/^--?(?:password|passwd|secret|token|api-key|authorization|cookie|credential)(?:$|=)/i.test(v)){const i=v.indexOf('=');if(i>=0)out.push(v.slice(0,i+1)+'[REDACTED]');else{out.push(v);mask=true;}}
  else out.push(d.redactString(v));}return out;}
 const env={...process.env,DA_TEST_RUN_ID:String(runId),DA_TEST_RUNNER:'command-wrapper',DA_TEST_DIAGNOSTICS_FILE:outputFile};
+process.env.DA_TEST_RUN_ID=String(runId);
+process.env.DA_TEST_RUNNER='command-wrapper';
+process.env.DA_TEST_DIAGNOSTICS_FILE=outputFile;
 const executable=command[0],name=basename(executable).toLowerCase().replace(/\.exe$/,''),args=command.slice(1);let finalArgs=args,junit=false;
 if(name==='node'&&args.includes('--test')){const i=args.indexOf('--test'),reporter=join(dirname(fileURLToPath(import.meta.url)),'node-reporter.mjs');
  if(!args.some(x=>x.startsWith('--test-reporter=')))finalArgs=[...args.slice(0,i),'--test-reporter=spec','--test-reporter='+reporter,'--test-reporter-destination=stdout','--test-reporter-destination=stderr','--test',...args.slice(i+1)];
  env.DA_TEST_RUNNER='node:test';}
+if(name==='bun'&&args[0]==='run'&&args[1]==='jest')env.DA_TEST_RUNNER='jest';
 if(name==='bun'&&args[0]==='test'){junit=true;if(!args.some(x=>x.startsWith('--reporter=')))finalArgs=[...args,'--reporter=junit','--reporter-outfile='+junitFile];env.DA_TEST_RUNNER='bun:test';}
 if(name==='python'||name==='python3')env.DA_TEST_RUNNER='python:unittest';
 const started=Date.now(),label=[executable,...safeArgs(finalArgs)].join(' ');

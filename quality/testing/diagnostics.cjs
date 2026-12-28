@@ -41,7 +41,7 @@ function runtimeSnapshot(){
 function appendRecord(event,fields={},options={}){
  const context=storage.getStore(),record={schema:'da-test-diagnostic-v1',recordId:crypto.randomUUID(),
  runId:process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+process.pid),timestamp:new Date().toISOString(),
- runner:process.env.DA_TEST_RUNNER||options.runner||'unknown',event,
+ runner:options.runner||process.env.DA_TEST_RUNNER||'unknown',event,
  ...(context?{testId:context.id,testName:context.name,testFile:context.file||null}:{}),...snapshot(fields)};
  const line=JSON.stringify(record)+'\n',target=process.env.DA_TEST_DIAGNOSTICS_FILE;
  if(target){fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,line,{flag:'a',mode:0o600});}
@@ -53,9 +53,9 @@ function createDiagnosticTest(register,options={}){
  function invoke(registrar,args){
   const copy=[...args],index=copy.length-1,callback=copy[index];
   if(typeof callback!=='function'){appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);return Reflect.apply(registrar,undefined,copy);}
-  const context={id:crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||null,runner:options.runner||'unknown',startedAt:Date.now()};
+  const context={id:crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||null,runner:options.runner||'unknown',reportedContext:false,startedAt:Date.now()};
   copy[index]=async function(...callbackArgs){const started=Date.now();return storage.run(context,async()=>{
-   appendRecord('TEST_CASE_START',{initialState:runtimeSnapshot(),inputData:{declared:false,note:'Use reportTestContext() for explicit scenario inputs.'},intermediateGateResults:[],expected:null,actual:null},options);
+   appendRecord('TEST_CASE_START',{initialState:runtimeSnapshot(),inputData:{callbackArguments,declared:false,note:'Use reportTestContext() for explicit scenario inputs.'},intermediateGateResults:[],expected:null,actual:null},options);
    try{const result=await Reflect.apply(callback,this,callbackArgs);appendRecord('TEST_CASE_PASS',{status:'PASS',durationMs:Date.now()-started},options);return result;}
    catch(error){appendRecord('TEST_CASE_FAIL',{status:'FAIL',durationMs:Date.now()-started,expected:error?.expected,actual:error?.actual,error:serializeError(error)},options);throw error;}
   });};
@@ -68,7 +68,7 @@ function createDiagnosticTest(register,options={}){
 function reportTestContext(testContext,details={}){
  const payload={initialState:details.initialState??runtimeSnapshot(),inputData:details.inputData??null,
  intermediateGateResults:details.intermediateGateResults||details.gateResults||[],expected:details.expected??null,actual:details.actual??null,context:details.context||null};
- const context=storage.getStore();appendRecord('TEST_CONTEXT',{...(context?{}:{testName:testContext?.fullName||testContext?.name||null}),...payload});
+ const context=storage.getStore();if(context)context.reportedContext=true;appendRecord('TEST_CONTEXT',{...(context?{}:{testName:testContext?.fullName||testContext?.name||null}),...payload});
  if(typeof testContext?.diagnostic==='function')try{testContext.diagnostic('DA_TEST_CONTEXT:'+JSON.stringify(snapshot(payload)));}catch{/* supplemental */}
 }
 function reportGateResult(gate,expected,actual,details={}){
