@@ -141,7 +141,9 @@ function auditFile(head, path, changed) {
       explicitContextCalls: explicitContexts,
       scenarioContextStrategy: 'unittest-method-location-and-live-TestCase-fixture-snapshot',
       sourceContextSupportedCases,
+      sourceContextPartialCases: 0,
       sourceContextUnavailableCases: methods.length - sourceContextSupportedCases,
+      javascriptTestCaseRegistrations: 0,
       assertionInstrumentation: classification.grade === 'FULL_AUTO'
     };
   }
@@ -154,7 +156,15 @@ function auditFile(head, path, changed) {
     block.hasGateResults && block.hasExpected && block.hasActual
   );
   const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
-  const sourceContextSupportedCases = sourceContexts.filter(context => context.status === 'available').length;
+  const hasSourceLocator = context => Boolean(context.sourceFile) && Number.isInteger(context.registrationLine);
+  const sourceContextSupportedCases = sourceContexts.filter(context =>
+    context.status === 'available' || (context.status === 'partial' && hasSourceLocator(context))
+  ).length;
+  const sourceContextPartialCases = sourceContexts.filter(context => context.status === 'partial').length;
+  const sourceContextUnavailableCases = sourceContexts.filter(context =>
+    context.status === 'unavailable' || context.status === 'outside-workspace' ||
+    (context.status === 'partial' && !hasSourceLocator(context))
+  ).length;
   const sourceFixtureDeclarationCases = sourceContexts.filter(context => (context.fixtureDeclarations?.length || 0) > 0).length;
   const sourceLiteralFixtureEvidenceCases = sourceContexts.filter(context => (context.fixtureStateCapture?.literalFixtureValueCount || 0) > 0).length;
   const sourceSetupHookFixtureCases = sourceContexts.filter(context => (context.setupHookFixtureDeclarations?.length || 0) > 0).length;
@@ -185,7 +195,9 @@ function auditFile(head, path, changed) {
         ? 'runner-command-scenario-source-file-and-live-assertion-inputs'
         : 'no-testcase-source-context',
     sourceContextSupportedCases: sourceContextSupportedCases + (scriptScenarioSupported ? 1 : 0),
-    sourceContextUnavailableCases: Math.max(0, blocks.length - sourceContextSupportedCases),
+    sourceContextPartialCases,
+    sourceContextUnavailableCases,
+    javascriptTestCaseRegistrations: blocks.length,
     sourceContextStatusCounts: {
       available: sourceContexts.filter(context => context.status === 'available').length,
       partial: sourceContexts.filter(context => context.status === 'partial').length,
@@ -195,7 +207,12 @@ function auditFile(head, path, changed) {
     sourceFixtureDeclarationCases,
     sourceLiteralFixtureEvidenceCases,
     sourceSetupHookFixtureCases,
+    javascriptTestCaseRegistrations,
     sourceTestBodyEvidenceCases,
+    sourceTestBodyUnmappedCases: Math.max(0, javascriptTestCaseRegistrations - sourceTestBodyEvidenceCases),
+    sourceTestBodyEvidenceCoveragePercent: javascriptTestCaseRegistrations
+      ? Number((sourceTestBodyEvidenceCases / javascriptTestCaseRegistrations * 100).toFixed(1))
+      : 100,
     sourceFixtureDeclarationCount,
     sourceLiteralFixtureValueCount,
     assertionInstrumentation: classification.grade === 'FULL_AUTO'
@@ -213,8 +230,10 @@ function summarize(files, baseCount, changedCount) {
   const fixtureStateCaptureCases = files.reduce((sum, file) => sum + (file.fixtureStateCaptureCases || 0), 0);
   const sourceOnlyFixtureStateCases = Math.max(0, automaticStructuredContextCases - fixtureStateCaptureCases);
   const sourceContextSupportedCases = files.reduce((sum, file) => sum + (file.sourceContextSupportedCases || 0), 0);
+  const sourceContextPartialCases = files.reduce((sum, file) => sum + (file.sourceContextPartialCases || 0), 0);
   const sourceContextUnavailableCases = files.reduce((sum, file) => sum + (file.sourceContextUnavailableCases || 0), 0);
   const sourceContextDenominator = sourceContextSupportedCases + sourceContextUnavailableCases;
+  const javascriptTestCaseRegistrations = files.reduce((sum, file) => sum + (file.javascriptTestCaseRegistrations || 0), 0);
   const sourceFixtureDeclarationCases = files.reduce((sum, file) => sum + (file.sourceFixtureDeclarationCases || 0), 0);
   const sourceLiteralFixtureEvidenceCases = files.reduce((sum, file) => sum + (file.sourceLiteralFixtureEvidenceCases || 0), 0);
   const sourceSetupHookFixtureCases = files.reduce((sum, file) => sum + (file.sourceSetupHookFixtureCases || 0), 0);
@@ -250,6 +269,7 @@ function summarize(files, baseCount, changedCount) {
       : 100,
     sourceOnlyFixtureStateCases,
     sourceContextSupportedCases,
+    sourceContextPartialCases,
     sourceContextUnavailableCases,
     sourceContextMetadataCoveragePercent: sourceContextDenominator
       ? Number((sourceContextSupportedCases / sourceContextDenominator * 100).toFixed(1))
