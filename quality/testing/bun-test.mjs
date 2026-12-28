@@ -33,5 +33,7 @@ export const it = diagnostics.createDiagnosticTest(bunIt, {
   resolveContext: () => ({ testFile: resolveTestFile() })
 });
 export { describe, expect, mock, beforeAll, afterAll, beforeEach, afterEach };
+// Vitest-style shorthand used by a small existing Admin suite; Bun's mock factory has the same fn() role.
+export const vi = Object.freeze({ fn: mock });
 export const reportTestContext = diagnostics.reportTestContext;
 export const reportGateResult = diagnostics.reportGateResult;
