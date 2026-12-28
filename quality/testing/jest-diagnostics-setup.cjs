@@ -2,6 +2,7 @@
 
 const diagnostics = require('./diagnostics.cjs');
 const nativeExpect = global.expect;
+globalThis.__DA_TEST_DIAGNOSTICS__ = diagnostics;
 
 function currentCase() {
   const state = typeof nativeExpect?.getState === 'function' ? nativeExpect.getState() : {};
