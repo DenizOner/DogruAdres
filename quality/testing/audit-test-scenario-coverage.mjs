@@ -70,7 +70,7 @@ function classifyJavaScript(path, source, blocks) {
     return { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' };
   }
   if (/from\s*['"]bun:test['"]/.test(source)) {
-    return { adapter: 'bun-native-junit-fallback-assertion-link-unverified', grade: 'PARTIAL' };
+    return { adapter: 'bun-preload-runtime-plugin-and-per-test-matcher-adapter', grade: 'FULL_AUTO' };
   }
   if (/from\s*['"]vitest['"]/.test(source)) {
     return { adapter: 'vitest-native-import-without-shared-adapter', grade: 'UNVERIFIED' };
