@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { describe, beforeEach } from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
@@ -505,6 +506,97 @@ test('source mapping resolves parameterized test titles despite regex literals i
     assert.equal(regularContext.sourceMapping.matched, true);
     assert.equal(regularContext.sourceMapping.registrationLine, regularLine);
     assert.equal(regularContext.sourceMapping.scenarioTitle, 'rejects malformed header syntax');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+
+
+test('suite inventory resolves TypeScript, destructured, loop and deferred setup fixtures', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'source fixture inventory parser regression' },
+    inputData: { scenario: 'typed, destructured, loop and hook declarations' },
+    intermediateGateResults: [],
+    expected: { fixtureInventoryResolved: true },
+    actual: { fixtureInventoryResolved: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.fixture-inventory-'));
+  const file = join(directory, 'vehicle-policy.test.ts');
+  const source = [
+    "describe('vehicle policy suite', () => {",
+    "  test('first scenario exists before shared fixture declarations', () => {",
+    "    expect(true).toBe(true)",
+    "  })",
+    "  const matrix: Array<{ mode: string; user: boolean }> = [",
+    "    { mode: 'required', user: false },",
+    "    { mode: 'optional', user: true },",
+    "  ] as const",
+    "  beforeEach(() => {",
+    "    let req: Request",
+    "    const actor: Actor = makeActor({ role: 'owner', organizationId: 'org_alpha' })",
+    "    req = makeRequest(actor)",
+    "  })",
+    "  test.each(matrix)('applies policy %s', ({ mode, user }) => {",
+    "    const { allowed, reason: denialReason } = evaluatePolicy({ mode, user })",
+    "    const rows = [mode, denialReason]",
+    "    for (const row of rows) expect(typeof row).toBe('string')",
+    "    expect(allowed).toBe(user)",
+    "  })",
+    "})"
+  ].join('\\n');
+  writeFileSync(file, source, 'utf8');
+  try {
+    const lines = source.split('\\n');
+    const firstLine = lines.findIndex(line => line.includes("test('first scenario")) + 1;
+    const matrixLine = lines.findIndex(line => line.includes("test.each(matrix)")) + 1;
+    const first = diagnostics.sourceScenarioContext(file, 'first scenario exists before shared fixture declarations', firstLine);
+    const parameterized = diagnostics.sourceScenarioContext(file, 'applies policy required', matrixLine);
+
+    assert.equal(first.fixtureDeclarationInventory.status, 'DECLARATIONS_FOUND');
+    assert.ok(first.fixtureDeclarations.some(item => item.name === 'matrix' && item.scope === 'suite:vehicle policy suite'));
+    assert.ok(first.setupHookDeclarations.some(item => item.hook === 'beforeEach'));
+    assert.ok(first.setupHookFixtureDeclarations.some(item => item.name === 'req' && item.kind === 'uninitialized'));
+    assert.ok(first.setupHookFixtureDeclarations.some(item => item.name === 'actor' && item.callee === 'makeActor'));
+    assert.ok(first.setupHookFixtureDeclarations.some(item =>
+      item.name === 'actor' &&
+      item.literalProperties?.some(property => property.key === 'organizationId' && property.value === 'org_alpha')
+    ));
+
+    assert.equal(parameterized.sourceMapping.matched, true);
+    assert.deepEqual(parameterized.testBodyEvidence.callbackParameters, ['mode', 'user']);
+    assert.ok(parameterized.fixtureDeclarations.some(item => item.name === 'allowed' && item.scope === 'test-body'));
+    assert.ok(parameterized.fixtureDeclarations.some(item => item.name === 'denialReason' && item.scope === 'test-body'));
+    assert.ok(parameterized.fixtureDeclarations.some(item => item.name === 'row' && item.declarationKind === 'loop-binding'));
+    assert.ok(parameterized.testBodyEvidence.callInputEvidence.some(item => item.callee === 'evaluatePolicy'));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('a mapped test with no local variables receives an explicit empty fixture inventory', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'empty local fixture inventory regression' },
+    inputData: { scenario: 'inline-only assertion' },
+    intermediateGateResults: [],
+    expected: { inventoryStatus: 'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES' },
+    actual: { inventoryStatus: 'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES' }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.empty-fixture-inventory-'));
+  const file = join(directory, 'inline-only.test.mjs');
+  const source = [
+    "test('inline literal decision has no named fixture', () => {",
+    "  expect(resolvePolicy({ mode: 'required', enabled: true })).toEqual({ required: true })",
+    "})"
+  ].join('\\n');
+  writeFileSync(file, source, 'utf8');
+  try {
+    const context = diagnostics.sourceScenarioContext(file, 'inline literal decision has no named fixture', 1);
+    assert.equal(context.status, 'available');
+    assert.equal(context.fixtureDeclarationInventory.status, 'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES');
+    assert.equal(context.fixtureDeclarationInventory.declarationCount, 0);
+    assert.equal(context.fixtureDeclarationInventory.noLocalDeclarationsIsValid, true);
+    assert.ok(context.testBodyEvidence.callInputEvidence.some(item => item.callee === 'resolvePolicy'));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
