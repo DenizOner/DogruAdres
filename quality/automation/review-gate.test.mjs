@@ -290,7 +290,14 @@ const restampGap = s => {
   return s
 }
 const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return restampGap(s) }
-function blocked(s, id) { assert.ok(evaluate(s).failures.includes(id), id) }
+function blocked(s, id) {
+  const evaluation = evaluate(s)
+  assert.ok(evaluation.failures.includes(id), id + ': ' + JSON.stringify({
+    failures: evaluation.failures,
+    review: reviewStateDiagnostics(s),
+    gap: gapStateDiagnostics(s)
+  }))
+}
 
 test('orchestration request and single status receipts are authenticated and exact-HEAD bound', () => {
   const s = sourceSnapshot()
@@ -1296,7 +1303,8 @@ test('CLI adapter paginates, writes one slot, rereads, and retries without mutat
   assert.equal(f.c.record(1,payload,'final'),'unchanged')
   assert.equal(f.writes(),1)
   f.restamp()
-  assert.deepEqual(evaluate(f.c.load(1)).failures,[])
+  const afterWrite = f.c.load(1)
+  assert.deepEqual(evaluate(afterWrite).failures,[], JSON.stringify({ review:reviewStateDiagnostics(afterWrite), gap:gapStateDiagnostics(afterWrite) }))
   assert.ok(f.calls.some(a => a.includes('--paginate') && a.includes('--slurp')))
 })
 test('CLI adapter fails closed on partial pagination, drift or API failure', () => {
@@ -1309,7 +1317,8 @@ test('CLI adapter fails closed on partial pagination, drift or API failure', () 
   assert.throws(() => f.c.record(1,payload,'final'),/API error/)
   // The existing checkpoint is still valid because this failed write changed no
   // GitHub state; the API error must not be mistaken for a source/gate mutation.
-  assert.deepEqual(evaluate(f.c.load(1)).failures,[])
+  const afterRejectedWrite = f.c.load(1)
+  assert.deepEqual(evaluate(afterRejectedWrite).failures,[], JSON.stringify({ review:reviewStateDiagnostics(afterRejectedWrite), gap:gapStateDiagnostics(afterRejectedWrite) }))
 })
 
 test('Codex activity alone never blocks the gate; only evidence gaps do', () => {
@@ -1412,7 +1421,8 @@ test('response lost after successful write: fresh retry leaves one unchanged slo
   assert.equal(f.c.record(1,payload,'final'),'unchanged')
   assert.equal(f.writes(),1)
   f.restamp()
-  assert.deepEqual(evaluate(f.c.load(1)).failures,[])
+  const afterRetry = f.c.load(1)
+  assert.deepEqual(evaluate(afterRetry).failures,[], JSON.stringify({ review:reviewStateDiagnostics(afterRetry), gap:gapStateDiagnostics(afterRetry) }))
 })
 
 test('trusted ordinary feedback invalidates final learning until reanalysis', () => {
