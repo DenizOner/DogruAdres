@@ -7,6 +7,7 @@ from unittest_diagnostics import (
     _snapshot,
     _ensure_test_context,
     _CONTEXT,
+    _FIXTURE_CAPTURED,
     report_test_context,
     diagnostic_unittest_main,
 )
