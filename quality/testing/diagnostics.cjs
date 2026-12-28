@@ -32,7 +32,7 @@ function snapshot(value,depth=0,seen=new WeakSet(),key=''){
  if(Array.isArray(value)){const values=value.slice(0,20).map(x=>snapshot(x,depth+1,seen));return{type:'Array',length:value.length,values,...(value.length>values.length?{omitted:value.length-values.length}:{})};}
  const out={},keys=Object.keys(value);
  for(const name of keys.slice(0,40)){if(SECRET_KEY.test(name)){out[name]='[REDACTED]';continue;}try{const d=Object.getOwnPropertyDescriptor(value,name);if(d)out[name]='value'in d?snapshot(d.value,depth+1,seen,name):'[Getter omitted]';}catch(e){out[name]='[Snapshot error: '+redactString(e.message||e)+']';}}
- if(keys.length>40)out.__omittedKeys=keys.length-40;return out;
+ if(keys.length>40)out.__omittedPropertyCount=keys.length-40;return out;
 }
 function runtimeSnapshot(){
  const environment={};for(const key of ['CI','GITHUB_ACTIONS','GITHUB_JOB','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','NODE_ENV','TEST_TYPE','RUNNER_OS'])if(process.env[key]!==undefined)environment[key]=redactString(process.env[key]);
