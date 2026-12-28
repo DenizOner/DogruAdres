@@ -7,7 +7,7 @@ import * as planner from "./ci-impact-plan.mjs";
 import { classifyTypescriptEslintScope } from "./typescript-eslint-scope.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY, REUSABLE_JOB_KEYS,
-  RULESET_REQUIRED_CONTEXTS, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
+  RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
   TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
@@ -46,6 +46,19 @@ test("branch ruleset contract lists exactly its six merge-blocking contexts", ()
     "PR Feedback Preflight — exact HEAD review, GAP & learning",
   ]);
 });
+
+test("the canonical check catalog keeps branch protection, planner and coverage evidence distinct", () => {
+  assert.deepEqual(RULESET_REQUIRED_CHECKS.map(x => x.context), RULESET_REQUIRED_CONTEXTS)
+  assert.equal(RULESET_REQUIRED_CHECKS.find(x => x.context === "PR Feedback Preflight — exact HEAD review, GAP & learning")?.integrationId, 15368)
+  assert.ok(COVERAGE_REQUIRED_CHECKS.some(x => x.context === "codecov/patch" && x.integrationId === 254))
+  assert.ok(!RULESET_REQUIRED_CONTEXTS.includes("codecov/patch"),
+    "Codecov is a separately enforced provider-evidence requirement, not a live branch-ruleset context")
+  const catalog = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"))
+  assert.equal(catalog.schema, "DA-CI-CHECK-CATALOG-v1")
+  assert.deepEqual(catalog.branchRulesetRequiredContexts, RULESET_REQUIRED_CHECKS)
+  assert.deepEqual(catalog.plannerChecks, REQUIRED_CHECKS)
+  assert.deepEqual(catalog.coverageRequiredChecks, COVERAGE_REQUIRED_CHECKS)
+})
 
 test("TypeScript and ESLint gate is path-scoped and avoids setup for docs-only PRs", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/ci-workflow-and-secret-hygiene.yml", import.meta.url), "utf8");
