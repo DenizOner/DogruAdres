@@ -911,7 +911,8 @@ test('adverse GAP reports require later resolving GAP PASS; edits invalidate res
   const resolver = gapFor(s, {
     finding_registry: JSON.stringify([{ id:'GAP-FIXTURE', fingerprint:findingFingerprint({ id:'GAP-FIXTURE', severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.' }), status:'RESOLVED',
       severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.',
-      resolutionEvidence:['B22 browser acceptance: journey now succeeds', 'packages/api/src/example.test.ts: regression test passes'] }]) }, 5, late)
+      resolutionEvidence:['B22 browser acceptance: journey now succeeds', 'packages/api/src/example.test.ts: regression test passes'] }]) },
+    5, '2026-01-01T00:03:00Z')
   s.comments.push(resolver)
   assert.ok(!evaluate(s).failures.includes('PR-GAP-01'))
   adverse.body += '\n  New evidence'
