@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
 import { expect, test, reportTestContext } from "./bun-test.mjs";
 
 const firstTestName = "Bun shared adapter records a real testcase identity and matcher gates";
@@ -24,6 +25,17 @@ test("Bun shared adapter records a real testcase identity and matcher gates", (t
   expect(start.testFile).toContain("diagnostics.bun.test.tsx");
 
   expect(42).toBe(42);
+  assert.equal(42, 42, "Node assert calls must share the active Bun testcase context");
+
+  const assertionGate = readFileSync(output, "utf8").split(/\r?\n/)
+    .filter(Boolean).map((line) => JSON.parse(line))
+    .find((record) =>
+      record.event === "GATE_RESULT" &&
+      record.gate === "assertion:equal" &&
+      record.testName === firstTestName
+    );
+  expect(assertionGate).toBeDefined();
+  expect(assertionGate.status).toBe("PASS");
 
   const matcherGate = readFileSync(output, "utf8").split(/\r?\n/)
     .filter(Boolean).map((line) => JSON.parse(line))
