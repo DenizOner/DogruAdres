@@ -545,6 +545,7 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
   const reportAt = timestamp(c)
   const allReceipts = new Map(reports.map(({ c: prior, r: priorReport }) =>
     [version(prior), { c: prior, r: priorReport }]))
+  const sourceItems = s ? feedbackSourceInventory(s).items : []
   const items = requested.map(receiptVersion => {
     const prior = allReceipts.get(receiptVersion)
     if (!prior) return {
@@ -569,6 +570,19 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
       currentUpdatedAt:c.updated_at,
       priorFindingCount:prior.r.findingRegistry?.length ?? null,
       registryCovered:findingRegistryCovers(prior.r, r)
+    }
+    const source = sourceItems.find(item =>
+      item.key === 'conversation:' + prior.c.id || item.key === 'submitted:' + prior.c.id)
+    if (source) {
+      const disposition = r.feedbackDispositions?.find(entry =>
+        entry.key === source.key && entry.version === source.version)
+      return {
+        receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
+        priorSchema:null, sourceFeedbackKey:source.key,
+        sourceFeedbackVersion:source.version,
+        dispositionStatus:disposition?.status ?? null,
+        registryCovered:!!disposition && disposition.status !== 'awaiting-independent-confirmation'
+      }
     }
     const stage = String(r.schema ?? '').startsWith('REVIEW-PROVENANCE') ? 'review' :
       String(r.schema ?? '').startsWith('TASK-GAP-AUDIT') ? 'gap' : null
