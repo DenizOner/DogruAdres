@@ -200,7 +200,8 @@ export function parseFeedbackDispositions(value) {
     // task-bound audit reply is not source feedback, so its immutable
     // comment-version is represented separately as receipt_version.
     if (Object.hasOwn(entry, 'receipt_version')) {
-      const receiptMatch = entry.receipt_version.match(/^([1-9][0-9]*):([a-f0-9]{64})$/)
+      const receiptMatch = typeof entry.receipt_version === 'string'
+        ? entry.receipt_version.match(/^([1-9][0-9]*):([a-f0-9]{64})$/) : null
       const keyMatch = entry.key.match(/^(?:conversation|inline|submitted):([1-9][0-9]*)$/)
       if (!receiptMatch || !keyMatch || receiptMatch[1] !== keyMatch[1] ||
           Object.hasOwn(entry, 'version')) return null
