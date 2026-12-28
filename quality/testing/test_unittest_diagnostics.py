@@ -5,6 +5,8 @@ from unittest.mock import patch
 from unittest_diagnostics import (
     _record_assertion,
     _snapshot,
+    _ensure_test_context,
+    _CONTEXT,
     report_test_context,
     diagnostic_unittest_main,
 )
@@ -34,6 +36,33 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(result["items"]["length"], 100)
         self.assertEqual(len(result["items"]["values"]), 20)
 
+
+    def test_automatic_context_captures_setup_fixture_state(self):
+        report_test_context(
+            self,
+            initial_state={"fixture": "automatic context"},
+            input_data={"scenario": "test fixture fields captured"},
+            gate_results=[],
+            expected={"fixtureSnapshot": True},
+            actual={"fixtureSnapshot": True},
+        )
+
+        class FixtureCase:
+            def __init__(self):
+                self.organization = {
+                    "id": "synthetic-org",
+                    "password": "not-for-logs",
+                    "role": "buyer",
+                }
+
+            def id(self):
+                return "FixtureCase.test_automatic_context"
+
+        fixture = FixtureCase()
+        captured = _ensure_test_context(fixture)
+        self.assertEqual(captured["inputData"]["testFixture"]["organization"]["id"], "synthetic-org")
+        self.assertEqual(captured["inputData"]["testFixture"]["organization"]["password"], "[REDACTED]")
+        _CONTEXT.pop(id(fixture), None)
 
     def test_assert_raises_context_preserves_exception_attribute(self):
         report_test_context(

@@ -39,6 +39,30 @@ def report_test_context(test_case,*,initial_state=None,input_data=None,gate_resu
  payload={"testName":getattr(test_case,"id",lambda:None)(),"initialState":initial_state or{"python":platform.python_version(),"platform":platform.platform(),"cwd":os.getcwd()},
  "inputData":input_data,"intermediateGateResults":gate_results or[],"expected":expected,"actual":actual,"context":context}
  _CONTEXT[id(test_case)]=payload;_append("TEST_CONTEXT",payload)
+def _ensure_test_context(test_case):
+    """Capture fixture state after setUp on the first assertion when no explicit context exists."""
+    key = id(test_case)
+    existing = _CONTEXT.get(key)
+    if existing is not None:
+        return existing
+    payload = {
+        "testName": getattr(test_case, "id", lambda: None)(),
+        "initialState": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "cwd": os.getcwd(),
+        },
+        "inputData": {
+            "testFixture": _snapshot(getattr(test_case, "__dict__", {})),
+        },
+        "intermediateGateResults": [],
+        "expected": {"status": "PASS"},
+        "actual": {"status": "RUNNING"},
+    }
+    _CONTEXT[key] = payload
+    _append("TEST_CONTEXT_AUTO", payload)
+    return payload
+
 class DiagnosticTextTestResult(unittest.TextTestResult):
  def startTest(self,test):
   super().startTest(test);self._started=time.monotonic();self._id=str(uuid.uuid4());ctx=_CONTEXT.get(id(test),{})
@@ -145,6 +169,7 @@ def install_unittest_assertion_diagnostics():
         def make_wrapper(method_name, implementation):
             def wrapped(self, *args, **kwargs):
                 started = time.monotonic()
+                _ensure_test_context(self)
                 _append("ASSERTION_BEGIN", {
                     "method": method_name,
                     "testName": getattr(self, "id", lambda: None)(),
