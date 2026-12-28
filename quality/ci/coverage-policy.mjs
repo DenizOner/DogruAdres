@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs"
 
 const POLICY = JSON.parse(readFileSync(new URL("./coverage-policy.json", import.meta.url), "utf8"))
+const CHECK_CATALOG = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"))
+if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" || !Array.isArray(CHECK_CATALOG.coverageRequiredChecks)) {
+  throw new Error("INVALID_CI_CHECK_CATALOG: coverage requirements are unavailable")
+}
 
 if (POLICY.patch?.targetPercent !== 100 || POLICY.patch?.thresholdPercent !== 0 || POLICY.patch?.informational !== false || POLICY.patch?.ifNotFound !== "failure") {
   throw new Error("INVALID_COVERAGE_POLICY: patch must remain blocking at 100%, threshold 0%, if_not_found failure")
@@ -140,4 +144,6 @@ export function validateCodecovPolicy(text) {
   return [...new Set(errors)]
 }
 
-export function getRequiredCoverageChecks() { return [...POLICY.requiredChecks] }
+export function getRequiredCoverageChecks() {
+  return CHECK_CATALOG.coverageRequiredChecks.map(check => check.context)
+}
