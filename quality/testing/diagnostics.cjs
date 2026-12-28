@@ -858,6 +858,17 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
    sourceLine:metadata.sourceLine
   };
   input.fixtureBindings=capturedBindings;
+  const callbackArguments={};
+  for(const name of metadata.callbackParameterNames||[]){
+   if(Object.prototype.hasOwnProperty.call(capturedBindings,name)){
+    callbackArguments[name]=capturedBindings[name];
+   }
+  }
+  input.callbackArguments=callbackArguments;
+  input.callbackArgumentCapture={
+   parameterNames:metadata.callbackParameterNames||[],
+   capturedParameterCount:Object.keys(callbackArguments).length
+  };
   input.fixtureBindingCapture={phase,sourceLine:metadata.sourceLine,unavailableBindings};
   if(context.sourceContext?.fixtureStateCapture){
    context.sourceContext.fixtureStateCapture={
