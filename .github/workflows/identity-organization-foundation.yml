@@ -420,6 +420,35 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/testing/audit-test-scenario-coverage.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
+      - name: Enforce automatic diagnostics coverage for every test file
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT="${{ runner.temp }}/dogruadres-test-diagnostics/repo-scenario-audit.json"
+          test -s "$REPORT"
+          node --input-type=module - "$REPORT" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const gaps = report.files.filter(file => file.grade !== 'FULL_AUTO');
+          const summary = report.summary;
+          console.log(JSON.stringify({
+            schema: report.schema,
+            baseTestFiles: summary.baseTestFiles,
+            headTestFiles: summary.headTestFiles,
+            testRegistrationsOrMethods: summary.testRegistrationsOrMethods,
+            explicitScenarioContexts: summary.explicitScenarioContexts,
+            fullAutomaticDiagnosticsFiles: summary.fullAutomaticDiagnosticsFiles,
+            partialDiagnosticsFiles: summary.partialDiagnosticsFiles,
+            unverifiedDiagnosticsFiles: summary.unverifiedDiagnosticsFiles,
+            coveragePercent: summary.coveragePercent,
+            gaps
+          }, null, 2));
+          if (gaps.length !== 0) {
+            console.error('Every tracked test file must resolve to a full automatic diagnostics adapter.');
+            process.exit(1);
+          }
+          NODE
       - name: Upload diagnostic contract and repository audit reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
