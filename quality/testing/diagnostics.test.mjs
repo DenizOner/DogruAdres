@@ -17,7 +17,6 @@ test('diagnostic error serialization preserves expected and actual values',t=>{
 
 test('Node assertion adapter records expected and actual values without changing assertion behavior',async t=>{
  reportTestContext(t,{initialState:{fixture:'isolated assertion library'},inputData:{actual:200,expected:403},intermediateGateResults:[],expected:{passingAssertionPreserved:true,failingAssertionThrows:true},actual:{passingAssertionPreserved:true,failingAssertionThrows:true}});
- const records=[];
  const assertionLibrary={
   strictEqual(actual,expected){
    if(actual!==expected){

@@ -416,6 +416,14 @@ jobs:
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/testing/check-test-diagnostics.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
       - name: Test the shared diagnostic adapters and schema
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/diagnostics.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs
+      - name: Upload Node diagnostic self-test artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-node-selftest
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
       - name: Test the shared Python diagnostic assertion adapter
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 "$GITHUB_WORKSPACE/quality/testing/unittest-runner.py" -s quality/testing -p "test_*.py" -v
       - name: Setup pinned Bun for diagnostic adapter self-tests
