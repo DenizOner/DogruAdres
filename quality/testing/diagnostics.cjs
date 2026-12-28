@@ -247,7 +247,7 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  }
  if (instrumentedAssertionLibraries.has(assertionLibrary)) return assertionLibrary;
  instrumentedAssertionLibraries.add(assertionLibrary);
- const methods = Object.keys(assertionLibrary).filter(key =>
+ const methods = Object.getOwnPropertyNames(assertionLibrary).filter(key =>
   key.startsWith('assert') || ['ok','equal','notEqual','strictEqual','notStrictEqual','deepEqual','notDeepEqual','deepStrictEqual','notDeepStrictEqual','match','doesNotMatch','throws','rejects','doesNotThrow','ifError'].includes(key)
  );
  for (const method of methods) {
