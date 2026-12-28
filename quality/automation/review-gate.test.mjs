@@ -455,7 +455,7 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   const correctedReviewData = parseReviewV3(correctedReview)
   const correctedReviewDispositions = [
     ...correctedReviewData.feedbackDispositions,
-    { key:'conversation:1003', version:version(malformedReviewReply),
+    { key:'conversation:1003', receipt_version:version(malformedReviewReply),
       status:'not-a-defect', evidence:'The malformed task-bound receipt was inspected and replaced by this complete v3 report.' }
   ]
   correctedReview.body = correctedReview.body.split('\n')
@@ -504,7 +504,7 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   const correctedGapData = parseGapReportV4(correctedGap)
   const correctedGapDispositions = [
     ...correctedGapData.feedbackDispositions,
-    { key:'conversation:1005', version:version(malformedGapReply),
+    { key:'conversation:1005', receipt_version:version(malformedGapReply),
       status:'not-a-defect', evidence:'The malformed task-bound receipt was inspected and replaced by this complete v4 report.' }
   ]
   correctedGap.body = correctedGap.body.split('\n')
