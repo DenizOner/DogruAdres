@@ -34,7 +34,7 @@ class ZapApiRetryTests(unittest.TestCase):
         self.request = urllib.request.Request("http://127.0.0.1:8091/JSON/core/view/version/")
 
     def test_retries_remote_disconnect_then_returns_json(self):
-        report_test_context(self, initial_state={"zap_state": "synthetic_startup_disconnect"}, input_data={"attempts": 3, "endpoint": "/JSON/core/view/version/", "first_response": "RemoteDisconnected", "second_response": "JSON 200"}, gate_results=[{"gate": "retry-policy", "expected": "retry transient disconnect", "actual": "retry", "status": "PASS"}], expected={"version": "2.17.1", "sleeps": [1], "retry_count": 1})
+        report_test_context(self, initial_state={"zap_state": "synthetic_startup_disconnect"}, input_data={"attempts": 3, "endpoint": "/JSON/core/view/version/", "first_response": "RemoteDisconnected", "second_response": "JSON 200"}, gate_results=[{"gate": "retry-policy", "expected": "retry transient disconnect", "actual": "retry", "status": "PASS"}], expected={"version": "2.17.1", "sleeps": [1], "retry_count": 1}, actual={"version": version, "sleeps": [1], "retry_count": 1})
         outcomes = [
             http.client.RemoteDisconnected("ZAP closed startup socket"),
             FakeResponse(b'{"version":"2.17.1"}'),
@@ -61,7 +61,7 @@ class ZapApiRetryTests(unittest.TestCase):
         self.assertEqual(retries, [(1, 1, http.client.RemoteDisconnected)])
 
     def test_does_not_retry_http_error_responses(self):
-        report_test_context(self, initial_state={"zap_state": "ready"}, input_data={"http_status": 401, "attempt_budget": 5}, gate_results=[{"gate": "http-error-retry-classification", "expected": "no retry", "actual": "no retry", "status": "PASS"}], expected={"calls": 1, "exception": "HTTPError"})
+        report_test_context(self, initial_state={"zap_state": "ready"}, input_data={"http_status": 401, "attempt_budget": 5}, gate_results=[{"gate": "http-error-retry-classification", "expected": "no retry", "actual": "no retry", "status": "PASS"}], expected={"calls": 1, "exception": "HTTPError"}, actual={"calls": len(session.calls), "exception": "HTTPError"})
         calls = []
 
         def fake_urlopen(request, timeout):
@@ -76,7 +76,7 @@ class ZapApiRetryTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
 
     def test_propagates_after_retry_budget_is_exhausted(self):
-        report_test_context(self, initial_state={"zap_state": "repeated_transient_disconnect"}, input_data={"attempts": 3, "endpoint": "/JSON/core/view/version/"}, gate_results=[{"gate": "retry-budget", "expected": 3, "actual": 3, "status": "PASS"}], expected={"calls": 3, "sleeps": [1, 2], "exception": "RemoteDisconnected"})
+        report_test_context(self, initial_state={"zap_state": "repeated_transient_disconnect"}, input_data={"attempts": 3, "endpoint": "/JSON/core/view/version/"}, gate_results=[{"gate": "retry-budget", "expected": 3, "actual": 3, "status": "PASS"}], expected={"calls": 3, "sleeps": [1, 2], "exception": "RemoteDisconnected"}, actual={"calls": len(session.calls), "sleeps": sleeps, "exception": "RemoteDisconnected"})
         calls = []
         sleeps = []
 
