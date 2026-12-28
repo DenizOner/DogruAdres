@@ -34,3 +34,8 @@ Her satır bağımsız JSON nesnesidir. Temel alanlar schema, recordId, runId, t
 RUN_START/RUN_FINISH kayıtları gerçek komut çıkış kodunu saklar; non-zero değer PASS'e çevrilmez. JUnit, Node reporter ve Python sonuçları aynı JSONL dosyasına eklenir. CI job'ları dosyaları kısa ömürlü Actions artifact'i olarak yükler.
 
 Parola, token, API key, authorization, cookie, credential, secret, DSN ve bağlantı dizesi alanları maskelenir. Runtime ortam değişkenlerinin değerleri dökülmez; yalnız sınırlı CI kimlik alanları kaydedilir. Teşhis kodu test hatasını yutmaz, exit code'u değiştirmez ve sonucu başarılı olarak yeniden sınıflandırmaz.
+
+
+### Adapter self-tests
+
+Foundation runs the Node reporter/serializer/contract tests, Python unittest assertion and redaction tests, and a Bun `aroundEach` + matcher test. These are separate from the product suites so a diagnostics adapter regression fails the same required CI job.

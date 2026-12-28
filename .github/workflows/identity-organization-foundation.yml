@@ -418,6 +418,13 @@ jobs:
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/diagnostics.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs
       - name: Test the shared Python diagnostic assertion adapter
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 "$GITHUB_WORKSPACE/quality/testing/unittest-runner.py" -s quality/testing -p "test_*.py" -v
+      - name: Setup pinned Bun for diagnostic adapter self-tests
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Test the shared Bun diagnostic lifecycle and matcher adapter
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/diagnostics.bun.test.tsx
       - name: Review and learning record unit contracts
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/task-completion-gate.test.mjs quality/automation/repo-pulse.test.mjs
       - name: PR Gate GitHub App webhook security and invalidation contracts
@@ -550,8 +557,6 @@ jobs:
       # Reuse the existing required Foundation job for the approved #159 build
       # repair and #309 Next.js security patch branches only.
       # Never skip or suppress TypeScript, ESLint or Next production failures.
-      - name: Test the shared Bun diagnostic lifecycle and matcher adapter
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/diagnostics.bun.test.ts
       - name: Storefront #159 type, lint and production build diagnostics
         if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         timeout-minutes: 8

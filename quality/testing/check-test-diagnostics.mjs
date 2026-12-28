@@ -228,7 +228,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     for (const sha of [base, head]) {
       try { git(['cat-file', '-e', sha + '^{commit}']); }
-      catch { git(['fetch', '--no-tags', sha]); }
+      catch { git(['fetch', '--no-tags', 'origin', sha]); }
     }
     const result = inspectChangedTests(base, head);
     appendRecord('TEST_DIAGNOSTIC_CONTRACT', {
