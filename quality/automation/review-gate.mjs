@@ -1300,7 +1300,7 @@ export function feedbackInventory(s) {
       if (kind === 'conversation' && presentationOnlyStatusComment(c)) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
-        throw Error('Incomplete ' + kind + ' feedback record)
+        throw Error('Incomplete ' + kind + ' feedback record')
       const adverse = isAdverse(c)
       if (trusted(c) && reportLike(c)) {
         const r = reportParser({ ...c, updated_at: timestamp(c) })
