@@ -112,13 +112,16 @@ export function feedbackSourceInventory(s) {
     add('opinion', r.id ?? 'aggregate', r, r.state)
   }
   items.sort((a, b) => a.key.localeCompare(b.key))
-  const identity = { pr: s.pr, head: s.head, base: s.base, main: s.main, baseRef: s.baseRef,
-    behind: s.behind, state: s.state, draft: s.draft, mergeable: s.mergeable }
+  // Feedback identity deliberately excludes operational PR state (draft/ready,
+  // mergeability, behind count, reopen and workflow transition events). The
+  // exact HEAD/base, PR description and actual feedback records remain bound.
+  // This prevents the orchestrator's own Ready transition from invalidating
+  // the independent review it is required to precede.
+  const identity = { pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef }
   const feedbackVersion = digest({
     ...identity,
     body: readSlot(s.body).prefix.trimEnd(),
     items: items.map(({ key, version }) => ({ key, version })),
-    timeline: triggerEvents(s),
     reactions: s.reactions ?? []
   })
   return { ...identity, feedbackVersion, items }
