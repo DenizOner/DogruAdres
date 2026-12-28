@@ -268,11 +268,12 @@ test('source scenario context reports source position, setup hooks and fixture i
   assert.equal(sourceContext.status, 'available');
   assert.ok(sourceContext.sourceFile.endsWith('quality/testing/diagnostics.test.mjs'));
   assert.ok(Number.isInteger(sourceContext.registrationLine) && sourceContext.registrationLine > 0);
-  assert.equal(sourceContext.registrationLineSource, 'test-title-search');
+  assert.equal(sourceContext.registrationLineSource, 'source-context-resolution');
+  assert.equal(sourceContext.sourceMapping.matchMethod, 'UNIQUE_SCENARIO_TITLE');
   assert.ok(Array.isArray(sourceContext.setupHookDeclarations));
   assert.ok(sourceContext.nearbyFixtureBindingNames.includes('sourceScenarioFixtureInput'));
   assert.match(sourceContext.sourceFingerprint, /^[a-f0-9]{16}$/);
-  assert.match(sourceContext.contextLimitations, /live values come from callback arguments and assertion gates/);
+  assert.match(sourceContext.contextLimitations, /Callback arguments, assertion operands and actual runtime fixtures are recorded separately/);
   assert.equal(Object.hasOwn(sourceContext, 'fixtureValues'), false);
 
   const partialContext = diagnostics.sourceScenarioContext(
@@ -395,7 +396,7 @@ test('automatic testcase summaries aggregate callback results and every recorded
   await registrations[0].callback({ scenarioId: 'synthetic-scenario-955' });
 
   const records = readFileSync(output, 'utf8')
-    .split(/\\r?\\n/).filter(Boolean).map(line => JSON.parse(line));
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
   const terminal = records.findLast(record =>
     record.event === 'TEST_CASE_PASS' &&
     record.runner === 'diagnostics-aggregate-selftest' &&
@@ -756,7 +757,7 @@ test('shared terminal adapter emits a complete scenario report for each testcase
   assert.deepEqual(result, { accepted: true });
 
   const records = readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE, 'utf8')
-    .split(/\\r?\\n/).filter(Boolean).map(line => JSON.parse(line));
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
   const report = records.findLast(record =>
     record.event === 'TEST_SCENARIO_REPORT' &&
     record.testName === 'synthetic complete scenario report'
@@ -804,7 +805,7 @@ test('standalone RUN_FINISH emits a complete scenario report', t => {
   }, { runner: 'standalone-scenario-report-self-test' }));
 
   const records = readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE, 'utf8')
-    .split(/\\r?\\n/).filter(Boolean).map(line => JSON.parse(line));
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
   const report = records.findLast(record =>
     record.event === 'TEST_SCENARIO_REPORT' &&
     record.testId === 'synthetic-run-finish-scenario-report'

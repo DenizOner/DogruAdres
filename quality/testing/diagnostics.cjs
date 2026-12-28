@@ -374,16 +374,13 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   results.push({path:pathName||inputPath,kind,value,sourceRange:sourceRange(from,to)});
  };
  const decodeQuoted=value=>{
+  const inner=value.slice(1,-1);
+  // Escaped string literals are omitted rather than decoded by assumption.
+  if(inner.includes(slash))return undefined;
   if(value[0]==='"'){
    try{return JSON.parse(value);}catch{return undefined;}
   }
-  const inner=value.slice(1,-1);
-  return redactString(inner
-   .replace(new RegExp(slash+slash+"'","g"),"'")
-   .replace(new RegExp(slash+slash+slash+slash,"g"),slash)
-   .replace(new RegExp(slash+slash+"n","g"),"\n")
-   .replace(new RegExp(slash+slash+"r","g"),"\r")
-   .replace(new RegExp(slash+slash+"t","g"),"\t"));
+  return redactString(inner);
  };
  if(first==='{'){
   const close=contextMatchingDelimiter(masked,originalStart,'{','}');
@@ -418,11 +415,12 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
  const tick=String.fromCharCode(96);
  if(rawFirst===tick&&raw.at(-1)===tick){
   const inner=raw.slice(1,-1),hasInterpolation=inner.includes('$'+'{');
-  if(!hasInterpolation){
+  if(!inner.includes(slash)&&!hasInterpolation){
    append(redactString(inner),inputPath,'template-literal');
-  }else{
+  }else if(hasInterpolation){
    const staticParts=inner.split(/\$\{[\s\S]*?\}/g).filter(Boolean);
    for(let index=0;index<staticParts.length&&results.length<80;index++){
+    if(staticParts[index].includes(slash))continue;
     const value=redactString(staticParts[index]);
     if(value!=='[REDACTED]')append(value,inputPath+'.static['+index+']','template-static-segment');
    }
@@ -610,16 +608,18 @@ function contextBindingEvidence(source,masked,start,end,scope){
    const names=contextBindingPatternNames(masked,left,patternEnd);
    if(!names.length)continue;
    let expression={kind:'uninitialized'};
+   let safeLiteralValues=[];
    if(equals>=0){
     const expressionStart=equals+1;
     expression=contextReadInitializer(source,masked,expressionStart,right);
+    safeLiteralValues=contextSafeLiteralEvidence(source,masked,expressionStart,right,names[0]);
    }
    const declarationKind=match[1];
    const declarationLine=source.slice(0,start+match.index).split(/\r?\n/).length;
    for(const name of names)bindings.push({
     name,line:declarationLine,scope,declarationKind,
     bindingPattern:redactString(source.slice(left,patternEnd).trim()).slice(0,180),
-    ...expression
+    ...expression,safeLiteralValues
    });
   }
   declaration.lastIndex=Math.max(declaration.lastIndex,statementEnd+1);
@@ -675,8 +675,9 @@ function contextCallInputEvidence(source,masked,start,end){
   const close=contextMatchingDelimiter(masked,open,'(',')');
   if(close<0||close>end)continue;
   const args=contextTopLevelSegments(masked,open+1,close).slice(0,12).map((part,index)=>({
-   index,...contextDescribeExpression(source.slice(part.start,part.end),masked.slice(part.start,part.end))
-  }));
+    index,...contextDescribeExpression(source.slice(part.start,part.end),masked.slice(part.start,part.end)),
+    safeLiteralValues:contextSafeLiteralEvidence(source,masked,part.start,part.end,'call:'+callee+'.argument['+index+']')
+   }));
   results.push({callee,line:source.slice(0,start+match.index).split(/\r?\n/).length,argumentCount:args.length,arguments:args});
   if(results.length>=60)break;
  }
@@ -832,7 +833,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
    path:(binding.name||'fixture')+'.'+property.key,
    kind:'legacy-object-literal-property',value:property.value
   }));
-  return (direct.length?direct:fallback).map(item=>({
+  return (Array.isArray(binding.safeLiteralValues)?direct:fallback).map(item=>({
    ...item,source:'binding:'+binding.scope+':'+binding.name,line:binding.line
   }));
  });
@@ -843,7 +844,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
     path:'argument['+argument.index+'].'+property.key,
     kind:'call-object-literal-property',value:property.value
    }));
-   return (direct.length?direct:fallback).map(item=>({
+   return (Array.isArray(argument.safeLiteralValues)?direct:fallback).map(item=>({
     ...item,source:'call:'+call.callee,line:call.line
    }));
   })
