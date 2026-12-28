@@ -98,8 +98,9 @@ export function feedbackSourceInventory(s) {
     for (const c of records) {
       const body = String(c?.body ?? '')
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(body)
-      if (bot(c) || presentationOnlyStatusComment(c) || qualityControlComment(c) ||
-          reportLike(c) || gapLike(c) || commandOnly) continue
+      const trustedReceipt = trustedAuditAuthor(c) && (reportLike(c) || gapLike(c))
+      if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
+          trustedReceipt || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
@@ -127,7 +128,10 @@ export function feedbackSourceInventory(s) {
   // exact HEAD/base, PR description and actual feedback records remain bound.
   // This prevents the orchestrator's own Ready transition from invalidating
   // the independent review it is required to precede.
-  const identity = { pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef }
+  const identity = {
+    pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
+    reviewDecision: s.reviewDecision ?? null
+  }
   const feedbackReactions = (s.reactions ?? []).filter(reaction =>
     reaction?.user?.type !== 'Bot')
   const feedbackVersion = digest({
@@ -456,6 +460,22 @@ function findingRegistryCovers(prior, passing) {
     return ['RESOLVED','NOT_A_FINDING','ACCEPTED'].includes(replacement.status)
   })
 }
+function priorReceiptResolutionsAreComplete(candidate, reports) {
+  const { c, r } = candidate
+  if (!r) return false
+  const requested = resolveVersions(r.resolves)
+  if (requested.length === 0) return true
+
+  // References must resolve to exact receipt versions that appeared earlier
+  // in this PR history. Missing, edited or deleted receipts fail closed.
+  const earlier = new Map(reports
+    .filter(({ c: prior }) => time(prior.updated_at) &&
+      Date.parse(c.updated_at) > Date.parse(prior.updated_at))
+    .map(({ c: prior, r: priorReport }) => [version(prior), priorReport]))
+
+  return requested.every(receiptVersion =>
+    earlier.has(receiptVersion) && findingRegistryCovers(earlier.get(receiptVersion), r))
+}
 function resolvedFindingLedgersAreContinuous(passes, reports) {
   return passes.every(({ c: pass, r }) => {
     const resolvedVersions = new Set(resolveVersions(r.resolves))
@@ -584,13 +604,17 @@ function reviewStateResult(s) {
   const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
   const expectedFingerprint = reviewDiffFingerprint(s)
   const expectedFeedbackVersion = feedbackSourceInventory(s).feedbackVersion
-  const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && r.target === target &&
-    r.HEAD_SHA === s.head && r.base_SHA === s.base && r.verdict === 'PASS' &&
-    r.required_proof === 'VERIFIED' && r.findings === 'none' &&
-    r.findingRegistry?.every(f => f.status !== 'OPEN') &&
-    r.feedbackVersion === expectedFeedbackVersion && feedbackDispositionCoverage(s, r) &&
-    r.request_key === qualityRequestKey(s, 'review') && hasQualityRequest(s, 'review', r.request_key) &&
-    r.learningRecord && r.reviewFingerprint === expectedFingerprint && r.independence !== 'NOT_INDEPENDENT'
+  const validPass = candidate => {
+    const { r } = candidate
+    return r?.schema === 'REVIEW-PROVENANCE-v3' && r.target === target &&
+      r.HEAD_SHA === s.head && r.base_SHA === s.base && r.verdict === 'PASS' &&
+      r.required_proof === 'VERIFIED' && r.findings === 'none' &&
+      r.findingRegistry?.every(f => f.status !== 'OPEN') &&
+      r.feedbackVersion === expectedFeedbackVersion && feedbackDispositionCoverage(s, r) &&
+      r.request_key === qualityRequestKey(s, 'review') && hasQualityRequest(s, 'review', r.request_key) &&
+      r.learningRecord && r.reviewFingerprint === expectedFingerprint && r.independence !== 'NOT_INDEPENDENT' &&
+      priorReceiptResolutionsAreComplete(candidate, parsed)
+  }
   const passes = current.filter(validPass)
   const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
@@ -788,15 +812,19 @@ function gapStateResult(s) {
   const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
   const validLearningVersion = currentLearningCheckpointVersion(s)
   const ciIsSettled = ciSettled(s.ci)
-  const validPass = ({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && r.target === target &&
-    r.HEAD_SHA === s.head && r.base_SHA === s.base && r.verdict === 'GAP PASS' &&
-    r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === validLearningVersion &&
-    r.required_proof === 'VERIFIED' && r.findings === 'none' && r.findingRegistry?.every(f => f.status !== 'OPEN') &&
-    r.feedbackDispositions?.every(x => x.status !== 'awaiting-independent-confirmation') &&
-    feedbackDispositionCoverage(s, r) &&
-    r.request_key === qualityRequestKey(s, 'gap') && hasQualityRequest(s, 'gap', r.request_key) &&
-    r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciIsSettled &&
-    r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi
+  const validPass = candidate => {
+    const { r } = candidate
+    return r?.schema === 'TASK-GAP-AUDIT-v4' && r.target === target &&
+      r.HEAD_SHA === s.head && r.base_SHA === s.base && r.verdict === 'GAP PASS' &&
+      r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === validLearningVersion &&
+      r.required_proof === 'VERIFIED' && r.findings === 'none' && r.findingRegistry?.every(f => f.status !== 'OPEN') &&
+      r.feedbackDispositions?.every(x => x.status !== 'awaiting-independent-confirmation') &&
+      feedbackDispositionCoverage(s, r) &&
+      r.request_key === qualityRequestKey(s, 'gap') && hasQualityRequest(s, 'gap', r.request_key) &&
+      r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciIsSettled &&
+      r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi &&
+      priorReceiptResolutionsAreComplete(candidate, parsed)
+  }
   const passes = current.filter(validPass)
   const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
@@ -1581,9 +1609,10 @@ function evaluateWithReviewEvidence(s, { requireLearning = true, requireReview =
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
   fail(Array.isArray(s.threads) && s.threads.every(t => t.isResolved === true), 'PR-READY-01')
-  fail(Array.isArray(s.reviews) && s.reviews.every(r =>
-    nonempty(r?.id) && time(r?.submittedAt) &&
-    ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
+  fail(s.reviewDecision !== 'CHANGES_REQUESTED' &&
+    Array.isArray(s.reviews) && s.reviews.every(r =>
+      nonempty(r?.id) && time(r?.submittedAt) &&
+      ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
   const reports = requireReview ? (reviewEvidence ?? reviewStateResult(s)).versions : null
   fail(!requireReview || !!reports, 'PR-READY-03')
   fail(s.draft === false, 'PR-READY-04')
@@ -1837,7 +1866,7 @@ export function evaluateStage(s, stage, assessment) {
       // Explicitly supplied entries for auto-derived receipts are optional,
       // but cannot override the derived status, evidence, or item version.
       if (entry) {
-        fail(entry.version === undefined || entry.version === item.version,
+        fail(entry.version === item.version,
           'PR-FEEDBACK-OPEN-OR-UNVERIFIED:' + item.key)
         fail(entry.status === item.automaticDisposition.status &&
           entry.evidence === item.automaticDisposition.evidence &&
@@ -1849,7 +1878,7 @@ export function evaluateStage(s, stage, assessment) {
     }
     const waiting = entry?.status === 'awaiting-independent-confirmation'
     if (waiting) awaiting++
-    fail(!!entry && (entry.version === undefined || entry.version === item.version) && allowed.includes(entry.status) &&
+    fail(!!entry && entry.version === item.version && allowed.includes(entry.status) &&
       nonempty(entry.evidence) && entry.evidence.length <= 1200 &&
       (!item.adverse || entry.status !== 'informational') &&
       (entry.status !== 'tracked-out-of-scope' ||
@@ -2246,8 +2275,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
           sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
   
     }
-    if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
+      reviewDecision: p.reviewDecision ?? null,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
       inline, submitted, reactions, ci, body: p.body, author: p.author?.login, createdAt: p.createdAt, prFiles, mainDeltaFiles }
   }

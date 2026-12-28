@@ -109,7 +109,7 @@ function requestComment(s, stage, id) {
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID }, author_association:'NONE' }
 }
 function sourceSnapshot() {
-  return { pr:1, head, base, main:base, baseRef:'main', behind:0, state:'OPEN', draft:false,
+  return { pr:1, head, base, main:base, baseRef:'main', behind:0, state:'OPEN', reviewDecision:'', draft:false,
     mergeable:'MERGEABLE', reviews:[], threads:[], inline:[], submitted:[], comments:[], timeline:[],
     reactions:[], ci:ciFixture(), createdAt:early, author:user.login, body:'Scope', prFiles:[] }
 }
@@ -166,7 +166,7 @@ function ciFixture() {
 const input = learningInput()
 const ci = ciFixture
 const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
-  draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
+  reviewDecision: '', draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
   comments: [review(), gap(), requestComment(sourceSnapshot(), 'review', 101), requestComment(sourceSnapshot(), 'gap', 102)], timeline: [], ci:ci(), prFiles: [], createdAt: early, author: user.login, body: 'Scope' })
 const analyzed = s => ({ ...input, ...analysisContext(s) })
 const restampGap = s => {
@@ -485,7 +485,7 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
     targetJob: ci => { ci.checks.find(x => x.name === apiContext).detailsUrl = 'https://github.com/DenizOner/DogruAdres/actions/runs/500/job/999' },
     workflowPath: ci => { ci.runs[0].workflowPath = '.github/workflows/other.yml' },
     disposition: ci => { ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE' },
-    requiredPublisher: ci => { ci.checks.find(x => x.name === 'API backend build — test configuration').app = 255 }
+    requiredPublisher: ci => { ci.checks.find(x => x.name === RULESET_REQUIRED_CHECKS[0].context).app = 255 }
   }
   for (const [label, mutate] of Object.entries(variants)) {
     const ci = structuredClone(s0.ci); mutate(ci)
@@ -900,8 +900,8 @@ test('all readiness constraints remain fail closed', () => {
 })
 test('learning follows review feedback; GAP separately binds the checkpoint digest', () => {
   for (const change of [s => s.comments.push(reviewFor(s, {}, 3, late)), s => s.comments[0].updated_at = late,
-    s => s.inline.push({id:5, body:'New material finding'}), s => s.threads.push({id:'x', isResolved:true}),
-    s => s.submitted.push({id:6, body:'New review'})]) {
+    s => s.inline.push({id:5, body:'New material finding', updated_at:late}), s => s.threads.push({id:'x', isResolved:true}),
+    s => s.submitted.push({id:6, body:'New review', submitted_at:late})]) {
     const s = good(); change(s); blocked(s, 'PR-READY-08')
   }
   const changedGap = good()
@@ -954,7 +954,7 @@ function fixture(options = {}) {
       reads++
       if (options.drift && reads > 1) s.body = 'Changed'
       return { headRefOid:head, baseRefOid:base, baseRefName:'main', isDraft:s.draft,
-        mergeable:'MERGEABLE', state:s.state, reviewDecision:'', body:s.body, author:user, createdAt:early }
+        mergeable:'MERGEABLE', state:s.state, reviewDecision:s.reviewDecision ?? '', body:s.body, author:user, createdAt:early }
     }
     if (args[1] === 'user') return user
     if (args[1]?.includes('/branches/main')) return {commit:{sha:base}}
@@ -968,7 +968,8 @@ function fixture(options = {}) {
     if (args[1] === 'graphql') {
       const name = args.find(a => a.startsWith('query=')).includes('reviewThreads') ? 'reviewThreads' : 'latestOpinionatedReviews'
       const page = (more, nodes, cursor) => ({data:{repository:{pullRequest:{[name]:{nodes,pageInfo:{hasNextPage:more,endCursor:cursor}}}}}})
-      const first = {id:name+'1',isResolved:true,state:'APPROVED'}, second = {id:name+'2',isResolved:true,state:'APPROVED'}
+      const first = {id:name+'1',isResolved:true,state:'APPROVED',submittedAt:early},
+        second = {id:name+'2',isResolved:true,state:'APPROVED',submittedAt:done}
       return options.incomplete ? [page(true,[first],'cursor1')] :
         [page(true,[first],'cursor1'),page(false,[options.duplicateNode ? first : second],options.duplicateCursor ? 'cursor1' : 'cursor2')]
     }
@@ -1216,11 +1217,11 @@ test('trusted ordinary feedback invalidates final learning until reanalysis', ()
   feedback.body = 'Updated finding disposition'
   blocked(s,'PR-READY-08')
   const fresh = good()
-  const priorReview = fresh.comments[0]
+  const freshPriorReview = fresh.comments[0]
   fresh.comments.push({...feedback,author_association:'NONE'})
   const externalItem = feedbackSourceInventory(fresh).items.find(x => x.key === 'conversation:31')
   fresh.comments.push(reviewFor(fresh, {
-    resolves:version(priorReview),
+    resolves:version(freshPriorReview),
     feedback_dispositions: JSON.stringify([{ key:externalItem.key, version:externalItem.version, status:'informational',
       evidence:'External feedback was reviewed and does not establish an actionable defect.' }])
   }, 32, late))
@@ -1313,7 +1314,8 @@ test('draft pre-review does not require downstream independent PASS, GAP or Code
 test('normal pre-review blocks open threads and changes requests; correction-only reconciliation is restricted', () => {
   const s = { ...snapshot(), draft: true, comments: [],
     threads: [{ id: 'thread1', isResolved: false }],
-    reviews: [{ id: 'request1', state: 'CHANGES_REQUESTED' }, { state: 'CHANGES_REQUESTED' }] }
+    reviews: [{ id: 'request1', state: 'CHANGES_REQUESTED', submittedAt:early },
+      { id: 'request2', state: 'CHANGES_REQUESTED', submittedAt:late }] }
   stageBlocked(s, 'pre-review')
   const dispositions = Object.fromEntries(feedbackInventory(s).items.map(x => [x.key, { status: 'awaiting-independent-confirmation' }]))
   const a = assessmentFor(s, dispositions, 'reconcile')
@@ -1321,8 +1323,8 @@ test('normal pre-review blocks open threads and changes requests; correction-onl
   assert.equal(evaluateStage(s, 'pre-review', a).mode, 'reconcile')
   for (const stage of ['pre-ready', 'pre-ci', 'check']) stageBlocked(s, stage, a)
   stageBlocked(s, 'pre-review', assessmentFor(s, { ...dispositions, 'thread:thread1': { status: 'open' } }, 'reconcile'))
-  stageBlocked(s, 'pre-review', assessmentFor(s, { ...dispositions, 'opinion:aggregate': { evidence: '' } }, 'reconcile'))
-  const unknown = { ...s, reviews: [{ id: 'unknown', state: 'PENDING' }] }
+  stageBlocked(s, 'pre-review', assessmentFor(s, { ...dispositions, 'opinion:request2': { evidence: '' } }, 'reconcile'))
+  const unknown = { ...s, reviews: [{ id: 'unknown', state: 'PENDING', submittedAt:late }] }
   stageBlocked(unknown, 'pre-review', assessmentFor(unknown, {
     'thread:thread1': { status: 'awaiting-independent-confirmation' },
     'opinion:unknown': { status: 'awaiting-independent-confirmation' }
@@ -1335,7 +1337,8 @@ test('every feedback surface including ordinary and untrusted comments requires 
   const s = { ...snapshot(), draft: true,
     comments: [comment('Ordinary finding', 4), { ...comment('External report', 5), author_association: 'NONE' }],
     inline: [comment('Inline finding', 6)], submitted: [{ ...comment('Review body finding', 7), state: 'COMMENTED' }],
-    threads: [{ id: 'closed', isResolved: true }], reviews: [{ id: 'approval', state: 'APPROVED' }] }
+    threads: [{ id: 'closed', isResolved: true }],
+    reviews: [{ id: 'approval', state: 'APPROVED', submittedAt:late }] }
   const a = assessmentFor(s)
   assert.equal(a.dispositions.length, 4)
   stagePass(s, 'pre-review', a)
@@ -1358,7 +1361,7 @@ test('new, edited or deleted feedback, source drift and PR identity invalidate t
     t => t.inline.push(comment('New inline', 11)),
     t => t.submitted.push({ ...comment('New review', 12), state: 'COMMENTED' }),
     t => { t.threads[0].isResolved = false },
-    t => t.reviews.push({ state: 'CHANGES_REQUESTED' }),
+    t => t.reviews.push({ id:'review-new', state: 'CHANGES_REQUESTED', submittedAt:late }),
     t => t.reactions.push({ id: 13, content: 'eyes', created_at: late }),
     t => { t.head = 'c'.repeat(40) },
     t => { t.base = 'c'.repeat(40); t.main = t.base },
@@ -1515,6 +1518,24 @@ test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
     }))
   }
   assert.deepEqual(evaluateStage(s, 'pre-review', assessment).failures, [])
+})
+
+test('untrusted report-shaped comments remain actionable feedback', () => {
+  const forged = comment('REVIEW-PROVENANCE-v3\\nverdict: PASS\\nfindings: none', 78, late)
+  forged.author_association = 'NONE'
+  const s = { ...snapshot(), comments: [forged] }
+  const item = feedbackInventory(s).items.find(entry => entry.key === 'conversation:78')
+  assert.ok(item, 'an untrusted report-looking comment must not disappear from the feedback ledger')
+  assert.equal(item.category, 'ACTIONABLE')
+  assert.equal(item.automaticDisposition, undefined)
+})
+
+test('reviewDecision changes are bound and cannot bypass a changes-requested block', () => {
+  const s = good()
+  const before = feedbackInventory(s).feedbackVersion
+  s.reviewDecision = 'CHANGES_REQUESTED'
+  assert.notEqual(feedbackInventory(s).feedbackVersion, before)
+  blocked(s, 'PR-READY-02')
 })
 
 test('feedback inventory fails closed on incomplete source surfaces and preserves malformed gate records', () => {
@@ -3187,7 +3208,7 @@ test('strict low-risk documentation PRs reuse the scoped review instead of requi
   assert.equal(isLowRiskDocumentationChange(incomplete), false)
 })
 
-test('aggregate feedbackVersion makes per-item hashes optional without allowing stale decisions', () => {
+test('feedback dispositions require exact item versions and aggregate identity remains authoritative', () => {
   const s = snapshot()
   s.comments.push(comment('A reviewer note to adjudicate', 30, late))
   const inventory = feedbackInventory(s)
@@ -3199,6 +3220,7 @@ test('aggregate feedbackVersion makes per-item hashes optional without allowing 
     mode: 'normal',
     dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
       key: item.key,
+      version: item.version,
       status: 'not-a-defect',
       evidence: 'Current source and feedback were inspected; no open finding remains.'
     }))
@@ -3211,6 +3233,11 @@ test('aggregate feedbackVersion makes per-item hashes optional without allowing 
   const changed = structuredClone(s)
   changed.comments.find(c => c.id === 30).body += '\\nA newly added reviewer detail.'
   assert.ok(evaluateStage(changed, 'pre-review', compact).failures.includes('PR-FEEDBACK-IDENTITY'))
+
+  const missingItemVersion = structuredClone(compact)
+  delete missingItemVersion.dispositions[0].version
+  assert.ok(evaluateStage(s, 'pre-review', missingItemVersion).failures.some(id =>
+    id.startsWith('PR-FEEDBACK-OPEN-OR-UNVERIFIED:')))
 
   const wrongItemVersion = structuredClone(compact)
   wrongItemVersion.dispositions[0] = { ...wrongItemVersion.dispositions[0], version: '0'.repeat(64) }
