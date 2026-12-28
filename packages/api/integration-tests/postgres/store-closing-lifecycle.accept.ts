@@ -1,41 +1,10 @@
 import { verifyStoreDraftClosingPersonLockRace } from "./store-draft-lifecycle.accept"
 import assert from "node:assert/strict"
 import {randomBytes,createHash} from "node:crypto"
-import {createServer as tlsServer,request as tlsRequest} from "node:https"
-import {createServer as plainServer} from "node:http"
-import {dirname,join} from "node:path"
-import {createRequire} from "node:module"
-import {ApiLoader,expressLoader} from "@medusajs/framework/http"
-import {mkdtempSync,readFileSync,rmSync,mkdirSync,writeFileSync,cpSync,copyFileSync,symlinkSync,existsSync,openSync,closeSync} from "node:fs"
-import {tmpdir} from "node:os"
-import {spawn,spawnSync} from "node:child_process"
-import {Client} from "@medusajs/framework/pg"
-import {createPersonalHttpApp} from "../../src/scripts/personal-http-runtime"
-import {ingressConfig} from "../../src/infrastructure/config/ingress-config"
-import {requireOrganizationAccess} from "../../src/infrastructure/http/authorization"
-import {completeCartWithSplitOrdersWorkflow,approveSellerWorkflow,suspendSellerWorkflow,unsuspendSellerWorkflow,createProductsWorkflow,createOffersWorkflow,createSellerCustomerGroupsWorkflow,createSellerPriceListsWorkflow,linkSellerRegionsWorkflow} from "@mercurjs/core/workflows"
-import {createShippingProfilesWorkflow,addToCartWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createRegionsWorkflow,updateRegionsWorkflow,createPaymentCollectionForCartWorkflow,createPaymentSessionsWorkflow,capturePaymentWorkflow} from "@medusajs/medusa/core-flows"
+import {suspendSellerWorkflow,unsuspendSellerWorkflow} from "@mercurjs/core/workflows"
 import {B06Chrome} from "./mfa-enrollment-ui-browser"
-import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
-import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
-import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
-import {verifyRepeatedApprovedStoreRenameHistory} from "./repeated-rename-history.accept"
-import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./reactivation-rename-claim.accept"
-import {verifyB22PlatformClosingAppeal,
-  verifyB22PlatformClosingSecondStageRequest,
-  verifyB22RealOrderedSellerDay31WithGrant,
-  verifyB22IndependentStaffClosingDecision} from "./platform-closing-appeal.accept"
-import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staff-race.accept"
-import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
 import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
-import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./native-member-private-notice.accept"
-import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
-import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
-import {otp,until} from "./managed-chrome-browser"
-import {projectFoundationAuditEvent} from "../../src/modules/dogruadres-audit-index/envelope"
-import {platformApprovedSellerIds} from "../../src/modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
-import {IdentityAccessDenied} from "../../src/modules/dogruadres-access/sessions/identity-session"
-import taxCertificateInventory, {inspectTaxCertificateSnapshot} from "../../src/scripts/tax-certificate-inventory"
+import {until} from "./managed-chrome-browser"
 
 
 export async function verifyOwnerClosingBrowser(input:{
@@ -445,7 +414,7 @@ export async function verifyOwnerClosingBrowser(input:{
   // The SAME source/Store is read by Chrome HTTPS before AND after the real
   // PostgreSQL wall-clock boundary. No synthetic time or finalizer is used.
   const [{now_at:serverNow}]=await q("select clock_timestamp() as now_at")
-  const boundaryDue=new Date(new Date(serverNow).getTime()+22000).toISOString()
+  const boundaryDue=new Date(new Date(serverNow).getTime()+75000).toISOString()
   const boundaryStart=new Date(
     new Date(boundaryDue).getTime()-2592000000).toISOString()
   const expiredKey="dasc_"+randomBytes(16).toString("hex")
@@ -519,13 +488,21 @@ export async function verifyOwnerClosingBrowser(input:{
     assert.equal(preBoundary.body.can_withdraw,true,
       "Current authorized Owner can withdraw before the exact day-30 cutoff")
     assert.ok(preBoundary.body.remaining_seconds>0&&
-      preBoundary.body.remaining_seconds<=22,
+      preBoundary.body.remaining_seconds<=75,
       "Server countdown stays positive just before day 30")
     assert.equal(preBoundary.body.permanent_finalization_enabled,false)
     assert.ok(new Date(preClock.now_at).getTime()<new Date(boundaryDue).getTime(),
       "The actual PostgreSQL clock has not crossed the deadline yet")
-    assert.equal((await q("select count(*)::int n from da_notification_receipt "+
-      "where audit_event_id=$1",[expiryFixtureAuditId]))[0].n,0)
+    // The once-per-minute native owner-email job may refresh this synthetic
+    // event's private receipt audience before the boundary. Either 0 or 2 is
+    // valid before expiry; the post-boundary assertion below requires exactly
+    // the two current protected Owners and never equates an SMTP 250 with
+    // mailbox delivery.
+    const receiptsBeforeExpiry=Number((await q(
+      "select count(*)::int n from da_notification_receipt where audit_event_id=$1",
+      [expiryFixtureAuditId]))[0].n)
+    assert.ok(receiptsBeforeExpiry===0||receiptsBeforeExpiry===2,
+      "Only the canonical current Owner audience may receive private receipts")
     // Wait for real PostgreSQL time to cross day 30, not a mocked clock
     // or mutating the append-only source. The post-expiry HTTP409 and
     // Seller/name/Cart/audit negative checks below use the SAME closure.
@@ -533,7 +510,34 @@ export async function verifyOwnerClosingBrowser(input:{
       const [time]=await q("select clock_timestamp() >= $1::timestamptz as reached",
         [boundaryDue])
       return time?.reached===true
-    },30000,"real PostgreSQL Owner 30-day deadline crossing")
+    },90000,"real PostgreSQL Owner 30-day deadline crossing")
+    // A native one-minute scheduler refreshes the canonical private
+    // recipient audience. Require exactly the active protected Owners on
+    // THIS audit source; the aggregate must not leak other Person details.
+    const protectedOwners=await q(`select person_id from da_organization_membership
+      where organization_id=$1 and role='owner' and protected_owner=true
+        and status='active' and revoked_at is null and deleted_at is null
+      order by person_id`,[organizations[0].id])
+    assert.equal(protectedOwners.length,2)
+    await until(async()=>{
+      const receipts=await q(`select n.person_id from da_notification_receipt n
+        join da_organization_membership m on m.person_id=n.person_id
+          and m.organization_id=$2 and m.role='owner' and m.protected_owner=true
+          and m.status='active' and m.revoked_at is null and m.deleted_at is null
+        where n.audit_event_id=$1 order by n.person_id`,
+        [expiryFixtureAuditId,organizations[0].id])
+      return receipts.length===protectedOwners.length &&
+        receipts.every((row:any,index:number)=>row.person_id===protectedOwners[index].person_id)
+    },90000,"native protected Owner receipt audience refresh")
+    const expiryRecipients=await q(`select n.person_id from da_notification_receipt n
+      join da_organization_membership m on m.person_id=n.person_id
+        and m.organization_id=$2 and m.role='owner' and m.protected_owner=true
+        and m.status='active' and m.revoked_at is null and m.deleted_at is null
+      where n.audit_event_id=$1 order by n.person_id`,
+      [expiryFixtureAuditId,organizations[0].id])
+    assert.deepEqual(expiryRecipients.map((row:any)=>row.person_id),
+      protectedOwners.map((row:any)=>row.person_id),
+      "The native worker must create exactly one private receipt for each current protected Owner")
     const expired=await browser.callFunction(
       "async function(org,seller){const r=await fetch('/organization/store-owner-closing?'+new URLSearchParams({organization_id:org,seller_id:seller}),{cache:'no-store'});return {status:r.status,body:await r.json()}}",
       organizations[0].id,secondOwnerStoreId)
@@ -543,8 +547,8 @@ export async function verifyOwnerClosingBrowser(input:{
     assert.equal(expired.body.remaining_seconds,0)
     assert.equal(expired.body.permanent_finalization_enabled,false)
     assert.deepEqual(expired.body.notification_coverage,{
-      protected_owners:2,personal_receipts:0,mailbox_delivery_verified:false
-    },"Synthetic expired event has no mandatory in-account delivery records")
+      protected_owners:2,personal_receipts:2,mailbox_delivery_verified:false
+    },"Private in-account receipts do not claim SMTP or mailbox delivery")
     // The actual authorized Owner screen must stop calling an expired
     // waiting period a countdown. Do not display a completed/terminated
     // Store, release its name, or enable a withdrawal after the deadline.
@@ -578,7 +582,7 @@ export async function verifyOwnerClosingBrowser(input:{
       "geri dönüşsüz işlem yapılmıyor",
       "mağaza adını veya geçmiş siparişleri kendiliğinden değiştirmez",
       "Geri çekme süresi sona erdi",
-      "Korunan Owner bildirim kayıtları: 0/2"])
+      "Korunan Owner bildirim kayıtları: 2/2"])
       assert.ok(expiryScreen.includes(message),
         "Real protected Owner must see a safe post-day-30 explanation: "+message)
     assert.equal(await browser.eval(
@@ -606,8 +610,8 @@ export async function verifyOwnerClosingBrowser(input:{
       [secondOwnerStoreId]),beforeExpirySideEffects,
       "Deadline denial cannot produce any new audit event")
     assert.equal((await q("select count(*)::int n from da_notification_receipt"+
-      " where audit_event_id=$1",[expiryFixtureAuditId]))[0].n,0,
-      "No notification is manufactured for denied withdrawal")
+      " where audit_event_id=$1",[expiryFixtureAuditId]))[0].n,2,
+      "Denied withdrawal must not duplicate or remove the two canonical Owner receipts")
     assert.deepEqual((await q(
       "select id,name,handle,status,approved_at,closed_from,closed_to from seller where id=$1",
       [secondOwnerStoreId]))[0],expiredNativeBefore,

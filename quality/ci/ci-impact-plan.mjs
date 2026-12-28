@@ -163,6 +163,10 @@ export function classifyPathTags(filename) {
            filename === ".github/workflows/pr-feedback-preflight.yml") add("governance-tooling");
   else if (filename.startsWith(".github/workflows/") || filename.startsWith(".github/actions/") ||
            filename.startsWith(".github/scripts/")) add("workflow");
+  else if (filename === "codecov.yml") add("ci-tooling");
+  // Deployment/runtime security templates and the isolated passive DAST
+  // preflight have dedicated workflow contracts; they are not unknown paths.
+  else if (filename.startsWith("infra/redis/") || filename.startsWith("quality/dast/")) add("security-policy");
   else if (filename.startsWith("quality/security/")) add("security-policy");
   else if (filename.startsWith("quality/automation/") || filename.startsWith("quality/governance/")) add("governance-tooling");
   else if (filename.startsWith("quality/ci/") || filename.startsWith("quality/architecture/") ||
@@ -184,6 +188,9 @@ export function classifyPathTags(filename) {
   else add("unknown");
   if (filename.includes("/migrations/") && !tags.includes("db-migration")) add("db-migration");
   if (filename === "packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts") add("browser-test");
+  // This task-owned PG16 worker is the B22 native audit-relay producer.
+  // Keep its general pg-test tag and explicitly select the B22 Chrome gate.
+  if (filename === "packages/api/integration-tests/postgres/audit-worker.exec.ts") add("browser-test");
   if ((filename.startsWith("packages/api/src/") || filename.startsWith("quality/security/")) && AUTH_RE.test(filename))
     add("auth-sec");
   return tags;

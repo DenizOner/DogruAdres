@@ -146,3 +146,229 @@ describe("PermissionGroupOperations JSONB parameter bindings", () => {
     expect(manager.flush).toHaveBeenCalledTimes(1)
   })
 })
+
+
+describe("Job Board effective permission projection", () => {
+  const membershipId = "daomem_job_board_target"
+
+  function effectiveHarness(target: {id:string;person_id:string;role:string;status:string;protected_owner:boolean},
+    execute: (sql:string,parameters?:unknown[])=>Promise<any[]> = async()=>[]) {
+    const h = harness(execute)
+    ;(h.operations as any).systemGroup = jest.fn(async()=>({id:"daggrp_owner",actions:[],version:1}))
+    ;(h.operations as any).resolveTargetMembership = jest.fn(async()=>target)
+    return h
+  }
+
+  it("includes Job Board catalog actions in the protected Owner breakdown", async () => {
+    const h = effectiveHarness({
+      id:membershipId,person_id:"daprs_job_owner",role:"owner",status:"active",protected_owner:true,
+    })
+    const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Protected Owner effective permission detail was denied")
+    const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
+    for (const action of ["job.listings.manage","job.applications.read","job.applications.manage"]) {
+      expect(permissions.get(action)).toMatchObject({allowed:true,source:"owner",personal_mode:null,via_groups:[]})
+    }
+    expect(h.manager.execute).not.toHaveBeenCalled()
+  })
+
+  it("reports all Job Board capabilities as inactive for a revoked membership", async () => {
+    const h = effectiveHarness({
+      id:membershipId,person_id:"daprs_job_inactive",role:"member",status:"revoked",protected_owner:false,
+    })
+    const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Inactive membership detail unexpectedly denied")
+    const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
+    for (const action of ["job.listings.manage","job.applications.read","job.applications.manage"]) {
+      expect(permissions.get(action)).toMatchObject({allowed:false,source:"inactive-membership",personal_mode:null,via_groups:[]})
+    }
+    expect(h.manager.execute).not.toHaveBeenCalled()
+  })
+
+  it("applies current Job Board group grants and personal denies in the active membership breakdown", async () => {
+    const h = effectiveHarness({
+      id:membershipId,person_id:"daprs_job_member",role:"member",status:"active",protected_owner:false,
+    },async sql=>{
+      if(sql.includes("select action, mode from da_organization_personal_permission")) {
+        return [{action:"job.applications.read",mode:"deny"}]
+      }
+      if(sql.includes("select g.id, g.name, g.actions")) {
+        return [{id:"daggrp_job_reader",name:"İlan Okuyucu",actions:["job.listings.manage","job.applications.read","job.applications.read","unregistered.permission"]}]
+      }
+      throw new Error("Unexpected effective-permission SQL: "+sql)
+    })
+    const result = await h.operations.personalListEffectivePermissions("synthetic-token",ORG,membershipId,h.context)
+    if (!result) throw new Error("Active member effective permission detail was denied")
+    const permissions = new Map(result.permissions.map((item:any)=>[item.action,item]))
+    expect(permissions.get("job.listings.manage")).toMatchObject({
+      allowed:true,source:"group",personal_mode:null,
+      via_groups:[{id:"daggrp_job_reader",name:"İlan Okuyucu"}],
+    })
+    expect(permissions.get("job.applications.read")).toMatchObject({
+      allowed:false,source:"personal-deny",personal_mode:"deny",via_groups:[{id:"daggrp_job_reader",name:"İlan Okuyucu"}],
+    })
+    expect(permissions.get("job.applications.manage")).toMatchObject({
+      allowed:false,source:"none",personal_mode:null,via_groups:[],
+    })
+    expect(h.manager.execute).toHaveBeenCalledTimes(2)
+  })
+})
+
+
+describe("single-action effective permission decision", () => {
+  const membershipId = "daomem_effective_decision_test"
+  const operations = new PermissionGroupOperations({}, async () => [])
+
+  function decisionDb(input: {
+    membership?: Array<Record<string, unknown>>
+    personal?: Array<Record<string, unknown>>
+    groups?: Array<Record<string, unknown>>
+  } = {}) {
+    const execute = jest.fn(async (sql: string) => {
+      if (sql.includes("select m.id, m.organization_id")) {
+        return input.membership ?? [{
+          id: membershipId, organization_id: ORG, role: "member",
+          protected_owner: false, status: "active",
+        }]
+      }
+      if (sql.includes("select mode from da_organization_personal_permission")) {
+        return input.personal ?? []
+      }
+      if (sql.includes("select g.actions from da_organization_permission_group_member")) {
+        return input.groups ?? []
+      }
+      throw new Error("Unexpected effective-permission SQL: " + sql)
+    })
+    return { execute }
+  }
+
+  it("uses the protected-Owner catalog and rejects an unprotected Owner before grant reads", async () => {
+    const protectedOwner = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "owner",
+        protected_owner: true, status: "active",
+      }],
+      personal: [{ mode: "deny" }],
+      groups: [{ actions: [] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      protectedOwner as any, membershipId, "job.applications.read",
+    )).resolves.toBe(true)
+    expect(protectedOwner.execute).toHaveBeenCalledTimes(1)
+
+    const roleOnlyOwner = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "owner",
+        protected_owner: false, status: "active",
+      }],
+    })
+    await expect(operations.personalEffectivePermission(
+      roleOnlyOwner as any, membershipId, "job.applications.read",
+    )).resolves.toBe(false)
+    expect(roleOnlyOwner.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it("rejects an unrecognized membership role before reading personal or group grants", async () => {
+    const db = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "guest",
+        protected_owner: false, status: "active",
+      }],
+      personal: [{ mode: "allow" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      db as any, membershipId, "quote.approve",
+    )).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it("fails closed on duplicate active personal rows without consulting groups", async () => {
+    const db = decisionDb({
+      personal: [{ mode: "deny" }, { mode: "allow" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      db as any, membershipId, "quote.approve",
+    )).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it("fails closed on a malformed personal mode without consulting groups", async () => {
+    const db = decisionDb({
+      personal: [{ mode: "corrupt" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      db as any, membershipId, "quote.approve",
+    )).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it("lets an explicit personal deny override a group grant", async () => {
+    const db = decisionDb({
+      personal: [{ mode: "deny" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      db as any, membershipId, "quote.approve",
+    )).resolves.toBe(false)
+    expect(db.execute).toHaveBeenCalledTimes(2)
+  })
+
+  it("preserves the baseline fallback and grants a delegable action through an active group", async () => {
+    const baseline = decisionDb()
+    await expect(operations.personalEffectivePermission(
+      baseline as any, membershipId, "vehicle.create",
+    )).resolves.toBe(true)
+    expect(baseline.execute).toHaveBeenCalledTimes(3)
+
+    const groupGrant = decisionDb({
+      personal: [{ mode: "inherit" }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      groupGrant as any, membershipId, "quote.approve",
+    )).resolves.toBe(true)
+    expect(groupGrant.execute).toHaveBeenCalledTimes(3)
+  })
+
+  it("allows an explicit personal grant only for a delegable action", async () => {
+    const allowed = decisionDb({ personal: [{ mode: "allow" }] })
+    await expect(operations.personalEffectivePermission(
+      allowed as any, membershipId, "quote.approve",
+    )).resolves.toBe(true)
+
+    const nonDelegable = decisionDb({
+      personal: [{ mode: "allow" }],
+      groups: [{ actions: ["vehicle.delete"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      nonDelegable as any, membershipId, "vehicle.delete",
+    )).resolves.toBe(false)
+    expect(nonDelegable.execute).toHaveBeenCalledTimes(3)
+  })
+
+  it("treats legacy Admin as a Member only for baseline and explicit audited grants", async () => {
+    const adminBaseline = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "admin",
+        protected_owner: false, status: "active",
+      }],
+    })
+    await expect(operations.personalEffectivePermission(
+      adminBaseline as any, membershipId, "vehicle.read",
+    )).resolves.toBe(true)
+
+    const adminGrant = decisionDb({
+      membership: [{
+        id: membershipId, organization_id: ORG, role: "admin",
+        protected_owner: false, status: "active",
+      }],
+      groups: [{ actions: ["quote.approve"] }],
+    })
+    await expect(operations.personalEffectivePermission(
+      adminGrant as any, membershipId, "quote.approve",
+    )).resolves.toBe(true)
+  })
+})

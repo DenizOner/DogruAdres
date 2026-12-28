@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { randomUUID } from "node:crypto"
 import type { Context } from "@medusajs/framework/types"
 import {
@@ -64,8 +63,8 @@ export class PermissionGroupOperations {
   constructor(
     // Retained for constructor symmetry with sibling operation classes;
     // all persistence here goes through raw SQL + the audit helper.
-    _svc: any,
-    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<any[]>,
+    _svc: unknown,
+    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<Array<{ id: string }>>,
   ) { void _svc }
 
   private async requireProtectedOwner(db: SecuritySql, token: string, org: string, action: OrganizationAction) {
@@ -180,7 +179,7 @@ export class PermissionGroupOperations {
        order by g.is_system_owner_group desc, g.name, g.id`,
       [org],
     )
-    return rows.map((r: any) => ({
+    return rows.map((r: Record<string, unknown>) => ({
       id: r.id,
       name: r.name,
       is_system_owner_group: r.is_system_owner_group === true,
@@ -502,18 +501,27 @@ export class PermissionGroupOperations {
     )
     if (membership.length !== 1 || membership[0].status !== "active") return false
     const m = membership[0]
-    if (!["owner", "admin", "member"].includes(m.role)) return false // Unknown roles cannot receive group-delegated access.
     if (m.role === "owner" && m.protected_owner === true) {
       return organizationActionAllowed("owner", action, true, false)
     }
+    // Only current Member and legacy Admin memberships may reach audited
+    // personal/group grants. Unknown or malformed roles fail closed before
+    // loading any grant rows, so a synthetic role cannot self-authorize.
+    if (m.role !== "member" && m.role !== "admin") return false
     const personal = await db.execute(
       `select mode from da_organization_personal_permission
        where membership_id = ? and action = ? and deleted_at is null`,
       [membershipId, action],
     )
-    if (personal.length > 1) return false // Duplicate active rows fail closed.
-    if (personal.length === 1 && !["allow", "deny", "inherit"].includes(personal[0].mode)) return false // Unknown modes fail closed.
-    const mode = (personal.length === 1 ? personal[0].mode : null) as PersonalPermissionMode | null
+    // Duplicate or malformed active rows are ambiguous security state. Fail
+    // closed before group lookup instead of letting another source mask it.
+    if (personal.length > 1) return false
+    const modeValue = personal.length === 1 ? personal[0].mode : null
+    if (modeValue !== null && modeValue !== "allow" && modeValue !== "deny" && modeValue !== "inherit") {
+      return false
+    }
+    const mode = modeValue as PersonalPermissionMode | null
+    if (mode === "deny") return false
     const groups = await db.execute(
       `select g.actions from da_organization_permission_group_member gm
        join da_organization_permission_group g on g.id = gm.group_id
@@ -531,12 +539,11 @@ export class PermissionGroupOperations {
         }
       }
     }
-    if (mode === "deny") return false
-    const groupOrPersonalAllowed = effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
-    if (groupOrPersonalAllowed) return true
-    if (mode === "allow") return false
-    const baselineAllowed = organizationActionAllowed(m.role, action, false, false) // Final Member/Admin role-policy fallback.
-    return baselineAllowed
+    const auditedGrant = effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
+    // Membership-based baseline permissions remain available when no
+    // explicit personal/group grant exists. All delegated actions still
+    // pass through the one central policy, including its non-delegable list.
+    return organizationActionAllowed(m.role, action, m.protected_owner === true, auditedGrant)
   }
 
   /** HR-REM-03 (#253): per-action effective-permission breakdown for ONE
@@ -561,14 +568,14 @@ export class PermissionGroupOperations {
     await this.lockOrg(db, org)
     await this.systemGroup(db, org, owner.current.person_id)
     const target = await this.resolveTargetMembership(db, org, membershipId)
-    const hrActions = (Object.keys(PERMISSION_CATALOG) as OrganizationAction[])
-      .filter((a) => a.startsWith("hr."))
+    const workspaceActions = (Object.keys(PERMISSION_CATALOG) as OrganizationAction[])
+      .filter((a) => a.startsWith("hr.") || a.startsWith("job."))
     const isProtectedOwner = target.role === "owner" && target.protected_owner === true
     const active = target.status === "active"
     type Row = { action: OrganizationAction; allowed: boolean; source: string; personal_mode: PersonalPermissionMode | null; via_groups: { id: string; name: string }[] }
     const permissions: Row[] = []
     if (isProtectedOwner) {
-      for (const action of hrActions) {
+      for (const action of workspaceActions) {
         permissions.push({
           action,
           allowed: active && organizationActionAllowed("owner", action, true, false),
@@ -578,7 +585,7 @@ export class PermissionGroupOperations {
         })
       }
     } else if (!active) {
-      for (const action of hrActions) {
+      for (const action of workspaceActions) {
         permissions.push({ action, allowed: false, source: "inactive-membership", personal_mode: null, via_groups: [] })
       }
     } else {
@@ -600,14 +607,14 @@ export class PermissionGroupOperations {
             and g.is_system_owner_group = false`,
         [membershipId],
       )
-      const groups = groupRows.map((g: any) => ({
+      const groups = groupRows.map((g: Record<string, unknown>) => ({
         id: String(g.id),
         name: String(g.name),
         actions: (Array.isArray(g.actions) ? g.actions : []).filter(
           (a: unknown) => typeof a === "string" && PERMISSION_CATALOG[a as OrganizationAction],
         ) as OrganizationAction[],
       }))
-      for (const action of hrActions) {
+      for (const action of workspaceActions) {
         const mode = personalByAction.get(action) ?? null
         const via = groups.filter((g) => g.actions.includes(action)).map((g) => ({ id: g.id, name: g.name }))
         const allowed = effectiveGroupOrPersonalAllowed({

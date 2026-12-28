@@ -28,10 +28,23 @@ export default defineConfig([
     },
   },
   {
-    // B19's acceptance runner crosses dynamic Medusa, PostgreSQL, HTTPS and
-    // Chrome protocol boundaries. Limit its explicit-any exception to this
-    // real integration harness; production modules remain fully checked.
-    files: ["integration-tests/postgres/notifications.exec.ts"],
+    // Unit tests frequently model Medusa's dynamic container and SQL adapters.
+    // Keep the exception test-only; production API code remains subject to the
+    // explicit-any rule and all other recommended TypeScript checks.
+    files: [
+      "**/__tests__/**/*.{js,cjs,mjs,ts,tsx}",
+      "integration-tests/postgres/company-launcher.accept.ts",
+      "integration-tests/postgres/fixtures/legacy-admin-grant-suite.ts",
+      "integration-tests/postgres/job-board.pg16.test.ts",
+      // Native PG16/Chrome orchestration drivers use dynamic Medusa container,
+      // SQL, HTTP and CDP boundaries. Keep the exception confined to these
+      // integration harnesses; unit tests and production modules stay strict.
+      "integration-tests/postgres/audit-worker.exec.ts",
+      "integration-tests/postgres/native-verification-http.ts",
+      "integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      // Preserve main's narrowly scoped B19 notification integration exception.
+      "integration-tests/postgres/notifications.exec.ts",
+    ],
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
     },

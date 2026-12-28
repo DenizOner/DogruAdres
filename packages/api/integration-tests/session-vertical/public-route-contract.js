@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- This standalone contract script intentionally runs as CommonJS inside the API package. */
 const { readdirSync, readFileSync } = require('node:fs')
 const { join, relative, sep } = require('node:path')
 const { parseSync } = require('@swc/core')
@@ -14,6 +15,7 @@ const domains = {
   '/organization/inventory/[id]/adjust': 'daii_',
   '/organization/inventory/[id]/transfer-to-offer': 'daii_',
   '/platform/catalog-merges/[id]/unmerge': 'dacpm_',
+  '/personal/jobs/[id]': 'dajob_',
 }
 const privateRoutes = {} // Explicit approved private route -> reason.
 

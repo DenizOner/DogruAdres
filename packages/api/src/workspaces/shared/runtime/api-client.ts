@@ -24,6 +24,10 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     const notifPrefWrite=path==='notification-preferences'&&options.method==='POST';
     const vehicleWrite=(path.startsWith('/organization/vehicles/contacts')||path.startsWith('/organization/vehicles/orders'))&&(options.method==='POST'||options.method==='DELETE');
     const quoteWrite=path.startsWith('/organization/quotes')&&['POST','PATCH','DELETE'].includes(options.method);
+    const jobBoardWrite=options.method==='POST'&&(
+      path==='/personal/job-profile'||path==='/organization/jobs'||path==='/platform/jobs'||
+      /^\\/personal\\/jobs\\/dajob_[A-Za-z0-9_-]{1,80}$/.test(path)
+    );
     // #761/GAP-FND-614-1: every non-GET mutation is a write. Callers pass
     // BARE relative paths ('mfa','mfa/enroll','challenge','session') that
     // api() prefixes with '/personal/'; the fence must match bare forms too.
@@ -37,7 +41,7 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
         ||path.startsWith('/personal/session')||path.startsWith('personal/session'));
     const invitationWrite=['POST','PATCH','PUT','DELETE'].includes(options.method||'')
       &&(path.includes('invitation')||path.includes('davet'));
-    const write=notifPrefWrite||transferWrite||groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||quoteWrite||mfaWrite||invitationWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
+    const write=notifPrefWrite||transferWrite||groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||quoteWrite||jobBoardWrite||mfaWrite||invitationWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
     let data;
     if(r.status===204&&!write){
       data={};

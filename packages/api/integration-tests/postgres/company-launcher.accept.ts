@@ -103,6 +103,8 @@ export async function verifyB20CompanyLauncher(input:{
       if(body)req.write(body)
       req.end()
     })
+  // This legacy B22 Gamma fixture has no canonical platform-provisioning proof.
+  // Protected Owner alone must not expose the Job Board launcher.
   const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
@@ -205,7 +207,7 @@ export async function verifyB20CompanyLauncher(input:{
     }
     const tabTo=async(selector:string)=>{
       await owner.eval("document.querySelector('#select-org button').focus()")
-      // Eight cards each have four collapsed-state tab stops, including the position picker.
+      // Eight currently authorized Owner cards each have four collapsed-state tab stops, including the position picker.
       for(let n=0;n<8*4+3;n++){
         await key("Tab","Tab",9)
         if(await owner.eval("document.activeElement?.matches("+
@@ -216,20 +218,30 @@ export async function verifyB20CompanyLauncher(input:{
     const targetIds:Record<string,string>={
       organization:"detail",vehicles:"company-vehicles-panel",memberships:"memberships",
       "store-applications":"store-application-panel","org-stores":"org-stores-panel",
-      "product-drafts":"product-draft-panel",buyer:"buyer-context-panel","audit-timeline":"audit-timeline-section"
+      "product-drafts":"product-draft-panel",buyer:"buyer-context-panel","audit-timeline":"audit-timeline-section",
+      "job-board":"company-job-board-panel"
     }
     // Independent expected targets; never read the mapping under test.
     const verifyOpenTargets=async(org:string,ids:string[],role:string)=>{
       const before=owner.companyLauncherPosts
       const buyerStatus=await owner.callFunction(
         "async function(org){const r=await fetch('/organization/buyer-context?organization_id='+encodeURIComponent(org));return r.status}",org)
+      const jobStatus=await owner.callFunction(
+        "async function(org){const r=await fetch('/organization/jobs?organization_id='+encodeURIComponent(org));return r.status}",org)
       assert.ok([200,403].includes(buyerStatus),"Real Buyer permission must be a definite allow/deny")
+      assert.ok([200,403].includes(jobStatus),"Real Job Board permission must be a definite allow/deny")
       if(role==="owner")assert.equal(buyerStatus,200,"Protected Owner has the approved Buyer action")
+      if(role==="owner")assert.equal(jobStatus,403,"Protected Owner without canonical provisioning must not gain Job Board access")
+      if(jobStatus===403){
+        const launcher=await get(owner,org)
+        assert.equal(launcher.status,200)
+        assert.equal(launcher.body.available_ids.includes("job-board"),false,"Unprovisioned Organization must not expose Job Board launcher")
+      }
       for(const id of ids){
         const target=targetIds[id]
         assert.ok(target,"Approved launcher ID needs a concrete target")
         const selector="#company-launcher-list > li[data-company-app="+id+"] button[data-company-action=open]"
-        const allowed=!(id==="buyer"&&buyerStatus===403)&&!(id==="store-applications"&&role==="admin")
+        const allowed=!(id==="buyer"&&buyerStatus===403)&&!(id==="store-applications"&&role==="admin")&&!(id==="job-board"&&jobStatus===403)
         const state=await owner.callFunction(
           "function(id){const t=document.getElementById(id);return {exists:!!t,hidden:t?.hidden===true}}",target)
         assert.equal(state.exists,true,"Target must be in the actual Organization document")
@@ -260,13 +272,14 @@ export async function verifyB20CompanyLauncher(input:{
       "links:Array.from(nav.querySelectorAll('a')).map(a=>a.getAttribute('href')),"+
       "jobUnavailable:nav.textContent.includes('İş İlanları Panosu — henüz kullanıma açık değil.'),"+
       "targetOrg:!!document.getElementById('organizations-title'),"+
-      "targetDraft:!!document.getElementById('organization-draft-title')}})()")
+      "targetDraft:!!document.getElementById('organization-draft-title'),"+
+      "targetJobBoard:!!document.getElementById('personal-job-board-panel')}})()")
     assert.equal(await owner.eval("!!document.getElementById('company-launcher-panel')"),false)
     assert.equal(await owner.eval("!!document.getElementById('smtp-platform')"),false)
     assert.deepEqual(entry,{
       authenticated:true,inside:true,
-      links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel'],
-      jobUnavailable:true,targetOrg:true,targetDraft:true,
+      links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel','#personal-job-board-panel'],
+      jobUnavailable:false,targetOrg:true,targetDraft:true,targetJobBoard:true,
     })
     // Protect unsaved private Organization DRAFT inputs through both real
     // keyboard navigations. Snapshot/restore only DOM state in the disposable
@@ -362,7 +375,7 @@ export async function verifyB20CompanyLauncher(input:{
     assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
     assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),8)
     await verifyOpenTargets(organizationId,defaults,"owner")
-    assert.equal((await get(owner,organizationId)).body.version,0,"All eight target activations are read-only")
+    assert.equal((await get(owner,organizationId)).body.version,0,"All eight currently authorized target activations are read-only")
     const moveHandle="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=move]"
     const launcherPostCount=()=>owner.companyLauncherPosts
     const beforeCancel=launcherPostCount()
@@ -627,7 +640,7 @@ export async function verifyB20CompanyLauncher(input:{
     assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder)
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
     // Actual six-ID GET -> real Chrome handle -> POST -> DB readback under
-    // the live non-Owner membership, separate from the eight-ID Owner route.
+    // the live non-Owner membership, separate from the eight-ID unprovisioned Owner route.
     await owner.select(ordinaryOrg.name,ordinaryOrg.role)
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && document.querySelectorAll('#company-launcher-list > li').length===6")
     const visibleOrdinary=await owner.eval("Array.from(document.querySelectorAll('#company-launcher-list > li')).map(x=>x.dataset.companyApp)")

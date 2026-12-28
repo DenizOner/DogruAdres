@@ -1,7 +1,28 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow } from "../workflows/dogruadres-audit-relay"
+import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow, relayJobBoardAuditWorkflow } from "../workflows/dogruadres-audit-relay"
 
 const MAX_RELAY_BATCH_PER_RUN = 25
+
+const NORMAL_AUDIT_RELAY_SCHEDULE = "* * * * *"
+const PAUSED_AUDIT_RELAY_SCHEDULE = "0 0 1 1 *"
+
+/**
+ * The isolated B22 audit-recovery fixture reserves genuine pending outbox rows
+ * before it starts the real worker cron. Pause only that explicitly scoped CI
+ * fixture; the final worker child removes the flag and runs the normal schedule.
+ */
+export function resolveAuditRelaySchedule(env: Record<string, string | undefined>): string {
+  const authorizedB22AuditRun = env.CI === "true" &&
+    env.PG_MFA_TEST_SCOPE === "b22-audit" &&
+    ((env.GITHUB_EVENT_NAME === "pull_request" &&
+      env.B22_AUDIT_AUTO_SCOPE === "b22-audit") ||
+      (env.GITHUB_EVENT_NAME === "workflow_dispatch" &&
+        env.B22_AUDIT_DISPATCH_SCOPE === "b22-audit"))
+
+  return authorizedB22AuditRun && env.DOGRUADRES_AUDIT_RELAY_TEST_PAUSE === "true"
+    ? PAUSED_AUDIT_RELAY_SCHEDULE
+    : NORMAL_AUDIT_RELAY_SCHEDULE
+}
 
 async function drainRelayBatch(
   runOne: () => Promise<{ result: string }>,
@@ -63,6 +84,15 @@ export async function runCatalogMergeAuditRelayBatch(
   return drainRelayBatch(() => relayCatalogMergeAuditWorkflow(container).run(), max)
 }
 
+
+export async function runJobBoardAuditRelayBatch(
+  container: MedusaContainer,
+  max?: number
+): Promise<{ delivered: number; idle: boolean; lastOutcome: string }> {
+  const batchLimit = max ?? MAX_RELAY_BATCH_PER_RUN
+  return drainRelayBatch(() => relayJobBoardAuditWorkflow(container).run(), batchLimit)
+}
+
 export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
   await runAuditRelayBatch(container)
   await runVehicleAuditRelayBatch(container)
@@ -70,9 +100,10 @@ export default async function dogruadresAuditRelayJob(container: MedusaContainer
   await runInventoryAuditRelayBatch(container)
   await runQuoteAuditRelayBatch(container)
   await runCatalogMergeAuditRelayBatch(container)
+  await runJobBoardAuditRelayBatch(container)
 }
 
 export const config = {
   name: "dogruadres-audit-relay",
-  schedule: "* * * * *", // Every minute in Medusa scheduled job loader
+  schedule: resolveAuditRelaySchedule(process.env), // Every minute except the isolated recovery fixture
 }

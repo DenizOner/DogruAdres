@@ -42,7 +42,7 @@ export const PRODUCER_DEFINITIONS = {
           "PASS B22 isolated audit fixture: native User/AuthIdentity, protected Owner, Organization, verified Member invitation, revoke and membership change; four canonical pending audit/outbox event types",
           "PASS B22 audit real ACK: committed receipt lost, PG16 delivered, exactly one Index record, stale ACK rejected",
           "PASS B22 audit natural lease: DB clock 60s, new token, attempt=2, stale denial, noncommitted ACK recovery and one Index record",
-          "PASS B22 audit native scheduler and crash restart: true Medusa cron, natural expired PG16 claim, persisted ACK, one Index record",
+          "PASS B22 audit native scheduler and crash restart: true Medusa cron, PostgreSQL-enforced natural lease expiry, stale token denial, durable ACK and one Index record",
           "PASS B22 isolated audit recovery: lost ACK, natural 60s PG16 lease expiry, task-owned SIGKILL and native Medusa cron verified on a separate disposable database",
         ],
       },

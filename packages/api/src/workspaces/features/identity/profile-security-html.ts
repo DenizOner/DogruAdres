@@ -13,7 +13,7 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
         <a href="#organization-draft-title" style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:var(--da-blue-pale);color:var(--da-blue-dark);border:1.5px solid var(--da-blue-muted);border-radius:.5rem;font-size:.875rem;font-weight:600;text-decoration:none">Yeni Şirket Oluştur</a>
         <a href="#bindings" style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:var(--da-blue-pale);color:var(--da-blue-dark);border:1.5px solid var(--da-blue-muted);border-radius:.5rem;font-size:.875rem;font-weight:600;text-decoration:none">Bağlı Hesaplarım</a>
         <a href="#personal-appearance-panel" style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:var(--da-blue-pale);color:var(--da-blue-dark);border:1.5px solid var(--da-blue-muted);border-radius:.5rem;font-size:.875rem;font-weight:600;text-decoration:none">Görünüm ve Dil Tercihleri</a>
-        <span style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:#f1f5f9;color:#94a3b8;border:1.5px solid #e2e8f0;border-radius:.5rem;font-size:.875rem;font-weight:600;cursor:not-allowed" title="Yakında aktif olacak">İş İlanları Panosu — henüz kullanıma açık değil.</span>
+        <a href="#personal-job-board-panel" style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:var(--da-blue-pale);color:var(--da-blue-dark);border:1.5px solid var(--da-blue-muted);border-radius:.5rem;font-size:.875rem;font-weight:600;text-decoration:none">İş İlanları Panosu</a>
       </div>
     </nav>
     <form id="person-mobile-form" hidden style="grid-column:1/-1;padding:1.25rem 1.375rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
@@ -73,7 +73,7 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
       <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Tema tercihi çalışma alanının renklerini değiştirir. Dil, gösterim para birimi ve gezinme ülkesi şimdilik yalnızca kişisel tercih olarak saklanır; konsol metinleri Türkçe kalır ve fiyat/ülke gezinimi davranışını değiştirmez. Bu tercihler mağaza fiyatlarını veya şirket yetkilerini değiştirmez.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem">
         <label>Arayüz Dili<select name="ui_locale"><option value="tr">Türkçe (TR)</option><option value="en">English (EN)</option><option value="ar">العربية (AR - RTL)</option></select></label>
-        <label>Gösterim Para Birimi<select name="display_currency"><option value="TRY">TRY (₺)</option><option value="USD">USD (\$)</option><option value="EUR">EUR (€)</option></select></label>
+        <label>Gösterim Para Birimi<select name="display_currency"><option value="TRY">TRY (₺)</option><option value="USD">USD ($)</option><option value="EUR">EUR (€)</option></select></label>
         <label>Gezinme Ülkesi<select name="navigation_country"><option value="TR">Türkiye</option></select></label>
         <label>Tema Modu<select name="theme_mode"><option value="system">Sistem (OS)</option><option value="light">Açık</option><option value="dark">Koyu</option></select></label>
       </div>

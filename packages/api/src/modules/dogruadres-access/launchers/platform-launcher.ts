@@ -16,6 +16,7 @@ export const ALL_PLATFORM_LAUNCHER_IDS = [
   "platform-smtp",
   "store-policy",
   "catalog-merges",
+  "job-moderation",
 ] as const
 export type PlatformLauncherId = typeof ALL_PLATFORM_LAUNCHER_IDS[number]
 
@@ -52,6 +53,7 @@ export function platformLauncherAvailable(tasks: readonly string[]): PlatformLau
   if (taskSet.has("platform.smtp.manage")) allowed.push("platform-smtp")
   if (taskSet.has("store.application.policy.manage")) allowed.push("store-policy")
   if (taskSet.has("catalog.merge")) allowed.push("catalog-merges")
+  if (taskSet.has("job.moderate")) allowed.push("job-moderation")
   return allowed
 }
 

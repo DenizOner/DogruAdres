@@ -24,6 +24,7 @@ import { BuyerOperations } from './commerce/buyer/buyer-operations'
 import { RehberPermissionOperations } from './commerce/rehber/rehber-permission-operations'
 import { authorizedRehberOrganizationDecision } from './commerce/rehber/rehber-permission'
 import { authorizedHrOrganizationDecision, resolveHrTargetMembership, verifiedActiveHrMembership, type HrPermission } from './commerce/hr/hr-permission'
+import { authorizedJobOrganizationDecision, type JobPermission } from "./commerce/job/job-permission"
 import { ProductDraftOperations } from './commerce/products/product-draft-operations'
 import { LauncherOperations } from './launchers/launcher-operations'
 import { NativeMfaOperations } from './mfa/native-mfa-operations'
@@ -80,6 +81,11 @@ export { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInpu
 // native collision, application claim or the recipient's current authorization.
 // The source must have physically vacated BOTH native name and URL and the
 // assigned-right decision must have its intact canonical audit/outbox.
+
+/** Builds the Job Board SQL port only from the decorator-injected transaction. */
+export function jobPermissionSecuritySql(context?: Context): SecuritySql {
+  return securitySql(context?.transactionManager)
+}
 
 export default class DogruAdresAccessModuleService extends MedusaService({ PersonAppearance: requireRegisteredModel("PersonAppearance", PersonAppearance),
   Person,
@@ -177,7 +183,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   observePersonalOrganizations(token: string, organizationId?: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().observePersonalOrganizations(token, organizationId, context) }
   @InjectTransactionManager()
   personalStaff(token: string, task: string, resource: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().personalStaff(token, task, resource, context) }
-  private staffGrants_() { return new PlatformStaffOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
+  private staffGrants_() { return new PlatformStaffOperations(this.persistAuditEventsWithOutbox_.bind(this)) }
   @InjectTransactionManager() async personalAssignStaffGrant(token:string,input:{person_id:string;task:import("./platform/staff-grants").PlatformStaffTask;expires_at?:string|null;reason:string}, @MedusaContext() context:Context={}) { return this.staffGrants_().personalAssignStaffGrant(token, input, context) }
   @InjectTransactionManager() async personalRevokeStaffGrant(token:string,input:{grant_id:string;reason?:string}, @MedusaContext() context:Context={}) { return this.staffGrants_().personalRevokeStaffGrant(token, input, context) }
   @InjectTransactionManager() async personalListStaffGrants(token:string, @MedusaContext() context:Context={}) { return this.staffGrants_().personalListStaffGrants(token, context) }
@@ -198,11 +204,11 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   @InjectTransactionManager()
   changeMembership(input: ChangeMembershipInput, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().changeMembership(input, sharedContext) }
   @InjectTransactionManager()
-  createOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().createOrganizationInvitation(input, sharedContext) }
+  createOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["createOrganizationInvitation"]>[0], @MedusaContext() sharedContext?: Context) { return this.orgMembership_().createOrganizationInvitation(input, sharedContext!) }
   @InjectTransactionManager()
-  revokeOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().revokeOrganizationInvitation(input, sharedContext) }
+  revokeOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["revokeOrganizationInvitation"]>[0], @MedusaContext() sharedContext?: Context) { return this.orgMembership_().revokeOrganizationInvitation(input, sharedContext!) }
   @InjectTransactionManager()
-  acceptOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().acceptOrganizationInvitation(input, sharedContext) }
+  acceptOrganizationInvitation(input: Parameters<OrganizationMembershipOperations["acceptOrganizationInvitation"]>[0], @MedusaContext() sharedContext?: Context) { return this.orgMembership_().acceptOrganizationInvitation(input, sharedContext!) }
   private nativeMfa_(context: Context) {
     return new NativeMfaOperations(
       securitySql(context.transactionManager),
@@ -399,6 +405,22 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   async personalListRehberPermissions( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.rehberPermissionOperations_(context).personalListRehberPermissions(token, organizationId, context) }
   @InjectTransactionManager()
   async personalAuthorizedRehberDecision( token:string,organizationId:string,action:"contacts.read"|"contacts.manage"|"contacts.create"|"contacts.update"|"contacts.archive"|"contacts.delete"|"contacts.merge"|"contacts.identity.link"|"contacts.sensitive.read"|"contacts.sensitive.manage"|"contacts.import", @MedusaContext() context:Context={} ) { return authorizedRehberOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
+  /**
+   * This is deliberately not @InjectTransactionManager: the Job Board service
+   * supplies its active transaction manager. Opening or decorating an
+   * independent transaction here would break the atomic authorization boundary.
+   */
+  async personalLockJobAuthorizationScope(personId:string,organizationId:string,context:Context):Promise<boolean>{
+    if(!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId)||!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))return false
+    const db=securitySql(context.transactionManager)
+    // Keep the Access lock order: Organization permission groups first, then
+    // the exact Person×Organization membership. All grant-changing paths use
+    // these same transaction-scoped advisory locks.
+    await db.execute("select pg_advisory_xact_lock(hashtext('da-permission-group'),hashtext(?))",[organizationId])
+    await db.execute("select pg_advisory_xact_lock(hashtext('dogruadres-membership'),hashtext(?))",[JSON.stringify([personId,organizationId])])
+    return true
+  }
+  @InjectTransactionManager() async personalAuthorizedJobDecision(token:string,organizationId:string,action:JobPermission,@MedusaContext() context?:Context) { return authorizedJobOrganizationDecision(jobPermissionSecuritySql(context),token,organizationId,action) }
   @InjectTransactionManager()
   async personalAuthorizedHrDecision( token:string,organizationId:string,action:HrPermission, @MedusaContext() context:Context={} ) { return authorizedHrOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
   @InjectTransactionManager()
@@ -484,15 +506,15 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   private permissionGroups_() { return new PermissionGroupOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   private ownerRemovals_() { return new OwnerRemovalOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   private accountLifecycle_() { return new AccountLifecycleOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
-  private emailChange_(container?: any) { return new EmailChangeOperations(container, this.persistAuditEventsWithOutbox_.bind(this)) }
-  @InjectTransactionManager() async personalRequestEmailChange(token:string,input:{new_email:string}, @MedusaContext() context:Context={}, container?: any) { return this.emailChange_(container).personalRequestEmailChange(token, input, context, container) }
-  @InjectTransactionManager() async personalApplyEmailChange(token:string,input:{change_id:string;verify_token:string;verified_email?:string}, @MedusaContext() context:Context={}, container?: any) { return this.emailChange_(container).personalApplyEmailChange(token, input, context, container) }
+  private emailChange_(container?: unknown) { return new EmailChangeOperations(container, this.persistAuditEventsWithOutbox_.bind(this)) }
+  @InjectTransactionManager() async personalRequestEmailChange(token:string,input:{new_email:string}, @MedusaContext() context?:Context, container?: unknown) { return this.emailChange_(container).personalRequestEmailChange(token, input, context!, container) }
+  @InjectTransactionManager() async personalApplyEmailChange(token:string,input:{change_id:string;verify_token:string;verified_email?:string}, @MedusaContext() context?:Context, container?: unknown) { return this.emailChange_(container).personalApplyEmailChange(token, input, context!, container) }
   @InjectTransactionManager() async personalCancelEmailChange(token:string,input:{change_id:string}, @MedusaContext() context:Context={}) { return this.emailChange_().personalCancelEmailChange(token, input, context) }
   private exceptionalRecovery_() { return new ExceptionalRecoveryOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   @InjectTransactionManager() async personalRequestExceptionalRecovery(token:string, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalRequestExceptionalRecovery(token, context) }
   @InjectTransactionManager() async personalProveExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalProveExceptionalRecovery(token, input, context) }
   @InjectTransactionManager() async personalDecideExceptionalRecovery(token:string,input:{request_id:string;outcome:"approved"|"rejected";reason?:string}, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalDecideExceptionalRecovery(token, input, context) }
-  @InjectTransactionManager() async personalConsumeExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}, container?: any) { return this.exceptionalRecovery_().personalConsumeExceptionalRecovery(token, input, context, container) }
+  @InjectTransactionManager() async personalConsumeExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context?:Context, container?: unknown) { return this.exceptionalRecovery_().personalConsumeExceptionalRecovery(token, input, context!, container) }
   @InjectTransactionManager() async personalCancelExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalCancelExceptionalRecovery(token, input, context) }
   @InjectTransactionManager() async personalListExceptionalRecoveries(token:string, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalListExceptionalRecoveries(token, context) }
   private appearance_() { return new AppearancePreferencesOperations(this) }

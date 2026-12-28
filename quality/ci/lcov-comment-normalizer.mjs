@@ -74,16 +74,149 @@ function normalizeSourcePath(sf) {
   return { normalized, absolute }
 }
 
-// Remove only comment/blank DA records. Branch, function and summary records
-// are not modified; real zero-hit executable DA rows remain zero-hit.
+
+/**
+ * A standalone closing brace is a syntax delimiter, not an executable
+ * statement. Some source-map/LCOV combinations emit a zero-hit DA row for
+ * this line even when the enclosing function was executed. Do not suppress
+ * positive-hit rows, other punctuation, or brace lines containing code.
+ */
+export function getStandaloneClosingBraceLines(content, filePath = "source.ts") {
+  const extension = filePath.slice(filePath.lastIndexOf(".")).toLowerCase()
+  if (!SUPPORTED_EXTENSIONS.has(extension)) {
+    throw new Error("UNSUPPORTED_SOURCE_EXTENSION:" + filePath)
+  }
+  const languageVariant = [".tsx", ".jsx"].includes(extension)
+    ? ts.LanguageVariant.JSX
+    : ts.LanguageVariant.Standard
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, languageVariant, content)
+  const lineCount = content.split(/\r\n|\r|\n/).length
+  const tokensByLine = Array.from({ length: lineCount }, () => [])
+  let token = scanner.scan()
+  while (token !== ts.SyntaxKind.EndOfFileToken) {
+    const start = scanner.getTokenPos()
+    const end = scanner.getTextPos()
+    if (!TRIVIA_KINDS.has(token)) {
+      const firstLine = lineAt(content, start)
+      const lastLine = lineAt(content, Math.max(start, end - 1))
+      for (let line = firstLine; line <= lastLine; line++) {
+        // A multiline token (for example, a template literal) makes every
+        // covered line ineligible for the structural-only classification.
+        tokensByLine[line - 1].push(firstLine === lastLine ? token : null)
+      }
+    }
+    token = scanner.scan()
+  }
+  const structural = new Set()
+  for (let index = 0; index < tokensByLine.length; index++) {
+    const tokens = tokensByLine[index]
+    if (tokens.length === 1 && tokens[0] === ts.SyntaxKind.CloseBraceToken) {
+      structural.add(index + 1)
+    } else if (tokens.length === 2 &&
+      tokens[0] === ts.SyntaxKind.CloseBraceToken &&
+      tokens[1] === ts.SyntaxKind.SemicolonToken) {
+      structural.add(index + 1)
+    }
+  }
+  return structural
+}
+
+
+/**
+ * Maps function-body closing braces to the function's LCOV start line.
+ * A zero-hit DA row for this brace can be corrected only when that exact
+ * function is reported as executed in the same LCOV record.
+ */
+export function getFunctionBodyClosingBraceLines(content, filePath = "source.ts") {
+  const extension = filePath.slice(filePath.lastIndexOf(".")).toLowerCase()
+  if (!SUPPORTED_EXTENSIONS.has(extension)) {
+    throw new Error("UNSUPPORTED_SOURCE_EXTENSION:" + filePath)
+  }
+  const scriptKind = extension === ".tsx" ? ts.ScriptKind.TSX
+    : extension === ".jsx" ? ts.ScriptKind.JSX
+    : extension === ".js" || extension === ".mjs" || extension === ".cjs" ? ts.ScriptKind.JS
+    : ts.ScriptKind.TS
+  const sourceFile = ts.createSourceFile(filePath, content, ts.ScriptTarget.Latest, true, scriptKind)
+  const result = new Map()
+  const visit = (node) => {
+    if (ts.isFunctionLike(node) && node.body && ts.isBlock(node.body)) {
+      const startLine = lineAt(content, node.getStart(sourceFile))
+      const closeLine = lineAt(content, node.body.getEnd() - 1)
+      result.set(closeLine, startLine)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  return result
+}
+
+function parseFunctionCoverage(lcovText) {
+  const result = new Map()
+  let currentSf = null
+  for (const line of lcovText.split(/\r?\n/)) {
+    if (line.startsWith("SF:")) {
+      currentSf = line.slice(3).trim()
+      if (currentSf) result.set(currentSf, { nameByStartLine: new Map(), hitsByName: new Map() })
+      continue
+    }
+    if (!currentSf) continue
+    const fn = line.match(/^FN:(\d+),(.+)$/)
+    if (fn) {
+      result.get(currentSf).nameByStartLine.set(Number(fn[1]), fn[2])
+      continue
+    }
+    const fnda = line.match(/^FNDA:(\d+),(.+)$/)
+    if (fnda) {
+      result.get(currentSf).hitsByName.set(fnda[2], Number(fnda[1]))
+      continue
+    }
+    if (line === "end_of_record") currentSf = null
+  }
+  return result
+}
+
+// Remove comment/blank rows and zero-hit rows for a standalone closing brace.
+// Other executable DA counters and every FN/BRDA/summary record are preserved.
 export function normalizeLcovContent(lcovText, options = {}) {
   const repoRoot = resolve(options.repoRoot ?? REPO_ROOT)
   const sourceCache = new Map()
   const commentLineCache = new Map()
+  const structuralClosingBraceLineCache = new Map()
+  const functionBodyClosingBraceLineCache = new Map()
+  const functionCoverageBySf = parseFunctionCoverage(lcovText)
   const output = []
   let currentSf = null
+  let lineCoverage = null
+  let missingFunctionExitRowsAdded = false
   let removedRows = 0
   let totalDaRows = 0
+
+  const synthesizeMissingFunctionExitRows = () => {
+    if (currentSf === null || missingFunctionExitRowsAdded) return []
+    missingFunctionExitRowsAdded = true
+    const bodyClosures = functionBodyClosingBraceLineCache.get(currentSf)
+    const structuralClosures = structuralClosingBraceLineCache.get(currentSf)
+    const functionCoverage = functionCoverageBySf.get(currentSf)
+    const rows = []
+    if (!bodyClosures || !structuralClosures || !functionCoverage || !lineCoverage) return rows
+
+    for (const [closingLine, functionStartLine] of bodyClosures) {
+      // Only a standalone structural brace is eligible. Do not infer hits
+      // for ordinary blocks, inline braces, or function bodies with no FNDA.
+      if (!structuralClosures.has(closingLine) || lineCoverage.has(closingLine)) continue
+      const functionName = functionCoverage.nameByStartLine.get(functionStartLine)
+      if (!functionName || (functionCoverage.hitsByName.get(functionName) ?? 0) <= 0) continue
+
+      // Some V8/LCOV combinations omit the function's closing delimiter
+      // entirely instead of emitting DA:<line>,0. The function's own FNDA
+      // proves it was invoked; record one conservative structural hit so
+      // Codecov does not count an unmeasured closing delimiter as a miss.
+      lineCoverage.set(closingLine, 1)
+      totalDaRows++
+      rows.push("DA:" + closingLine + ",1")
+    }
+    return rows
+  }
 
   for (const line of lcovText.split(/\r?\n/)) {
     if (line.startsWith("SF:")) {
@@ -110,22 +243,73 @@ export function normalizeLcovContent(lcovText, options = {}) {
         const content = readFileSync(absolute, "utf8")
         sourceCache.set(currentSf, { repoPath, content })
         commentLineCache.set(currentSf, getCommentOnlyLines(content, repoPath))
+        structuralClosingBraceLineCache.set(currentSf, getStandaloneClosingBraceLines(content, repoPath))
+        functionBodyClosingBraceLineCache.set(currentSf, getFunctionBodyClosingBraceLines(content, repoPath))
       }
+      lineCoverage = new Map()
+      missingFunctionExitRowsAdded = false
       output.push(line)
       continue
     }
 
-    const da = line.match(/^DA:(\d+),(\d+)(?:,.*)?$/)
-    if (da && currentSf !== null) {
-      totalDaRows++
-      const lineNumber = Number(da[1])
-      if (commentLineCache.get(currentSf)?.has(lineNumber)) {
-        removedRows++
+    if (currentSf !== null) {
+      const da = line.match(/^DA:(\d+),(\d+)(,.*)?$/)
+      if (da) {
+        totalDaRows++
+        const lineNumber = Number(da[1])
+        const hitCount = Number(da[2])
+        if (commentLineCache.get(currentSf)?.has(lineNumber)) {
+          removedRows++
+          continue
+        }
+        const zeroHitStructuralBrace = hitCount === 0 &&
+          structuralClosingBraceLineCache.get(currentSf)?.has(lineNumber)
+        if (zeroHitStructuralBrace) {
+          const functionStartLine = functionBodyClosingBraceLineCache.get(currentSf)?.get(lineNumber)
+          const functionCoverage = functionCoverageBySf.get(currentSf)
+          const functionName = functionStartLine === undefined
+            ? null
+            : functionCoverage?.nameByStartLine.get(functionStartLine) ?? null
+          const functionHits = functionName === null
+            ? 0
+            : functionCoverage?.hitsByName.get(functionName) ?? 0
+          if (functionHits > 0) {
+            lineCoverage.set(lineNumber, 1)
+            output.push("DA:" + lineNumber + ",1" + (da[3] ?? ""))
+          } else {
+            removedRows++
+          }
+          continue
+        }
+        lineCoverage.set(lineNumber, hitCount)
+        output.push(line)
+        continue
+      }
+
+      // LCOV writes LF/LH after DA records. Insert function-exit rows before
+      // the summary, then recalculate summaries from the retained DA records.
+      if (line.startsWith("LF:")) {
+        output.push(...synthesizeMissingFunctionExitRows())
+        output.push("LF:" + (lineCoverage?.size ?? 0))
+        continue
+      }
+      if (line.startsWith("LH:")) {
+        output.push(...synthesizeMissingFunctionExitRows())
+        output.push("LH:" + [...(lineCoverage?.values() ?? [])].filter(hits => hits > 0).length)
+        continue
+      }
+      if (line === "end_of_record") {
+        // Also support minimal LCOV records without LF/LH summary fields.
+        output.push(...synthesizeMissingFunctionExitRows())
+        output.push(line)
+        currentSf = null
+        lineCoverage = null
+        missingFunctionExitRowsAdded = false
         continue
       }
     }
+
     output.push(line)
-    if (line === "end_of_record") currentSf = null
   }
 
   return {

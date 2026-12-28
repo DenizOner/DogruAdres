@@ -11,13 +11,19 @@ import {
 } from "../sessions/identity-session"
 import { CompanyLauncherConflict, companyLauncherAvailable, companyLauncherProject, companyLauncherValidate } from "./company-launcher"
 import { PlatformLauncherConflict, platformLauncherAvailable, platformLauncherProject, platformLauncherValidate } from "./platform-launcher"
+import { authorizedJobOrganizationDecision } from "../commerce/job/job-permission"
+
+type ReadablePersonalOrganizations = {
+  person_id: string
+  organizations: Array<{ membership_id: string; role: string }>
+} | null
 
 export class LauncherOperations {
   constructor(
     _db: SecuritySql,
-    private readablePersonalOrganizations: (token: string, organizationId: string | undefined, touch: boolean, context: Context) => Promise<any>,
+    private readablePersonalOrganizations: (token: string, organizationId: string | undefined, touch: boolean, context: Context) => Promise<ReadablePersonalOrganizations>,
     _sharedContext: Context
-  ) {}
+  ) { void _db; void _sharedContext }
 
   private readablePersonalOrganizations_(token: string, organizationId: string | undefined, touch: boolean, context: Context) {
     return this.readablePersonalOrganizations(token, organizationId, touch, context)
@@ -34,7 +40,7 @@ export class LauncherOperations {
       [actor.person_id,org]) as Array<{app_ids:unknown;collapsed_ids:unknown;version:unknown}>
     if (rows.length>1)throw new IdentityAccessDenied()
     return {organization_id:org,...companyLauncherProject(
-      rows[0]??null,companyLauncherAvailable(actor.role))}
+      rows[0]??null,companyLauncherAvailable(actor.role,actor.hasJobBoardPermission))}
   }
 
   async personalSaveCompanyLauncher(
@@ -45,7 +51,7 @@ export class LauncherOperations {
     const actor=await this.companyLauncherActor_(token,input.organization,context)
     if(!actor)return null
     const db=securitySql(context.transactionManager)
-    const allowed=companyLauncherAvailable(actor.role)
+    const allowed=companyLauncherAvailable(actor.role,actor.hasJobBoardPermission)
     const preference=companyLauncherValidate(
       input.app_ids,input.collapsed_ids,input.expected_version,allowed)
     let saved: Array<{app_ids:unknown;collapsed_ids:unknown;version:unknown}>
@@ -225,7 +231,7 @@ export class LauncherOperations {
 
   private async companyLauncherActor_(
     token: string, org: string, context: Context
-  ): Promise<{person_id:string;role:string}|null> {
+  ): Promise<{person_id:string;role:string;hasJobBoardPermission:boolean}|null> {
     if (!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(org)) throw new IdentityAccessDenied()
     const decision = await this.readablePersonalOrganizations_(token,org,true,context)
     if (!decision || decision.organizations.length !== 1) return null
@@ -243,6 +249,17 @@ export class LauncherOperations {
     if (rows.length !== 1 || rows[0].role !== candidate.role) return null
     if (candidate.role==="owner" &&
        !await isCurrentProtectedOwner(db,decision.person_id,org))return null
-    return {person_id:decision.person_id,role:candidate.role}
+    const listingPermission = await authorizedJobOrganizationDecision(
+      db,token,org,"job.listings.manage")
+    const applicationReadPermission = listingPermission ? null
+      : await authorizedJobOrganizationDecision(db,token,org,"job.applications.read")
+    const applicationManagePermission = listingPermission || applicationReadPermission ? null
+      : await authorizedJobOrganizationDecision(db,token,org,"job.applications.manage")
+    return {
+      person_id:decision.person_id,
+      role:candidate.role,
+      hasJobBoardPermission:Boolean(
+        listingPermission||applicationReadPermission||applicationManagePermission),
+    }
   }
 }

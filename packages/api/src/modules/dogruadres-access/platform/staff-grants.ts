@@ -26,6 +26,12 @@ import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../foundatio
  * holding `organization.review` — canonical Person view + account
  * security state, never Org-private data by default. */
 
+// Keep Job Board moderation as an executable catalog entry so the
+// task definition is covered by the same runtime tests as other task policy.
+function jobBoardModerationTask(): "job.moderate" {
+  return "job.moderate"
+}
+
 export const PLATFORM_STAFF_TASKS = [
   "organization.review",
   "organization.provision",
@@ -37,6 +43,7 @@ export const PLATFORM_STAFF_TASKS = [
   "platform.account.suspend",
   "store.application.policy.manage",
   "catalog.merge",
+  jobBoardModerationTask(),
 ] as const
 export type PlatformStaffTask = (typeof PLATFORM_STAFF_TASKS)[number]
 
@@ -44,13 +51,23 @@ const GRANT_MANAGE_TASK: PlatformStaffTask = "security.mfa.manage"
 const PERSON_RE = /^daprs_[A-Za-z0-9_-]+$/
 const GRANT_RE = /^[A-Za-z0-9_-]{1,128}$/
 
+/** Reject missing runtime wiring before a staff-grant mutation can begin. */
+function requirePlatformStaffAuditWriter(writer: unknown) {
+  if (typeof writer !== "function") {
+    throw new TypeError("PlatformStaffOperations requires the canonical audit writer")
+  }
+  return writer as (
+    input: FoundationAuditInput[],
+    ctx: Context,
+  ) => Promise<Array<{ id: string }>>
+}
+
 export class PlatformStaffOperations {
   constructor(
-    // Retained for constructor symmetry with sibling operation classes;
-    // all persistence here goes through raw SQL + the audit helper.
-    _svc: any,
-    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<any[]>,
-  ) { void _svc }
+    private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<Array<{ id: string }>>,
+  ) {
+    this.persistAuditEventsWithOutbox = requirePlatformStaffAuditWriter(this.persistAuditEventsWithOutbox)
+  }
 
   private async requireGrantManager(db: SecuritySql, token: string) {
     const sessions = new IdentitySessions(db)
@@ -133,7 +150,7 @@ export class PlatformStaffOperations {
       module: DOGRUADRES_AUDIT_MODULE,
       resource: "staff-grant",
       target_id: input.person_id,
-      previous_values: expiredSettled.length ? { settled_expired_grant_ids: expiredSettled.map((r: any) => r.id) } : undefined,
+      previous_values: expiredSettled.length ? { settled_expired_grant_ids: expiredSettled.map((r: { id: string }) => r.id) } : undefined,
       new_values: { person_id: input.person_id, task: input.task, resource: "platform", expires_at: expiresAt, reason: input.reason.trim() },
       occurred_at: new Date(),
     })
@@ -209,7 +226,7 @@ export class PlatformStaffOperations {
        limit 200`,
       [],
     )
-    return rows.map((r: any) => ({
+    return rows.map((r: Record<string, unknown>) => ({
       id: r.id,
       person_id: r.person_id,
       task: r.task,
@@ -261,7 +278,7 @@ export class PlatformStaffOperations {
       [...params, limit, offset],
     )
     return {
-      persons: rows.map((r: any) => ({
+      persons: rows.map((r: Record<string, unknown>) => ({
         id: r.id,
         display_name: typeof r.display_name === "string" ? r.display_name : null,
         mobile_phone: typeof r.mobile_phone === "string" ? r.mobile_phone : null,

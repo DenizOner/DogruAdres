@@ -298,6 +298,9 @@ async function run(){
           PG_MFA_TEST_SCOPE:"b22-audit",
           B22_AUDIT_AUTO_SCOPE:process.env.B22_AUDIT_AUTO_SCOPE,
           B22_AUDIT_DISPATCH_SCOPE:process.env.B22_AUDIT_DISPATCH_SCOPE,
+          // Reserve pristine task events for deterministic lease/recovery assertions.
+          // The dedicated worker child unsets this flag before proving real cron recovery.
+          DOGRUADRES_AUDIT_RELAY_TEST_PAUSE:"true",
           DOGRUADRES_MFA_RUNTIME_ENABLED:"true",
           DOGRUADRES_MFA_SETTINGS_ENABLED:"true",
           DOGRUADRES_MFA_ENROLLMENT_ENABLED:"true",

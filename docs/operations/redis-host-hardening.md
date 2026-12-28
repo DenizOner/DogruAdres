@@ -59,7 +59,7 @@ The session ACL allows only `GET`, `SET`, `EXPIRE`, `DEL`, and the ioredis conne
 
 Maintenance methods in connect-redis (such as listing or clearing all sessions) are intentionally not granted to the runtime identity. If operational session maintenance is required later, it needs a separate audited administrative path.
 
-The `medusa_events` account remains deny-all. The official Medusa 2.22.3 Event Bus uses BullMQ 5.13.0 and ioredis 5.11.1, with queue prefix `RedisEventBusService`, queue name default `events-queue`, plus grouped-event staging keys. Its exact command, key, and channel allowlist still needs a dedicated restricted-user integration test before any production activation.
+The `medusa_events` ACL has now been exercised by the isolated Medusa 2.22.3 / BullMQ 5.13.0 publish/subscribe integration. The worker requires `BZPOPMIN` in addition to the non-blocking sorted-set commands; the ACL grants `+bzpopmin` only to the dedicated `medusa_events` identity and retains the existing `RedisEventBusService:events-queue:*` and `staging:*` key restrictions. This is still a CI-verified template, not production activation approval.
 
 
 ## Verified Medusa Event Bus ACL

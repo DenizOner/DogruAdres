@@ -10,6 +10,7 @@ if (base.protocol !== "http:" || !loopbackHosts.has(base.hostname)) {
 
 const paths = [
   "/",
+  "/personal",
   "/robots.txt",
   "/sitemap.xml",
   "/personal/session",
@@ -29,5 +30,6 @@ for (const path of paths) {
   await response.arrayBuffer()
   assert.equal(poweredBy, null, path + " exposed the Express framework banner")
   assert.equal(noSniff?.toLowerCase(), "nosniff", path + " omitted X-Content-Type-Options: nosniff")
+  if (path === "/personal") assert.equal(response.status, 200, "The anonymous DAST entrypoint must be reachable")
   console.log("PASS API response security headers " + path + " status=" + response.status)
 }

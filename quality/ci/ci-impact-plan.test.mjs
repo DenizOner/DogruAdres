@@ -83,6 +83,12 @@ test("Markdown-only changes skip TypeScript and ESLint entirely", () => {
   assert.deepEqual(scope.packages, []);
 });
 
+test("Codecov and Redis ACL policy inputs do not trigger unrelated workspace lint", () => {
+  const scope = classifyTypescriptEslintScope(["codecov.yml", "infra/redis/users.acl.template"]);
+  assert.equal(scope.mode, "no-code");
+  assert.deepEqual(scope.packages, []);
+});
+
 test("one Admin source file runs Admin typecheck and lints only that changed file", () => {
   const scope = classifyTypescriptEslintScope(["apps/admin/src/routes/example/page.tsx"]);
   assert.equal(scope.mode, "impact-scoped");
@@ -483,6 +489,9 @@ test("path tags cover the main surfaces", () => {
   assert.ok(classifyPathTags("docs/guide.md").includes("docs"));
   assert.deepEqual(classifyPathTags("quality/automation/review-gate.mjs"), ["governance-tooling"]);
   assert.ok(classifyPathTags("quality/ci/ci-impact-plan.mjs").includes("ci-tooling"));
+  assert.deepEqual(classifyPathTags("codecov.yml"), ["ci-tooling"]);
+  assert.deepEqual(classifyPathTags("infra/redis/users.acl.template"), ["security-policy"]);
+  assert.deepEqual(classifyPathTags("quality/dast/real-api-security-headers.mjs"), ["security-policy"]);
   assert.deepEqual(classifyPathTags("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts"), ["browser-test"]);
   const authFixtureTags = classifyPathTags("packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts");
   assert.ok(authFixtureTags.includes("pg-test"));
@@ -564,6 +573,14 @@ test("a Postgres-folder browser helper selects browser acceptance, not the stand
   const p = plan([F("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts")]);
   assert.equal(dec(p, "b22_browser"), "RUN");
   assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
+});
+
+test("native audit worker acceptance selects database and browser verification", () => {
+  const path = "packages/api/integration-tests/postgres/audit-worker.exec.ts";
+  assert.deepEqual(classifyPathTags(path), ["pg-test", "browser-test"]);
+  const p = plan([F(path)]);
+  assert.equal(dec(p, "mfa_postgres"), "RUN");
+  assert.equal(dec(p, "b22_browser"), "RUN");
 });
 
 test("shared Chrome auth fixture selects both PostgreSQL and browser acceptance", () => {

@@ -182,7 +182,7 @@ async function main() {
       assert.equal(denied, null)
       const rows = await db.unsafe("select count(*)::int as n from da_organization_permission_group where organization_id=$1 and deleted_at is null", [ORG])
       assert.equal(rows[0].n, 1, "only the system group may exist after a denied create")
-      const sales = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup(ownerToken, { organization_id: ORG, name: "Satış", actions: ["vehicle.create", "vehicle.delete", "quote.export"] }, ctx))
+      const sales = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup(ownerToken, { organization_id: ORG, name: "Satış", actions: ["vehicle.create", "vehicle.delete", "quote.export", "inventory.manage"] }, ctx))
       assert.ok(sales?.id)
       salesGroupId = sales!.id
       const support = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup(ownerToken, { organization_id: ORG, name: "Destek", actions: ["vehicle.read"] }, ctx))
@@ -203,28 +203,30 @@ async function main() {
     await check("multi-group membership: union, remove, re-add revive (no unique violation)", async () => {
       await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "add", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
       await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "add", organization_id: ORG, group_id: supportGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
-      const del = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
-      assert.equal(del, true)
+      const exported = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "inventory.manage"))
+      assert.equal(exported, true)
+      const destructiveDelete = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      assert.equal(destructiveDelete, false, "a normal group must never grant the non-delegable vehicle.delete action")
       const read = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.read"))
       assert.equal(read, true)
       const settings = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "quote.settings"))
       assert.equal(settings, false)
       await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "remove", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
-      const afterRemove = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      const afterRemove = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "inventory.manage"))
       assert.equal(afterRemove, false)
       await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "add", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
-      const afterReadd = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      const afterReadd = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "inventory.manage"))
       assert.equal(afterReadd, true)
       const live = await db.unsafe("select count(*)::int as n from da_organization_permission_group_member where group_id=$1 and membership_id=$2 and deleted_at is null", [salesGroupId, MEMBER_MEMBERSHIP])
       assert.equal(live[0].n, 1)
     })
 
     await check("three-option personal permission: deny overrides group, inherit needs a group, Owner unnarrowable", async () => {
-      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "vehicle.delete", mode: "deny" }, ctx))
-      const denied = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "inventory.manage", mode: "deny" }, ctx))
+      const denied = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "inventory.manage"))
       assert.equal(denied, false, "personal deny must override the Sales group allow")
-      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "vehicle.delete", mode: "inherit" }, ctx))
-      const inherited = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "inventory.manage", mode: "inherit" }, ctx))
+      const inherited = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "inventory.manage"))
       assert.equal(inherited, true)
       await assert.rejects(inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "vehicle.create", mode: "inherit" }, ctx)))
       const baselineCreate = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER2_MEMBERSHIP, "vehicle.create"))
@@ -257,14 +259,13 @@ async function main() {
       const stillMember = await db.unsafe("select group_id from da_organization_permission_group_member where membership_id=$1 and deleted_at is null", [MEMBER_MEMBERSHIP])
       assert.equal(stillMember.length, 2, `Sales+Support rows remain (soft-delete hides Support via group): ${JSON.stringify(stillMember)}`)
       assert.ok(stillMember.some((r: any) => r.group_id === salesGroupId), "Sales membership survives Support deletion")
-      // contacts.read is NOT in the member baseline and was granted only
-      // by the (now deleted) Support update above? No: Support granted
-      // vehicle.read+quote.read (both baseline). Use vehicle.delete via
-      // Sales after removing Support: Sales still grants it, proving the
-      // deleted group's rows are inert while survivors still work.
-      const salesStillWorks = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      // inventory.manage is delegable but not part of the Member baseline;
+      // Sales is its only source, so it must remain effective after Support
+      // is deleted. vehicle.delete is intentionally Owner-only and cannot
+      // serve as a normal group grant assertion.
+      const salesStillWorks = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "inventory.manage"))
       assert.equal(salesStillWorks, true, "Sales grant survives Support deletion")
-      const personal = await db.unsafe("select mode from da_organization_personal_permission where membership_id=$1 and action='vehicle.delete' and deleted_at is null", [MEMBER_MEMBERSHIP])
+      const personal = await db.unsafe("select mode from da_organization_personal_permission where membership_id=$1 and action='inventory.manage' and deleted_at is null", [MEMBER_MEMBERSHIP])
       assert.equal(personal.length, 1)
       assert.equal(personal[0].mode, "inherit")
       const audits = await db.unsafe("select count(*)::int as n from da_audit_event where organization_id=$1 and action like 'organization.permission_group%'", [ORG])
