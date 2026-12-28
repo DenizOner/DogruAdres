@@ -421,16 +421,27 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
 
   const malformedReview = sourceSnapshot()
   const reviewRequestKey = ensureRequest(malformedReview, 'review', 1002)
-  malformedReview.comments.push(comment([
+  const reviewRequestComment = malformedReview.comments.find(c => parseQualityRequestComment(c)?.requestKey === reviewRequestKey)
+  assert.ok(reviewRequestComment, 'the fixture must publish the current Review request')
+  assert.equal(hasQualityRequest(malformedReview, 'review', reviewRequestKey), true,
+    'the active Review request must satisfy the exact PR/HEAD/base/feedback binding: ' +
+      JSON.stringify(parseQualityRequestComment(reviewRequestComment)))
+  const malformedReviewReply = comment([
     'REVIEW-PROVENANCE-v3', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + reviewRequestKey, 'verdict: PASS'
-  ].join('\n'), 1003, late))
+  ].join('\n'), 1003, late)
+  malformedReview.comments.push(malformedReviewReply)
   assert.equal(currentReviewReport(malformedReview)?.verdict, 'INVALID',
-    'a malformed current-schema reply after the active request is surfaced, not silently ignored')
+    'a malformed current-schema reply after the active request is surfaced, not silently ignored: ' +
+      JSON.stringify({ rows:malformedReview.comments.map(c=>({id:c.id,body:c.body.slice(0,100)})),
+        request:currentReviewReport(malformedReview) }))
 
   const malformedGap = good()
   const gapRequestKey = ensureRequest(malformedGap, 'gap', 1004)
+  assert.equal(hasQualityRequest(malformedGap, 'gap', gapRequestKey), true,
+    'the active GAP request must satisfy the exact CI/checkpoint/feedback binding: ' +
+      JSON.stringify(gapStateDiagnostics(malformedGap).requestCandidates))
   malformedGap.comments.push(comment([
     'TASK-GAP-AUDIT-v4', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
