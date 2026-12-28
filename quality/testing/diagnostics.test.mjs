@@ -1087,3 +1087,41 @@ test('safe literal inventory retains empty secret slots but redacts populated cr
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('source scenario resolver maps nested TestContext.test registrations', async t => {
+  reportTestContext(t, {
+    initialState: { resolver: 'nested-test-context', fixture: 'test module source' },
+    inputData: { childScenario: 'nested source resolver child scenario' },
+    intermediateGateResults: [],
+    expected: { sourceMappingMatched: true, method: 'UNIQUE_SCENARIO_TITLE' },
+    actual: { sourceMappingMatched: true, method: 'UNIQUE_SCENARIO_TITLE' }
+  });
+  await t.test('nested source resolver child scenario', child => {
+    const resolved = diagnostics.sourceScenarioContext(fileURLToPath(import.meta.url), 'nested source resolver child scenario');
+    const passed = resolved.status === 'available' &&
+      resolved.sourceMapping.matched === true &&
+      resolved.sourceMapping.matchMethod === 'UNIQUE_SCENARIO_TITLE' &&
+      resolved.sourceMapping.scenarioTitle === 'nested source resolver child scenario';
+    reportTestContext(child, {
+      initialState: { resolver: 'nested-child', fixture: 'test module source' },
+      inputData: { childScenario: 'nested source resolver child scenario' },
+      intermediateGateResults: [{
+        gate: 'nested-source-mapping',
+        expected: 'UNIQUE_SCENARIO_TITLE',
+        actual: resolved.sourceMapping.matchMethod,
+        status: passed ? 'PASS' : 'FAIL'
+      }],
+      expected: { matched: true, scenarioTitle: 'nested source resolver child scenario' },
+      actual: {
+        matched: resolved.sourceMapping.matched,
+        status: resolved.status,
+        scenarioTitle: resolved.sourceMapping.scenarioTitle
+      }
+    });
+    assert.equal(resolved.status, 'available');
+    assert.equal(resolved.sourceMapping.matched, true);
+    assert.equal(resolved.sourceMapping.matchMethod, 'UNIQUE_SCENARIO_TITLE');
+    assert.equal(resolved.sourceMapping.scenarioTitle, 'nested source resolver child scenario');
+  });
+});

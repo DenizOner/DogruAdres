@@ -69,52 +69,64 @@ function classifyPython(path, source, methods) {
   return { adapter: 'unclassified-python-tests', grade: 'UNVERIFIED' };
 }
 
-function classifyJavaScript(path, source, blocks) {
-  if (/vitest-test\.mjs/.test(source)) return { adapter: 'vitest-shared-test-and-matcher-adapters', grade: 'FULL_AUTO' };
-  if (/bun-test\.mjs/.test(source)) return { adapter: 'bun-shared-test-and-matcher-adapters', grade: 'FULL_AUTO' };
-  if (/node-test\.mjs/.test(source) || /createDiagnosticTest\s*\(/.test(source)) {
+
+// Resolve module specifiers from executable import/require syntax, excluding string/comment fixtures.
+export function executableModuleSpecifiers(source) {
+  const original = String(source), masked = maskNonCode(original), modules = [];
+  const patterns = [
+    { regex: /\bimport\s+(?!\()([\s\S]{0,400}?)\bfrom\s*(['"])([^'"]+)\2/g, group: 3 },
+    { regex: /\bimport\s*(['"])([^'"]+)\1/g, group: 2 },
+    { regex: /\brequire\s*\(\s*(['"])([^'"]+)\1\s*\)/g, group: 2 }
+  ];
+  for (const { regex, group } of patterns) {
+    for (const match of original.matchAll(regex)) {
+      const executable = masked.slice(match.index, match.index + match[0].length);
+      if (/\bimport\b/.test(executable) || /\brequire\b/.test(executable)) {
+        const value = match[group];
+        if (value && !modules.includes(value)) modules.push(value);
+      }
+    }
+  }
+  return modules;
+}
+export function hasExecutableDefaultImport(source, moduleName) {
+  const original = String(source), masked = maskNonCode(original);
+  const pattern = /\bimport\s+([A-Za-z_$][\w$]*)\s+from\s*(['"])([^'"]+)\2/g;
+  return [...original.matchAll(pattern)].some(match => {
+    const executable = masked.slice(match.index, match.index + match[0].length);
+    return match[3] === moduleName && /\bimport\b/.test(executable) && /\bfrom\b/.test(executable);
+  });
+}
+
+export function classifyJavaScript(path, source, blocks) {
+  const modules = executableModuleSpecifiers(source);
+  const sourceCode = maskNonCode(source);
+  if (modules.some(value => /(?:^|\/)vitest-test\.mjs$/i.test(value))) return { adapter: 'vitest-shared-test-and-matcher-adapters', grade: 'FULL_AUTO' };
+  if (modules.some(value => /(?:^|\/)bun-test\.mjs$/i.test(value))) return { adapter: 'bun-shared-test-and-matcher-adapters', grade: 'FULL_AUTO' };
+  if (modules.some(value => /(?:^|\/)node-test\.mjs$/i.test(value)) || /\bcreateDiagnosticTest\s*\(/.test(sourceCode)) {
     return { adapter: 'node-shared-test-adapter', grade: 'FULL_AUTO' };
   }
-  if (path.startsWith('packages/api/src/') || path.startsWith('packages/api/integration-tests/http/')) {
-    return { adapter: 'jest-global-setup-reporter-and-matcher-adapter', grade: 'FULL_AUTO' };
-  }
-  if (/from\s*['"]node:test['"]|require\s*\(\s*['"]node:test['"]\s*\)/.test(source)) {
-    if (/import\s+[A-Za-z_$][\w$]*\s+from\s*['"]node:test['"]/.test(source)) {
-      return { adapter: 'node-preload-default-import-rewrite-and-assertion-adapter', grade: 'FULL_AUTO' };
-    }
-    return { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' };
-  }
-  if (/from\s*['"]bun:test['"]/.test(source)) {
-    return { adapter: 'bun-preload-runtime-plugin-and-per-test-matcher-adapter', grade: 'FULL_AUTO' };
-  }
-  if (/from\s*['"]vitest['"]/.test(source)) {
-    return { adapter: 'vitest-native-import-without-shared-adapter', grade: 'UNVERIFIED' };
-  }
-  if (path.startsWith('quality/ast-grep/tests/') && /\.ya?ml$/i.test(path)) {
-    return { adapter: 'ast-grep-yaml-fixture-runner', grade: 'FULL_AUTO' };
-  }
-  if (path === 'quality/security/semgrep-rules.test.tsx') {
-    return { adapter: 'semgrep-positive-negative-fixture-runner', grade: 'FULL_AUTO' };
-  }
-  // PostgreSQL acceptance files are standalone executable scenarios rather
-  // than test() registrations. runner.mjs preloads Bun and binds their
-  // Node-assert gates to one deterministic script-level scenario identity.
-  if ((path.startsWith('packages/api/integration-tests/postgres/') &&
-       (/\.pg16\.test\.ts$/i.test(path) || path.endsWith('/vehicle-browser-axe.test.ts'))) &&
-      /node:assert|from\s*['"]assert['"]/.test(source)) {
+  if (path.startsWith('packages/api/src/') || path.startsWith('packages/api/integration-tests/http/')) return { adapter: 'jest-global-setup-reporter-and-matcher-adapter', grade: 'FULL_AUTO' };
+  if (modules.includes('node:test')) return {
+    adapter: hasExecutableDefaultImport(source, 'node:test')
+      ? 'node-preload-default-import-rewrite-and-assertion-adapter'
+      : 'node-preload-test-and-assertion-adapter',
+    grade: 'FULL_AUTO'
+  };
+  if (modules.includes('bun:test')) return { adapter: 'bun-preload-runtime-plugin-and-per-test-matcher-adapter', grade: 'FULL_AUTO' };
+  if (modules.includes('vitest')) return { adapter: 'vitest-native-import-without-shared-adapter', grade: 'UNVERIFIED' };
+  if (path.startsWith('quality/ast-grep/tests/') && /\.ya?ml$/i.test(path)) return { adapter: 'ast-grep-yaml-fixture-runner', grade: 'FULL_AUTO' };
+  if (path === 'quality/security/semgrep-rules.test.tsx') return { adapter: 'semgrep-positive-negative-fixture-runner', grade: 'FULL_AUTO' };
+  if ((path.startsWith('packages/api/integration-tests/postgres/') && (/\.pg16\.test\.ts$/i.test(path) || path.endsWith('/vehicle-browser-axe.test.ts'))) &&
+      modules.some(value => /^node:assert(?:\/|$)/.test(value) || value === 'assert')) {
     return { adapter: 'bun-standalone-script-context-and-assertion-gates', grade: 'FULL_AUTO' };
   }
   if (path === 'packages/api/integration-tests/session-vertical/audit-timeline.integration.test.ts' &&
-      /\bdescribe\s*\(/.test(source) && /\bit\s*\(/.test(source)) {
-    return { adapter: 'jest-global-setup-reporter-and-matcher-adapter', grade: 'FULL_AUTO' };
-  }
-  if (/\b(?:describe|test|it)\s*\(/.test(source) && /\bjest\b/.test(source)) {
-    return { adapter: 'jest-shape-without-confirmed-global-config', grade: 'PARTIAL' };
-  }
+      /\bdescribe\s*\(/.test(sourceCode) && /\bit\s*\(/.test(sourceCode)) return { adapter: 'jest-global-setup-reporter-and-matcher-adapter', grade: 'FULL_AUTO' };
+  if (/\b(?:describe|test|it)\s*\(/.test(sourceCode) && /\bjest\b/.test(sourceCode)) return { adapter: 'jest-shape-without-confirmed-global-config', grade: 'PARTIAL' };
   if (blocks.length) return { adapter: 'test-registration-without-confirmed-adapter', grade: 'UNVERIFIED' };
   return { adapter: 'unclassified-test-file', grade: 'UNVERIFIED' };
 }
-
 
 /**
  * Preview the exact source transform used by Node, Bun and API Jest.
@@ -124,7 +136,7 @@ function classifyJavaScript(path, source, blocks) {
  */
 
 export function countDeclaredSetupHookCalls(maskedSource) {
-  const pattern = /(?<![\w$])(?:[A-Za-z_$][\w$]*\.)*(?:beforeEach|beforeAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+    const pattern = /(?<![\w$.])(?:(?:t|ctx|context|testContext)\.)?(?:beforeEach|beforeAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   let count = 0;
   for (const match of String(maskedSource).matchAll(pattern)) {
     const open = match.index + match[0].lastIndexOf('(');
@@ -151,7 +163,8 @@ export function countDeclaredSetupHookCalls(maskedSource) {
 export function assessSourceTransformPreview(path, source, registrationCount, classification) {
   const count = Math.max(0, Number(registrationCount) || 0);
   const adapter = String(classification?.adapter || '');
-  const usesVitest = /vitest-test\.mjs/.test(source) || /from\s*['"]vitest['"]/.test(source);
+  const modules = executableModuleSpecifiers(source);
+  const usesVitest = adapter.includes('vitest') || modules.includes('vitest') || modules.some(value => /(?:^|\/)vitest-test\.mjs$/i.test(value));
   const apiJestPath = path.startsWith('packages/api/');
   const jestExtensionSupported = /\.[jt]s$/i.test(path);
   const pipelineAvailable = !usesVitest && (
@@ -166,7 +179,9 @@ export function assessSourceTransformPreview(path, source, registrationCount, cl
   // them with hooks for which the transformer can actually find an inline body.
   const masked = maskNonCode(source);
   const declaredSetupHooks = countDeclaredSetupHookCalls(masked);
-  const detectedSetupHooks = findHookCalls(masked, source).filter(hook =>
+  const detectedHookCalls = findHookCalls(masked, source);
+  const detectedLifecycleHooks = detectedHookCalls.length;
+  const detectedSetupHooks = detectedHookCalls.filter(hook =>
     /(?:^|\.)before(?:Each|All)(?:\.|$)/.test(String(hook.name || ''))
   ).length;
 
@@ -181,14 +196,20 @@ export function assessSourceTransformPreview(path, source, registrationCount, cl
   }
   const previewCallbacks = Math.min(count, Math.max(0, Number(preview.callbacks) || 0));
   const coveredCallbacks = pipelineAvailable ? previewCallbacks : 0;
-  const unresolvedCallbacks = Math.max(0, count - coveredCallbacks);
+  const unresolvedCallbacks = Math.max(count - coveredCallbacks, count > 0 ? Math.abs(Number(preview.callbacks || 0) - count) : 0);
 
   // Each detected beforeEach/beforeAll receives at least one fixture snapshot
   // insertion. An unrecognized alias/reference is intentionally left unresolved.
-  const hookCapturePoints = pipelineAvailable
+  const runtimeHookCount = Math.max(0, Number(preview.hooks) || 0);
+  const hookCapturePoints = pipelineAvailable && detectedLifecycleHooks === runtimeHookCount
     ? Math.min(detectedSetupHooks, Math.max(0, Number(preview.hookCaptures) || 0))
     : 0;
-  const unresolvedSetupHooks = Math.max(0, declaredSetupHooks - hookCapturePoints);
+  const unresolvedSetupHooks = Math.max(
+    0,
+    declaredSetupHooks - hookCapturePoints,
+    Math.abs(declaredSetupHooks - detectedSetupHooks),
+    Math.abs(detectedLifecycleHooks - runtimeHookCount)
+  );
   const callbackPreviewComplete = unresolvedCallbacks === 0 &&
     (count === 0 || (pipelineAvailable && preview.callbacks === count && preview.changed));
   const setupHookPreviewComplete = unresolvedSetupHooks === 0;
@@ -431,7 +452,7 @@ function auditFile(head, path, changed, adapterContracts) {
   const sourceTransformPreview = assessSourceTransformPreview(path, source, blocks.length, initialClassification);
   const classification = {
     ...initialClassification,
-    ...(initialClassification.grade === 'FULL_AUTO' && sourceTransformPreview.sourceTransformPreviewStatus !== 'PREVIEW_COMPLETE'
+    ...(initialClassification.grade === 'FULL_AUTO' && !['PREVIEW_COMPLETE', 'NOT_APPLICABLE'].includes(sourceTransformPreview.sourceTransformPreviewStatus)
       ? { grade: 'PARTIAL', adapter: initialClassification.adapter + '-source-transform-preview-incomplete' }
       : {})
   };

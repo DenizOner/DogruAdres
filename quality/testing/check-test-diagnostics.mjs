@@ -216,7 +216,7 @@ function findDiagnosticContextHelpers(masked) {
 export function extractJsTestBlocks(source) {
   const masked = maskNonCode(source);
   const contextHelpers = findDiagnosticContextHelpers(masked);
-  const pattern = /(?<![\w$.])(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+    const pattern = /(?<![\w$.])(?:(?:t|ctx|context|testContext)\.)?(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   const blocks = [];
   for (const match of masked.matchAll(pattern)) {
     const open = masked.indexOf('(', match.index);
@@ -229,7 +229,7 @@ export function extractJsTestBlocks(source) {
     while (afterCall < masked.length && /\s/.test(masked[afterCall])) afterCall++;
     if (masked[afterCall] === '{') continue;
     const rawCall = source.slice(match.index, close + 1);
-    const titleMatch = rawCall.match(/^\s*(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(\s*(['"])(.*?)\1/s);
+        const titleMatch = rawCall.match(/^\s*(?:(?:t|ctx|context|testContext)\.)?(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(\s*(['"])(.*?)\1/s);
     const body = findCallbackBody(masked, open, close);
     const bodyText = body ? masked.slice(body.start, body.end) : '';
     const isParameterized = /\.(?:each|for)\s*\(/.test(masked.slice(match.index, open + 1));
@@ -250,7 +250,7 @@ export function extractJsTestBlocks(source) {
       hasExpected: hasContextHelper || /\bexpected\s*:/.test(bodyText),
       hasActual: hasContextHelper || /\bactual\s*:/.test(bodyText)
     });
-    pattern.lastIndex = close + 1;
+    // Continue through parent callbacks so nested t.test() calls are inventoried.
   }
   return blocks;
 }
@@ -350,6 +350,25 @@ function addedPythonMethods(diff, source = null) {
     .filter(Boolean);
 }
 
+function executableModuleSpecifiers(source) {
+  const original = String(source), masked = maskNonCode(original), modules = [];
+  const patterns = [
+    { regex: /\bimport\s+(?!\()([\s\S]{0,400}?)\bfrom\s*(['"])([^'"]+)\2/g, group: 3 },
+    { regex: /\bimport\s*(['"])([^'"]+)\1/g, group: 2 },
+    { regex: /\brequire\s*\(\s*(['"])([^'"]+)\1\s*\)/g, group: 2 }
+  ];
+  for (const { regex, group } of patterns) {
+    for (const match of original.matchAll(regex)) {
+      const executable = masked.slice(match.index, match.index + match[0].length);
+      if (/\bimport\b/.test(executable) || /\brequire\b/.test(executable)) {
+        const specifier = match[group];
+        if (specifier && !modules.includes(specifier)) modules.push(specifier);
+      }
+    }
+  }
+  return modules;
+}
+
 export function validateTestSource(path, source, diff = null) {
   const effectiveDiff = diff ?? String(source).split('\n').map(line => '+' + line).join('\n');
   const issues = [];
@@ -376,6 +395,7 @@ export function validateTestSource(path, source, diff = null) {
     return issues;
   }
 
+  const maskedSource = maskNonCode(source);
   const blocks = extractJsTestBlocks(source);
   const addedLines = addedLineNumbers(effectiveDiff);
   const addedBlocks = blocks.filter(block => addedLines.has(block.line));
@@ -385,7 +405,7 @@ export function validateTestSource(path, source, diff = null) {
   // assertions. This explicit adapter contract is sufficient where legacy
   // suites have many individual cases (for example review-gate.test.mjs).
   const hasAutomaticTestAndAssertionDiagnostics =
-    /createDiagnosticTest\s*\(/.test(source) && /createDiagnosticAssert\s*\(/.test(source);
+    /\bcreateDiagnosticTest\s*\(/.test(maskedSource) && /\bcreateDiagnosticAssert\s*\(/.test(maskedSource);
 
   for (const block of addedBlocks) {
     if (block.isParameterized) {
@@ -421,10 +441,14 @@ export function validateTestSource(path, source, diff = null) {
   }
 
   const apiJest = path.startsWith('packages/api/src/');
-  const usesVitest = /from\s+['"]vitest['"]/.test(source) || /vitest-test\.mjs/.test(source);
-  const usesBun = /bun-test\.mjs/.test(source) || /from\s+['"]bun:test['"]/.test(source) || /\.bun\.test\./i.test(path);
-  const usesNode = /from\s+['"]node:test['"]/.test(source);
-  const nodeTest = usesNode || /(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path);
+  const modules = executableModuleSpecifiers(source);
+  const usesVitest = modules.includes('vitest') || modules.some(value => /(?:^|\/)vitest-test\.mjs$/i.test(value));
+  const usesBun = modules.includes('bun:test') || modules.some(value => /(?:^|\/)bun-test\.mjs$/i.test(value)) || /\.bun\.test\./i.test(path);
+  const usesNode = modules.includes('node:test');
+  const usesSharedVitestAdapter = modules.some(value => /(?:^|\/)vitest-test\.mjs$/i.test(value));
+  const usesSharedBunAdapter = modules.some(value => /(?:^|\/)bun-test\.mjs$/i.test(value));
+  const usesSharedNodeAdapter = modules.some(value => /(?:^|\/)node-test\.mjs$/i.test(value)) || /\bcreateDiagnosticTest\s*\(/.test(maskedSource);
+  const nodeTest = usesNode || usesSharedNodeAdapter || /(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path);
   if (hasAddedCases) {
     // Resolve the framework once, then validate exactly that framework's
     // adapter. A satisfied adapter must not fall through into the Node branch
@@ -433,15 +457,15 @@ export function validateTestSource(path, source, diff = null) {
       // Jest lifecycle and matchers are globally instrumented by the API
       // Jest setup/reporter configured in packages/api/jest.config.js.
     } else if (usesVitest) {
-      if (!/vitest-test\.mjs/.test(source)) {
+      if (!usesSharedVitestAdapter) {
         issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Vitest tests must use quality/testing/vitest-test.mjs.' });
       }
     } else if (usesBun) {
-      if (!/bun-test\.mjs/.test(source)) {
+      if (!usesSharedBunAdapter) {
         issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Bun tests must use quality/testing/bun-test.mjs.' });
       }
     } else if (nodeTest) {
-      if (!/node-test\.mjs|createDiagnosticTest/.test(source)) {
+      if (!usesSharedNodeAdapter) {
         issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Node tests must use the shared testing/node-test.mjs adapter.' });
       }
     } else {
@@ -455,7 +479,7 @@ function git(args) {
   return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 function addedTestCode(diff) {
-  return /^\+[^+].*(?<![\w$.])(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/m.test(String(diff)) ||
+  return /^\+[^+].*(?<![\w$.])(?:(?:t|ctx|context|testContext)\.)?(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/m.test(String(diff)) ||
     addedPythonMethods(diff).length > 0 ||
     /^\+[^+].*\bclass\s+\w*Test\w*/m.test(diff);
 }

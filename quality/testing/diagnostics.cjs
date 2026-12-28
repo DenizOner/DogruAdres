@@ -305,7 +305,7 @@ function contextDynamicTitle(rawTitle){
 
 function contextCallBlocks(source,masked,names){
  const escaped=names.join('|');
- const pattern=new RegExp('(?<![A-Za-z0-9_$])(?:(?:t|ctx|context)\\.)?(?:'+escaped+')\\s*(?:\\.[A-Za-z_$][\\w$]*)*\\s*\\(','g');
+  const pattern=new RegExp('(?<![A-Za-z0-9_$])(?:(?:t|ctx|context|testContext)\\.)?(?:'+escaped+')\\s*(?:\\.[A-Za-z_$][\\w$]*)*\\s*\\(','g');
  const blocks=[];
  for(const match of masked.matchAll(pattern)){
   const open=masked.indexOf('(',match.index);
@@ -320,7 +320,7 @@ function contextCallBlocks(source,masked,names){
   let titleArg=args[0]||null;
   let titleRaw=titleArg?source.slice(titleArg.start,titleArg.end).trim():'';
   let titleMatch=titleRaw.match(/^(['"])([\s\S]*?)\1$/);
-  const isTableFactory=/^(?:(?:t|ctx|context)\.)?(?:test|it)\.(?:each|for)$/.test(callName);
+  const isTableFactory=/^(?:(?:t|ctx|context|testContext)\.)?(?:test|it)\.(?:each|for)$/.test(callName);
   if(isTableFactory){
    const tableData=args[0];
    if(tableData){
@@ -341,7 +341,7 @@ function contextCallBlocks(source,masked,names){
    }
   }
   const titleExpression=titleMatch?null:contextDynamicTitle(titleRaw);
-  const callKind=/^(?:(?:t|ctx|context)\.)?(?:test|it)(?:\.|$)/.test(callName)?'test':
+  const callKind=/^(?:(?:t|ctx|context|testContext)\.)?(?:test|it)(?:\.|$)/.test(callName)?'test':
    /^(?:describe|suite)(?:\.|$)/.test(callName)?'suite':
    /^(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(callName)?'hook':'other';
   const callbackArgIndex=callKind==='hook'?0:1;
@@ -1162,7 +1162,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const suiteBlocks=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.bodyEnd>registrationOffset&&block.bodyStart<registrationOffset).sort((a,b)=>a.bodyStart-b.bodyStart);
  const suitePath=suiteBlocks.map(block=>({name:block.title||'unnamed suite',line:block.line}));
  const setupBlocks=allBlocks.filter(block=>
-  /^(?:(?:t|ctx|context)\.)?(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&
+  /^(?:(?:t|ctx|context|testContext)\.)?(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&
   suiteBlocks.some(suite=>block.open>suite.bodyStart&&block.close<suite.bodyEnd)
  ).slice(-40);
  const setupHookDeclarations=setupBlocks.map(block=>({hook:block.name,line:block.line}));

@@ -200,7 +200,7 @@ function literalCallTitle(source, open, close) {
 
 function findTestCalls(masked, source) {
   const calls = [], seen = new Set();
-  const pattern = /(?<![\w$])(?:(?:t|ctx|context)\.)?(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  const pattern = /(?<![\w$])(?:(?:t|ctx|context|testContext)\.)?(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   for (const match of masked.matchAll(pattern)) {
     const open = masked.indexOf('(', match.index);
     const close = findMatching(masked, open, '(', ')');
@@ -252,7 +252,7 @@ function findSuiteCalls(masked, source) {
 
 function findHookCalls(masked, source) {
   const calls = [];
-  const pattern = /(?<![\w$.])(?:[A-Za-z_$][\w$]*\.)*(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+    const pattern = /(?<![\w$.])(?:(?:t|ctx|context|testContext)\.)?(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
   for (const match of masked.matchAll(pattern)) {
     const open = masked.indexOf('(', match.index);
     const close = findMatching(masked, open, '(', ')');

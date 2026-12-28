@@ -283,3 +283,48 @@ test('Python test-looking definitions inside triple-quoted source fixtures are i
   );
   assert.deepEqual(validateTestSource('quality/testing/example_test.py', source, asAddedDiff(source)), []);
 });
+
+
+test('nested TestContext.test registrations are included in the scenario inventory', t => {
+  const nested = [
+    "import { test } from 'node:test';",
+    "test('parent scenario', async t => {",
+    "  t.test('nested child scenario', childContext => { assert.ok(childContext); });",
+    "});"
+  ].join('\n');
+  const blocks = extractJsTestBlocks(nested);
+  reportTestContext(t, {
+    initialState: { parser: 'nested-test-registration', fixture: 'synthetic' },
+    inputData: { registrations: 'parent + nested TestContext.test' },
+    intermediateGateResults: [{ gate: 'nested-registration-count', expected: 2, actual: blocks.length, status: blocks.length === 2 ? 'PASS' : 'FAIL' }],
+    expected: { scenarioNames: ['parent scenario', 'nested child scenario'] },
+    actual: { scenarioNames: blocks.map(block => block.title) }
+  });
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(blocks.map(block => block.title), ['parent scenario', 'nested child scenario']);
+});
+
+
+test('fixture import strings cannot satisfy the shared adapter contract', t => {
+  const source = [
+    "import { test, reportTestContext } from '../testing/node-test.mjs';",
+    "test('fixture import strings do not change framework classification', t => {",
+    "  reportTestContext(t, { initialState: {}, inputData: {}, intermediateGateResults: [], expected: {}, actual: {} });",
+    "  const fixture = \\"import { test } from 'vitest';\\";",
+    "});"
+  ].join('\n');
+  const findings = validateTestSource('quality/example.test.mjs', source, asAddedDiff(source));
+  reportTestContext(t, {
+    initialState: { checker: 'executable-module-import-detection', fixture: 'synthetic' },
+    inputData: { actualFramework: 'node:test', fixtureMentions: 'vitest' },
+    intermediateGateResults: [{
+      gate: 'fixture-import-does-not-select-vitest',
+      expected: 0,
+      actual: findings.length,
+      status: findings.length === 0 ? 'PASS' : 'FAIL'
+    }],
+    expected: { findings: 0 },
+    actual: { findings: findings.length, issues: findings }
+  });
+  assert.deepEqual(findings, []);
+});

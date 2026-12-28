@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, reportTestContext } from './node-test.mjs';
-import { summarize, assessSourceTransformPreview } from './audit-test-scenario-coverage.mjs';
+import { summarize, assessSourceTransformPreview, executableModuleSpecifiers, classifyJavaScript, hasExecutableDefaultImport } from './audit-test-scenario-coverage.mjs';
 
 test('repository audit summary reports source-only missing explicit scenario contexts', t => {
   reportTestContext(t, {
@@ -202,4 +202,40 @@ test('does not count mock hook methods as actual setup registrations', t => {
   assert.equal(preview.setupHookTransformPreviewCapturedCases, 1);
   assert.equal(preview.setupHookTransformPreviewUnresolvedCases, 0);
   assert.equal(preview.sourceTransformPreviewStatus, 'PREVIEW_COMPLETE');
+});
+
+
+test('module classifier ignores framework imports embedded in fixture strings', t => {
+  const fixtureOnly = [
+    "const sample = \"import { test } from 'vitest';\";",
+    "const commentLike = \"// require('node:test')\";",
+  ].join('\n');
+  const modules = executableModuleSpecifiers(fixtureOnly);
+  const classification = classifyJavaScript('quality/testing/example.test.mjs', fixtureOnly, []);
+  reportTestContext(t, {
+    initialState: { parser: 'masked-module-specifiers', fixture: 'synthetic' },
+    inputData: { actualModuleCount: modules.length, fixtureContainsModuleText: true },
+    intermediateGateResults: [{ gate: 'no-false-import', expected: 0, actual: modules.length, status: modules.length === 0 ? 'PASS' : 'FAIL' }],
+    expected: { modules: [], grade: 'UNVERIFIED' },
+    actual: { modules, grade: classification.grade, adapter: classification.adapter }
+  });
+  assert.deepEqual(modules, []);
+  assert.equal(classification.grade, 'UNVERIFIED');
+});
+
+test('default node:test import keeps its dedicated preload classification', t => {
+  const source = [
+    "import nodeTest from 'node:test';",
+    "nodeTest('case', () => {});"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { parser: 'node-test-default-import', fixture: 'synthetic' },
+    inputData: { module: 'node:test', importKind: 'default' },
+    intermediateGateResults: [{ gate: 'default-import-detection', expected: true, actual: hasExecutableDefaultImport(source, 'node:test'), status: hasExecutableDefaultImport(source, 'node:test') ? 'PASS' : 'FAIL' }],
+    expected: { adapter: 'node-preload-default-import-rewrite-and-assertion-adapter' },
+    actual: { adapter: classifyJavaScript('quality/default-import.test.mjs', source, [{title:'case'}]).adapter }
+  });
+  assert.equal(hasExecutableDefaultImport(source, 'node:test'), true);
+  assert.equal(classifyJavaScript('quality/default-import.test.mjs', source, [{title:'case'}]).adapter,
+    'node-preload-default-import-rewrite-and-assertion-adapter');
 });
