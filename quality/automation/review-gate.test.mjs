@@ -336,6 +336,9 @@ test('feedback dispositions separate source hashes from immutable receipt versio
     ...receiptEntry, receipt_version:'1003:NOT_A_SHA'
   }])), null, 'receipt version must carry an exact SHA-256 digest')
   assert.equal(parseFeedbackDispositions(JSON.stringify([{
+    ...receiptEntry, receipt_version:null
+  }])), null, 'a non-string receipt version is rejected without throwing')
+  assert.equal(parseFeedbackDispositions(JSON.stringify([{
     ...receiptEntry, version:'b'.repeat(64)
   }])), null, 'a receipt entry cannot mix source version and receipt version')
   assert.equal(parseFeedbackDispositions(JSON.stringify([{
