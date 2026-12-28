@@ -137,9 +137,10 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
     ...overrides
   }, id, stamp)
 }
-function appendReview(s, overrides = {}, stamp = late) {
+function appendReview(s, overrides = {}, stamp = late, detail = '') {
   const id = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
   const receipt = reviewFor(s, overrides, id, stamp)
+  if (detail) receipt.body += '\\n  ' + detail
   s.comments.push(receipt)
   return receipt
 }
@@ -2050,16 +2051,16 @@ const challenged = (overrides = {}, stamp = afterBoundary, detail) => {
   return c
 }
 test('R1 historical report before the boundary without engineering_challenge remains valid', () => {
-  const s = good(); s.comments[0] = review({}, 1, beforeBoundary)
+  const s = good(); appendReview(s, {}, beforeBoundary)
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
 test('R2 report exactly at the transition boundary requires engineering_challenge', () => {
-  const missing = good(); missing.comments[0] = review({}, 1, atBoundary); blocked(missing, 'PR-READY-03')
-  const present = good(); present.comments[0] = challenged({ engineering_challenge: 'ACCEPTABLE' }, atBoundary)
+  const missing = good(); appendReview(missing, {}, atBoundary); blocked(missing, 'PR-READY-03')
+  const present = good(); appendReview(present, {engineering_challenge:'ACCEPTABLE'}, atBoundary)
   assert.ok(!evaluate(present).failures.includes('PR-READY-03'))
 })
 test('R3 post-transition report without engineering_challenge is rejected', () => {
-  const s = good(); s.comments[0] = review({}, 1, afterBoundary); blocked(s, 'PR-READY-03')
+  const s = good(); appendReview(s, {}, afterBoundary); blocked(s, 'PR-READY-03')
   assert.equal(parseReview(review({}, 1, afterBoundary)), null)
 })
 test('R4 historical compatibility and edited-report boundary', () => {
@@ -2075,13 +2076,15 @@ test('R4 historical compatibility and edited-report boundary', () => {
   assert.notEqual(version(fixed), version(original))
 })
 test('R5 Category B-only report with detail passes without a blocking finding', () => {
-  const s = good(); s.comments[0] = challenged({ engineering_challenge: 'NON-BLOCKING-RECOMMENDATIONS' }, afterBoundary, 'Optional benefit: simpler future change; current approach remains acceptable.')
+  const s = good()
+  appendReview(s, {engineering_challenge:'NON-BLOCKING-RECOMMENDATIONS'}, afterBoundary,
+    'Optional benefit: simpler future change; current approach remains acceptable.')
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
 test('R6 NON-BLOCKING-RECOMMENDATIONS without an indented detail line is rejected', () => {
   const c = challenged({ engineering_challenge: 'NON-BLOCKING-RECOMMENDATIONS' }, afterBoundary)
   assert.equal(parseReview(c), null)
-  const s = good(); s.comments[0] = c; blocked(s, 'PR-READY-03')
+  const s = good(); s.comments.push({...c,id:Math.max(...s.comments.map(x => x.id)) + 1}); blocked(s, 'PR-READY-03')
 })
 test('R7 duplicate, malformed or inconsistent engineering_challenge values are rejected', () => {
   assert.equal(parseReview(challenged({ engineering_challenge: 'CONFIRMED-FINDINGS' }, afterBoundary)), null)
@@ -2361,19 +2364,18 @@ test('review gate: confirmed same execution blocks; missing or invalid identity 
     assert.equal(reviewStateDiagnostics(s).reports.at(-1).independence, 'UNVERIFIED')
   }
   const missing = good()
-  appendReview(missing)
-  latestReviewComment(missing).body = latestReviewComment(missing).body.split('\n')
-    .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:'].some(prefix => line.startsWith(prefix)))
-    .join('\n')
+  appendReview(missing, {
+    writer_session_ids:'', reviewer_session_id:'', reviewer_provenance:'', independence:'UNVERIFIED'
+  })
   assert.ok(!evaluate(missing).failures.includes('PR-READY-03'))
   assert.equal(reviewStateDiagnostics(missing).reports.at(-1).independence, 'UNVERIFIED')
 })
 test('review gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
   const s = good()
-  appendReview(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
-  latestReviewComment(s).body = latestReviewComment(s).body.split('\n')
-    .filter(line => !line.startsWith('reviewer_provenance:'))
-    .join('\n')
+  appendReview(s, {
+    writer_session_ids:'writer-session-A', reviewer_session_id:'reviewer-session-B',
+    reviewer_provenance:'', independence:'UNVERIFIED'
+  })
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
   assert.equal(reviewStateDiagnostics(s).reports.at(-1).independence, 'UNVERIFIED')
 })
@@ -2452,20 +2454,19 @@ test('GAP gate: only a positively identified same execution blocks; UNVERIFIED i
     assert.equal(parseGapReportV4(latestGapComment(unverified)).independence, 'UNVERIFIED')
   }
   const omitted = good()
-  updateLatestGapComment(omitted)
-  latestGapComment(omitted).body = latestGapComment(omitted).body.split('\n')
-    .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:'].some(prefix => line.startsWith(prefix)))
-    .join('\n')
+  updateLatestGapComment(omitted, {
+    writer_session_ids:'', reviewer_session_id:'', reviewer_provenance:'', independence:'UNVERIFIED'
+  })
   assert.ok(!evaluate(omitted, { requireLearning: false }).failures.includes('PR-GAP-01'))
   const parsedOmitted = parseGapReportV4(latestGapComment(omitted))
   assert.equal(parsedOmitted.independence, 'UNVERIFIED')
 })
 test('GAP gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
   const s = good()
-  updateLatestGapComment(s, { writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
-  latestGapComment(s).body = latestGapComment(s).body.split('\n')
-    .filter(line => !line.startsWith('reviewer_provenance:'))
-    .join('\n')
+  updateLatestGapComment(s, {
+    writer_session_ids:'writer-session-A', reviewer_session_id:'reviewer-session-B',
+    reviewer_provenance:'', independence:'UNVERIFIED'
+  })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
   assert.equal(parseGapReportV4(latestGapComment(s)).independence, 'UNVERIFIED')
 })
