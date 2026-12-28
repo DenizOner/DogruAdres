@@ -182,28 +182,52 @@ function contextCallBlocks(source,masked,names){
  const pattern=new RegExp('(?<![A-Za-z0-9_$.])(?:'+escaped+')\\s*(?:\\.[A-Za-z_$][\\w$]*)*\\s*\\(','g');
  const blocks=[];
  for(const match of masked.matchAll(pattern)){
-  const open=masked.indexOf('(',match.index),close=contextMatchingDelimiter(masked,open,'(',')');
+  const open=masked.indexOf('(',match.index);
+  let close=contextMatchingDelimiter(masked,open,'(',')');
   if(close<0)continue;
   const line=source.slice(0,match.index).split(/\r?\n/).length;
-  const args=contextTopLevelSegments(masked,open+1,close);
-  const rawTitle=args[0]?source.slice(args[0].start,args[0].end).trim():'';
-  const titleMatch=rawTitle.match(/^(['"])([\s\S]*?)\1$/);
+  const callName=match[0].slice(0,match[0].lastIndexOf('(')).trim();
+  let callOpen=open,callClose=close;
+  let args=contextTopLevelSegments(masked,open+1,close);
+  let titleArg=args[0]||null;
+  let titleRaw=titleArg?source.slice(titleArg.start,titleArg.end).trim():'';
+  let titleMatch=titleRaw.match(/^(['"])([\s\S]*?)\1$/);
+  // test.each(table)('name %s', callback) and test.for(table)(...).
+  // The actual test registration is the chained call after the table factory.
+  const isTableFactory=/^(?:test|it)\.(?:each|for)$/.test(callName);
+  if(isTableFactory){
+   let chainOpen=close+1;
+   while(chainOpen<masked.length&&/\s/.test(masked[chainOpen]))chainOpen++;
+   if(masked[chainOpen]==='('){
+    const chainClose=contextMatchingDelimiter(masked,chainOpen,'(',')');
+    if(chainClose>chainOpen){
+     callOpen=chainOpen;callClose=chainClose;
+     args=contextTopLevelSegments(masked,chainOpen+1,chainClose);
+     titleArg=args[0]||null;
+     titleRaw=titleArg?source.slice(titleArg.start,titleArg.end).trim():'';
+     titleMatch=titleRaw.match(/^(['"])([\s\S]*?)\1$/);
+    }
+   }
+  }
+  const callbackArgIndex=/^(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(callName)?0:1;
   let bodyStart=-1,bodyEnd=-1;
-  if(args.length>1){
-   const second=args[1],candidate=masked.slice(second.start,close);
+  const callbackSegment=args[callbackArgIndex];
+  if(callbackSegment){
+   const candidate=masked.slice(callbackSegment.start,callClose);
    const arrow=candidate.indexOf('=>'),functionAt=candidate.indexOf('function');
-   const marker=arrow>=0?second.start+arrow+2:functionAt>=0?second.start+functionAt:-1;
+   const marker=arrow>=0?callbackSegment.start+arrow+2:functionAt>=0?callbackSegment.start+functionAt:-1;
    if(marker>=0){
     const brace=masked.indexOf('{',marker);
-    if(brace>=0&&brace<close){
+    if(brace>=0&&brace<callClose){
      const braceClose=contextMatchingDelimiter(masked,brace,'{','}');
-     if(braceClose>=0&&braceClose<close){bodyStart=brace;bodyEnd=braceClose;}
+     if(braceClose>=0&&braceClose<callClose){bodyStart=brace;bodyEnd=braceClose;}
     }
    }
   }
   blocks.push({
-   name:match[0].split('(')[0].trim(),line,title:titleMatch?redactString(titleMatch[2]):null,
-   open,close,bodyStart,bodyEnd
+   name:callName,line,title:titleMatch?redactString(titleMatch[2]):null,
+   open:callOpen,close:callClose,bodyStart,bodyEnd,callbackArgIndex,
+   parameterized:isTableFactory
   });
  }
  return blocks;
@@ -285,8 +309,9 @@ function contextBindingEvidence(source,masked,start,end,scope){
 function contextCallbackParameters(masked,block){
  if(!block||block.bodyStart<0)return[];
  const args=contextTopLevelSegments(masked,block.open+1,block.close);
- if(args.length<2)return[];
- const signature=masked.slice(args[1].start,block.bodyStart),parens=signature.lastIndexOf(')');
+ const callbackArg=args[block.callbackArgIndex??1];
+ if(!callbackArg)return[];
+ const signature=masked.slice(callbackArg.start,block.bodyStart),parens=signature.lastIndexOf(')');
  if(parens>=0){
   const open=signature.lastIndexOf('(',parens);
   if(open>=0)return signature.slice(open+1,parens).split(',').map(x=>x.trim().replace(/^\.\.\./,'')).filter(x=>/^[A-Za-z_$][\w$]*$/.test(x));
@@ -340,9 +365,667 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  if(!cached.callBlocks)cached.callBlocks=contextCallBlocks(original,cached.masked,['describe','suite','test','it','beforeEach','beforeAll','afterEach','afterAll']);
  const masked=cached.masked,allBlocks=cached.callBlocks;
  const testBlocks=allBlocks.filter(block=>/^(?:test|it)(?:\.|$)/.test(block.name));
- const requestedName=String(testName||'').split(/\s+›\s+/).pop().trim();
+ const requestedName=String(testName||'').split(/\s+›\s+/).pop().replace(/\s+\[case\s+\d+\]$/i,'').trim();
+ const normalizeTitle=value=>String(value||'').replace(/%[sdifjoOc]/g,'.*').replace(/\$[A-Za-z_$][\w$]*/g,'.*').replace(/[.*+?^{}|[\]\\]/g,'\\ const requestedName=String(testName||'').split(/\s+›\s+/).pop().trim();
  let testBlock=testBlocks.find(block=>block.line===sourceLine);
- if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>block.title===requestedName||block.title?.includes(requestedName));
+ if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>block.title===requestedName||block.title?.includes(requestedName));');
+ const titleMatches=(title,name)=>{
+  if(!title||!name)return false;
+  if(title===name||title.includes(name)||name.includes(title))return true;
+  const template=title.replace(/%[sdifjoOc]/g,'__DA_PARAM__').replace(/\$[A-Za-z_$][\w$]*/g,'__DA_PARAM__');
+  const escaped=template.split('__DA_PARAM__').map(part=>part.replace(/[.*+?^{}|[\]\\]/g,'\\ const requestedName=String(testName||'').split(/\s+›\s+/).pop().trim();
+ let testBlock=testBlocks.find(block=>block.line===sourceLine);
+ if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>block.title===requestedName||block.title?.includes(requestedName));')).join('.*');
+  try{return new RegExp('^'+escaped+'(?:\\s+\\[case\\s+\\d+\\])?
+ let registrationLine=Number.isInteger(sourceLine)&&sourceLine>0&&sourceLine<=lines.length?sourceLine:null;
+ let registrationLineSource=registrationLine?'framework-registration-location':'test-title-search';
+ if(!testBlock&&requestedName){testBlock=testBlocks.find(block=>titleMatches(block.title,requestedName));if(testBlock){registrationLine=testBlock.line;registrationLineSource='test-title-search';}}
+ if(testBlock){registrationLine=testBlock.line;registrationLineSource=sourceLine===testBlock.line?'framework-registration-location':'test-title-search';}
+ const lineIndex=registrationLine?registrationLine-1:lines.length-1,registrationOffset=testBlock?.open??(registrationLine?original.split(/\r?\n/).slice(0,lineIndex).join('\n').length:-1);
+ const suiteBlocks=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.bodyEnd>registrationOffset&&block.bodyStart<registrationOffset).sort((a,b)=>a.bodyStart-b.bodyStart);
+ const suitePath=suiteBlocks.map(block=>({name:block.title||'unnamed suite',line:block.line}));
+ const setupBlocks=allBlocks.filter(block=>
+  /^(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.line<=(registrationLine||lines.length)&&block.close<registrationOffset&&
+  (suiteBlocks.length===0||suiteBlocks.some(suite=>block.open>suite.bodyStart&&block.close<suite.bodyEnd))
+ ).slice(-20);
+ const setupHookDeclarations=setupBlocks.map(block=>({hook:block.name,line:block.line}));
+ const setupHookFixtureDeclarations=setupBlocks.flatMap(block=>contextBindingEvidence(original,masked,block.bodyStart,block.bodyEnd,block.name));
+ const suiteFixtureDeclarations=suiteBlocks.flatMap(suite=>{
+  const children=allBlocks.filter(block=>
+   block!==suite&&block.open>suite.bodyStart&&block.close<suite.bodyEnd&&
+   /^(?:describe|suite|test|it)(?:\.|$)/.test(block.name)
+  );
+  const firstChild=children.reduce((lowest,block)=>Math.min(lowest,block.open),suite.bodyEnd);
+  return contextBindingEvidence(original,masked,suite.bodyStart,firstChild,'suite:'+String(suite.title||'unnamed suite'));
+ });
+ const firstRootSuite=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0).reduce((lowest,block)=>Math.min(lowest,block.open),testBlock?.open??original.length);
+ const moduleFixtureDeclarations=contextBindingEvidence(original,masked,0,firstRootSuite,'module-scope');
+ const testBodyBindings=testBlock?contextBindingEvidence(original,masked,testBlock.bodyStart,testBlock.bodyEnd,'test-body'):[];
+ const testBodyEvidence=testBlock?{
+  title:testBlock.title,line:testBlock.line,callbackParameters:contextCallbackParameters(masked,testBlock),
+  sourceRange:{startLine:original.slice(0,testBlock.bodyStart).split(/\r?\n/).length,endLine:original.slice(0,testBlock.bodyEnd).split(/\r?\n/).length},
+  localBindings:testBodyBindings,actionCalls:contextCallNames(masked,testBlock.bodyStart,testBlock.bodyEnd),
+  assertionMatchers:contextAssertionNames(masked,testBlock.bodyStart,testBlock.bodyEnd),
+  controlFlow:{
+   ifCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bif\s*\(/g)||[]).length,
+   switchCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bswitch\s*\(/g)||[]).length,
+   tryCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\btry\s*\{/g)||[]).length,
+   awaitCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bawait\b/g)||[]).length,
+   throwCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bthrow\b/g)||[]).length
+  }
+ }:{status:'unresolved',reason:'Could not map the test title/registration line to a source callback.'};
+ const nearby=lines.slice(Math.max(0,lineIndex-100),Math.min(lines.length,lineIndex+140)).join('\n');
+ const fixturePattern=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g,relevantName=/(?:mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario)/i,fixtureNames=[];
+ for(const match of nearby.matchAll(fixturePattern)){if(relevantName.test(match[1])&&!fixtureNames.includes(match[1]))fixtureNames.push(match[1]);if(fixtureNames.length>=30)break;}
+ const fixtureDeclarations=[...moduleFixtureDeclarations,...suiteFixtureDeclarations,...setupHookFixtureDeclarations,...testBodyBindings].slice(0,120);
+ const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>sum+(item.literalProperties?.length||('value'in item?1:0)),0);
+ const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd(),sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
+ const fingerprintStart=Math.max(0,lineIndex-100),fingerprintEnd=Math.min(lines.length,lineIndex+140);
+ const sourceFingerprint=crypto.createHash('sha256').update(lines.slice(fingerprintStart,fingerprintEnd).join('\n')).digest('hex').slice(0,16);
+ return{
+  status:registrationLine&&testBlock?'available':registrationLine?'partial':'unavailable',sourceFile,
+  testName:redactString(testName||''),registrationLine,registrationLineSource,suitePath,
+  setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
+  setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,
+  nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
+  fixtureStateCapture:{
+   status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':'SOURCE_IDENTIFIERS_ONLY',
+   runtimeValuesCaptured:false,fixtureDeclarationCount:fixtureDeclarations.length,literalFixtureValueCount,
+   reason:'These are static source declarations only. Runtime lexical values remain unavailable unless the test explicitly reports its initialState.'
+  },
+  contextLimitations:'Static source declarations describe fixture construction and scenario operations, not their runtime values. Callback arguments, assertion operands and actual runtime fixtures are recorded separately when available.'
+ };
+}
+function stableTestId(testFile,testName,sourceLine=null){
+ return crypto.createHash('sha256').update([
+  process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||'local',
+  String(testFile||'unknown-test-file'),String(testName||'unnamed test'),String(sourceLine??'')
+ ].join('\\0')).digest('hex').slice(0,32);
+}
+function appendRecord(event,fields={},options={}){
+ let context=options.isolateTestContext ? null : storage.getStore();
+ if(!options.isolateTestContext){
+  const explicitTestId=fields?.testId==null?null:String(fields.testId);
+  if(explicitTestId&&String(context?.id||'')!==explicitTestId){
+   const reporterTestName=fields.testName||'unnamed test';
+   const reporterTestFile=fields.testFile||null;
+   const reporterTestLine=fields.testLine??fields.line??null;
+   const reporterSourceContext=sourceScenarioContext(reporterTestFile,reporterTestName,reporterTestLine);
+   const reporterScenario=fields.scenario||{
+    name:reporterTestName,source:'framework-test-reporter-and-source-index',
+    file:reporterTestFile,sourceContext:reporterSourceContext
+   };
+   const reporterInputData={
+    ...(fields.inputData||{testName:reporterTestName,testFile:reporterTestFile,captureSource:'framework-test-reporter'}),
+    sourceContext:reporterSourceContext,
+    suitePath:reporterSourceContext.suitePath||[],
+    setupHookFixtureDeclarations:reporterSourceContext.setupHookFixtureDeclarations||[],
+    testBodyEvidence:reporterSourceContext.testBodyEvidence||null,
+    fixtureDeclarations:reporterSourceContext.fixtureDeclarations||[]
+   };
+   context=getTestLedger(explicitTestId,{
+    id:explicitTestId,name:reporterTestName,file:reporterTestFile,
+    line:reporterTestLine,runner:options.runner||fields.runner||process.env.DA_TEST_RUNNER||'unknown',
+    sourceContext:reporterSourceContext,scenario:reporterScenario,
+    gateResults:[],lastGateResult:null,reportedContext:false,
+    automaticContext:{
+     scenario:reporterScenario,
+     initialState:{
+      ...runtimeSnapshot(),
+      sourceContext:reporterSourceContext,
+      fixtureStateCapture:reporterSourceContext.fixtureStateCapture
+     },
+     inputData:reporterInputData,
+     intermediateGateResults:[],
+     expected:{status:'PASS'},
+     actual:{status:'RUNNING'}
+    }
+   });
+  }
+  }else if(context?.id){
+   context=getTestLedger(context.id,context);
+  }else if(!context&&process.env.DA_TEST_CASE_ID){
+   context=commandContextCache ||= {
+    id:process.env.DA_TEST_CASE_ID,
+    name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),
+    file:process.env.DA_TEST_CASE_FILE||null,
+    line:null,
+    runner:process.env.DA_TEST_RUNNER||'command-wrapper',
+    scenario:{name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),source:'runner-command-context',file:process.env.DA_TEST_CASE_FILE||null},
+    gateResults:[],lastGateResult:null,reportedContext:false,
+    automaticContext:{initialState:runtimeSnapshot(),inputData:{script:process.env.DA_TEST_CASE_FILE||null,arguments:snapshot(process.argv.slice(1)),captureSource:'runner-command-context'},intermediateGateResults:[],expected:{exitCode:0},actual:{status:'RUNNING'}}
+   };
+  }
+ }
+ // Keep a bounded, per-test ledger so terminal records carry the exact
+ // assertion/gate path that led to PASS or FAIL, not just the final status.
+ if(context&&['GATE_RESULT','GATE_CALL_RESULT','GATE_CALL_THROW'].includes(event)&&Array.isArray(context.gateResults)){
+  const gate=snapshot({...fields,status:fields.status||(event==='GATE_CALL_THROW'?'FAIL':'PASS')});
+  context.gateResultsTotal=(context.gateResultsTotal||0)+1;
+  if(Object.prototype.hasOwnProperty.call(gate,'expected')||Object.prototype.hasOwnProperty.call(gate,'actual')){
+   context.gateInputsTotal=(context.gateInputsTotal||0)+1;
+  }
+  context.gateResults.push(gate);
+  if(context.gateResults.length>500){
+   context.gateResults.shift();
+   context.gateResultsOmitted=(context.gateResultsOmitted||0)+1;
+  }
+  context.lastGateResult=gate;
+ }
+ if(context&&/^TEST_CASE_(?:PASS|FAIL|SKIP|TODO|ERROR)$/.test(event)){
+  const declared=context.declaredContext||{};
+  const terminalStatus=fields.status||event.slice('TEST_CASE_'.length);
+  const terminalGates=[
+   ...(declared.intermediateGateResults||[]),
+   ...(fields.intermediateGateResults||[]),
+   ...(context.gateResults||[])
+  ];
+  const gateSummary=summarizeGateResults(terminalGates,context.gateResultsOmitted||0);
+  const expected=fields.expected??(
+   context.expectedDeclared&&declared.expected!=null
+    ? declared.expected
+    : {status:'PASS',allRecordedGates:'PASS',source:'test-runner-terminal-contract'}
+  );
+  const actual=fields.actual??(
+   context.actualDeclared&&declared.actual!=null
+    ? declared.actual
+    : {
+      status:terminalStatus,
+      gateSummary,
+      ...(fields.callbackResult===undefined?{}:{callbackResult:fields.callbackResult}),
+      ...(fields.error?{error:fields.error}:{})
+     }
+  );
+  const initialState=context.fixtureStateDeclared
+   ? declared.initialState
+   : (context.automaticContext?.initialState??declared.initialState??fields.initialState??runtimeSnapshot());
+  const inputData=context.inputDataDeclared
+   ? declared.inputData
+   : (context.automaticContext?.inputData??declared.inputData??fields.inputData??null);
+  fields={
+   ...declared,
+   ...context.automaticContext,
+   ...fields,
+   scenario:{...(context.scenario||{}),...(declared.scenario||{})},
+   initialState,
+   inputData:mergeObservedGateInputs(inputData,context),
+   intermediateGateResults:terminalGates,
+   expected,
+   actual,
+   scenarioContextCompleteness:{
+    initialState:context.fixtureStateDeclared?'EXPLICIT_FIXTURE_STATE':(context.sourceContext?.fixtureStateCapture?.status||'RUNTIME_AND_SOURCE_IDENTIFIERS_ONLY'),
+    inputData:context.inputDataDeclared?'EXPLICIT_INPUTS_PLUS_OBSERVED_GATES':'CALLBACK_ARGUMENTS_PLUS_OBSERVED_GATES',
+    intermediateGateResults:gateSummary.omitted?'BOUNDED_WITH_OMISSIONS':(gateSummary.total?'CAPTURED':'NO_ASSERTION_GATES_OBSERVED'),
+    expectedActual:(context.expectedDeclared&&context.actualDeclared)?'EXPLICIT':'AGGREGATED_TEST_RESULT_AND_GATE_SUMMARY',
+    domainFixtureValues:context.fixtureStateDeclared?'DECLARED':'NOT_CAPTURED_BY_JAVASCRIPT_RUNNER'
+   },
+   diagnosticSummary:{
+    assertionCount:gateSummary.total,
+    recordedAssertionCount:gateSummary.recorded,
+    omittedGateResults:gateSummary.omitted,
+    passedAssertions:gateSummary.passed,
+    failedAssertions:gateSummary.failed,
+    skippedAssertions:gateSummary.skipped,
+    unclassifiedAssertions:gateSummary.unclassified,
+    gateOutcome:gateSummary.outcome
+   }
+  };
+ }
+ const safeFields=snapshot(fields);
+ // Keep per-test gate sequences as JSON arrays so consumers can iterate them.
+ if(Array.isArray(fields.intermediateGateResults)){
+  safeFields.intermediateGateResults=fields.intermediateGateResults.slice(0,500).map(item=>snapshot(item));
+  const omitted=Math.max(0,fields.intermediateGateResults.length-500)+(context?.gateResultsOmitted||0);
+  if(omitted)safeFields.intermediateGateResultsOmitted=omitted;
+ }
+ // Preserve the bounded list shape for observed assertion operands too; these
+ // values are intended for machine consumption, not human-only display.
+ if(fields.inputData&&typeof fields.inputData==='object'&&Array.isArray(fields.inputData.observedGateInputs)){
+  safeFields.inputData={
+   ...safeFields.inputData,
+   observedGateInputs:fields.inputData.observedGateInputs.slice(0,100).map(item=>snapshot(item))
+  };
+  if(fields.inputData.observedGateInputs.length>100){
+   safeFields.inputData.observedGateInputsOmitted=fields.inputData.observedGateInputs.length-100;
+  }
+ }
+ const record={schema:'da-test-diagnostic-v1',recordId:crypto.randomUUID(),
+ runId:process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+process.pid),timestamp:new Date().toISOString(),
+ runner:options.runner||process.env.DA_TEST_RUNNER||'unknown',event,
+ ...(context?{testId:context.id,testName:context.name,testFile:context.file||null,testLine:context.line??null,scenario:context.scenario||{name:context.name,source:'test-registration-title'}}:{}),...safeFields};
+ const line=JSON.stringify(record)+'\n',target=process.env.DA_TEST_DIAGNOSTICS_FILE;
+ if(target){fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,line,{flag:'a',mode:0o600});}
+ else try{process.stderr.write('[DA_TEST_DIAG] '+line);}catch{/* never mask the original test result */}
+ if(context&&event==='RUN_FINISH'&&context.declaredContext){
+  const declared=context.declaredContext;
+  // Standalone acceptance scripts have one runner-owned scenario rather than
+  // framework test cases. Preserve its explicit fixture and input context on
+  // the command's terminal record as well.
+  const terminalFields={
+   ...declared,
+   ...fields,
+   scenario:{...(context.scenario||{}),...(declared.scenario||{})},
+   initialState:declared.initialState??context.automaticContext?.initialState??fields.initialState??runtimeSnapshot(),
+   inputData:mergeObservedGateInputs(declared.inputData??context.automaticContext?.inputData??fields.inputData??null,context),
+   intermediateGateResults:[...(declared.intermediateGateResults||[]),...(fields.intermediateGateResults||[]),...(context.gateResults||[])]
+  };
+  Object.assign(record,terminalFields);
+ }
+ if(context&&/^TEST_CASE_(?:PASS|FAIL|SKIP|TODO|ERROR|EXPECTED_FAILURE|UNEXPECTED_SUCCESS)$/.test(event))testLedgers.delete(String(context.id));
+ return record;
+}
+function createDiagnosticTest(register,options={}){
+ if(register?.[DIAGNOSTIC_ADAPTER])return register;
+ if(typeof register!=='function')throw new TypeError('A test registration function is required');
+ function invoke(registrar,args,registrationOptions={}){
+  const copy=[...args];
+  // Some runners accept options/timeout after the callback. Locate the last
+  // callable argument instead of assuming that the callback is always last.
+  let index=-1;
+  for(let candidate=copy.length-1;candidate>=0;candidate--){
+   if(typeof copy[candidate]==='function'){index=candidate;break;}
+  }
+  const callback=index>=0?copy[index]:null;
+  if(typeof callback!=='function'){
+   appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);
+   return Reflect.apply(registrar,undefined,copy);
+  }
+  const registrationContext=typeof options.resolveContext==='function'?options.resolveContext(copy[0],callback)||{}:{};
+  const baseTestName=redactString(copy[0]??callback.name??'anonymous test');
+  const testFile=options.testFile||options.file||registrationContext.testFile||null;
+  const testLine=registrationContext.line??null;
+  const registrationIdentity=crypto.randomUUID();
+  let invocationCount=0;
+
+  copy[index]=async function(...callbackArgs){
+   invocationCount++;
+   // A parameterized registration may execute the same wrapped callback for
+   // many rows. Allocate a fresh identity and gate ledger per invocation so
+   // evidence from different rows can never bleed into one testcase.
+   const parameterizedCaseIndex=registrationOptions.parameterized?invocationCount:null;
+   const testName=parameterizedCaseIndex===null
+    ? baseTestName
+    : redactString(baseTestName+' [case '+parameterizedCaseIndex+']');
+   const sourceContext=sourceScenarioContext(testFile,testName,testLine);
+   const context={
+    id:typeof options.testId==='function'
+      ? options.testId(testName,callback,registrationContext,callbackArgs,parameterizedCaseIndex)
+      : stableTestId(testFile,testName+'|'+registrationIdentity,testLine),
+    name:testName,file:testFile,line:testLine,runner:options.runner||'unknown',
+    reportedContext:false,startedAt:Date.now(),gateResults:[],lastGateResult:null,declaredContext:null,
+    sourceContext,parameterizedCaseIndex,
+    scenario:{
+     name:testName,
+     source:parameterizedCaseIndex===null?'test-registration-title-and-source-index':'parameterized-test-row-and-source-index',
+     file:testFile,line:testLine,sourceContext,
+     ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
+    }
+   };
+   const started=Date.now();
+   return storage.run(context,async()=>{
+    const automaticContext={
+     scenario:context.scenario,
+     initialState:{
+      ...runtimeSnapshot(),
+      sourceContext,
+      fixtureStateCapture:{
+       status:sourceContext?.fixtureStateCapture?.status||'SOURCE_IDENTIFIERS_ONLY',
+       runtimeValuesCaptured:false,
+       fixtureDeclarationCount:sourceContext?.fixtureStateCapture?.fixtureDeclarationCount||0,
+       literalFixtureValueCount:sourceContext?.fixtureStateCapture?.literalFixtureValueCount||0,
+       setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
+       setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
+       testBodyLocalBindings:snapshot(sourceContext?.testBodyEvidence?.localBindings||[]),
+       reason:sourceContext?.fixtureStateCapture?.reason||'JavaScript runner adapters cannot inspect runtime lexical fixture values; reportTestContext(initialState) remains the live-value path.'
+      }
+     },
+     inputData:{
+      scenarioName:context.name,testName:context.name,testFile:context.file,sourceLine:context.line,
+      sourceContext,
+      suitePath:snapshot(sourceContext?.suitePath||[]),
+      setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
+      setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
+      testBodyEvidence:snapshot(sourceContext?.testBodyEvidence||null),
+      fixtureDeclarations:snapshot(sourceContext?.fixtureDeclarations||[]),
+      nearbyFixtureBindingNames:snapshot(sourceContext?.nearbyFixtureBindingNames||[]),
+      callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false,
+      ...(parameterizedCaseIndex===null?{}:{parameterization:{method:registrationOptions.method||'unknown',caseIndex:parameterizedCaseIndex}})
+     },
+     intermediateGateResults:[],
+     expected:{status:'PASS',allRecordedGates:'PASS',source:'test-completion-contract'},
+     actual:{status:'RUNNING'}
+    };
+    context.automaticContext=automaticContext;
+    appendRecord('TEST_CONTEXT_AUTO',automaticContext,options);
+    appendRecord('TEST_CASE_START',{...automaticContext},options);
+    try{
+     const result=await Reflect.apply(callback,this,callbackArgs);
+     appendRecord('TEST_CASE_PASS',{
+      status:'PASS',durationMs:Date.now()-started,
+      callbackResult:result===undefined?{present:false}:{present:true,value:result},
+      contextReported:context.reportedContext
+     },options);
+     return result;
+    }catch(error){
+     appendRecord('TEST_CASE_FAIL',{
+      status:'FAIL',durationMs:Date.now()-started,
+      contextReported:context.reportedContext,error:serializeError(error),
+      ...(error?.expected===undefined?{}:{expected:error.expected}),
+      ...(error?.actual===undefined?{}:{actual:error.actual})
+     },options);
+     throw error;
+    }
+   });
+  };
+  return Reflect.apply(registrar,undefined,copy);
+ }
+ function diagnosticTest(...args){return invoke(register,args);}
+ // Bun 1.4.x throws from the .only getter while CI=true. Do not read it
+ // during module initialization; defer native access until a test explicitly
+ // calls test.only(), where Bun's own safety guard should still apply.
+ for(const method of ['skip','todo','concurrent','failing']){
+  let nativeMethod;
+  try{nativeMethod=register[method];}
+  catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method,reason:redactString(error?.message||error)},options);continue;}
+  if(typeof nativeMethod==='function')diagnosticTest[method]=(...args)=>invoke(nativeMethod,args);
+ }
+ diagnosticTest.only=(...args)=>invoke(register.only,args);
+ // Wrap both table-style APIs. Frameworks expand the table into independent
+ // callback invocations; invoke() creates a distinct identity for every row.
+ for(const method of ['each','for']){
+  try{
+   const nativeMethod=register[method];
+   if(typeof nativeMethod==='function'){
+    diagnosticTest[method]=(...tableArgs)=>{
+     const tableRegistrar=Reflect.apply(nativeMethod,register,tableArgs);
+     return(...testArgs)=>invoke(tableRegistrar,testArgs,{parameterized:true,method});
+    };
+   }
+  }catch(error){
+   appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method,reason:redactString(error?.message||error)},options);
+  }
+ }
+ try{
+  const skipIf=register.skipIf;
+  if(typeof skipIf==='function')diagnosticTest.skipIf=condition=>condition?diagnosticTest.skip:diagnosticTest;
+ }catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method:'skipIf',reason:redactString(error?.message||error)},options);}
+ try{
+  const todoIf=register.todoIf;
+  if(typeof todoIf==='function')diagnosticTest.todoIf=condition=>condition?diagnosticTest.todo:diagnosticTest;
+ }catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method:'todoIf',reason:redactString(error?.message||error)},options);}
+ Object.defineProperty(diagnosticTest,DIAGNOSTIC_ADAPTER,{value:true});
+ return diagnosticTest;
+}
+
+function setTestContextResolver(resolver){
+ if(resolver!==null&&typeof resolver!=='function')throw new TypeError('The test context resolver must be a function or null.');
+ defaultTestContextResolver=resolver;
+}
+function reportTestContext(testContext,details={}){
+ const payload={scenario:details.scenario??null,initialState:details.initialState??runtimeSnapshot(),inputData:details.inputData??null,
+ intermediateGateResults:details.intermediateGateResults||details.gateResults||[],expected:details.expected??null,actual:details.actual??null,context:details.context||null};
+ const active=storage.getStore();
+ let resolved={};
+ if(!active&&typeof defaultTestContextResolver==='function'){
+  try{resolved=defaultTestContextResolver()||{};}catch(error){appendRecord('TEST_CONTEXT_RESOLVER_ERROR',{status:'WARN',error:serializeError(error)});}
+ }
+ if(!active&&!resolved.testId&&process.env.DA_TEST_CASE_ID){
+  resolved={
+   testId:process.env.DA_TEST_CASE_ID,
+   testName:process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario',
+   testFile:process.env.DA_TEST_CASE_FILE||null
+  };
+ }
+ const context=active||(
+  resolved.testId?getTestLedger(resolved.testId,{
+   id:resolved.testId,name:redactString(resolved.testName||testContext?.fullName||testContext?.name||'unnamed test'),
+   file:resolved.testFile||null,line:resolved.line??null,runner:process.env.DA_TEST_RUNNER||'jest',
+   scenario:{name:redactString(resolved.testName||'unnamed test'),source:'framework-current-test-state',file:resolved.testFile||null},
+   gateResults:[],lastGateResult:null,reportedContext:false,
+   automaticContext:{initialState:runtimeSnapshot(),inputData:{testName:resolved.testName||null,testFile:resolved.testFile||null,captureSource:'framework-current-test-state'},intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}}
+  }):null
+ );
+ if(context){
+  context.reportedContext=true;context.declaredContext=payload;
+  context.fixtureStateDeclared=Object.prototype.hasOwnProperty.call(details,'initialState')&&details.initialState!=null;
+  context.inputDataDeclared=Object.prototype.hasOwnProperty.call(details,'inputData')&&details.inputData!=null;
+  context.expectedDeclared=Object.prototype.hasOwnProperty.call(details,'expected')&&details.expected!=null;
+  context.actualDeclared=Object.prototype.hasOwnProperty.call(details,'actual')&&details.actual!=null;
+  context.scenario={...(context.scenario||{}),...(details.scenario||{}),name:details.scenario?.name||context.name,source:details.scenario?.source||'explicit-reportTestContext'};
+ }
+ appendRecord('TEST_CONTEXT',{
+  ...(context?{testId:context.id,testName:context.name,testFile:context.file||null,scenario:context.scenario}:
+   {testName:resolved.testName||testContext?.fullName||testContext?.name||null}),
+  ...payload
+ });
+ if(typeof testContext?.diagnostic==='function')try{testContext.diagnostic('DA_TEST_CONTEXT:'+JSON.stringify(snapshot(payload)));}catch{/* supplemental */}
+}
+function reportGateResult(gate,expected,actual,details={}){
+ const status=details.status?String(details.status).toUpperCase():(Object.is(expected,actual)?'PASS':'FAIL');
+ return appendRecord('GATE_RESULT',{gate,status,expected,actual,reason:details.reason||null,evidence:details.evidence||null,durationMs:details.durationMs??null,error:details.error?serializeError(details.error):null});
+}
+function traceDiagnosticCall(name,implementation){
+ return(...args)=>{const started=Date.now(),callId=crypto.randomUUID();appendRecord('GATE_CALL_BEGIN',{callId,gate:name,inputData:args,initialState:runtimeSnapshot()});
+  const pass=value=>{appendRecord('GATE_CALL_RESULT',{callId,gate:name,status:'PASS',durationMs:Date.now()-started,expected:'function returns without throwing',actual:value});return value;};
+  const fail=error=>{appendRecord('GATE_CALL_THROW',{callId,gate:name,status:'FAIL',durationMs:Date.now()-started,expected:'function returns without throwing',actual:error?.message,error:serializeError(error)});throw error;};
+  try{const result=Reflect.apply(implementation,undefined,args);return result&&typeof result.then==='function'?result.then(pass,fail):pass(result);}catch(error){return fail(error);}
+ };
+}
+function createDiagnosticAssert(assertionLibrary, options = {}) {
+  const equalityMethods = new Set(['equal', 'strictEqual', 'deepEqual', 'deepStrictEqual', 'partialDeepStrictEqual', 'match', 'doesNotMatch', 'notEqual', 'notStrictEqual', 'notDeepEqual', 'notDeepStrictEqual']);
+  function recordGate(method, args, status, error) {
+    appendRecord('GATE_RESULT', {
+      gate: 'assertion:' + method,
+      status,
+      expected: error && error.expected !== undefined
+        ? error.expected
+        : equalityMethods.has(String(method)) ? args[1] : { assertion: method, outcome: 'success' },
+      actual: error && error.actual !== undefined ? error.actual : args[0],
+      error: error ? serializeError(error) : null
+    }, options);
+  }
+  return new Proxy(assertionLibrary, {
+    apply(target, thisArg, args) {
+      const started = Date.now();
+      appendRecord('ASSERTION_BEGIN', { method: 'assert', arguments: args }, options);
+      try {
+        const result = Reflect.apply(target, target, args);
+        appendRecord('ASSERTION_PASS', { method: 'assert', durationMs: Date.now() - started }, options);
+        recordGate('assert', args, 'PASS', null);
+        return result;
+      } catch (error) {
+        appendRecord('ASSERTION_FAIL', {
+          method: 'assert', durationMs: Date.now() - started,
+          expected: error && error.expected, actual: error && error.actual,
+          error: serializeError(error)
+        }, options);
+        recordGate('assert', args, 'FAIL', error);
+        throw error;
+      }
+    },
+    get(target, property) {
+      const implementation = Reflect.get(target, property, target);
+      if (typeof implementation !== 'function' || property === 'AssertionError') return implementation;
+      return (...args) => {
+        const started = Date.now();
+        appendRecord('ASSERTION_BEGIN', {
+          method: String(property),
+          expected: equalityMethods.has(String(property)) ? args[1] : null,
+          actual: args[0],
+          arguments: args
+        }, options);
+        const callArgs = withExpectedAssertionCallback(String(property), args);
+        try {
+          const result = Reflect.apply(implementation, target, callArgs);
+          if (result && typeof result.then === 'function') {
+            return result.then(value => {
+              appendRecord('ASSERTION_PASS', { method: String(property), durationMs: Date.now() - started }, options);
+              recordGate(String(property), args, 'PASS', null);
+              return value;
+            }, error => {
+              if (expectedAssertionStorage.getStore()) {
+                recordExpectedAssertionThrow(String(property), args, error, options, started);
+                throw error;
+              }
+              appendRecord('ASSERTION_FAIL', {
+                method: String(property), durationMs: Date.now() - started,
+                expected: error && error.expected, actual: error && error.actual,
+                error: serializeError(error)
+              }, options);
+              recordGate(String(property), args, 'FAIL', error);
+              throw error;
+            });
+          }
+          appendRecord('ASSERTION_PASS', { method: String(property), durationMs: Date.now() - started }, options);
+          recordGate(String(property), args, 'PASS', null);
+          return result;
+        } catch (error) {
+          if (expectedAssertionStorage.getStore()) {
+            recordExpectedAssertionThrow(String(property), args, error, options, started);
+            throw error;
+          }
+          appendRecord('ASSERTION_FAIL', {
+            method: String(property), durationMs: Date.now() - started,
+            expected: error && error.expected, actual: error && error.actual,
+            error: serializeError(error)
+          }, options);
+          recordGate(String(property), args, 'FAIL', error);
+          throw error;
+        }
+      };
+    }
+  });
+}
+
+function instrumentExpectTree(tree,context,actual,matcherPath=[],options={}){
+ return new Proxy(tree,{
+  get(target,property){
+   const member=Reflect.get(target,property,target);
+   if(['not','resolves','rejects','soft','poll'].includes(String(property)))return instrumentExpectTree(member,context,actual,[...matcherPath,String(property)],options);
+   if(typeof member!=='function')return member;
+   return(...args)=>withTestContext(context,()=>{
+    const method=[...matcherPath,String(property)].join('.'),expected=args.length?args[0]:null,started=Date.now();
+    appendRecord('ASSERTION_BEGIN',{runner:options.runner||context.runner,method,expected,actual},options);
+    const complete=value=>{
+     appendRecord('ASSERTION_PASS',{runner:options.runner||context.runner,method,durationMs:Date.now()-started},options);
+     appendRecord('GATE_RESULT',{runner:options.runner||context.runner,gate:'assertion:'+method,status:'PASS',expected,actual},options);
+     return value;
+    };
+    const fail=error=>{
+     const serialized=serializeError(error),resolvedExpected=serialized.expected??expected,resolvedActual=serialized.actual??actual;
+     appendRecord('ASSERTION_FAIL',{runner:options.runner||context.runner,method,durationMs:Date.now()-started,expected:resolvedExpected,actual:resolvedActual,error:serialized},options);
+     appendRecord('GATE_RESULT',{runner:options.runner||context.runner,gate:'assertion:'+method,status:'FAIL',expected:resolvedExpected,actual:resolvedActual,error:serialized},options);
+     throw error;
+    };
+    try{const result=Reflect.apply(member,target,args);return result&&typeof result.then==='function'?result.then(complete,fail):complete(result);}catch(error){return fail(error);}
+   });
+  }
+ });
+}
+function createDiagnosticExpect(expectationFactory,options={}){
+ if(typeof expectationFactory!=='function')throw new TypeError('A callable expect factory is required');
+ return new Proxy(expectationFactory,{
+  apply(target,thisArg,args){
+   const inherited=storage.getStore(),resolved=typeof options.resolveContext==='function'?options.resolveContext():{};
+   const name=resolved.testName||inherited?.name||process.env.DA_TEST_CASE_NAME||'unnamed test';
+   const file=resolved.testFile||inherited?.file||process.env.DA_TEST_CASE_FILE||null;
+   const testId=resolved.testId||inherited?.id||process.env.DA_TEST_CASE_ID||stableTestId(file,name,resolved.line??null);
+   const useInherited=inherited&&(!resolved.testId||String(inherited.id||'')===String(resolved.testId));
+   const sourceContext=sourceScenarioContext(file,name,resolved.line??null);
+   const seed=useInherited?inherited:{
+    id:testId,name:redactString(name),file,line:resolved.line??null,sourceContext,
+    runner:options.runner||'unknown',scenario:{name:redactString(name),source:'framework-test-name-and-source-index',file,line:resolved.line??null,sourceContext},
+    gateResults:[],lastGateResult:null,reportedContext:false,
+    automaticContext:{scenario:{name:redactString(name),source:'framework-test-name-and-source-index',file,line:resolved.line??null,sourceContext},initialState:{...runtimeSnapshot(),sourceContext},
+     inputData:{scenarioName:redactString(name),testName:redactString(name),testFile:file,sourceContext,captureSource:'framework-test-state',declared:false},
+     intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}}
+   };
+   const context=getTestLedger(testId,seed);
+   const expectation=Reflect.apply(target,thisArg,args);
+   return instrumentExpectTree(expectation,context,args[0],[],options);
+  },
+  get(target,property){
+   const value=Reflect.get(target,property,target);
+   return typeof value==='function'?value.bind(target):value;
+  }
+ });
+}
+
+function createTestContext(fields = {}) {
+ return {
+  id: fields.id || crypto.randomUUID(),
+  name: redactString(fields.name || 'anonymous test'),
+  file: fields.file || null,
+  runner: fields.runner || process.env.DA_TEST_RUNNER || 'unknown',
+  startedAt: Date.now(),
+  reportedContext: false
+ };
+}
+function withTestContext(context, callback) {
+ return storage.run(context, callback);
+}
+function currentTestContext() {
+ const context = storage.getStore();
+ return context ? snapshot(context) : null;
+}
+const instrumentedAssertionLibraries = new WeakSet();
+function installDiagnosticAssertions(assertionLibrary, options = {}) {
+ if (!assertionLibrary || (typeof assertionLibrary !== 'object' && typeof assertionLibrary !== 'function')) {
+  throw new TypeError('An assertion library object is required.');
+ }
+ if (instrumentedAssertionLibraries.has(assertionLibrary)) return assertionLibrary;
+ instrumentedAssertionLibraries.add(assertionLibrary);
+ const methods = Object.getOwnPropertyNames(assertionLibrary).filter(key =>
+  key.startsWith('assert') || ['fail','ok','equal','notEqual','strictEqual','notStrictEqual','deepEqual','notDeepEqual','deepStrictEqual','notDeepStrictEqual','partialDeepStrictEqual','match','doesNotMatch','throws','rejects','doesNotThrow','doesNotReject','ifError'].includes(key)
+ );
+ for (const method of methods) {
+  const original = assertionLibrary[method];
+  if (typeof original !== 'function' || method === 'AssertionError') continue;
+  const wrapped = function (...args) {
+   const started = Date.now();
+   const equality = /^(?:equal|strictEqual|deepEqual|deepStrictEqual|match|doesNotMatch|notEqual|notStrictEqual|notDeepEqual|notDeepStrictEqual)$/.test(method);
+   const expected = equality ? args[1] : null;
+   const actual = args[0];
+   appendRecord('ASSERTION_BEGIN',{method,expected,actual,arguments:args},options);
+   const pass = value => {
+    appendRecord('ASSERTION_PASS',{method,durationMs:Date.now()-started},options);
+    appendRecord('GATE_RESULT',{gate:'assertion:'+method,status:'PASS',expected:expected??{assertion:method,outcome:'success'},actual},options);
+    return value;
+   };
+   const fail = error => {
+    appendRecord('ASSERTION_FAIL',{method,durationMs:Date.now()-started,expected:error?.expected??expected,actual:error?.actual??actual,error:serializeError(error)},options);
+    appendRecord('GATE_RESULT',{gate:'assertion:'+method,status:'FAIL',expected:error?.expected??expected,actual:error?.actual??actual,error:serializeError(error)},options);
+    throw error;
+   };
+   const callArgs=withExpectedAssertionCallback(method,args);
+   try {
+    const result = Reflect.apply(original, assertionLibrary, callArgs);
+    return result && typeof result.then === 'function' ? result.then(pass,error=>{
+      if(expectedAssertionStorage.getStore()){
+       recordExpectedAssertionThrow(method,args,error,options,started);
+       throw error;
+      }
+      return fail(error);
+    }) : pass(result);
+   } catch (error) {
+    if(expectedAssertionStorage.getStore()){
+     recordExpectedAssertionThrow(method,args,error,options,started);
+     throw error;
+    }
+    return fail(error);
+   }
+  };
+  try { Object.defineProperty(assertionLibrary,method,{...Object.getOwnPropertyDescriptor(assertionLibrary,method),value:wrapped}); }
+  catch { try { assertionLibrary[method] = wrapped; } catch { /* frozen assertion library: reporter still records failures */ } }
+ }
+ return assertionLibrary;
+}
+
+module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,sourceScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
+).test(name);}catch{return false;}
+ };
+ let testBlock=testBlocks.find(block=>block.line===sourceLine);
+ if(!testBlock&&requestedName)testBlock=testBlocks.find(block=>titleMatches(block.title,requestedName));
  let registrationLine=Number.isInteger(sourceLine)&&sourceLine>0&&sourceLine<=lines.length?sourceLine:null;
  let registrationLineSource=registrationLine?'framework-registration-location':'test-title-search';
  if(!testBlock&&requestedName){testBlock=testBlocks.find(block=>block.title===requestedName);if(testBlock){registrationLine=testBlock.line;registrationLineSource='test-title-search';}}
