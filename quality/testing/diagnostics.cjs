@@ -64,13 +64,31 @@ function createDiagnosticTest(register,options={}){
   return Reflect.apply(registrar,undefined,copy);
  }
  function diagnosticTest(...args){return invoke(register,args);}
- for(const method of ['skip','only','todo','concurrent','failing'])if(typeof register[method]==='function')diagnosticTest[method]=(...args)=>invoke(register[method],args);
- if(typeof register.each==='function')diagnosticTest.each=(...tableArgs)=>{
-  const tableRegistrar=Reflect.apply(register.each,register,tableArgs);
-  return (...testArgs)=>invoke(tableRegistrar,testArgs);
- };
- if(typeof register.skipIf==='function')diagnosticTest.skipIf=condition=>condition?diagnosticTest.skip:diagnosticTest;
- if(typeof register.todoIf==='function')diagnosticTest.todoIf=condition=>condition?diagnosticTest.todo:diagnosticTest;
+ // Bun 1.4.x throws from the .only getter while CI=true. Do not read it
+ // during module initialization; defer native access until a test explicitly
+ // calls test.only(), where Bun's own safety guard should still apply.
+ for(const method of ['skip','todo','concurrent','failing']){
+  let nativeMethod;
+  try{nativeMethod=register[method];}
+  catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method,reason:redactString(error?.message||error)},options);continue;}
+  if(typeof nativeMethod==='function')diagnosticTest[method]=(...args)=>invoke(nativeMethod,args);
+ }
+ diagnosticTest.only=(...args)=>invoke(register.only,args);
+ try{
+  const each=register.each;
+  if(typeof each==='function')diagnosticTest.each=(...tableArgs)=>{
+   const tableRegistrar=Reflect.apply(each,register,tableArgs);
+   return (...testArgs)=>invoke(tableRegistrar,testArgs);
+  };
+ }catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method:'each',reason:redactString(error?.message||error)},options);}
+ try{
+  const skipIf=register.skipIf;
+  if(typeof skipIf==='function')diagnosticTest.skipIf=condition=>condition?diagnosticTest.skip:diagnosticTest;
+ }catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method:'skipIf',reason:redactString(error?.message||error)},options);}
+ try{
+  const todoIf=register.todoIf;
+  if(typeof todoIf==='function')diagnosticTest.todoIf=condition=>condition?diagnosticTest.todo:diagnosticTest;
+ }catch(error){appendRecord('TEST_ADAPTER_OPTION_UNAVAILABLE',{method:'todoIf',reason:redactString(error?.message||error)},options);}
  return diagnosticTest;
 }
 function reportTestContext(testContext,details={}){
