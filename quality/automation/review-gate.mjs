@@ -1019,6 +1019,118 @@ export function currentFinalLearningCheckpoint(s) {
   } catch { return null }
 }
 export function reviewStateReceiptVersions(s) { return reviewState(s) }
+export function currentReviewReport(s) {
+  const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
+    .filter(c => trustedAuditAuthor(c) && reportLike(c))
+    .map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
+    .filter(({ c, r }) => {
+      if (r?.target === REPO + ' PR #' + s.pr) return r.HEAD_SHA === s.head && r.base_SHA === s.base
+      const body = String(c.body ?? '')
+      return body.includes('HEAD_SHA: ' + s.head) && body.includes('base_SHA: ' + s.base)
+    })
+    .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
+  if (!rows.length) return null
+  const { c, r } = rows[0]
+  return r ? { ...r, commentId: c.id, updatedAt: timestamp(c), validSchema: true } : {
+    verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
+    reason: 'A current-HEAD report exists but does not satisfy the required schema or task binding.'
+  }
+}
+export function currentGapReport(s) {
+  const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
+    .filter(c => trustedAuditAuthor(c) && gapLike(c))
+    .map(c => ({ c, r: gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
+      gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c) }))
+    .filter(({ c, r }) => {
+      if (r?.target === REPO + ' PR #' + s.pr) return r.HEAD_SHA === s.head && r.base_SHA === s.base
+      const body = String(c.body ?? '')
+      return body.includes('HEAD_SHA: ' + s.head) && body.includes('base_SHA: ' + s.base)
+    })
+    .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
+  if (!rows.length) return null
+  const { c, r } = rows[0]
+  return r ? { ...r, commentId: c.id, updatedAt: timestamp(c), validSchema: true } : {
+    verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
+    reason: 'A current-HEAD report exists but does not satisfy the required schema or task binding.'
+  }
+}
+export function qualityAssessmentFromAuditReports(s) {
+  const inventory = feedbackInventory(s)
+  const review = reviewStateResult(s)
+  const gap = gapStateResult(s)
+  const candidates = [
+    ...(review.diagnostics.valid ? review.passes : []),
+    ...(gap.diagnostics.valid ? gap.passes : [])
+  ]
+  const sourceItems = new Map(feedbackSourceInventory(s).items.map(x => [x.key, x]))
+  const dispositions = []
+  for (const item of inventory.items) {
+    if (item.automaticDisposition) continue
+    const source = sourceItems.get(item.key)
+    if (!source) return null
+    const matches = candidates.map(({ r }) =>
+      r.feedbackDispositions.find(x => x.key === source.key && x.version === source.version)
+    ).filter(Boolean)
+    if (!matches.length) return null
+    const signatures = new Set(matches.map(x => JSON.stringify([
+      x.status, x.evidence, x.issue ?? null, x.owner ?? null
+    ])))
+    if (signatures.size !== 1) return null
+    const chosen = matches[0]
+    if (item.adverse && chosen.status === 'informational') return null
+    dispositions.push({ key: item.key, version: item.version, status: chosen.status, evidence: chosen.evidence,
+      ...(chosen.issue === undefined ? {} : { issue: chosen.issue }),
+      ...(chosen.owner === undefined ? {} : { owner: chosen.owner }) })
+  }
+  return { pr: inventory.pr, head: inventory.head, base: inventory.base,
+    feedbackVersion: inventory.feedbackVersion, mode: 'normal', dispositions }
+}
+export function buildQualityRequestComment(s, stage) {
+  if (!['review', 'gap'].includes(stage)) throw Error('Unknown quality request stage')
+  const source = feedbackSourceInventory(s)
+  const requestKey = qualityRequestKey(s, stage)
+  const meta = { schema: QUALITY_REQUEST_SCHEMA, stage, pr: s.pr, head: s.head, base: s.base,
+    requestKey, feedbackVersion: source.feedbackVersion,
+    feedbackItems: source.items.map(({ key, version }) => ({ key, version })),
+    ...(stage === 'review' ? { reviewFingerprint: reviewDiffFingerprint(s) } : {
+      ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+      learningCheckpointVersion: currentFinalLearningCheckpoint(s)?.version ?? 'NONE' }),
+    attempt: 1, issuedAt: new Date().toISOString() }
+  const reviewTask = stage === 'review'
+  const title = reviewTask ? 'Independent PR Review' : 'Independent GAP Audit'
+  const skill = reviewTask ? '.agents/skills/independent-pr-review/SKILL.md' : '.agents/skills/task-completion-audit/SKILL.md'
+  const schema = reviewTask ? 'REVIEW-PROVENANCE-v3' : 'TASK-GAP-AUDIT-v4'
+  const instructions = reviewTask
+    ? 'Inspect the exact PR diff, relevant consumers, tests, security boundaries and all feedback records.'
+    : 'Independently verify that the work and every applicable requirement are actually complete.'
+  return [
+    '## Automated quality handoff — ' + title,
+    '',
+    'This is the current task request for the exact PR revision below. It is not an audit report.',
+    'No workflow dispatch or manual gate command is required. After the report is posted as a new PR comment, GitHub will automatically evaluate it and advance the process.',
+    '',
+    '**Read the required skill:** `' + skill + '`',
+    '**Required report schema:** `' + schema + '`',
+    '**PR:** #' + s.pr,
+    '**HEAD:** `' + s.head + '`',
+    '**Base:** `' + s.base + '`',
+    '**Feedback version:** `' + source.feedbackVersion + '`',
+    ...(reviewTask ? ['**Review fingerprint:** `' + meta.reviewFingerprint + '`'] : [
+      '**CI evidence fingerprint:** `' + meta.ciEvidenceFingerprint + '`',
+      '**Learning checkpoint version:** `' + meta.learningCheckpointVersion + '`' ]),
+    '**Request key (copy exactly into `request_key`):** `' + requestKey + '`',
+    '', instructions,
+    '',
+    'The report must bind this exact request key, PR HEAD/base and feedback version. Include a complete `feedback_dispositions` list for every item in the request inventory, with matching `key` and `version`. Preserve all required finding-registry and evidence fields from the skill.',
+    '',
+    '**Feedback inventory for this request:**',
+    '```json', JSON.stringify(meta.feedbackItems, null, 2), '```',
+    '',
+    'Post the structured report as a **new PR conversation comment**. Do not edit this request comment. Codex is optional and is not required for either audit.',
+    '',
+    QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->'
+  ].join('\n')
+}
 
 export function evidenceVersion(s) {
   // Audit receipts and orchestration comments are validated by their own
