@@ -18,7 +18,7 @@ test('JUnit fallback writes legacy Bun test identity and result into the shared 
  const xml='<testsuite><testcase classname="legacy.access" name="rejects expired invitation" time="0.015" file="legacy-bun.test.ts" line="27"><failure message="AssertionError">Expected: 410\\nReceived: 200</failure></testcase></testsuite>';
  const cases=recordJUnit(xml,{command:'bun test legacy-bun.test.ts',diagnosticsFile});
  assert.equal(cases[0].status,'FAIL');
- const records=readFileSync(diagnosticsFile,'utf8').trim().split(/\\r?\\n/).map(line=>JSON.parse(line));
+ const records=readFileSync(diagnosticsFile,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
  const context=records.find(record=>record.event==='TEST_CONTEXT_AUTO'&&record.testName==='rejects expired invitation');
  const result=records.find(record=>record.event==='TEST_CASE_FAIL'&&record.testName==='rejects expired invitation');
  assert.ok(context,'legacy Bun testcase receives a structured context record');

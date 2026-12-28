@@ -33,7 +33,7 @@ test('shared testcase adapter finds a callback before trailing timeout arguments
  assert.equal(registered.timeout,1250);
  assert.equal(typeof registered.callback,'function');
  assert.equal(await registered.callback(),42);
- const records=readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE,'utf8').trim().split(/\\r?\\n/).map(line=>JSON.parse(line));
+ const records=readFileSync(process.env.DA_TEST_DIAGNOSTICS_FILE,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
  const start=records.find(record=>record.event==='TEST_CASE_START'&&record.testName==='trailing timeout');
  const pass=records.find(record=>record.event==='TEST_CASE_PASS'&&record.testName==='trailing timeout');
  assert.ok(start,'test start context is emitted');
