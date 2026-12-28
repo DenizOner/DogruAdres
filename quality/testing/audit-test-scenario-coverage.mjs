@@ -60,7 +60,7 @@ function classifyJavaScript(path, source, blocks) {
   }
   if (/from\s*['"]node:test['"]|require\s*\(\s*['"]node:test['"]\s*\)/.test(source)) {
     if (/import\s+[A-Za-z_$][\w$]*\s+from\s*['"]node:test['"]/.test(source)) {
-      return { adapter: 'node-default-import-reporter-only-check-required', grade: 'PARTIAL' };
+      return { adapter: 'node-preload-default-import-rewrite-and-assertion-adapter', grade: 'FULL_AUTO' };
     }
     return { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' };
   }
