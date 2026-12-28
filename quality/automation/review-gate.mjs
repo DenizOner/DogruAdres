@@ -951,8 +951,28 @@ function gapStateResult(s) {
       version: Number.isSafeInteger(c.id) ? version(c) : null
     }
   })
+  const expectedRequestKey = qualityRequestKey(s, 'gap')
+  const expectedFeedbackItems = feedbackSourceInventory(s).items
+    .map(({ key, version }) => ({ key, version }))
+  const requestCandidates = (s.comments ?? []).filter(c =>
+    typeof c.body === 'string' && c.body.includes(QUALITY_REQUEST_MARKER)
+  ).map(c => {
+    const meta = parseQualityRequestComment(c)
+    return {
+      commentId: c.id ?? null, parsed: !!meta,
+      stage: meta?.stage ?? null, requestKey: meta?.requestKey ?? null,
+      requestKeyMatches: meta?.requestKey === expectedRequestKey,
+      identityMatches: meta?.pr === s.pr && meta?.head === s.head && meta?.base === s.base,
+      feedbackVersionMatches: meta?.feedbackVersion === expectedFeedback,
+      feedbackItemsMatch: !!meta && JSON.stringify(meta.feedbackItems) === JSON.stringify(expectedFeedbackItems),
+      ciFingerprintMatches: meta?.ciEvidenceFingerprint === expectedCi,
+      learningCheckpointMatches: meta?.learningCheckpointVersion === (validLearningVersion ?? 'NONE'),
+      issuedAt: meta?.issuedAt ?? null
+    }
+  })
   const diagnostics = { valid, reasonCodes: [...reasonCodes], target, head: s.head, base: s.base,
     expectedFeedbackVersion: expectedFeedback, expectedCiEvidenceFingerprint: expectedCi,
+    expectedRequestKey, requestCandidates,
     learningCheckpointVersion: validLearningVersion, ciSettled: ciIsSettled,
     reportCount: reports.length, reports: diagnosticReports }
   return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics, parsed, passes }
