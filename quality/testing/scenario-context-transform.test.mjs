@@ -77,7 +77,7 @@ test('records real parameterized test data as callback input', async t => {
     "  const requestPayload = { id, enabled: expected };",
     "  return requestPayload.enabled;",
     "});"
-  ].join('\\n');
+  ].join('\n');
   const transformed = transformer.instrumentTestSource(source, '/repo/parameterized.test.mjs');
   let runCase;
   function fakeTest() {}
