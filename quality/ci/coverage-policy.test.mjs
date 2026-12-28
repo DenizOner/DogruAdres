@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import test from "node:test"
+import { test } from "../testing/node-test.mjs"
 import { getCoveragePolicy, validateCodecovPolicy, getRequiredCoverageChecks, getAdvisoryProviderChecks, parseCodecovYaml } from "./coverage-policy.mjs"
 
 test("canonical policy keeps 100% advisory patch target and tolerates missing optional reports", () => {

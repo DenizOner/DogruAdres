@@ -3,7 +3,7 @@
 // fences, reconciliation re-reads, and the full 6-source relay wiring exist.
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import test from 'node:test';
+import { test } from '../testing/node-test.mjs';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const apiClient = read('../../packages/api/src/workspaces/shared/runtime/api-client.ts');

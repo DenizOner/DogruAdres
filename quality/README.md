@@ -74,3 +74,8 @@ always means `RUN`.
 | `OWASP ZAP` | KISMEN ENTEGRE | GitHub runner | Synthetic loopback baseline on schedule/dispatch; separate passive real-app DAST on relevant PRs/manual dispatch |
 | `k6 OSS` | KISMEN ENTEGRE | GitHub runner | Synthetic loopback smoke on schedule/dispatch; real Medusa + disposable PG16 load checks are PR/manual scoped, not periodic |
 | `Serena` | MEVCUT ARAÇLA KARŞILANIYOR | Not installed | Native IDE/agent + `tsc` symbol navigation sufficient without local RAM/CPU overhead |
+
+
+## Shared machine-readable test diagnostics
+
+All test adapters and the forward-looking test contract live in [quality/testing/README.md](testing/README.md). Node, Jest, Bun and Python results use the shared da-test-diagnostic-v1 JSONL schema. CI stores sanitized per-job records as short-lived Actions artifacts; standalone PostgreSQL/browser/load acceptance commands also emit run, gate and exit-code diagnostics. This contract supplements, and never replaces, real test, coverage, security, PostgreSQL or browser acceptance gates.

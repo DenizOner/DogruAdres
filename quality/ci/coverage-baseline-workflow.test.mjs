@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import test from "node:test"
+import { test } from "../testing/node-test.mjs"
 
 const workflow = readFileSync(new URL("../../.github/workflows/coverage-main-baseline.yml", import.meta.url), "utf8")
 
