@@ -6,34 +6,31 @@ import diagnostics from './diagnostics.cjs';
 
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 
-function resolveTestFile() {
+function resolveTestLocation() {
   const importerFile = new URL(import.meta.url).searchParams.get('da_test_file');
-  if (importerFile) {
-    try {
-      return importerFile.startsWith('file:') ? resolve(fileURLToPath(importerFile)) : resolve(importerFile);
-    } catch { /* fall through to runner and stack based discovery */ }
-  }
-  if (process.env.DA_TEST_FILE) return resolve(process.env.DA_TEST_FILE);
+  const importerPath = importerFile
+    ? (() => { try { return importerFile.startsWith('file:') ? resolve(fileURLToPath(importerFile)) : resolve(importerFile); } catch { return null; } })()
+    : (process.env.DA_TEST_FILE ? resolve(process.env.DA_TEST_FILE) : null);
 
-  // Bun 1.4.2 does not expose the running TestContext from its ordinary
-  // beforeEach/afterEach hooks. At registration time the caller frame is the
-  // source test file, so use that stable callsite instead of Jest-only state.
-  const stack = String(new Error().stack || '').split('\n');
+  // Prefer the real registration callsite. The adapter module's own frames
+  // are skipped so duplicate titles can still be disambiguated by line.
+  const stack = String(new Error().stack || '').split(/\r?\n/);
   for (const line of stack) {
     if (/bun-test\.mjs|diagnostics\.cjs/.test(line)) continue;
-    const match = line.match(/(file:\/\/\/.*?\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+/i);
+    const match = line.match(/(file:\/\/\/.*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (match) {
-      try { return resolve(fileURLToPath(match[1])); } catch { /* try a plain path below */ }
+      try { return { testFile: resolve(fileURLToPath(match[1])), line: Number(match[2]) }; }
+      catch { /* continue to plain-path discovery */ }
     }
-    const plain = line.match(/((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+/i);
-    if (plain) return resolve(plain[1]);
+    const plain = line.match(/((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
+    if (plain) return { testFile: resolve(plain[1]), line: Number(plain[2]) };
   }
-  return null;
+  return { testFile: importerPath, line: null };
 }
 
 export const test = diagnostics.createDiagnosticTest(bunTest, {
   runner: 'bun:test',
-  resolveContext: () => ({ testFile: resolveTestFile() })
+  resolveContext: resolveTestLocation
 });
 export const it = diagnostics.createDiagnosticTest(bunIt, {
   runner: 'bun:test',
