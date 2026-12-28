@@ -222,6 +222,12 @@ export function extractJsTestBlocks(source) {
     const open = masked.indexOf('(', match.index);
     const close = findMatching(masked, open, '(', ')');
     if (close < 0) continue;
+    // Object/class methods such as { test(name, callback) { ... } } are
+    // helper declarations, not test registrations. Real test() API calls
+    // close with a semicolon, comma, or enclosing expression, not a method body.
+    let afterCall = close + 1;
+    while (afterCall < masked.length && /\s/.test(masked[afterCall])) afterCall++;
+    if (masked[afterCall] === '{') continue;
     const rawCall = source.slice(match.index, close + 1);
     const titleMatch = rawCall.match(/^\s*(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(\s*(['"])(.*?)\1/s);
     const body = findCallbackBody(masked, open, close);
