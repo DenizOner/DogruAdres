@@ -809,7 +809,7 @@ export function gapFeedbackVersion(s) {
   // in feedbackInventory, so gapFeedbackVersion returns null (fail-closed:
   // no GAP PASS can match null).
   try { withoutGap.body = readSlot(s.body).prefix } catch { /* malformed slot: inventory below fails closed to null */ }
-  try { return feedbackInventory(withoutGap).feedbackVersion } catch { return null }
+  try { return feedbackInventory(withoutGap, { skipGapEvidence: true }).feedbackVersion } catch { return null }
 }
 // Deterministic fingerprint over the actual settled CI evidence identities:
 // exact HEAD, the live ruleset required contexts, check-run IDs/apps/head
@@ -1216,7 +1216,7 @@ export function evaluate(s, options = {}) {
 }
 // Bind the Lead's semantic assessment to every observable feedback record, not just resolved threads.
 // Keep this distinct from the final learning fingerprint: CI progress alone is not new feedback.
-export function feedbackInventory(s) {
+export function feedbackInventory(s, options = {}) {
   if (!Number.isSafeInteger(s.pr) || s.pr < 1 || !sha(s.head) || !sha(s.base) ||
       !sha(s.main) || typeof s.draft !== 'boolean' ||
       ![s.comments, s.inline, s.submitted, s.threads, s.reviews, s.timeline, s.reactions].every(Array.isArray))
@@ -1227,7 +1227,10 @@ export function feedbackInventory(s) {
   // record itself. Its underlying open findings remain individual actionable
   // feedback items until an exact later PASS reconciles their stable IDs.
   const reviewEvidence = reviewStateResult(s)
-  const gapEvidence = gapStateResult(s)
+  // gapFeedbackVersion() calls this function after removing GAP receipts.
+  // Skip only the GAP-derived feedback pass in that nested calculation to
+  // avoid recursive feedbackInventory -> gapStateResult -> gapFeedbackVersion.
+  const gapEvidence = options.skipGapEvidence === true ? null : gapStateResult(s)
   const target = REPO + ' PR #' + s.pr
   const reportParser = c => report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c)
   const gapParser = c => gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
