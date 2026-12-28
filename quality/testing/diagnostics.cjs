@@ -662,8 +662,8 @@ function contextBindingPatternNames(masked,start,end){
   const names=[];
   for(const segment of contextTopLevelSegments(masked,start+1,close)){
    let left=segment.start,right=segment.end;
-   while(left<right&&/\s/.test(source[left]))left++;
-   while(right>left&&/\s/.test(source[right-1]))right--;
+   while(left<right&&/\s/.test(masked[left]))left++;
+   while(right>left&&/\s/.test(masked[right-1]))right--;
    if(left>=right)continue;
    const equal=contextFindTopLevelChar(masked,left,right,'=');
    if(equal>=0)right=equal;
