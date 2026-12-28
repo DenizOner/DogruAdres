@@ -855,17 +855,21 @@ function attachHookFixture(context,item){
  context.fixtureStateRuntimeCaptured=true;
  return true;
 }
-function takePendingHookFixtures(metadata,skipScopeIds=new Set()){
+function takePendingHookFixtures(metadata,skipHookNamesByScope=new Map()){
  const result=[],ambiguous=[],scopeIds=metadata.suiteScopeIds||['__root__'];
  for(const scopeId of scopeIds){
-  if(skipScopeIds.has(scopeId))continue;
   const key=hookFixtureScopeKey(metadata,scopeId);
   const pending=pendingHookFixtureCaptures.get(key);
   if(!pending)continue;
-  for(const item of pending.beforeAll)result.push({...item,correlation:'PERSISTENT_SUITE_SETUP'});
+  const skipNames=skipHookNamesByScope.get(scopeId)||new Set();
+  for(const item of pending.beforeAll){
+   if(!skipNames.has('beforeAll'))result.push({...item,correlation:'PERSISTENT_SUITE_SETUP'});
+  }
   const expected=Number(metadata.expectedBeforeEachHookCountByScope?.[scopeId]||0);
   if(expected>0){
-   if(pending.beforeEach.length===expected){
+   if(skipNames.has('beforeEach')){
+    pending.beforeEach.splice(0,Math.min(expected,pending.beforeEach.length));
+   }else if(pending.beforeEach.length===expected){
     for(const item of pending.beforeEach.splice(0,expected))result.push({...item,correlation:'SERIAL_HOOK_ORDER'});
    }else if(pending.beforeEach.length){
     ambiguous.push({
@@ -1016,16 +1020,20 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
   // Bind framework hook-local snapshots to this test only when the framework
   // passes the same context object or the per-suite hook queue is unambiguous.
   const correlatedHooks=[];
-  const contextMatchedScopes=new Set();
+  const matchedHookNamesByScope=new Map();
   if(contextParameter){
    const fromContext=hookFixtureCapturesByContext.get(contextParameter)||[];
    for(const item of fromContext){
     correlatedHooks.push({...item,correlation:'SHARED_TEST_CONTEXT_OBJECT'});
-    if(item.hookScopeId)contextMatchedScopes.add(item.hookScopeId);
+    if(item.hookScopeId){
+     const names=matchedHookNamesByScope.get(item.hookScopeId)||new Set();
+     names.add(String(item.hookName||'').split('.')[0]);
+     matchedHookNamesByScope.set(item.hookScopeId,names);
+    }
    }
    hookFixtureCapturesByContext.delete(contextParameter);
   }
-  const pending=takePendingHookFixtures(metadata,contextMatchedScopes);
+  const pending=takePendingHookFixtures(metadata,matchedHookNamesByScope);
   correlatedHooks.push(...pending.fixtures);
   if(correlatedHooks.length){
    initial.hookFixtureBindings=correlatedHooks;
