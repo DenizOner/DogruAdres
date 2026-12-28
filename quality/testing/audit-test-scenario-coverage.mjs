@@ -151,6 +151,8 @@ function summarize(files, baseCount, changedCount) {
   const count = grade => files.filter(file => file.grade === grade).length;
   const registrations = files.reduce((sum, file) => sum + (file.testCaseRegistrations || 0), 0);
   const explicitContexts = files.reduce((sum, file) => sum + (file.explicitScenarioContexts || 0), 0);
+  const missingContexts = files.reduce((sum, file) => sum + (file.missingDeclaredContexts?.length || 0), 0);
+  const contextCoverageDenominator = explicitContexts + missingContexts;
   return {
     baseTestFiles: baseCount,
     headTestFiles: files.length,
@@ -161,6 +163,11 @@ function summarize(files, baseCount, changedCount) {
     unverifiedDiagnosticsFiles: count('UNVERIFIED'),
     testRegistrationsOrMethods: registrations,
     explicitScenarioContexts: explicitContexts,
+    testRegistrationsWithExplicitScenarioContext: explicitContexts,
+    testRegistrationsMissingExplicitScenarioContext: missingContexts,
+    explicitScenarioContextCoveragePercent: contextCoverageDenominator
+      ? Number((explicitContexts / contextCoverageDenominator * 100).toFixed(1))
+      : 100,
     parameterizedRegistrations: files.reduce((sum, file) => sum + (file.parameterizedRegistrations || 0), 0),
     sourceReadFailures: files.filter(file => file.adapter === 'source-unavailable').length,
     coveragePercent: files.length ? Number((count('FULL_AUTO') / files.length * 100).toFixed(1)) : 0
