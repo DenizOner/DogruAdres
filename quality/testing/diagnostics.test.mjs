@@ -264,7 +264,7 @@ test('source scenario context reports source position, setup hooks and fixture i
     'source scenario context reports source position, setup hooks and fixture identifiers without guessing values'
   );
   assert.equal(sourceContext.status, 'available');
-  assert.match(sourceContext.sourceFile, /quality\/testing\/diagnostics\.test\.mjs$/);
+  assert.ok(sourceContext.sourceFile.endsWith('quality/testing/diagnostics.test.mjs'));
   assert.ok(Number.isInteger(sourceContext.registrationLine) && sourceContext.registrationLine > 0);
   assert.equal(sourceContext.registrationLineSource, 'test-title-search');
   assert.ok(Array.isArray(sourceContext.setupHookDeclarations));
