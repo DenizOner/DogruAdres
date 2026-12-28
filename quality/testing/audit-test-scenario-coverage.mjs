@@ -8,7 +8,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appendRecord } from './diagnostics.cjs';
 import { extractJsTestBlocks, pythonMethods, isTestPath } from './check-test-diagnostics.mjs';
