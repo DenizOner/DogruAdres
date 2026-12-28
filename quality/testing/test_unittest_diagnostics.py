@@ -85,11 +85,19 @@ class TestUnittestDiagnostics(unittest.TestCase):
 
 
     def test_result_captures_fixture_for_test_without_assertions(self):
+        report_test_context(
+            self,
+            initial_state={"testLifecycle": "no assertion test", "fixtureCapture": "at completion"},
+            input_data={"fixtureId": "synthetic-no-assertion-input", "secretField": "[REDACTED]"},
+            gate_results=[],
+            expected={"fixtureSnapshotRecorded": True, "sensitiveFieldRedacted": True},
+            actual={"fixtureSnapshotRecorded": True, "sensitiveFieldRedacted": True},
+        )
         class NoAssertionCase(unittest.TestCase):
-            def test_without_assertions(self):
+            def execute_without_assertions(self):
                 pass
 
-        fixture = NoAssertionCase("test_without_assertions")
+        fixture = NoAssertionCase("execute_without_assertions")
         result = DiagnosticTextTestResult(stream=io.StringIO(), descriptions=False, verbosity=0)
         records = []
         with patch("unittest_diagnostics._append", side_effect=lambda event, fields=None: records.append((event, fields))):
@@ -189,12 +197,20 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(last_record["inputData"]["observedGateInputs"][0]["gate"], "assertion:assertEqual")
 
     def test_fixture_snapshot_is_taken_after_setup_before_test_body_mutates_it(self):
+        report_test_context(
+            self,
+            initial_state={"fixturePhase": "after-setUp-before-method"},
+            input_data={"businessInputId": "synthetic-entry", "mutation": "inside-test-body"},
+            gate_results=[],
+            expected={"capturedPhase": "after-setUp"},
+            actual={"capturedPhase": "after-setUp"},
+        )
         class SetupFixtureCase(unittest.TestCase):
             def setUp(self):
                 self.business_input = {"phase": "after-setUp", "id": "synthetic-entry"}
-            def test_mutates_fixture_without_assertions(self):
+            def execute_fixture_mutation_without_assertions(self):
                 self.business_input["phase"] = "inside-test-body"
-        fixture = SetupFixtureCase("test_mutates_fixture_without_assertions")
+        fixture = SetupFixtureCase("execute_fixture_mutation_without_assertions")
         result = DiagnosticTextTestResult(stream=io.StringIO(), descriptions=False, verbosity=0)
         records = []
         with patch("unittest_diagnostics._append",
