@@ -174,6 +174,7 @@ function auditFile(head, path, changed) {
   const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
   const scriptScenarioSupported = isStandaloneCommand;
   const registrations = blocks.length || (isStandaloneCommand ? 1 : 0);
+  const javascriptTestCaseRegistrations = blocks.length;
   const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? registrations : 0;
   const declaredInitialStateCases = blocks.filter(block => block.hasInitialState).length;
   return {
@@ -197,7 +198,6 @@ function auditFile(head, path, changed) {
     sourceContextSupportedCases: sourceContextSupportedCases + (scriptScenarioSupported ? 1 : 0),
     sourceContextPartialCases,
     sourceContextUnavailableCases,
-    javascriptTestCaseRegistrations: blocks.length,
     sourceContextStatusCounts: {
       available: sourceContexts.filter(context => context.status === 'available').length,
       partial: sourceContexts.filter(context => context.status === 'partial').length,
