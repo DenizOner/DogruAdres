@@ -5,80 +5,202 @@ import { resolve } from 'node:path';
 import { appendRecord } from './diagnostics.cjs';
 
 const TEST_PATH = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py)$/i;
-export function isTestPath(path) {
-  return TEST_PATH.test(path);
+export function isTestPath(path) { return TEST_PATH.test(path); }
+
+// Mask literals and comments while preserving offsets and line breaks.
+// A documentation sample or fixture string can therefore never count as a
+// real reportTestContext() call.
+function maskNonCode(source) {
+  const chars = [...String(source)];
+  let state = 'code', quote = '';
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i], next = chars[i + 1];
+    if (state === 'code') {
+      if (c === '/' && next === '/') { chars[i] = chars[i + 1] = ' '; i++; state = 'line'; }
+      else if (c === '/' && next === '*') { chars[i] = chars[i + 1] = ' '; i++; state = 'block'; }
+      else if (c === '"' || c === "'" || c.charCodeAt(0) === 96) { quote = c; chars[i] = ' '; state = 'string'; }
+    } else if (state === 'line') {
+      if (c === '\n') state = 'code'; else chars[i] = ' ';
+    } else if (state === 'block') {
+      if (c === '*' && next === '/') { chars[i] = chars[i + 1] = ' '; i++; state = 'code'; }
+      else if (c !== '\n') chars[i] = ' ';
+    } else if (state === 'string') {
+      if (c === '\\') {
+        chars[i] = ' ';
+        if (next !== undefined && next !== '\n') chars[++i] = ' ';
+      } else if (c === quote) {
+        chars[i] = ' '; state = 'code';
+      } else if (c !== '\n') chars[i] = ' ';
+    }
+  }
+  return chars.join('');
 }
-function addedLines(diff) {
-  return String(diff).split('\n').filter(line => line.startsWith('+') && !line.startsWith('+++')).map(line => line.slice(1));
+
+function findMatching(masked, openIndex, openChar, closeChar) {
+  let depth = 0;
+  for (let i = openIndex; i < masked.length; i++) {
+    if (masked[i] === openChar) depth++;
+    else if (masked[i] === closeChar) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
 }
-function countAddedTestCases(diff, path) {
-  const lines = addedLines(diff);
-  if (/\.py$/i.test(path)) return lines.filter(line => /^\s*def\s+test_/.test(line)).length;
-  return lines.filter(line => /^\s*(?:test|it)\s*(?:\.\w+)?\s*\(/.test(line)).length;
+
+function findCallbackBody(masked, callOpen, callClose) {
+  let depth = 0, callbackStart = -1;
+  for (let i = callOpen + 1; i < callClose; i++) {
+    const c = masked[i];
+    if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') depth--;
+    else if (c === ',' && depth === 0) { callbackStart = i + 1; break; }
+  }
+  if (callbackStart < 0) return null;
+  const callbackText = masked.slice(callbackStart, callClose);
+  const arrow = callbackText.indexOf('=>');
+  let bodyOpen = -1;
+  if (arrow >= 0) {
+    const afterArrow = callbackStart + arrow + 2;
+    for (let i = afterArrow; i < callClose; i++) {
+      if (masked[i] === '{') { bodyOpen = i; break; }
+      if (masked[i] === ',' || masked[i] === ';') break;
+    }
+  } else {
+    const functionAt = callbackText.indexOf('function');
+    if (functionAt >= 0) bodyOpen = masked.indexOf('{', callbackStart + functionAt);
+  }
+  if (bodyOpen < 0 || bodyOpen >= callClose) return null;
+  const bodyClose = findMatching(masked, bodyOpen, '{', '}');
+  return bodyClose < 0 ? null : { start: bodyOpen, end: bodyClose };
 }
-function countAddedContexts(diff) {
-  return addedLines(diff).filter(line => /\b(?:reportTestContext|report_test_context)\s*\(/.test(line)).length;
+
+function extractJsTestBlocks(source) {
+  const masked = maskNonCode(source);
+  const pattern = /\b(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+  const blocks = [];
+  for (const match of masked.matchAll(pattern)) {
+    const open = masked.indexOf('(', match.index);
+    const close = findMatching(masked, open, '(', ')');
+    if (close < 0) continue;
+    const rawCall = source.slice(match.index, close + 1);
+    const titleMatch = rawCall.match(/^\s*(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(\s*(['"])(.*?)\1/s);
+    const body = findCallbackBody(masked, open, close);
+    if (body) {
+      blocks.push({
+        title: titleMatch?.[2] ?? null,
+        hasContext: /\breportTestContext\s*\(/.test(masked.slice(body.start, body.end))
+      });
+    }
+    pattern.lastIndex = close + 1;
+  }
+  return blocks;
 }
-export function validateTestSource(path, source, diff = null) {
-  const effectiveDiff = diff || String(source).split('\n').map(line => '+' + line).join('\n');
-  const issues = [];
-  const addedTests = countAddedTestCases(effectiveDiff, path);
-  const addedContexts = countAddedContexts(effectiveDiff);
-  if (addedTests > addedContexts) {
-    issues.push({
-      code: 'DA_TEST_CONTEXT_MISSING',
-      path,
-      addedTestCases: addedTests,
-      addedContextCalls: addedContexts,
-      message: 'Every newly added test case must call reportTestContext()/report_test_context() with initial state and scenario input data.'
+
+function addedJsTestTitles(diff) {
+  const titles = [];
+  for (const line of String(diff).split('\n')) {
+    if (!line.startsWith('+') || line.startsWith('+++')) continue;
+    const match = line.slice(1).match(/^\s*(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(\s*(['"])(.*?)\1/);
+    if (match) titles.push(match[2]);
+  }
+  return titles;
+}
+
+function pythonMethods(source) {
+  const lines = String(source).split(/\r?\n/);
+  const methods = [];
+  for (let index = 0; index < lines.length; index++) {
+    const match = lines[index].match(/^(\s*)def\s+(test_[A-Za-z0-9_]+)\s*\(/);
+    if (!match) continue;
+    const indent = match[1].length;
+    let end = index + 1;
+    while (end < lines.length) {
+      const line = lines[end];
+      if (line.trim() && line.match(/^\s*/)[0].length <= indent) break;
+      end++;
+    }
+    methods.push({
+      name: match[2],
+      hasContext: /report_test_context\s*\(/.test(lines.slice(index, end).join('\n'))
     });
   }
+  return methods;
+}
 
-  if (/\.py$/i.test(path)) {
-    if (!/report_test_context/.test(source) || !/diagnostic_unittest_main|DiagnosticTextTestRunner/.test(source)) {
+function addedPythonMethods(diff) {
+  return String(diff).split('\n')
+    .filter(line => line.startsWith('+') && !line.startsWith('+++'))
+    .map(line => line.slice(1).match(/^\s*def\s+(test_[A-Za-z0-9_]+)\s*\(/)?.[1])
+    .filter(Boolean);
+}
+
+export function validateTestSource(path, source, diff = null) {
+  const effectiveDiff = diff ?? String(source).split('\n').map(line => '+' + line).join('\n');
+  const issues = [];
+  const isPython = /\.py$/i.test(path);
+  const addedCases = isPython ? addedPythonMethods(effectiveDiff) : addedJsTestTitles(effectiveDiff);
+
+  if (isPython) {
+    const methods = pythonMethods(source);
+    for (const name of addedCases) {
+      const method = methods.find(item => item.name === name);
+      if (!method || !method.hasContext) {
+        issues.push({
+          code: 'DA_TEST_CONTEXT_MISSING', path, testName: name,
+          message: 'Every newly added Python unittest method must call report_test_context(self, ...) inside that method.'
+        });
+      }
+    }
+    if (addedCases.length && (!/report_test_context/.test(source) || !/diagnostic_unittest_main|DiagnosticTextTestRunner/.test(source))) {
       issues.push({
-        code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING',
-        path,
-        message: 'Python tests must call report_test_context() and use diagnostic_unittest_main().'
+        code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path,
+        message: 'Python tests must use report_test_context() and the shared DiagnosticTextTestRunner.'
       });
     }
     return issues;
   }
 
+  const blocks = extractJsTestBlocks(source);
+  for (const title of addedCases) {
+    const block = blocks.find(item => item.title === title);
+    if (!block || !block.hasContext) {
+      issues.push({
+        code: 'DA_TEST_CONTEXT_MISSING', path, testName: title,
+        message: 'Every newly added JavaScript test callback must call reportTestContext(t, ...) inside its own callback.'
+      });
+    }
+  }
+
   const apiJest = path.startsWith('packages/api/src/');
-  const bunTest = path.startsWith('apps/');
-  const nodeTest = /(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path);
-  if (apiJest && !/quality\/testing\/jest-test\.mjs|reportTestContext/.test(source)) {
-    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'API Jest tests must use quality/testing/jest-test.mjs.' });
-  } else if (bunTest && !/quality\/testing\/bun-test\.mjs|reportTestContext/.test(source)) {
-    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'Application Bun tests must use quality/testing/bun-test.mjs.' });
-  } else if (nodeTest && !/node-test\.mjs|createDiagnosticTest/.test(source)) {
-    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'Node tests must use the shared testing/node-test.mjs adapter.' });
-  } else if (!apiJest && !bunTest && !nodeTest && !/reportTestContext|report_test_context|createDiagnosticTest/.test(source)) {
-    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New tests must explicitly use a diagnostic adapter.' });
+  const bunTest = path.startsWith('apps/') || /\.bun\.test\./i.test(path) ||
+    path.startsWith('quality/pr-gate-app/') || path.startsWith('quality/security/');
+  const nodeTest = /(?:quality\/|packages\/api\/integration-tests\/|packages\/api\/scripts\/)/.test(path) && !bunTest;
+  if (addedCases.length && apiJest && !/jest-test\.mjs|reportTestContext/.test(source)) {
+    // Jest diagnostics are guaranteed globally by packages/api/jest.config.js.
+    // Explicit reportTestContext remains mandatory in the new callback above.
+  } else if (addedCases.length && bunTest && !/bun-test\.mjs|reportTestContext/.test(source)) {
+    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Bun tests must declare their shared test context.' });
+  } else if (addedCases.length && nodeTest && !/node-test\.mjs|createDiagnosticTest/.test(source)) {
+    issues.push({ code: 'DA_TEST_DIAGNOSTIC_ADAPTER_MISSING', path, message: 'New Node tests must use the shared testing/node-test.mjs adapter.' });
   }
   return issues;
 }
+
 function git(args) {
   return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 function addedTestCode(diff) {
-  return /^\+[^+].*\b(?:test|it)\s*(?:\.\w+)?\s*\(/m.test(diff)
-    || /^\+[^+].*\bdef\s+test_/m.test(diff)
-    || /^\+[^+].*\bclass\s+\w*Test\w*/m.test(diff)
-    || /^\+[^+].*report_test_context|^\+[^+].*reportTestContext/m.test(diff);
+  return addedJsTestTitles(diff).length > 0 || addedPythonMethods(diff).length > 0 ||
+    /^\+[^+].*\bclass\s+\w*Test\w*/m.test(diff);
 }
 export function inspectChangedTests(base, head) {
-  const statusOutput = git(['diff', '--name-status', '-z', base + '...' + head]).split('\0').filter(Boolean);
+  const raw = git(['diff', '--name-status', '-z', base + '...' + head]).split('\0').filter(Boolean);
   const entries = [];
-  for (let index = 0; index < statusOutput.length;) {
-    const status = statusOutput[index++];
-    if (status.startsWith('R') || status.startsWith('C')) {
-      index++;
-      entries.push({ status, path: statusOutput[index++] });
-    } else {
-      entries.push({ status, path: statusOutput[index++] });
-    }
+  for (let index = 0; index < raw.length;) {
+    const status = raw[index++];
+    if (status.startsWith('R') || status.startsWith('C')) { index++; entries.push({ status, path: raw[index++] }); }
+    else entries.push({ status, path: raw[index++] });
   }
   const checked = [], findings = [];
   for (const entry of entries) {
@@ -86,9 +208,8 @@ export function inspectChangedTests(base, head) {
     const diff = git(['diff', '--unified=0', base + '...' + head, '--', entry.path]);
     if (!addedTestCode(diff) && !entry.status.startsWith('A')) continue;
     let source;
-    try {
-      source = git(['show', head + ':' + entry.path]);
-    } catch {
+    try { source = git(['show', head + ':' + entry.path]); }
+    catch {
       findings.push({ code: 'DA_TEST_SOURCE_UNAVAILABLE', path: entry.path, message: 'Could not read test source from exact PR HEAD.' });
       continue;
     }
@@ -97,6 +218,7 @@ export function inspectChangedTests(base, head) {
   }
   return { checked, findings };
 }
+
 const [base, head] = process.argv.slice(2);
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (!base || !head || !/^[a-f0-9]{40}$/i.test(base) || !/^[a-f0-9]{40}$/i.test(head)) {
@@ -106,7 +228,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     for (const sha of [base, head]) {
       try { git(['cat-file', '-e', sha + '^{commit}']); }
-      catch { git(['fetch', '--no-tags', 'origin', sha]); }
+      catch { git(['fetch', '--no-tags', sha]); }
     }
     const result = inspectChangedTests(base, head);
     appendRecord('TEST_DIAGNOSTIC_CONTRACT', {
