@@ -957,6 +957,9 @@ function createDiagnosticTest(register,options={}){
      initialState:{
       ...runtimeSnapshot(),
       sourceContext,
+      fixtureDeclarationInventory:snapshot(sourceContext?.fixtureDeclarationInventory||{
+       status:'UNRESOLVED',scopesInspected:[],declarationCount:0,declarations:[]
+      }),
       fixtureStateCapture:{
        status:sourceContext?.fixtureStateCapture?.status||'SOURCE_IDENTIFIERS_ONLY',
        runtimeValuesCaptured:false,
@@ -971,6 +974,13 @@ function createDiagnosticTest(register,options={}){
      inputData:{
       scenarioName:context.name,testName:context.name,testFile:context.file,sourceLine:context.line,
       sourceContext,
+      fixtureDeclarationInventory:snapshot(sourceContext?.fixtureDeclarationInventory||{
+       status:'UNRESOLVED',scopesInspected:[],declarationCount:0,declarations:[]
+      }),
+      fixtureDeclarations:snapshot(sourceContext?.fixtureDeclarations||[]),
+      moduleFixtureDeclarations:snapshot(sourceContext?.moduleFixtureDeclarations||[]),
+      suiteFixtureDeclarations:snapshot(sourceContext?.suiteFixtureDeclarations||[]),
+      callInputEvidence:snapshot(sourceContext?.testBodyEvidence?.callInputEvidence||[]),
       suitePath:snapshot(sourceContext?.suitePath||[]),
       setupHookDeclarations:snapshot(sourceContext?.setupHookDeclarations||[]),
       setupHookFixtureDeclarations:snapshot(sourceContext?.setupHookFixtureDeclarations||[]),
