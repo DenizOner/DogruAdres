@@ -123,7 +123,7 @@ Privileged trust boundary:
 - `pull_request_target` yalnız `github.workflow_sha` ile protected main kaynağını checkout eder ve checkout SHA'sını doğrular.
 - PR HEAD checkout edilmez, dependency kurulmaz, build/test/import/execute edilmez.
 - User-controlled comment/event content only parsed as data by trusted JS, never interpolated into shell.
-- Permissions are limited to repository contents read, PR/issues comments, and checks/statuses/actions read.
+- Permissions are limited to repository contents read, PR/issues comments, read access to CI checks/statuses/actions, and checks write solely to publish/update the single exact-HEAD PR Quality check-run.
 - The two narrow `zizmor: ignore[dangerous-triggers]` suppressions apply only to reviewed `pull_request_target` and `issue_comment` triggers. There is no workflow-wide suppression. Unused `workflow_run` processing is intentionally absent.
 
 ## 7. Required checks versus optional provider services

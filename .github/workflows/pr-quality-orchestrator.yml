@@ -21,7 +21,7 @@ permissions:
   contents: read
   pull-requests: write
   issues: write
-  checks: read
+  checks: write
   statuses: read
   actions: read
 
@@ -52,7 +52,7 @@ jobs:
       contents: read
       pull-requests: write
       issues: write
-      checks: read
+      checks: write
       statuses: read
       actions: read
     steps:
