@@ -154,9 +154,9 @@ function findDiagnosticContextHelpers(masked) {
     const body = masked.slice(bodyOpen + 1, bodyClose);
     const completeContext = /\breportTestContext\s*\(/.test(body) &&
       /\binitialState\s*:/.test(body) &&
-      /\binputData\s*:/.test(body) &&
+      /\binputData\s*(?::|,|})/.test(body) &&
       /\b(?:intermediateGateResults|gateResults)\s*:/.test(body) &&
-      /\bexpected\s*:/.test(body) &&
+      /\bexpected\s*(?::|,|})/.test(body) &&
       /\bactual\s*:/.test(body);
     if (completeContext) helpers.add(name);
   }
