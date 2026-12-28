@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
-import { expect } from "bun:test";
-import { test, reportTestContext } from "./bun-test.mjs";
+import { expect, test, reportTestContext } from "./bun-test.mjs";
 
-test("Bun native JUnit reports individual cases into the common JSONL stream", (t) => {
+const firstTestName = "Bun shared adapter records a real testcase identity and matcher gates";
+
+test(firstTestName, (t) => {
   reportTestContext(t, {
     initialState: { fixture: "synthetic Bun test process", services: "none" },
     inputData: { matcher: "toBe", actual: 42, expected: 42 },
@@ -12,10 +13,43 @@ test("Bun native JUnit reports individual cases into the common JSONL stream", (
   });
   const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
   expect(output).toBeDefined();
-  expect(readFileSync(output, "utf8")).toContain("TEST_CONTEXT");
-  expect(readFileSync(output, "utf8")).toContain("TEST_CASE_START")
-  expect(readFileSync(output, "utf8")).toContain("TEST_CASE_END");
+
+  const records = readFileSync(output, "utf8").split(/\r?\n/)
+    .filter(Boolean).map((line) => JSON.parse(line));
+
+  const start = records.find((record) =>
+    record.event === "TEST_CASE_START" && record.testName === firstTestName
+  );
+  expect(start).toBeDefined();
+  expect(start.testFile).toContain("diagnostics.bun.test.tsx");
+
   expect(42).toBe(42);
-  const matcherRecords = readFileSync(output, "utf8");
-  expect(matcherRecords).toContain("assertion:toBe");
+
+  const matcherGate = readFileSync(output, "utf8").split(/\r?\n/)
+    .filter(Boolean).map((line) => JSON.parse(line))
+    .find((record) =>
+      record.event === "GATE_RESULT" &&
+      record.gate === "assertion:toBe" &&
+      record.testName === firstTestName
+    );
+  expect(matcherGate).toBeDefined();
+  expect(matcherGate.status).toBe("PASS");
+});
+
+test("Bun shared adapter writes the completed testcase after its callback returns", (t) => {
+  reportTestContext(t, {
+    initialState: { fixture: "previous Bun testcase completed" },
+    inputData: { priorTest: firstTestName },
+    intermediateGateResults: [],
+    expected: { previousTestStatus: "PASS" },
+    actual: { status: "RUNNING" }
+  });
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  const records = readFileSync(output, "utf8").split(/\r?\n/)
+    .filter(Boolean).map((line) => JSON.parse(line));
+  const completed = records.find((record) =>
+    record.event === "TEST_CASE_PASS" && record.testName === firstTestName
+  );
+  expect(completed).toBeDefined();
+  expect(completed.status).toBe("PASS");
 });

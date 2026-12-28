@@ -1,13 +1,28 @@
 import { test as bunTest, describe, it as bunIt, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import diagnostics from './diagnostics.cjs';
 
-const resolveTestFile = () => {
-  try {
-    return expect.getState?.().testPath || process.env.DA_TEST_FILE || null;
-  } catch {
-    return process.env.DA_TEST_FILE || null;
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+
+function resolveTestFile() {
+  if (process.env.DA_TEST_FILE) return resolve(process.env.DA_TEST_FILE);
+
+  // Bun 1.4.2 does not expose the running TestContext from its ordinary
+  // beforeEach/afterEach hooks. At registration time the caller frame is the
+  // source test file, so use that stable callsite instead of Jest-only state.
+  const stack = String(new Error().stack || '').split('\n');
+  for (const line of stack) {
+    if (/bun-test\.mjs|diagnostics\.cjs/.test(line)) continue;
+    const match = line.match(/(file:\/\/\/[^)\s]+?\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+/i);
+    if (match) {
+      try { return resolve(fileURLToPath(match[1])); } catch { /* try a plain path below */ }
+    }
+    const plain = line.match(/((?:[A-Za-z]:)?[\\/][^)\s]+?\.(?:test|spec)\.[cm]?[jt]sx?):\d+:\d+/i);
+    if (plain) return resolve(plain[1]);
   }
-};
+  return null;
+}
 
 export const test = diagnostics.createDiagnosticTest(bunTest, {
   runner: 'bun:test',

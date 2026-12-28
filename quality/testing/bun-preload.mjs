@@ -1,39 +1,33 @@
-import { beforeEach, afterEach, expect } from 'bun:test';
-import { createHash } from 'node:crypto';
+import { expect } from 'bun:test';
 import diagnostics from './diagnostics.cjs';
 
-// Bun 1.4.2 provides beforeEach/afterEach and expect.getState(). Its
-// aroundEach export was introduced later, so this adapter deliberately uses
-// the older stable hook API for the pinned CI runtime.
-const activeTests = new Map();
+// Capture the actual Bun runtime once. Test-level start/finish records are
+// emitted by bun-test.mjs; legacy native Bun tests are reconciled from JUnit.
+const bunRuntime = diagnostics.runtimeSnapshot();
+diagnostics.appendRecord('BUN_RUNTIME_START', {
+  runtime: bunRuntime,
+  supportedHooks: ['beforeEach', 'afterEach'],
+  perTestAdapter: 'createDiagnosticTest'
+}, { runner: 'bun:test' });
 
-function currentTestState() {
+// Associate assertion records with the AsyncLocalStorage context installed by
+// createDiagnosticTest(). Native legacy tests without the shared adapter keep
+// null test identity here; their case identity is restored from JUnit later.
+function currentContext() {
   try {
-    return typeof expect.getState === 'function' ? expect.getState() : {};
+    return diagnostics.currentTestContext?.() || {};
   } catch {
     return {};
   }
 }
 
-function currentTestIdentity(state) {
-  const testName = state.currentTestName || 'unnamed Bun test';
-  const testFile = state.testPath || null;
-  const identity = createHash('sha256')
-    .update(String(testFile || 'unknown-file'))
-    .update('\0')
-    .update(String(testName))
-    .digest('hex');
-  return { identity, testId: identity, testName, testFile };
-}
-
 function appendAssertionRecord(event, method, expected, actual, started, error = null) {
-  const state = currentTestState();
-  const identity = currentTestIdentity(state);
+  const context = currentContext();
   const fields = {
     runner: 'bun:test',
-    testId: identity.testId,
-    testName: identity.testName,
-    testFile: identity.testFile,
+    testId: context.id || null,
+    testName: context.name || null,
+    testFile: context.file || null,
     method,
     expected,
     actual,
@@ -43,84 +37,6 @@ function appendAssertionRecord(event, method, expected, actual, started, error =
   diagnostics.appendRecord(event, fields, { runner: 'bun:test' });
 }
 
-beforeEach(() => {
-  const state = currentTestState();
-  const identity = currentTestIdentity(state);
-  const initialState = diagnostics.runtimeSnapshot();
-  const inputData = {
-    testName: identity.testName,
-    testFile: identity.testFile,
-    assertionCallsAtStart: state.assertionCalls ?? 0,
-    expectedAssertionsNumber: state.expectedAssertionsNumber ?? null
-  };
-  const record = {
-    ...identity,
-    initialState,
-    inputData,
-    startedAt: Date.now()
-  };
-  activeTests.set(identity.identity, record);
-
-  diagnostics.appendRecord('TEST_CONTEXT_AUTO', {
-    testId: identity.testId,
-    testName: identity.testName,
-    testFile: identity.testFile,
-    initialState,
-    inputData,
-    intermediateGateResults: [],
-    expected: { status: 'PASS' },
-    actual: { status: 'RUNNING' }
-  }, { runner: 'bun:test' });
-
-  diagnostics.appendRecord('TEST_CASE_START', {
-    testId: identity.testId,
-    testName: identity.testName,
-    testFile: identity.testFile,
-    initialState,
-    inputData,
-    intermediateGateResults: [],
-    expected: { status: 'PASS' },
-    actual: { status: 'RUNNING' }
-  }, { runner: 'bun:test' });
-});
-
-afterEach(() => {
-  const state = currentTestState();
-  const identity = currentTestIdentity(state);
-  const record = activeTests.get(identity.identity);
-  const startedAt = record?.startedAt ?? Date.now();
-  const actual = {
-    lifecycle: 'afterEach-completed',
-    assertionCalls: state.assertionCalls ?? null,
-    expectedAssertionsNumber: state.expectedAssertionsNumber ?? null,
-    isExpectingAssertions: state.isExpectingAssertions ?? null
-  };
-  diagnostics.appendRecord('TEST_CASE_END', {
-    testId: identity.testId,
-    testName: identity.testName,
-    testFile: identity.testFile,
-    status: 'COMPLETED',
-    durationMs: Date.now() - startedAt,
-    initialState: record?.initialState ?? diagnostics.runtimeSnapshot(),
-    inputData: record?.inputData ?? {
-      testName: identity.testName,
-      testFile: identity.testFile
-    },
-    intermediateGateResults: [{
-      gate: 'bun-afterEach-lifecycle',
-      expected: { lifecycle: 'afterEach-completed' },
-      actual,
-      status: 'PASS'
-    }],
-    expected: { lifecycle: 'afterEach-completed' },
-    actual
-  }, { runner: 'bun:test' });
-  activeTests.delete(identity.identity);
-});
-
-// Bun's expect implementation exposes its matcher methods on the returned
-// expectation object's prototype. Patch that prototype once, preserving the
-// native assertion semantics and reporting every matcher as a structured gate.
 const patched = new WeakSet();
 
 function instrumentMatchers(sample, depth = 0) {
@@ -138,6 +54,7 @@ function instrumentMatchers(sample, depth = 0) {
     Object.defineProperty(prototype, name, {
       ...descriptor,
       value: function (...args) {
+        const context = currentContext();
         const actual = this.actual ?? this.received ?? this.sample ?? null;
         const expected = args.length ? args[0] : null;
         const started = Date.now();
@@ -151,9 +68,9 @@ function instrumentMatchers(sample, depth = 0) {
             status: 'PASS',
             expected,
             actual,
-            testId: currentTestIdentity(currentTestState()).testId,
-            testName: currentTestIdentity(currentTestState()).testName,
-            testFile: currentTestIdentity(currentTestState()).testFile
+            testId: context.id || null,
+            testName: context.name || null,
+            testFile: context.file || null
           }, { runner: 'bun:test' });
           return value;
         };
@@ -168,9 +85,9 @@ function instrumentMatchers(sample, depth = 0) {
             expected: serialized.expected ?? expected,
             actual: serialized.actual ?? actual,
             error: serialized,
-            testId: currentTestIdentity(currentTestState()).testId,
-            testName: currentTestIdentity(currentTestState()).testName,
-            testFile: currentTestIdentity(currentTestState()).testFile
+            testId: context.id || null,
+            testName: context.name || null,
+            testFile: context.file || null
           }, { runner: 'bun:test' });
           throw error;
         };

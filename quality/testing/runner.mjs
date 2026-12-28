@@ -38,7 +38,7 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
  let junitError=null;
  if(junit){
   if(!existsSync(junitFile)){junitError=new Error('Bun did not produce the expected JUnit report.');d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(junitError)});}
-  else try{const cases=recordJUnit(readFileSync(junitFile,'utf8'),{command:label});if(!cases.length){junitError=new Error('Bun JUnit report contains no testcase records.');d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(junitError)});}}
+  else try{const cases=recordJUnit(readFileSync(junitFile,'utf8'),{command:label,diagnosticsFile:outputFile});if(!cases.length){junitError=new Error('Bun JUnit report contains no testcase records.');d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(junitError)});}}
   catch(e){junitError=e;d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(e)});}
  }
  const finalCode=code===0&&junitError?1:code;
