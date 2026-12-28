@@ -89,7 +89,7 @@ def report_test_context(test_case,*,initial_state=None,input_data=None,gate_resu
  for name,value in previous_input.items():
   if name not in input_payload and name not in {"observedGateInputs","observedGateInputsTotal","observedGateInputsOmitted"}:input_payload[name]=value
  payload={"testName":getattr(test_case,"id",lambda:None)(),
-  "scenario":{"name":getattr(test_case,"id",lambda:None)(),"source":"explicit-unittest-test-context","sourceContext":source_context},
+  "scenario":{"name":getattr(test_case,"id",lambda:None)(),"source":(context or {}).get("captureSource","explicit-unittest-test-context"),"declarationMode":(context or {}).get("declarationMode"),"sourceContext":source_context},
   "sourceContext":source_context,"initialState":{**previous_initial,**initial_payload,"sourceContext":source_context},
   "inputData":input_payload,"intermediateGateResults":gate_results or previous.get("intermediateGateResults") or[],
   "expected":expected,"actual":actual,"context":context,
@@ -195,6 +195,31 @@ def _ensure_test_context(test_case, test_file=None, capture_phase="FIRST_ASSERTI
     _append("TEST_FIXTURE_SNAPSHOT",{"scenario":existing.get("scenario"),"sourceContext":source_context,"testName":existing.get("testName"),
      "capturePhase":capture_phase,"initialState":initial_state,"inputData":input_data,
      "intermediateGateResults":existing.get("intermediateGateResults",[]),"expected":existing.get("expected"),"actual":existing.get("actual")})
+    if not existing.get("adapterContextDeclared"):
+        report_test_context(
+            test_case,
+            initial_state=initial_state,
+            input_data={
+                **input_data,
+                "scenarioDeclaration": {
+                    "mode": "ADAPTER_GENERATED_EXPLICIT",
+                    "capturePhase": capture_phase,
+                },
+            },
+            gate_results=existing.get("intermediateGateResults") or [],
+            expected={"status": "PASS", "source": "unittest-test-completion-contract"},
+            actual={"status": "RUNNING", "phase": capture_phase},
+            context={
+                "declarationMode": "ADAPTER_GENERATED_EXPLICIT",
+                "captureSource": "shared-unittest-adapter-explicit-declaration",
+                "capturePhase": capture_phase,
+            },
+        )
+        existing = _CONTEXT.get(key) or existing
+        existing["adapterContextDeclared"] = True
+        # Preserve this entry snapshot but allow terminal status aggregation later.
+        existing["expectedDeclared"] = False
+        existing["actualDeclared"] = False
     return existing
 
 def _build_scenario_report(fields):

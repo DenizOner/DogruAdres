@@ -763,6 +763,15 @@ test('shared terminal adapter emits a complete scenario report for each testcase
     record.testName === 'synthetic complete scenario report'
   );
   assert.ok(report);
+  const contextDeclaration = records.findLast(record =>
+    record.event === 'TEST_CONTEXT' &&
+    record.testName === 'synthetic complete scenario report'
+  );
+  assert.ok(contextDeclaration, 'the shared adapter emits an explicit TEST_CONTEXT declaration');
+  for (const field of ['scenario', 'initialState', 'inputData', 'intermediateGateResults', 'expected', 'actual']) {
+    assert.ok(contextDeclaration[field] !== null && contextDeclaration[field] !== undefined, field + ' must be populated');
+  }
+  assert.equal(contextDeclaration.context.declarationMode, 'ADAPTER_GENERATED_EXPLICIT');
   assert.equal(report.scenarioReportSchema, 'da-test-scenario-report-v1');
   assert.equal(report.reportStatus, 'COMPLETE');
   assert.deepEqual(report.reportMissingSections, []);

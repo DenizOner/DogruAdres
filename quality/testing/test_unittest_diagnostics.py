@@ -119,6 +119,15 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(terminal["inputData"]["testFixture"]["business_input"]["id"], "synthetic-no-assertion-input")
         self.assertEqual(terminal["sourceContext"]["testFile"], __file__)
 
+        adapter_context = next(
+            fields for event, fields in records
+            if event == "TEST_CONTEXT"
+            and (fields.get("context") or {}).get("declarationMode") == "ADAPTER_GENERATED_EXPLICIT"
+        )
+        for field in ("scenario", "initialState", "inputData", "intermediateGateResults", "expected", "actual"):
+            self.assertIsNotNone(adapter_context.get(field), field)
+        self.assertEqual(adapter_context["scenario"]["source"], "shared-unittest-adapter-explicit-declaration")
+
         scenario_report = next(fields for event, fields in records if event == "TEST_SCENARIO_REPORT")
         self.assertEqual(scenario_report["scenarioReportSchema"], "da-test-scenario-report-v1")
         self.assertEqual(scenario_report["reportStatus"], "COMPLETE")

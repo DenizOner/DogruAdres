@@ -1388,6 +1388,33 @@ function createDiagnosticTest(register,options={}){
      actual:{status:'RUNNING'}
     };
     context.automaticContext=automaticContext;
+    reportAutomaticTestContext(testName,{
+     testFile,
+     registrationLine:testLine,
+     capturePhase:'test-callback-entry-before-user-code',
+     captureSource:'shared-js-adapter-explicit-declaration',
+     fixtureBindings:{},
+     outerFixtureBindings:{},
+     localSetupBindings:{},
+     callbackParameters:{
+      values:snapshot(callbackArgs),
+      argumentCount:callbackArgs.length,
+      parameterizedCaseIndex
+     },
+     intermediateGateResults:[],
+     expected:automaticContext.expected,
+     actual:{status:'RUNNING',phase:'TEST_CALLBACK_ENTRY'},
+     context:{
+      declarationMode:'ADAPTER_GENERATED_EXPLICIT',
+      captureSource:'shared-js-test-adapter',
+      capturePhase:'test-callback-entry-before-user-code'
+     }
+    });
+    // This entry declaration must not freeze RUNNING as the terminal outcome.
+    context.fixtureStateDeclared=false;
+    context.inputDataDeclared=false;
+    context.expectedDeclared=false;
+    context.actualDeclared=false;
     appendRecord('TEST_CONTEXT_AUTO',automaticContext,options);
     appendRecord('TEST_CASE_START',{...automaticContext},options);
     try{

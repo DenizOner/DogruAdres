@@ -81,3 +81,9 @@ Parola, token, API key, authorization, cookie, credential, secret, DSN ve bağla
 ### Adapter self-tests
 
 Foundation runs the Node reporter/serializer/contract tests, Python unittest assertion and redaction tests, and a Bun JUnit + matcher test. These are separate from the product suites so a diagnostics adapter regression fails the same required CI job.
+
+## Adaptörlerin açık ve eksiksiz senaryo bildirimi
+
+Her test vakası çalıştırılmadan önce ortak adaptör tarafından ayrıca bir `TEST_CONTEXT` kaydı yayımlanır. Kayıt altı zorunlu bölümü içerir: `scenario`, `initialState`, `inputData`, `intermediateGateResults`, `expected` ve `actual`. JavaScript/TypeScript için bu bildirim test callback'i başlamadan, Python `unittest` için `setUp` tamamlandıktan sonra gerçek fixture snapshot'ıyla, tekil kabul komutları için child process başlatılmadan önce yazılır. Test bitimindeki gerçek gate'ler ve sonuçlar terminal kayıtlarda ayrıca tutulur; başlangıç anındaki `RUNNING` durumu nihai sonuç gibi kullanılmaz.
+
+`explicitScenarioContextCoveragePercent` ve `completeDeclaredContextCoveragePercent` bütün takip edilen vakalarda adaptörün yayımladığı altı bölümlü açık bildirimi sayar. Kaynak dosyada geliştiricinin elle yazdığı bildirimler ayrı metriklerde tutulur: `sourceExplicitScenarioContextCoveragePercent` ve `sourceDeclaredCompleteContextCoveragePercent`. Böylece otomatik adaptör bildirimi, elle yazılmış kaynak bildirimi varmış gibi gösterilmez. CI, açık ve eksiksiz adaptör bildirimi oranlarının %100 olmasını ve eksik vaka sayısının sıfır olmasını zorunlu kılar.

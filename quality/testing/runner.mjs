@@ -73,6 +73,28 @@ if(contextTarget||contextRunner) {
  env.DA_TEST_RUNNER=contextRunner||env.DA_TEST_RUNNER;
  for(const key of ['DA_TEST_CASE_ID','DA_TEST_CASE_NAME','DA_TEST_CASE_FILE','DA_TEST_RUNNER'])process.env[key]=env[key];
 }
+const standaloneContextTarget=Boolean(contextTarget&&['node:script','bun:script','semgrep:test','ast-grep:test'].includes(contextRunner));
+if(standaloneContextTarget){
+ const scenarioContext=d.createTestContext({
+  id:process.env.DA_TEST_CASE_ID,
+  name:targetName,
+  file:targetFile,
+  runner:contextRunner
+ });
+ d.reportTestContext(scenarioContext,{
+  scenario:{name:targetName,source:'command-wrapper-explicit-context',file:targetFile},
+  initialState:{...d.runtimeSnapshot(),captureSource:'command-wrapper-before-child-process'},
+  inputData:{cwd:process.cwd(),command:[executable,...safeArgs(finalArgs)].join(' '),arguments:safeArgs(args),argumentCount:args.length},
+  intermediateGateResults:[],
+  expected:{exitCode:0,source:'command-exit-contract'},
+  actual:{status:'RUNNING',phase:'CHILD_PROCESS_START'},
+  context:{
+   "declarationMode":"ADAPTER_GENERATED_EXPLICIT",
+   "captureSource":"command-wrapper",
+   "capturePhase":"before-child-process"
+  }
+ });
+}
 const started=Date.now(),label=[executable,...safeArgs(finalArgs)].join(' ');
 d.appendRecord('RUN_START',{runId,command:label,rawArguments:safeArgs(args),initialState:d.runtimeSnapshot(),inputData:{cwd:process.cwd(),argumentCount:args.length}});
 const child=spawn(executable,finalArgs,{cwd:process.cwd(),env,stdio:['inherit','pipe','pipe'],windowsHide:true});

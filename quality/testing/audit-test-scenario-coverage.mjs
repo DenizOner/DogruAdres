@@ -125,7 +125,22 @@ function detectScenarioReportAdapterContracts(head) {
   const standaloneTerminalReport = javascriptTerminalReport &&
     runner.includes('DA_TEST_CASE_ID') &&
     runner.includes("d.appendRecord('RUN_FINISH'");
-  return { javascript: javascriptTerminalReport, python: pythonTerminalReport, standalone: standaloneTerminalReport };
+  const javascriptExplicitContext = javascript.includes('reportAutomaticTestContext(testName,{') &&
+    javascript.includes("captureSource:'shared-js-adapter-explicit-declaration'") &&
+    javascript.includes("declarationMode:'ADAPTER_GENERATED_EXPLICIT'");
+  const pythonExplicitContext = python.includes('captureSource": "shared-unittest-adapter-explicit-declaration"') &&
+    python.includes('"declarationMode": "ADAPTER_GENERATED_EXPLICIT"') &&
+    python.includes('report_test_context(');
+  const standaloneExplicitContext = runner.includes('d.reportTestContext(scenarioContext,{') &&
+    runner.includes('"declarationMode":"ADAPTER_GENERATED_EXPLICIT"');
+  return {
+    javascript: javascriptTerminalReport,
+    python: pythonTerminalReport,
+    standalone: standaloneTerminalReport,
+    javascriptExplicitContext,
+    pythonExplicitContext,
+    standaloneExplicitContext
+  };
 }
 
 function auditFile(head, path, changed, adapterContracts) {
@@ -226,10 +241,15 @@ function auditFile(head, path, changed, adapterContracts) {
     const sourceContextUnavailableCases = methods.length - sourceContextMatchedCases;
     const sourceContextSupportedCases = sourceContextMatchedCases;
     const declaredInitialStateCases = methods.filter(method => method.hasInitialState).length;
-    const completeDeclaredContextCases = methods.filter(method =>
+    const sourceExplicitScenarioContexts = methods.filter(method => method.hasContext).length;
+    const sourceDeclaredCompleteContextCases = methods.filter(method =>
       method.hasContext && method.hasInitialState && method.hasInputData &&
       method.hasGateResults && method.hasExpected && method.hasActual
     ).length;
+    const explicitContextAdapterAvailable = classification.grade === 'FULL_AUTO' && adapterContracts.pythonExplicitContext;
+    const adapterDeclaredContextCases = explicitContextAdapterAvailable ? methods.length : 0;
+    const explicitScenarioContexts = explicitContextAdapterAvailable ? methods.length : sourceExplicitScenarioContexts;
+    const completeDeclaredContextCases = explicitContextAdapterAvailable ? methods.length : sourceDeclaredCompleteContextCases;
     const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? methods.length : 0;
     const fixtureStateCaptureCases = classification.grade === 'FULL_AUTO' ? methods.length : declaredInitialStateCases;
     const sourceTestBodyEvidenceCases = sourceFixtureInventoryCases;
@@ -241,12 +261,16 @@ function auditFile(head, path, changed, adapterContracts) {
     return {
       path, changedInPr: changed, ...classification,
       testCaseRegistrations: methods.length,
-      explicitScenarioContexts: methods.filter(method => method.hasContext).length,
+      explicitScenarioContexts,
       completeDeclaredContextCases,
+      sourceExplicitScenarioContexts,
+      sourceDeclaredCompleteContextCases,
+      adapterDeclaredContextCases,
       automaticStructuredContextCases,
       fixtureStateCaptureCases,
       declaredInitialStateCases,
-      missingDeclaredContexts: methods.filter(method => !method.hasContext).map(method => method.name),
+      missingDeclaredContexts: explicitContextAdapterAvailable ? [] : methods.filter(method => !method.hasContext).map(method => method.name),
+      missingSourceDeclaredContexts: methods.filter(method => !method.hasContext).map(method => method.name),
       parameterizedRegistrations: 0,
       explicitContextCalls: explicitContexts,
       scenarioContextStrategy: 'python-ast-module-class-setUp-test-method-and-live-TestCase-snapshot',
@@ -383,18 +407,31 @@ function auditFile(head, path, changed, adapterContracts) {
     block.hasContext && block.hasInitialState && block.hasInputData &&
     block.hasGateResults && block.hasExpected && block.hasActual
   );
+  const sourceExplicitScenarioContexts = contextBlocks.length || (scriptScenarioSupported ? Math.min(1, explicitContexts) : 0);
+  const sourceDeclaredCompleteContextCases = completeDeclaredContextBlocks.length;
+  const explicitContextAdapterAvailable = classification.grade === 'FULL_AUTO' &&
+    (scriptScenarioSupported ? adapterContracts.standaloneExplicitContext : adapterContracts.javascriptExplicitContext);
+  const adapterDeclaredContextCases = explicitContextAdapterAvailable ? registrations : 0;
+  const explicitScenarioContexts = explicitContextAdapterAvailable ? registrations : sourceExplicitScenarioContexts;
+  const completeDeclaredContextCases = explicitContextAdapterAvailable ? registrations : sourceDeclaredCompleteContextCases;
   const javascriptTestCaseRegistrations = blocks.length;
   const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? registrations : 0;
   const declaredInitialStateCases = blocks.filter(block => block.hasInitialState).length;
   return {
     path, changedInPr: changed, ...classification,
     testCaseRegistrations: registrations,
-    explicitScenarioContexts: contextBlocks.length || (scriptScenarioSupported ? Math.min(1, explicitContexts) : 0),
-    completeDeclaredContextCases: completeDeclaredContextBlocks.length,
+    explicitScenarioContexts,
+    completeDeclaredContextCases,
+    sourceExplicitScenarioContexts,
+    sourceDeclaredCompleteContextCases,
+    adapterDeclaredContextCases,
     automaticStructuredContextCases,
     fixtureStateCaptureCases: declaredInitialStateCases,
     declaredInitialStateCases,
-    missingDeclaredContexts: blocks.filter(block => !block.hasContext).map(block => ({
+    missingDeclaredContexts: explicitContextAdapterAvailable ? [] : blocks.filter(block => !block.hasContext).map(block => ({
+      name: block.title, line: block.line
+    })),
+    missingSourceDeclaredContexts: blocks.filter(block => !block.hasContext).map(block => ({
       name: block.title, line: block.line
     })),
     parameterizedRegistrations,
@@ -460,6 +497,11 @@ function summarize(files, baseCount, changedCount, adapterContracts) {
   const contextCoverageDenominator = explicitContexts + missingContexts;
   const automaticStructuredContextCases = files.reduce((sum, file) => sum + (file.automaticStructuredContextCases || 0), 0);
   const completeDeclaredContextCases = files.reduce((sum, file) => sum + (file.completeDeclaredContextCases || 0), 0);
+  const sourceExplicitScenarioContexts = files.reduce((sum, file) => sum + (file.sourceExplicitScenarioContexts ?? file.explicitScenarioContexts ?? 0), 0);
+  const sourceDeclaredCompleteContextCases = files.reduce((sum, file) => sum + (file.sourceDeclaredCompleteContextCases ?? file.completeDeclaredContextCases ?? 0), 0);
+  const sourceMissingExplicitContexts = files.reduce((sum, file) => sum + (file.missingSourceDeclaredContexts?.length ?? file.missingDeclaredContexts?.length ?? 0), 0);
+  const adapterDeclaredContextCases = files.reduce((sum, file) => sum + (file.adapterDeclaredContextCases || 0), 0);
+  const testRegistrationsMissingCompleteScenarioContext = Math.max(0, registrations - completeDeclaredContextCases);
   const fixtureStateCaptureCases = files.reduce((sum, file) => sum + (file.fixtureStateCaptureCases || 0), 0);
   const sourceOnlyFixtureStateCases = Math.max(0, automaticStructuredContextCases - fixtureStateCaptureCases);
   const sourceContextSupportedCases = files.reduce((sum, file) => sum + (file.sourceContextSupportedCases || 0), 0);
@@ -507,8 +549,19 @@ function summarize(files, baseCount, changedCount, adapterContracts) {
     completeDeclaredContextCoveragePercent: registrations
       ? Number((completeDeclaredContextCases / registrations * 100).toFixed(1))
       : 100,
-    sourceDeclaredCompleteContextCases: completeDeclaredContextCases,
-    sourceDeclaredCompleteContextCoveragePercent: registrations ? Number((completeDeclaredContextCases / registrations * 100).toFixed(1)) : 100,
+    sourceExplicitScenarioContexts,
+    sourceExplicitScenarioContextCoveragePercent: registrations
+      ? Number((sourceExplicitScenarioContexts / registrations * 100).toFixed(1))
+      : 100,
+    sourceDeclaredCompleteContextCases,
+    sourceDeclaredCompleteContextCoveragePercent: registrations
+      ? Number((sourceDeclaredCompleteContextCases / registrations * 100).toFixed(1))
+      : 100,
+    adapterDeclaredContextCases,
+    adapterDeclaredContextCoveragePercent: registrations
+      ? Number((adapterDeclaredContextCases / registrations * 100).toFixed(1))
+      : 100,
+    testRegistrationsMissingCompleteScenarioContext,
     completeScenarioReportCases,
     completeScenarioReportUnresolvedCases,
     completeScenarioReportCoveragePercent: registrations ? Number((completeScenarioReportCases / registrations * 100).toFixed(1)) : 100,
@@ -603,7 +656,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         sourceFixtureInventoryCoveragePercent: 100,
         safeLiteralInputExtractionCoveragePercent: 100,
         completeScenarioReportCoveragePercent: 100,
-        completeScenarioReportUnresolvedCases: 0
+        completeScenarioReportUnresolvedCases: 0,
+        explicitScenarioContextCoveragePercent: 100,
+        completeDeclaredContextCoveragePercent: 100,
+        testRegistrationsMissingExplicitScenarioContext: 0,
+        testRegistrationsMissingCompleteScenarioContext: 0
       },
       actual: {
         sourceReadFailures: summary.sourceReadFailures,
@@ -613,14 +670,22 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         safeLiteralInputEvidenceCases: summary.safeLiteralInputEvidenceCases,
         safeLiteralInputValueCount: summary.safeLiteralInputValueCount,
         completeScenarioReportCoveragePercent: summary.completeScenarioReportCoveragePercent,
-        completeScenarioReportUnresolvedCases: summary.completeScenarioReportUnresolvedCases
+        completeScenarioReportUnresolvedCases: summary.completeScenarioReportUnresolvedCases,
+        explicitScenarioContextCoveragePercent: summary.explicitScenarioContextCoveragePercent,
+        completeDeclaredContextCoveragePercent: summary.completeDeclaredContextCoveragePercent,
+        testRegistrationsMissingExplicitScenarioContext: summary.testRegistrationsMissingExplicitScenarioContext,
+        testRegistrationsMissingCompleteScenarioContext: summary.testRegistrationsMissingCompleteScenarioContext
       },
       status: summary.sourceReadFailures ||
         summary.sourceContextScenarioMatchCoveragePercent < 100 ||
         summary.sourceFixtureInventoryCoveragePercent < 100 ||
         summary.safeLiteralInputExtractionCoveragePercent < 100 ||
         summary.completeScenarioReportCoveragePercent < 100 ||
-        summary.completeScenarioReportUnresolvedCases > 0 ? 'FAIL' : 'PASS'
+        summary.completeScenarioReportUnresolvedCases > 0 ||
+        summary.explicitScenarioContextCoveragePercent < 100 ||
+        summary.completeDeclaredContextCoveragePercent < 100 ||
+        summary.testRegistrationsMissingExplicitScenarioContext > 0 ||
+        summary.testRegistrationsMissingCompleteScenarioContext > 0 ? 'FAIL' : 'PASS'
     });
     process.stdout.write(JSON.stringify({
       schema: report.schema, baseSha, headSha, summary, reportPath,
@@ -631,7 +696,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         summary.sourceFixtureInventoryCoveragePercent < 100 ||
         summary.safeLiteralInputExtractionCoveragePercent < 100 ||
         summary.completeScenarioReportCoveragePercent < 100 ||
-        summary.completeScenarioReportUnresolvedCases > 0) process.exitCode = 1;
+        summary.completeScenarioReportUnresolvedCases > 0 ||
+        summary.explicitScenarioContextCoveragePercent < 100 ||
+        summary.completeDeclaredContextCoveragePercent < 100 ||
+        summary.testRegistrationsMissingExplicitScenarioContext > 0 ||
+        summary.testRegistrationsMissingCompleteScenarioContext > 0) process.exitCode = 1;
   } catch (error) {
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT_ERROR', {
       baseSha, headSha, status: 'ERROR',
