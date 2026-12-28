@@ -1374,9 +1374,7 @@ export function evaluateStage(s, stage, assessment) {
   const reconciliation = stage === 'pre-review' && mode === 'reconcile'
   for (const item of inventory.items) {
     const entry = byKey.get(item.key)
-    if (item.automaticDisposition) {
-      if (item.automaticDisposition) continue
-    }
+    if (item.automaticDisposition) continue
     const waiting = entry?.status === 'awaiting-independent-confirmation'
     if (waiting) awaiting++
     fail(!!entry && (entry.version === undefined || entry.version === item.version) && allowed.includes(entry.status) &&
