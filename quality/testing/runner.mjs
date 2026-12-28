@@ -27,13 +27,22 @@ if(name==='python'||name==='python3')env.DA_TEST_RUNNER='python:unittest';
 // Give the whole command a deterministic synthetic testcase identity so
 // preloaded assert/matcher gates retain their script, scenario and input link.
 function scriptTarget(items) {
- const ignored=new Set(['--test','--check','-c','-e','--eval','--version','-v','--help','-h','--inspect','--inspect-brk','--import','--preload']);
- return items.find(item=>!ignored.has(String(item))&&!String(item).startsWith('-')&&/\\.(?:mjs|cjs|js|tsx?|jsx?)$/i.test(String(item)))||null;
+ const argsToSkip=new Set(['--import','--preload','--require','-r','--loader','--conditions','--inspect-port','--watch-path']);
+ const ignored=new Set(['--test','--check','-c','-e','--eval','--version','-v','--help','-h','--inspect','--inspect-brk']);
+ if(items.some(item=>ignored.has(String(item))))return null;
+ for(let index=0;index<items.length;index++){
+  const value=String(items[index]);
+  if(argsToSkip.has(value)){index++;continue;}
+  if([...argsToSkip].some(flag=>value.startsWith(flag+'=')))continue;
+  if(!value.startsWith('-')&&/\.(?:mjs|cjs|js|tsx?|jsx?)$/i.test(value))return value;
+ }
+ return null;
 }
 let contextTarget=null,contextRunner=null;
 if(name==='node'&&!args.includes('--test'))contextTarget=scriptTarget(args);
 else if(name==='bun'&&args[0]==='test')contextTarget=scriptTarget(args.slice(1));
-else if(name==='bun'&&!(args[0]==='run'&&args[1]==='jest'))contextTarget=scriptTarget(args);
+else if(name==='bun'&&args[0]==='run'&&args[1]!=='jest')contextTarget=scriptTarget(args.slice(1));
+else if(name==='bun'&&args[0]&&/\.(?:mjs|cjs|js|tsx?|jsx?)$/i.test(String(args[0])))contextTarget=scriptTarget(args);
 if(name==='node'&&contextTarget&&!args.some(x=>String(x).startsWith('--import'))) {
  const preload=join(dirname(fileURLToPath(import.meta.url)),'node-preload.mjs');
  finalArgs=['--import='+preload,...finalArgs];
