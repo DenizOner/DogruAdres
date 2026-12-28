@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
@@ -388,11 +389,54 @@ test('automatic testcase summaries aggregate callback results and every recorded
     present: true,
     value: { accepted: true }
   });
-  assert.equal(terminal.scenarioContextCompleteness.initialState, 'RUNTIME_AND_SOURCE_IDENTIFIERS_ONLY');
+  assert.equal(terminal.scenarioContextCompleteness.initialState, 'SOURCE_IDENTIFIERS_ONLY');
   assert.equal(terminal.initialState.fixtureStateCapture.status, 'SOURCE_IDENTIFIERS_ONLY');
   assert.deepEqual(terminal.inputData.callbackArguments.values[0], {
     scenarioId: 'synthetic-scenario-955'
   });
   assert.equal(terminal.inputData.observedGateInputsTotal, 3);
   assert.equal(terminal.inputData.observedGateInputsOmitted, 0);
+});
+
+
+test('source scenario context includes suite, setup fixture and test-body input evidence', t => {
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.scenario-context-'));
+  const file = join(directory, 'vehicle-policy.test.mjs');
+  const fixtureSource = [
+    "describe('Vehicle policy', () => {",
+    "  const baseFixture = { role: 'member', allowed: false };",
+    "  beforeEach(() => {",
+    "    const actor = makeActor({ role: 'owner' });",
+    "  });",
+    "  test('rejects cross-organization mutation', async (t) => {",
+    "    const input = { organizationId: 'org_beta', action: 'delete' };",
+    "    const decision = authorizeMutation(input);",
+    "    expect(decision).toEqual({ allowed: false });",
+    "  });",
+    "});"
+  ].join('\n');
+  writeFileSync(file, fixtureSource, 'utf8');
+
+  try {
+    const registrationLine = fixtureSource.split('\n').findIndex(line => line.includes("test('rejects cross-organization mutation'")) + 1;
+    const context = diagnostics.sourceScenarioContext(file, 'rejects cross-organization mutation', registrationLine);
+
+    assert.equal(context.status, 'available');
+    assert.deepEqual(context.suitePath.map(item => item.name), ['Vehicle policy']);
+    assert.ok(context.setupHookDeclarations.some(item => item.hook === 'beforeEach'));
+    assert.ok(context.setupHookFixtureDeclarations.some(item => item.name === 'actor' && item.callee === 'makeActor'));
+    assert.deepEqual(context.testBodyEvidence.callbackParameters, ['t']);
+    assert.ok(context.testBodyEvidence.localBindings.some(item =>
+      item.name === 'input' &&
+      item.kind === 'object-literal' &&
+      item.literalProperties.some(property => property.key === 'organizationId' && property.value === 'org_beta') &&
+      item.literalProperties.some(property => property.key === 'action' && property.value === 'delete')
+    ));
+    assert.ok(context.testBodyEvidence.actionCalls.includes('authorizeMutation'));
+    assert.ok(context.testBodyEvidence.assertionMatchers.includes('toEqual'));
+    assert.equal(context.fixtureStateCapture.runtimeValuesCaptured, false);
+    assert.equal(context.fixtureStateCapture.status, 'SOURCE_LITERAL_DECLARATIONS_AVAILABLE');
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
