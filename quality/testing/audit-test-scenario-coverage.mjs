@@ -376,10 +376,25 @@ function auditFile(head, path, changed, adapterContracts) {
     inventoryStatus: context.fixtureDeclarationInventory?.status || 'UNRESOLVED',
     fixtureBindings: (context.fixtureDeclarations || []).map(item => ({
       name: item.name, scope: item.scope, declarationKind: item.declarationKind,
-      kind: item.kind || null
-    })).slice(0, 50),
+      kind: item.kind || null,
+      safeLiteralValueCount: (item.safeLiteralValues || []).length,
+      safeLiteralKinds: [...new Set((item.safeLiteralValues || []).map(value => value.kind))],
+      safeLiteralPaths: (item.safeLiteralValues || []).map(value => value.path).slice(0, 20),
+      literalPropertyCount: (item.literalProperties || []).length
+    })).slice(0, 80),
     setupHookNames: (context.setupHookDeclarations || []).map(item => item.hook),
-    callNames: (context.callInputEvidence || []).map(item => item.callee).slice(0, 50),
+    callNames: (context.callInputEvidence || []).map(item => ({
+      callee: item.callee,
+      argumentCount: item.argumentCount,
+      arguments: (item.arguments || []).map(argument => ({
+        index: argument.index,
+        kind: argument.kind || null,
+        identifier: argument.identifier || null,
+        safeLiteralValueCount: (argument.safeLiteralValues || []).length,
+        safeLiteralKinds: [...new Set((argument.safeLiteralValues || []).map(value => value.kind))],
+        safeLiteralPaths: (argument.safeLiteralValues || []).map(value => value.path).slice(0, 15)
+      })).slice(0, 12)
+    })).slice(0, 50),
     assertionMatchers: (context.testBodyEvidence?.assertionMatchers || []).slice(0, 40),
     parameterizedInputCount: context.parameterizedInputEvidence?.length || 0,
     importedJsonInputCount: context.importedJsonInputEvidence?.length || 0
