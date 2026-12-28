@@ -1,5 +1,7 @@
 import { expect } from 'bun:test';
 import { createRequire } from 'node:module';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import diagnostics from './diagnostics.cjs';
 
 const require = createRequire(import.meta.url);
@@ -16,6 +18,49 @@ diagnostics.appendRecord('BUN_ASSERTION_ADAPTER', {
   status: 'PASS',
   patchedModules: ['node:assert', 'node:assert/strict']
 }, { runner: process.env.DA_TEST_RUNNER || 'bun:test' });
+
+// Route legacy direct `bun:test` imports through the shared adapter so
+// existing suites receive per-test AsyncLocalStorage identity without edits.
+const bunTestAdapterPath = resolve(fileURLToPath(new URL('./bun-test.mjs', import.meta.url)));
+let nativeTestImportAdapterInstalled = false;
+try {
+  if (typeof Bun?.plugin === 'function') {
+    Bun.plugin({
+      name: 'dogruadres-test-diagnostics',
+      setup(build) {
+        build.onResolve(
+          { filter: /^(?:test|bun:test)$/, namespace: 'bun' },
+          ({ path, importer }) => {
+            if (!/^(?:test|bun:test)$/.test(path)) return;
+            let importerPath = String(importer || '');
+            try {
+              if (importerPath.startsWith('file:')) importerPath = fileURLToPath(importerPath);
+              else importerPath = resolve(importerPath);
+            } catch { /* leave unresolved importer text for the suffix check */ }
+            if (importerPath === bunTestAdapterPath || importerPath.endsWith('/quality/testing/bun-test.mjs')) {
+              return;
+            }
+            return { path: bunTestAdapterPath };
+          }
+        );
+      }
+    });
+    nativeTestImportAdapterInstalled = true;
+  }
+} catch (error) {
+  diagnostics.appendRecord('BUN_NATIVE_TEST_IMPORT_ADAPTER', {
+    status: 'WARN',
+    expected: 'Native bun:test imports are routed through bun-test.mjs',
+    actual: 'Bun runtime plugin registration failed',
+    error: diagnostics.serializeError(error)
+  }, { runner: 'bun:test' });
+}
+diagnostics.appendRecord('BUN_NATIVE_TEST_IMPORT_ADAPTER', {
+  status: nativeTestImportAdapterInstalled ? 'PASS' : 'WARN',
+  adapter: 'quality/testing/bun-test.mjs',
+  expected: 'Native bun:test imports use per-test lifecycle and assertion correlation',
+  actual: nativeTestImportAdapterInstalled ? 'Runtime import resolver registered' : 'Runtime import resolver unavailable'
+}, { runner: 'bun:test' });
 
 // Capture the actual Bun runtime once. Test-level start/finish records are
 // emitted by bun-test.mjs; legacy native Bun tests are reconciled from JUnit.
