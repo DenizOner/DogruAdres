@@ -245,7 +245,7 @@ export function validateTestSource(path, source, diff = null) {
   // assertions. This explicit adapter contract is sufficient where legacy
   // suites have many individual cases (for example review-gate.test.mjs).
   const hasAutomaticTestAndAssertionDiagnostics =
-    /createDiagnosticTest\\s*\\(/.test(source) && /createDiagnosticAssert\\s*\\(/.test(source);
+    /createDiagnosticTest\s*\(/.test(source) && /createDiagnosticAssert\s*\(/.test(source);
 
   for (const block of addedBlocks) {
     if (block.isParameterized) {
