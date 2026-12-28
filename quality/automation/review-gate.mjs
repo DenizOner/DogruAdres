@@ -1874,7 +1874,7 @@ export function makeRecord(s, input, phase) {
     throw Error('Analyzed evidence changed; refresh snapshot and repeat learning analysis')
   if (!Array.isArray(input.reviewReceiptVersions) ||
       JSON.stringify(input.reviewReceiptVersions) !== JSON.stringify(context.reviewReceiptVersions))
-    throw Error('Analyzed review receipts changed; refresh snapshot and repeat learning analysis')
+    throw Error('Analyzed evidence changed (review receipt versions differ); refresh snapshot and repeat learning analysis')
   if (phase === 'final') {
     // Final learning precedes GAP; the independent GAP report binds the exact checkpoint digest.
     const failures = evaluate(s, { requireLearning: false, requireGap: false }).failures
