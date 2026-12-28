@@ -339,6 +339,26 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'a new settled-CI fingerprint invalidates the old GAP request without leaving an invalid-report deadlock')
   ensureRequest(ciChanged, 'gap', 100001)
   assert.equal(hasQualityRequest(ciChanged, 'gap', newCiGapKey), true)
+
+  const malformedReview = sourceSnapshot()
+  const reviewRequestKey = ensureRequest(malformedReview, 'review', 1002)
+  malformedReview.comments.push(comment([
+    'REVIEW-PROVENANCE-v3', 'target: DenizOner/DogruAdres PR #1',
+    'HEAD_SHA: ' + head, 'base_SHA: ' + base,
+    'request_key: ' + reviewRequestKey, 'verdict: PASS'
+  ].join('\\n'), 1003, late))
+  assert.equal(currentReviewReport(malformedReview)?.verdict, 'INVALID',
+    'a malformed current-schema reply after the active request is surfaced, not silently ignored')
+
+  const malformedGap = good()
+  const gapRequestKey = ensureRequest(malformedGap, 'gap', 1004)
+  malformedGap.comments.push(comment([
+    'TASK-GAP-AUDIT-v4', 'target: DenizOner/DogruAdres PR #1',
+    'HEAD_SHA: ' + head, 'base_SHA: ' + base,
+    'request_key: ' + gapRequestKey, 'verdict: GAP PASS'
+  ].join('\\n'), 1005, late))
+  assert.equal(currentGapReport(malformedGap)?.verdict, 'INVALID',
+    'a malformed current-schema GAP reply after the active request cannot wedge the state machine')
 })
 
 test('canonical snapshot exposes the same feedbackVersion as its paired feedback inventory', () => {
