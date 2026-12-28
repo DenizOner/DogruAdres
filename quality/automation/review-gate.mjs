@@ -80,6 +80,27 @@ const report3Like = c => typeof c.body === 'string' && /^REVIEW-PROVENANCE-v3(?:
 const report2Like = c => typeof c.body === 'string' && /^REVIEW-PROVENANCE-v2(?:\r?\n|$)/.test(c.body)
 const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(c.body)
 const gap4Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v4(?:\r?\n|$)/.test(c.body)
+
+// A malformed answer to a genuine task is still a task response, not new
+// source feedback. Keep it out of the digest so it cannot invalidate the very
+// request it is supposed to answer; the active-report selector below still
+// surfaces it as INVALID and keeps the state machine fail-closed.
+function taskBoundAuditReply(c, s) {
+  if (!trustedAuditAuthor(c) || !Number.isSafeInteger(c?.id) ||
+      !time(timestamp(c)) || !(reportLike(c) || gapLike(c))) return false
+  const lines = String(c.body ?? '').split(/\r?\n/)
+  const keys = lines.filter(line => /^request_key: [a-f0-9]{64}$/.test(line))
+  if (keys.length !== 1) return false
+  const requestKey = keys[0].slice('request_key: '.length)
+  const stage = reportLike(c) ? 'review' : 'gap'
+  const responseAt = Date.parse(timestamp(c))
+  return (s.comments ?? []).some(request => {
+    const meta = parseQualityRequestComment(request)
+    return meta?.stage === stage && meta.requestKey === requestKey &&
+      meta.pr === s.pr && meta.head === s.head && meta.base === s.base &&
+      Date.parse(meta.issuedAt) <= responseAt
+  })
+}
 const gap3Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v3(?:\r?\n|$)/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 
@@ -106,12 +127,12 @@ export function feedbackSourceInventory(s) {
     for (const c of records) {
       const body = String(c?.body ?? '')
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(body)
-      // Only structurally valid, trusted receipts are audit metadata. A
-      // malformed or forged report-shaped comment remains actionable feedback
-      // and must be explicitly adjudicated by the next independent report.
+      // A structured reply tied to a real published task is audit traffic,
+      // even when malformed. Its parser result remains INVALID; it must not
+      // mutate the source-feedback digest and invalidate its own request.
       const trustedReceipt = trustedStructuredAuditReceipt(c)
       if (bot(c) || presentationOnlyStatusComment(c) || qualityControlComment(c) ||
-          trustedReceipt || commandOnly) continue
+          trustedReceipt || taskBoundAuditReply(c, s) || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
@@ -490,14 +511,23 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
 
   // Every requested immutable receipt must exist earlier than this report.
   // Keep each comparison visible so CI diagnostics identify the exact failure.
+  const reportAt = timestamp(c)
   const earlier = new Map(reports
-    .filter(({ c: prior }) => time(prior.updated_at) &&
-      Date.parse(c.updated_at) > Date.parse(prior.updated_at))
+    .filter(({ c: prior }) => time(timestamp(prior)) && time(reportAt) &&
+      Date.parse(reportAt) > Date.parse(timestamp(prior)))
     .map(({ c: prior, r: priorReport }) => [version(prior), { c: prior, r: priorReport }]))
   const sourceItems = s ? feedbackSourceInventory(s).items : []
   const items = requested.map(receiptVersion => {
     const prior = earlier.get(receiptVersion)
-    if (!prior) return { receiptVersion, foundEarlier: false, registryCovered:false }
+    if (!prior) return {
+      receiptVersion, foundEarlier: false, registryCovered:false,
+      candidateUpdatedAt: reportAt,
+      availablePriorReceipts: reports.map(({ c: prior }) => ({
+        commentId:prior.id, updatedAt:timestamp(prior), version:version(prior),
+        earlierThanCandidate:time(timestamp(prior)) && time(reportAt) &&
+          Date.parse(reportAt) > Date.parse(timestamp(prior))
+      }))
+    }
     if (prior.r) return {
       receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
       priorSchema:prior.r.schema ?? null,
