@@ -1085,11 +1085,19 @@ export function currentReviewReport(s) {
   // INVALID, so bad agent output cannot silently advance the gate.
   const requestKey = qualityRequestKey(s, 'review')
   if (!hasQualityRequest(s, 'review', requestKey)) return null
+  const requestIssuedAt = (s.comments ?? []).map(parseQualityRequestComment)
+    .filter(meta => meta?.stage === 'review' && meta.requestKey === requestKey)
+    .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
+    .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c, r }) => {
     if (r?.schema === 'REVIEW-PROVENANCE-v3') return r.request_key === requestKey
     if (r) return false
     const lines = String(c.body ?? '').split(/\r?\n/)
-    return lines.includes('request_key: ' + requestKey)
+    if (lines.includes('request_key: ' + requestKey)) return true
+    // A malformed current-schema reply posted after the active task was issued
+    // is surfaced as INVALID rather than silently treated as no response.
+    return report3Like(c) && requestIssuedAt !== null &&
+      Date.parse(timestamp(c)) >= requestIssuedAt
   })
   if (!matchingRows.length) return null
   const { c, r } = matchingRows[0]
@@ -1118,11 +1126,17 @@ export function currentGapReport(s) {
   // instead of freezing the orchestrator on an obsolete report.
   const requestKey = qualityRequestKey(s, 'gap')
   if (!hasQualityRequest(s, 'gap', requestKey)) return null
+  const requestIssuedAt = (s.comments ?? []).map(parseQualityRequestComment)
+    .filter(meta => meta?.stage === 'gap' && meta.requestKey === requestKey)
+    .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
+    .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c, r }) => {
     if (r?.schema === 'TASK-GAP-AUDIT-v4') return r.request_key === requestKey
     if (r) return false
     const lines = String(c.body ?? '').split(/\r?\n/)
-    return lines.includes('request_key: ' + requestKey)
+    if (lines.includes('request_key: ' + requestKey)) return true
+    return gap4Like(c) && requestIssuedAt !== null &&
+      Date.parse(timestamp(c)) >= requestIssuedAt
   })
   if (!matchingRows.length) return null
   const { c, r } = matchingRows[0]
