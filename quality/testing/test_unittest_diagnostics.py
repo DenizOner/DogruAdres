@@ -8,6 +8,7 @@ from unittest_diagnostics import (
     _record_assertion,
     _snapshot,
     _ensure_test_context,
+    _merge_observed_gate_inputs,
     _CONTEXT,
     _FIXTURE_CAPTURED,
     report_test_context,
@@ -141,6 +142,15 @@ class TestUnittestDiagnostics(unittest.TestCase):
         self.assertEqual(os.path.basename(gate.get("testFile") or ""), os.path.basename(__file__))
         self.assertEqual(gate.get("expected"), 200)
         self.assertEqual(gate.get("status"), "PASS")
+
+        terminal_inputs = _merge_observed_gate_inputs(
+            {"scenario": "synthetic identity correlation"},
+            [{"gate": "assertion:assertEqual", "status": "PASS", "expected": 200, "actual": 200}],
+        )
+        self.assertEqual(
+            terminal_inputs["observedGateInputs"],
+            [{"gate": "assertion:assertEqual", "status": "PASS", "expected": 200, "actual": 200}],
+        )
 
 if __name__ == "__main__":
     diagnostic_unittest_main(verbosity=2)
