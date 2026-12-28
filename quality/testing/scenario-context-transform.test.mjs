@@ -164,3 +164,77 @@ test('runtime fixture values are propagated into a testcase terminal record', as
   assert.equal(terminal.inputData.callbackArguments.caseInput.value.id, 'parameter-row-955');
   assert.equal(terminal.inputData.callbackArguments.expected.value, true);
 });
+
+
+test('captures beforeEach fixture values and correlates hook-local bindings to the testcase', async t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'verify live setup hook fixture capture' },
+    inputData: { syntheticCaseId: 'hook-fixture-case-955' },
+    intermediateGateResults: [],
+    expected: { hookFixtureBindings: 'RUNTIME_CAPTURED' },
+    actual: { hookFixtureBindings: 'RUNTIME_CAPTURED' }
+  });
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the shared runner must configure machine-readable diagnostics');
+
+  const source = [
+    "let actor;",
+    "beforeEach(async testContext => {",
+    "  actor = { id: 'actor-from-beforeEach', role: 'admin' };",
+    "  const hookLocalFixture = { id: 'local-hook-fixture-955', enabled: true };",
+    "  await Promise.resolve();",
+    "});",
+    "test('reads fixture initialized by beforeEach', async testContext => {",
+    "  return actor.id;",
+    "});"
+  ].join('\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/hook-fixture.test.mjs');
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.callbacks, 1);
+  assert.equal(transformed.hooks, 1);
+  assert.ok(transformed.hookCaptures >= 2, 'hook entry, local and exit snapshots must be emitted');
+
+  const registrations = [];
+  const hooks = [];
+  const diagnosticTest = diagnostics.createDiagnosticTest(
+    (name, callback) => registrations.push({ name, callback }),
+    { runner: 'hook-runtime-regression', testFile: '/repo/hook-fixture.test.mjs' }
+  );
+  const sandbox = {
+    test: diagnosticTest,
+    beforeEach(callback) { hooks.push(callback); },
+    Promise,
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: diagnostics
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/hook-fixture.test.mjs' });
+  assert.equal(hooks.length, 1);
+  assert.equal(registrations.length, 1);
+
+  // The framework calls setup hooks before entering the test callback and
+  // passes the same test context object through both callbacks.
+  const frameworkContext = { name: 'reads fixture initialized by beforeEach' };
+  await hooks[0](frameworkContext);
+  const result = await registrations[0].callback(frameworkContext);
+  assert.equal(result, 'actor-from-beforeEach');
+
+  const records = readFileSync(output, 'utf8')
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  const terminal = records.findLast(record =>
+    record.event === 'TEST_CASE_PASS' &&
+    record.runner === 'hook-runtime-regression' &&
+    record.testName === 'reads fixture initialized by beforeEach'
+  );
+  assert.ok(terminal, 'the testcase must emit a terminal record');
+  assert.equal(terminal.initialState.fixtureBindings.actor.value.id, 'actor-from-beforeEach');
+  assert.ok(
+    terminal.initialState.hookFixtureBindings.some(item =>
+      item.phase === 'HOOK_EXIT' &&
+      item.hookName === 'beforeEach' &&
+      item.capturedBindings.hookLocalFixture.value.id === 'local-hook-fixture-955'
+    ),
+    'the local fixture created inside beforeEach must be attached to its testcase'
+  );
+  assert.ok(terminal.initialState.fixtureStateCapture.hookFixtureCaptureCount >= 1);
+});
