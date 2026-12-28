@@ -78,10 +78,11 @@ function appendRecord(event,fields={},options={}){
  const context=storage.getStore();
  // Keep a bounded, per-test ledger so terminal records carry the exact
  // assertion/gate path that led to PASS or FAIL, not just the final status.
- if(context&&event==='GATE_RESULT'&&Array.isArray(context.gateResults)){
-  context.gateResults.push(snapshot(fields));
+ if(context&&['GATE_RESULT','GATE_CALL_RESULT','GATE_CALL_THROW'].includes(event)&&Array.isArray(context.gateResults)){
+  const gate=snapshot({...fields,status:fields.status||(event==='GATE_CALL_THROW'?'FAIL':'PASS')});
+  context.gateResults.push(gate);
   if(context.gateResults.length>500)context.gateResults.shift();
-  context.lastGateResult=snapshot(fields);
+  context.lastGateResult=gate;
  }
  if(context&&/^TEST_CASE_(?:PASS|FAIL|SKIP|TODO|ERROR)$/.test(event)){
   const declared=context.declaredContext||{};
