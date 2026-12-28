@@ -8,7 +8,7 @@ const runId=process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+ran
 mkdirSync(dir,{recursive:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-'),safe=runId.replace(/[^A-Za-z0-9_.-]/g,'_');
 const outputFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.jsonl'),junitFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.junit.xml');
 function safeArgs(items){const out=[];let mask=false;for(const rawArg of items){const v=String(rawArg);if(mask){out.push('[REDACTED]');mask=false;continue;}
- if(/^--?(?:password|passwd|secret|token|api-key|authorization|cookie|credential)(?:$|=)/i.test(v)){const i=v.indexOf('=');if(i>=0)out.push(v.slice(0,i+1)+'[REDACTED]');else{out.push(v);mask=true;}}
+ if(/^--?(?:password|passwd|secret|token|api-key|db-url|database-url|dsn|connection-string|authorization|cookie|credential)(?:$|=)/i.test(v)){const i=v.indexOf('=');if(i>=0)out.push(v.slice(0,i+1)+'[REDACTED]');else{out.push(v);mask=true;}}
  else out.push(d.redactString(v));}return out;}
 const env={...process.env,DA_TEST_RUN_ID:String(runId),DA_TEST_RUNNER:'command-wrapper',DA_TEST_DIAGNOSTICS_FILE:outputFile};
 process.env.DA_TEST_RUN_ID=String(runId);
