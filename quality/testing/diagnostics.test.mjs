@@ -400,6 +400,13 @@ test('automatic testcase summaries aggregate callback results and every recorded
 
 
 test('source scenario context includes suite, setup fixture and test-body input evidence', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'synthetic-vehicle-policy', suite: 'Vehicle policy' },
+    inputData: { scenario: 'rejects cross-organization mutation', organizationId: 'org_beta', action: 'delete' },
+    intermediateGateResults: [],
+    expected: { allowed: false },
+    actual: { allowed: false }
+  });
   const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.scenario-context-'));
   const file = join(directory, 'vehicle-policy.test.mjs');
   const fixtureSource = [
