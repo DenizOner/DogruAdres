@@ -238,10 +238,49 @@ function findHookCalls(masked, source) {
     const open = masked.indexOf('(', match.index);
     const close = findMatching(masked, open, '(', ')');
     if (close < 0) continue;
-    const body = callbackBodyAtArgument(masked, open, close, 0);
-    if (!body) continue;
+    let body = callbackBodyAtArgument(masked, open, close, 0);
+    let expressionBody = false, expressionStart = -1, expressionEnd = -1;
+    let parameters = body?.parameters || [];
+    if (!body) {
+      // Inline expression-bodied hooks are rewritten into a block that
+      // captures fixtures after the expression has completed. If it returns
+      // a Promise/thenable, capture runs after resolution, not before setup.
+      const selected = splitTopLevel(masked, open + 1, close)[0];
+      if (!selected) continue;
+      const [segmentStart, segmentEnd] = selected;
+      const arrow = findTopLevelArrow(masked, segmentStart, segmentEnd);
+      if (arrow < 0) continue;
+      let signatureEnd = arrow;
+      while (signatureEnd > segmentStart && /\s/.test(masked[signatureEnd - 1])) signatureEnd--;
+      let parameterStart = -1, parameterEnd = -1;
+      if (masked[signatureEnd - 1] === ')') {
+        let depth = 0;
+        for (let cursor = signatureEnd - 1; cursor >= segmentStart; cursor--) {
+          if (masked[cursor] === ')') depth++;
+          else if (masked[cursor] === '(' && --depth === 0) {
+            parameterStart = cursor + 1;
+            parameterEnd = signatureEnd - 1;
+            break;
+          }
+        }
+      } else {
+        const simple = masked.slice(segmentStart, signatureEnd).match(/([A-Za-z_$][\w$]*)$/);
+        if (simple) {
+          parameterStart = signatureEnd - simple[1].length;
+          parameterEnd = signatureEnd;
+        }
+      }
+      parameters = parameterStart >= 0 ? patternBindingNames(masked, parameterStart, parameterEnd) : [];
+      expressionStart = arrow + 2;
+      while (expressionStart < segmentEnd && /\s/.test(masked[expressionStart])) expressionStart++;
+      expressionEnd = segmentEnd;
+      while (expressionEnd > expressionStart && /\s/.test(masked[expressionEnd - 1])) expressionEnd--;
+      if (expressionStart >= expressionEnd || masked[expressionStart] === '{') continue;
+      expressionBody = true;
+      body = { start: expressionStart, end: expressionEnd, parameters, expressionBody: true };
+    }
     calls.push({
-      index: match.index, open, close, body,
+      index: match.index, open, close, body, expressionBody, expressionStart, expressionEnd,
       name: match[0].slice(0, match[0].lastIndexOf('(')).trim(),
       line: masked.slice(0, match.index).split(/\r?\n/).length
     });
@@ -512,6 +551,24 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
     const outer = scopeNames(hook.index, nearbyBindings(source, hook.index));
     const localNames = [];
     const entryNames = [...new Set([...outer, ...metadata.callbackParameterNames])];
+    if (hook.expressionBody) {
+      const resultName = '__daScenarioHookResult_' + i;
+      const valueName = '__daScenarioHookValue_' + i;
+      const entryCapture = captureCall(entryNames, metadata, 'HOOK_ENTRY', i);
+      const exitCapture = captureCall(entryNames, metadata, 'HOOK_EXIT', i);
+      insertions.push({
+        offset: hook.expressionStart,
+        code: '{' + entryCapture + 'const ' + resultName + ' = ('
+      });
+      insertions.push({
+        offset: hook.expressionEnd,
+        code: ');\nif (' + resultName + ' && typeof ' + resultName + '.then === "function") {\n  return ' +
+          resultName + '.then(' + valueName + ' => {' + exitCapture + 'return ' + valueName + ';});\n}\n' +
+          exitCapture + 'return ' + resultName + ';\n}'
+      });
+      hookCaptures += 2;
+      continue;
+    }
     insertions.push({
       offset: hook.body.start + 1,
       code: captureCall(entryNames, metadata, 'HOOK_ENTRY', i)
