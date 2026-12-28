@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync}from'node:fs';import{tmpdir}from'node:os';
-import{basename,dirname,join}from'node:path';import{fileURLToPath}from'node:url';import{randomUUID}from'node:crypto';
+import{basename,dirname,join}from'node:path';import{fileURLToPath}from'node:url';import{createHash,randomUUID}from'node:crypto';
 import d from'./diagnostics.cjs';import{recordJUnit}from'./junit.mjs';
 const raw=process.argv.slice(2),command=raw[0]==='--'?raw.slice(1):raw;
 if(!command.length){process.stderr.write('Usage: node quality/testing/runner.mjs -- <test-command> [args...]\n');process.exit(2);}
@@ -23,6 +23,39 @@ if(name==='node'&&args.includes('--test')){const i=args.indexOf('--test'),report
 if(name==='bun'&&args[0]==='run'&&args[1]==='jest')env.DA_TEST_RUNNER='jest';
 if(name==='bun'&&args[0]==='test'){junit=true;const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');finalArgs=['test','--preload',preload,...args.slice(1)];if(!args.some(x=>x.startsWith('--reporter=')))finalArgs.push('--reporter=junit','--reporter-outfile='+junitFile);env.DA_TEST_RUNNER='bun:test';}
 if(name==='python'||name==='python3')env.DA_TEST_RUNNER='python:unittest';
+// Standalone acceptance files are not registered through a test framework.
+// Give the whole command a deterministic synthetic testcase identity so
+// preloaded assert/matcher gates retain their script, scenario and input link.
+function scriptTarget(items) {
+ const ignored=new Set(['--test','--check','-c','-e','--eval','--version','-v','--help','-h','--inspect','--inspect-brk','--import','--preload']);
+ return items.find(item=>!ignored.has(String(item))&&!String(item).startsWith('-')&&/\\.(?:mjs|cjs|js|tsx?|jsx?)$/i.test(String(item)))||null;
+}
+let contextTarget=null,contextRunner=null;
+if(name==='node'&&!args.includes('--test'))contextTarget=scriptTarget(args);
+else if(name==='bun'&&args[0]==='test')contextTarget=scriptTarget(args.slice(1));
+else if(name==='bun'&&!(args[0]==='run'&&args[1]==='jest'))contextTarget=scriptTarget(args);
+if(name==='node'&&contextTarget&&!args.some(x=>String(x).startsWith('--import'))) {
+ const preload=join(dirname(fileURLToPath(import.meta.url)),'node-preload.mjs');
+ finalArgs=['--import='+preload,...finalArgs];
+ contextRunner='node:script';
+}
+if(name==='bun'&&contextTarget&&args[0]!=='test') {
+ const preload=join(dirname(fileURLToPath(import.meta.url)),'bun-preload.mjs');
+ finalArgs=['--preload',preload,...finalArgs];
+ contextRunner='bun:script';
+}
+if(name==='bun'&&args[0]==='test')contextRunner='bun:test';
+if(name==='node'&&args.includes('--test'))contextRunner='node:test';
+if(contextTarget||contextRunner) {
+ const targetFile=contextTarget?resolve(contextTarget):null;
+ const targetName=contextTarget?basename(contextTarget):[name,...args.slice(0,3)].join(' ');
+ const identity=[String(runId),targetFile||targetName,safeArgs(args).join(' ')].join('\\0');
+ env.DA_TEST_CASE_ID=createHash('sha256').update(identity).digest('hex').slice(0,32);
+ env.DA_TEST_CASE_NAME=targetName;
+ env.DA_TEST_CASE_FILE=targetFile||'';
+ env.DA_TEST_RUNNER=contextRunner||env.DA_TEST_RUNNER;
+ for(const key of ['DA_TEST_CASE_ID','DA_TEST_CASE_NAME','DA_TEST_CASE_FILE','DA_TEST_RUNNER'])process.env[key]=env[key];
+}
 const started=Date.now(),label=[executable,...safeArgs(finalArgs)].join(' ');
 d.appendRecord('RUN_START',{runId,command:label,rawArguments:safeArgs(args),initialState:d.runtimeSnapshot(),inputData:{cwd:process.cwd(),argumentCount:args.length}});
 const child=spawn(executable,finalArgs,{cwd:process.cwd(),env,stdio:['inherit','pipe','pipe'],windowsHide:true});
@@ -42,6 +75,15 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
   catch(e){junitError=e;d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(e)});}
  }
  const finalCode=code===0&&junitError?1:code;
- const status=finalCode===0?'PASS':'FAIL';d.appendRecord('RUN_FINISH',{runId,command:label,status,expected:{exitCode:0,junitCases:junit?'> 0':'not-required'},actual:{exitCode:finalCode,originalExitCode:code,signal,junitDiagnosticError:junitError?d.serializeError(junitError):null},
- durationMs:Date.now()-started,stdoutTail:outTail,stderrTail:errTail,spawnError:spawnError?d.serializeError(spawnError):null,diagnosticFile:outputFile});
+ const status=finalCode===0?'PASS':'FAIL';
+ let gateEvidence=[];
+ try {
+  gateEvidence=readFileSync(outputFile,'utf8').split(/\\r?\\n/).filter(Boolean).map(line=>JSON.parse(line))
+   .filter(record=>record.event==='GATE_RESULT');
+ } catch(error) {
+  d.appendRecord('DIAGNOSTIC_AGGREGATION_ERROR',{status:'WARN',error:d.serializeError(error),diagnosticFile:outputFile});
+ }
+ const failedGates=gateEvidence.filter(record=>record.status==='FAIL');
+ d.appendRecord('RUN_FINISH',{runId,command:label,status,expected:{exitCode:0,junitCases:junit?'> 0':'not-required',failedGates:0},actual:{exitCode:finalCode,originalExitCode:code,signal,junitDiagnosticError:junitError?d.serializeError(junitError):null,assertionGateCount:gateEvidence.length,failedGateCount:failedGates.length},
+ intermediateGateResults:gateEvidence.slice(-500),durationMs:Date.now()-started,stdoutTail:outTail,stderrTail:errTail,spawnError:spawnError?d.serializeError(spawnError):null,diagnosticFile:outputFile});
  process.exitCode=finalCode===null?1:finalCode;});
