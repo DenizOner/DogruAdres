@@ -319,16 +319,174 @@ function contextReadInitializer(source,masked,start,end){
  const raw=source.slice(cursor,Math.max(cursor,finish+1)).trim();
  return contextDescribeExpression(raw,masked.slice(cursor,Math.max(cursor,finish+1)));
 }
+function contextFindTopLevelChar(masked,start,end,needle){
+ let round=0,square=0,curly=0,angle=0;
+ for(let i=start;i<end;i++){
+  const c=masked[i];
+  if(c===needle&&round===0&&square===0&&curly===0&&angle===0){
+   if(needle==='='&&(masked[i+1]==='>'||masked[i+1]==='='||masked[i-1]==='='||masked[i-1]==='!'||masked[i-1]==='<'||masked[i-1]==='>'))continue;
+   return i;
+  }
+  if(c==='(')round++;else if(c===')')round=Math.max(0,round-1);
+  else if(c==='[')square++;else if(c===']')square=Math.max(0,square-1);
+  else if(c==='{')curly++;else if(c==='}')curly=Math.max(0,curly-1);
+  else if(c==='<')angle++;else if(c==='>')angle=Math.max(0,angle-1);
+ }
+ return -1;
+}
+function contextStatementEnd(masked,start,end){
+ let round=0,square=0,curly=0,angle=0;
+ for(let i=start;i<end;i++){
+  const c=masked[i];
+  if(c===';'&&round===0&&square===0&&curly===0&&angle===0)return i;
+  if(c==='\n'&&round===0&&square===0&&curly===0&&angle===0){
+   let before=i-1;while(before>=start&&/\s/.test(masked[before]))before--;
+   let after=i+1;while(after<end&&/\s/.test(masked[after]))after++;
+   const previous=before>=start?masked[before]:'';
+   const next=after<end?masked[after]:'';
+   if('=,:.?+-*/&|'.includes(previous)||'.([,?:'.includes(next))continue;
+   return i;
+  }
+  if(c==='(')round++;else if(c===')'){if(round===0)return i;round--;}
+  else if(c==='[')square++;else if(c===']'){if(square===0)return i;square--;}
+  else if(c==='{')curly++;else if(c==='}'){if(curly===0)return i;curly--;}
+  else if(c==='<')angle++;else if(c==='>')angle=Math.max(0,angle-1);
+ }
+ return end;
+}
+function contextBindingPatternNames(masked,start,end){
+ while(start<end&&/\s/.test(masked[start]))start++;
+ while(end>start&&/\s/.test(masked[end-1]))end--;
+ if(start>=end)return[];
+ if(masked.slice(start,start+3)==='...')return contextBindingPatternNames(masked,start+3,end);
+ if(masked[start]==='{'){
+  const close=contextMatchingDelimiter(masked,start,'{','}');
+  if(close<0||close>end)return[];
+  const names=[];
+  for(const segment of contextTopLevelSegments(masked,start+1,close)){
+   let left=segment.start,right=segment.end;
+   while(left<right&&/\s/.test(masked[left]))left++;
+   while(right>left&&/\s/.test(masked[right-1]))right--;
+   if(left>=right)continue;
+   const equal=contextFindTopLevelChar(masked,left,right,'=');
+   if(equal>=0)right=equal;
+   const colon=contextFindTopLevelChar(masked,left,right,':');
+   if(colon>=0)left=colon+1;
+   names.push(...contextBindingPatternNames(masked,left,right));
+  }
+  return [...new Set(names)];
+ }
+ if(masked[start]==='['){
+  const close=contextMatchingDelimiter(masked,start,'[',']');
+  if(close<0||close>end)return[];
+  const names=[];
+  for(const segment of contextTopLevelSegments(masked,start+1,close)){
+   let left=segment.start,right=segment.end;
+   while(left<right&&/\s/.test(masked[left]))left++;
+   while(right>left&&/\s/.test(masked[right-1]))right--;
+   if(left>=right)continue;
+   const equal=contextFindTopLevelChar(masked,left,right,'=');
+   if(equal>=0)right=equal;
+   names.push(...contextBindingPatternNames(masked,left,right));
+  }
+  return [...new Set(names)];
+ }
+ const colon=contextFindTopLevelChar(masked,start,end,':');
+ if(colon>=0)end=colon;
+ const raw=masked.slice(start,end).trim().replace(/^\.\.\./,'');
+ const match=raw.match(/^([A-Za-z_$][\w$]*)\??$/);
+ return match?[match[1]]:[];
+}
 function contextBindingEvidence(source,masked,start,end,scope){
  if(start<0||end<0||end<=start)return[];
- const region=masked.slice(start,end),pattern=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*/g,bindings=[];
- for(const match of region.matchAll(pattern)){
-  const name=match[1],initializerStart=start+match.index+match[0].length;
-  const expression=contextReadInitializer(source,masked,initializerStart,end);
-  bindings.push({name,line:source.slice(0,start+match.index).split(/\r?\n/).length,scope,...expression});
-  if(bindings.length>=40)break;
+ const region=masked.slice(start,end),bindings=[];
+ const declaration=/\b(const|let|var)\s+/g;
+ for(const match of region.matchAll(declaration)){
+  const declarationStart=start+match.index+match[0].length;
+  const statementEnd=contextStatementEnd(masked,declarationStart,end);
+  const parts=contextTopLevelSegments(masked,declarationStart,statementEnd);
+  for(const part of parts){
+   let left=part.start,right=part.end;
+   while(left<right&&/\s/.test(masked[left]))left++;
+   while(right>left&&/\s/.test(masked[right-1]))right--;
+   if(left>=right)continue;
+   const equals=contextFindTopLevelChar(masked,left,right,'=');
+   const patternEnd=equals>=0?equals:right;
+   const names=contextBindingPatternNames(masked,left,patternEnd);
+   if(!names.length)continue;
+   let expression={kind:'uninitialized'};
+   if(equals>=0){
+    const expressionStart=equals+1;
+    const rawExpression=source.slice(expressionStart,right).trim().replace(/;\s*$/,'');
+    const maskedExpression=masked.slice(expressionStart,right).trim().replace(/;\s*$/,'');
+    expression=contextDescribeExpression(rawExpression,maskedExpression);
+   }
+   const declarationKind=match[1];
+   const declarationLine=source.slice(0,start+match.index).split(/\r?\n/).length;
+   for(const name of names)bindings.push({
+    name,line:declarationLine,scope,declarationKind,
+    bindingPattern:redactString(source.slice(left,patternEnd).trim()).slice(0,180),
+    ...expression
+   });
+  }
+  declaration.lastIndex=Math.max(declaration.lastIndex,statementEnd+1);
+  if(bindings.length>=160)break;
  }
- return bindings;
+ // For-of / for-in loop targets are test inputs, not just control syntax.
+ const loopPattern=/\bfor\s*(?:await\s*)?\(\s*(?:const|let|var)\s+([^)]*?)\s+(of|in)\s+([^)]*)\)/g;
+ for(const match of region.matchAll(loopPattern)){
+  const leftStart=start+match.index+match[0].indexOf(match[1]);
+  const names=contextBindingPatternNames(masked,leftStart,leftStart+match[1].length);
+  const iterableStart=start+match.index+match[0].lastIndexOf(match[3]);
+  const iterableRaw=source.slice(iterableStart,Math.min(end,iterableStart+match[3].length)).trim();
+  const iterable=contextDescribeExpression(iterableRaw,match[3].trim());
+  for(const name of names)bindings.push({
+   name,line:source.slice(0,start+match.index).split(/\r?\n/).length,
+   scope,declarationKind:'loop-binding',iterationKind:match[2],...iterable
+  });
+ }
+ for(const match of region.matchAll(/\b(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)){
+  bindings.push({name:match[1],line:source.slice(0,start+match.index).split(/\r?\n/).length,scope,declarationKind:'function-declaration',kind:'function'});
+ }
+ for(const match of region.matchAll(/\bclass\s+([A-Za-z_$][\w$]*)\b/g)){
+  bindings.push({name:match[1],line:source.slice(0,start+match.index).split(/\r?\n/).length,scope,declarationKind:'class-declaration',kind:'class'});
+ }
+ return bindings.slice(0,200);
+}
+function contextDirectScopeRanges(masked,start,end,children){
+ const contained=(children||[]).filter(block=>block.open>=start&&block.close<end&&block.close>=block.open)
+  .filter(block=>!(children||[]).some(parent=>parent!==block&&parent.open>start&&parent.open<block.open&&parent.close>block.close&&parent.close<end))
+  .sort((left,right)=>left.open-right.open||right.close-left.close);
+ const ranges=[];let cursor=start;
+ for(const block of contained){
+  if(block.open>cursor)ranges.push({start:cursor,end:block.open});
+  cursor=Math.max(cursor,block.close+1);
+ }
+ if(cursor<end)ranges.push({start:cursor,end});
+ return ranges.filter(range=>range.end>range.start);
+}
+function contextBindingsInScope(source,masked,start,end,children,scope){
+ return contextDirectScopeRanges(masked,start,end,children)
+  .flatMap(range=>contextBindingEvidence(source,masked,range.start,range.end,scope));
+}
+function contextCallInputEvidence(source,masked,start,end){
+ if(start<0||end<0||end<=start)return[];
+ const region=masked.slice(start,end),pattern=/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(/g;
+ const ignored=new Set(['if','for','while','switch','catch','function','describe','suite','context','test','it','beforeEach','beforeAll','afterEach','afterAll','expect','assert','require','import','return','throw','super']);
+ const results=[];
+ for(const match of region.matchAll(pattern)){
+  const callee=match[1],short=callee.split('.').at(-1);
+  if(ignored.has(short))continue;
+  const open=start+match.index+match[0].lastIndexOf('(');
+  const close=contextMatchingDelimiter(masked,open,'(',')');
+  if(close<0||close>end)continue;
+  const args=contextTopLevelSegments(masked,open+1,close).slice(0,12).map((part,index)=>({
+   index,...contextDescribeExpression(source.slice(part.start,part.end),masked.slice(part.start,part.end))
+  }));
+  results.push({callee,line:source.slice(0,start+match.index).split(/\r?\n/).length,argumentCount:args.length,arguments:args});
+  if(results.length>=60)break;
+ }
+ return results;
 }
 function contextCallbackParameters(masked,block){
  if(!block||block.bodyStart<0)return[];
