@@ -4,6 +4,18 @@ const crypto = require('node:crypto');
 
 const RELEVANT_BINDING = /(mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario|context|actor|record|item|row|account|member|product|quote|offer|permission|policy|role|status|seller|buyer|supplier|company|contact|business|tax|branch|price|payment|catalog|sku|oem|stock|shipment|delivery|invoice|workflow|gate|schema|config|credential|identity|subscription|membership|role|currency|address|warehouse|ledger|policy|settings|metadata|fixture|seed|payload|params|query)/i;
 
+function regexCanStart(chars, index) {
+  const prefix = chars.slice(Math.max(0, index - 16), index).join('');
+  if (/\b(?:return|throw|case|delete|void|typeof|instanceof|in|of|yield|await)\s*$/.test(prefix)) return true;
+  for (let cursor = index - 1; cursor >= 0; cursor--) {
+    const previous = chars[cursor];
+    if (/\s/.test(previous)) continue;
+    return /[=(:,!&|?{};\[\];\n]/.test(previous) ||
+      (cursor >= 1 && chars[cursor - 1] === '=' && previous === '>');
+  }
+  return true;
+}
+
 function maskNonCode(source) {
   const chars = String(source).split('');
   let state = 'code';
@@ -13,6 +25,7 @@ function maskNonCode(source) {
     if (state === 'code') {
       if (c === '/' && n === '/') { chars[i] = chars[i + 1] = ' '; i++; state = 'line'; }
       else if (c === '/' && n === '*') { chars[i] = chars[i + 1] = ' '; i++; state = 'block'; }
+      else if (c === '/' && regexCanStart(chars, i)) { chars[i] = ' '; state = 'regex'; }
       else if (c === '"' || c === "'" || c.charCodeAt(0) === 96) { quote = c; chars[i] = ' '; state = 'string'; }
     } else if (state === 'line') {
       if (c === '\n') state = 'code'; else chars[i] = ' ';
@@ -23,6 +36,13 @@ function maskNonCode(source) {
       if (c === '\\') { chars[i] = ' '; if (n !== undefined && n !== '\n') chars[++i] = ' '; }
       else if (c === quote) { chars[i] = ' '; state = 'code'; }
       else if (c !== '\n') chars[i] = ' ';
+    } else if (state === 'regex' || state === 'regex-class') {
+      if (c === '\\') { chars[i] = ' '; if (n !== undefined && n !== '\n') chars[++i] = ' '; }
+      else if (state === 'regex' && c === '[') { chars[i] = ' '; state = 'regex-class'; }
+      else if (state === 'regex-class' && c === ']') { chars[i] = ' '; state = 'regex'; }
+      else if (state === 'regex' && c === '/') { chars[i] = ' '; state = 'code'; }
+      else if (c !== '\n') chars[i] = ' ';
+      else state = 'code';
     }
   }
   return chars.join('');
@@ -125,14 +145,108 @@ function statementEnd(masked, start, limit) {
   return limit;
 }
 
+function splitTopLevel(masked, start, end, separator = ',') {
+  const parts = [];
+  let partStart = start, parentheses = 0, brackets = 0, braces = 0;
+  for (let i = start; i <= end; i++) {
+    const character = masked[i];
+    if (character === '(') parentheses++;
+    else if (character === ')') parentheses--;
+    else if (character === '[') brackets++;
+    else if (character === ']') brackets--;
+    else if (character === '{') braces++;
+    else if (character === '}') braces--;
+    if ((character === separator && parentheses === 0 && brackets === 0 && braces === 0) || i === end) {
+      parts.push([partStart, i]);
+      partStart = i + 1;
+    }
+  }
+  return parts;
+}
+
+function topLevelColon(masked, start, end) {
+  let parentheses = 0, brackets = 0, braces = 0;
+  for (let i = start; i < end; i++) {
+    const character = masked[i];
+    if (character === '(') parentheses++;
+    else if (character === ')') parentheses--;
+    else if (character === '[') brackets++;
+    else if (character === ']') brackets--;
+    else if (character === '{') braces++;
+    else if (character === '}') braces--;
+    else if (character === ':' && parentheses === 0 && brackets === 0 && braces === 0) return i;
+  }
+  return -1;
+}
+
+function patternBindingNames(masked, start, end) {
+  while (start < end && /\s/.test(masked[start])) start++;
+  while (end > start && /\s/.test(masked[end - 1])) end--;
+  if (start >= end) return [];
+  if (masked[start] === '{' || masked[start] === '[') {
+    const opening = masked[start];
+    const closing = opening === '{' ? '}' : ']';
+    const close = findMatching(masked, start, opening, closing);
+    if (close < 0 || close >= end) return [];
+    const names = [];
+    for (const [segmentStart, segmentEnd] of splitTopLevel(masked, start + 1, close)) {
+      let left = segmentStart, right = segmentEnd;
+      while (left < right && /\s/.test(masked[left])) left++;
+      while (right > left && /\s/.test(masked[right - 1])) right--;
+      if (left >= right) continue;
+      if (masked.slice(left, left + 3) === '...') {
+        names.push(...patternBindingNames(masked, left + 3, right));
+        continue;
+      }
+      const colon = opening === '{' ? topLevelColon(masked, left, right) : -1;
+      if (colon >= 0) {
+        names.push(...patternBindingNames(masked, colon + 1, right));
+      } else {
+        // Shorthand object properties and array entries may have a default
+        // expression; the binding identifier is the first token.
+        const match = masked.slice(left, right).match(/^([A-Za-z_$][\w$]*)/);
+        if (match) names.push(match[1]);
+      }
+    }
+    return [...new Set(names)];
+  }
+  const match = masked.slice(start, end).match(/^([A-Za-z_$][\w$]*)/);
+  return match ? [match[1]] : [];
+}
+
+function findTopLevelAssignment(masked, start, end) {
+  let parentheses = 0, brackets = 0, braces = 0;
+  for (let i = start; i < end; i++) {
+    const character = masked[i];
+    if (character === '(') parentheses++;
+    else if (character === ')') parentheses--;
+    else if (character === '[') brackets++;
+    else if (character === ']') brackets--;
+    else if (character === '{') braces++;
+    else if (character === '}') braces--;
+    else if (character === '=' && parentheses === 0 && brackets === 0 && braces === 0 &&
+             masked[i + 1] !== '>' && masked[i + 1] !== '=' &&
+             masked[i - 1] !== '=' && masked[i - 1] !== '!' &&
+             masked[i - 1] !== '<' && masked[i - 1] !== '>') return i;
+  }
+  return -1;
+}
+
 function localDeclarations(masked, body) {
   const output = [];
-  const pattern = /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/g;
+  const pattern = /\b(?:const|let|var)\b/g;
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
     const start = match.index;
     if (start <= body.start || start >= body.end) continue;
+    const keyword = match[0];
+    const patternStart = start + keyword.length;
+    const assignment = findTopLevelAssignment(masked, patternStart, body.end);
+    if (assignment < 0) continue;
+    const names = patternBindingNames(masked, patternStart, assignment)
+      .filter(name => /^[A-Za-z_$][\w$]*$/.test(name) && !name.startsWith('__daScenario'));
+    if (!names.length) continue;
     const end = statementEnd(masked, start, body.end);
-    output.push({ end, name: match[1] });
+    output.push({ end, names });
     pattern.lastIndex = end;
   }
   return output;
@@ -172,7 +286,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
     for (let j = 0; j < locals.length; j++) {
       insertions.push({
         offset: locals[j].end,
-        code: captureCall([locals[j].name], metadata, 'CALLBACK_LOCAL_DECLARATION', j)
+        code: captureCall(locals[j].names, metadata, 'CALLBACK_LOCAL_DECLARATION', j)
       });
       localCaptures++;
     }
