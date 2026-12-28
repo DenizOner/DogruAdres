@@ -857,7 +857,7 @@ function gapStateResult(s) {
       r.request_key === qualityRequestKey(s, 'gap') && hasQualityRequest(s, 'gap', r.request_key) &&
       r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciIsSettled &&
       r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi &&
-      priorReceiptResolutionsAreComplete(candidate, parsed)
+      priorReceiptResolutionsAreComplete(candidate, parsed, s)
   }
   const passes = current.filter(validPass)
   const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
