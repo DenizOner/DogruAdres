@@ -2,6 +2,7 @@
 const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
 const {AsyncLocalStorage}=require('node:async_hooks');
 const storage=new AsyncLocalStorage();
+let defaultTestContextResolver=null;
 const DIAGNOSTIC_ADAPTER=Symbol.for('dogruadres.test.diagnosticAdapter');
 let commandContextCache=null;
 const testLedgers=new Map();
@@ -231,10 +232,36 @@ function createDiagnosticTest(register,options={}){
  Object.defineProperty(diagnosticTest,DIAGNOSTIC_ADAPTER,{value:true});
  return diagnosticTest;
 }
+function setTestContextResolver(resolver){
+ if(resolver!==null&&typeof resolver!=='function')throw new TypeError('The test context resolver must be a function or null.');
+ defaultTestContextResolver=resolver;
+}
 function reportTestContext(testContext,details={}){
  const payload={initialState:details.initialState??runtimeSnapshot(),inputData:details.inputData??null,
  intermediateGateResults:details.intermediateGateResults||details.gateResults||[],expected:details.expected??null,actual:details.actual??null,context:details.context||null};
- const context=storage.getStore();if(context){context.reportedContext=true;context.declaredContext=payload;context.scenario={...(context.scenario||{}),...(details.scenario||{}),name:details.scenario?.name||context.name,source:details.scenario?.source||'explicit-reportTestContext'};}appendRecord('TEST_CONTEXT',{...(context?{}:{testName:testContext?.fullName||testContext?.name||null}),...payload});
+ const active=storage.getStore();
+ let resolved={};
+ if(!active&&typeof defaultTestContextResolver==='function'){
+  try{resolved=defaultTestContextResolver()||{};}catch(error){appendRecord('TEST_CONTEXT_RESOLVER_ERROR',{status:'WARN',error:serializeError(error)});}
+ }
+ const context=active||(
+  resolved.testId?getTestLedger(resolved.testId,{
+   id:resolved.testId,name:redactString(resolved.testName||testContext?.fullName||testContext?.name||'unnamed test'),
+   file:resolved.testFile||null,line:resolved.line??null,runner:process.env.DA_TEST_RUNNER||'jest',
+   scenario:{name:redactString(resolved.testName||'unnamed test'),source:'framework-current-test-state',file:resolved.testFile||null},
+   gateResults:[],lastGateResult:null,reportedContext:false,
+   automaticContext:{initialState:runtimeSnapshot(),inputData:{testName:resolved.testName||null,testFile:resolved.testFile||null,captureSource:'framework-current-test-state'},intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}}
+  }):null
+ );
+ if(context){
+  context.reportedContext=true;context.declaredContext=payload;
+  context.scenario={...(context.scenario||{}),...(details.scenario||{}),name:details.scenario?.name||context.name,source:details.scenario?.source||'explicit-reportTestContext'};
+ }
+ appendRecord('TEST_CONTEXT',{
+  ...(context?{testId:context.id,testName:context.name,testFile:context.file||null,scenario:context.scenario}:
+   {testName:resolved.testName||testContext?.fullName||testContext?.name||null}),
+  ...payload
+ });
  if(typeof testContext?.diagnostic==='function')try{testContext.diagnostic('DA_TEST_CONTEXT:'+JSON.stringify(snapshot(payload)));}catch{/* supplemental */}
 }
 function reportGateResult(gate,expected,actual,details={}){
@@ -457,4 +484,4 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  return assertionLibrary;
 }
 
-module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,stableTestId,createDiagnosticTest,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
+module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
