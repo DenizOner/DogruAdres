@@ -583,3 +583,62 @@ test('keeps leading-dot chains inside a local initializer before inserting fixtu
   assert.ok(localCapture, 'the entire chained initializer must be captured as one local binding');
   assert.equal(localCapture.bindings.activeRules, result);
 });
+
+
+test('captures fixtures from setup hooks invoked through a context alias', async t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'verify context-scoped hook registration' },
+    inputData: { syntheticCaseId: 'context-hook-fixture-955' },
+    intermediateGateResults: [],
+    expected: { hookFixtureBindings: 'RUNTIME_CAPTURED' },
+    actual: { hookFixtureBindings: 'RUNTIME_CAPTURED' }
+  });
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the shared runner must configure machine-readable diagnostics');
+
+  const source = [
+    'let subject;',
+    'testContext.beforeEach(() => {',
+    "  subject = { id: 'context-hook-subject-955', state: 'ready' };",
+    "  const localSetup = { id: 'context-hook-local-955', enabled: true };",
+    '});',
+    "test('reads fixture from scoped hook', () => subject.id);"
+  ].join('\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/context-hook-alias.test.mjs');
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.callbacks, 1);
+  assert.equal(transformed.hooks, 1);
+
+  const registrations = [], hooks = [];
+  const diagnosticTest = diagnostics.createDiagnosticTest(
+    (name, callback) => registrations.push({ name, callback }),
+    { runner: 'context-hook-alias-regression', testFile: '/repo/context-hook-alias.test.mjs' }
+  );
+  const sandbox = {
+    test: diagnosticTest,
+    testContext: { beforeEach(callback) { hooks.push(callback); } },
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: diagnostics
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/context-hook-alias.test.mjs' });
+  assert.equal(hooks.length, 1);
+  assert.equal(registrations.length, 1);
+  await hooks[0]();
+  assert.equal(await registrations[0].callback(), 'context-hook-subject-955');
+
+  const records = readFileSync(output, 'utf8')
+    .split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line));
+  const terminal = records.findLast(record =>
+    record.event === 'TEST_CASE_PASS' &&
+    record.runner === 'context-hook-alias-regression' &&
+    record.testName === 'reads fixture from scoped hook'
+  );
+  assert.ok(terminal, 'the scoped-hook testcase must emit a terminal record');
+  assert.equal(terminal.initialState.fixtureBindings.subject.value.id, 'context-hook-subject-955');
+  assert.ok(terminal.initialState.hookFixtureBindings.some(item =>
+    item.phase === 'HOOK_EXIT' &&
+    item.hookName === 'testContext.beforeEach' &&
+    item.capturedBindings.localSetup.value.id === 'context-hook-local-955'
+  ));
+});
