@@ -42,7 +42,7 @@ registerHooks({
       /(\bimport\s+)([A-Za-z_$][\w$]*)(\s*,\s*)\{([^}]*)\}(\s+from\s*['"]node:test['"])/g,
       (_match, prefix, localName, comma, namedImports, suffix) => {
         rewrittenImports++;
-        return prefix + '{ test as ' + localName + ', ' + namedImports.trim() + ' }' + suffix;
+        return prefix + '{ test as ' + localName + comma + namedImports.trim() + ' }' + suffix;
       }
     );
 
