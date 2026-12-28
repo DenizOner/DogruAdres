@@ -59,7 +59,7 @@ test('captures real outer fixture and test-local inputs from transformed callbac
   const entry = captures.find(record => record.metadata.phase === 'CALLBACK_ENTRY');
   const locals = captures.filter(record => record.metadata.phase === 'CALLBACK_LOCAL_DECLARATION');
   assert.ok(entry, 'callback entry must emit an initial-state snapshot');
-  assert.deepEqual(entry.bindings.fixture, { id: 'fixture-955', state: 'ready' });
+  assert.deepEqual(JSON.parse(JSON.stringify(entry.bindings.fixture)), { id: 'fixture-955', state: 'ready' });
   assert.ok(locals.some(record => record.bindings.request?.body?.enabled === true));
   assert.ok(locals.some(record => record.bindings.response?.status === 201));
   assert.ok(locals.some(record => record.bindings.requestPayload?.accepted === true));
@@ -87,6 +87,7 @@ test('records real parameterized test data as callback input', async t => {
   const captures = [];
   const sandbox = {
     test: fakeTest,
+    rows,
     globalThis: null,
     __DA_TEST_DIAGNOSTICS__: {
       captureScenarioBindings(metadata, getters) {
