@@ -127,7 +127,7 @@ function findTopLevelArrow(masked,start,end) {
   return -1;
 }
 
-function callbackBodyAtArgument(masked,open,close,argumentIndex) {
+function callbackBodyAtArgument(masked,open,close,argumentIndex,allowExpression=false) {
   const args = splitTopLevel(masked, open + 1, close);
   const selected = args[argumentIndex];
   if (!selected) return null;
@@ -153,7 +153,19 @@ function callbackBodyAtArgument(masked,open,close,argumentIndex) {
     }
     bodyStart = segmentStart + arrow + 2;
     while (bodyStart < segmentEnd && /\s/.test(masked[bodyStart])) bodyStart++;
-    if (masked[bodyStart] !== '{') return null;
+    if (masked[bodyStart] !== '{') {
+      // Expression-bodied test callbacks need the same entry snapshot as
+      // block-bodied callbacks. The instrumentation wrapper below turns
+      // the expression into a block that returns the exact original value.
+      if (!allowExpression || bodyStart >= segmentEnd) return null;
+      return {
+        start: bodyStart,
+        end: segmentEnd,
+        parameters,
+        expressionBody: true,
+        usesOwnThis: false
+      };
+    }
   } else {
     const functionIndex = callbackText.indexOf('function');
     if (functionIndex < 0) return null;
@@ -202,7 +214,7 @@ function findTestCalls(masked, source) {
     const argumentCount = splitTopLevel(masked, callOpen + 1, callClose).length;
     let body = null;
     for (let argumentIndex = argumentCount - 1; argumentIndex >= 1 && !body; argumentIndex--) {
-      body = callbackBodyAtArgument(masked, callOpen, callClose, argumentIndex);
+      body = callbackBodyAtArgument(masked, callOpen, callClose, argumentIndex, true);
     }
     if (!body) continue;
     calls.push({
@@ -536,6 +548,19 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
     const callbackThis = call.body.usesOwnThis ? ['this'] : [];
     metadata.outerBindingNames = [...new Set([...outer, ...callbackThis])];
     metadata.callbackParameterNames = callbackParameters;
+    if (call.body.expressionBody) {
+      // Preserve synchronous values and returned Promises while making the
+      // callback entry observable before its original expression executes.
+      insertions.push({
+        offset: call.body.start,
+        code: '{\n' + captureCall([...new Set([...outer, ...callbackParameters])], metadata, 'CALLBACK_ENTRY', i) + 'return ('
+      });
+      insertions.push({
+        offset: call.body.end,
+        code: ');\n}'
+      });
+      continue;
+    }
     insertions.push({
       offset: call.body.start + 1,
       code: captureCall([...new Set([...outer, ...callbackParameters, ...callbackThis])], metadata, 'CALLBACK_ENTRY', i)
