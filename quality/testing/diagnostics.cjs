@@ -895,6 +895,61 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
  },{runner:context.runner||process.env.DA_TEST_RUNNER||'unknown'});
  return {captured:Object.keys(capturedBindings).length,unavailable:unavailableBindings.length,correlated:true};
 }
+function reportAutomaticTestContext(scenarioName,details={}){
+ const active=currentTestContext();
+ const title=redactString(scenarioName||active?.name||'unnamed test scenario');
+ const fixtureBindings=details.fixtureBindings&&typeof details.fixtureBindings==='object'?details.fixtureBindings:{};
+ const outerFixtureBindings=details.outerFixtureBindings&&typeof details.outerFixtureBindings==='object'?details.outerFixtureBindings:{};
+ const localSetupBindings=details.localSetupBindings&&typeof details.localSetupBindings==='object'?details.localSetupBindings:fixtureBindings;
+ const callbackParameters=details.callbackParameters&&typeof details.callbackParameters==='object'?details.callbackParameters:{};
+ const sourceContext=active?.sourceContext||null;
+ const testFile=details.testFile||active?.file||null;
+ const registrationLine=details.registrationLine??active?.line??null;
+ const allFixtures={...outerFixtureBindings,...fixtureBindings};
+ return reportTestContext(null,{
+  scenario:{
+   name:title,
+   source:'explicit-test-scenario-context',
+   file:testFile,
+   line:registrationLine,
+   parameterized:Boolean(details.parameterized),
+   captureSource:details.captureSource||'test-callback-runtime-bindings'
+  },
+  initialState:{
+   ...runtimeSnapshot(),
+   sourceContext,
+   fixtureCapture:{
+    status:'RUNTIME_VALUES_CAPTURED',
+    runtimeValuesCaptured:true,
+    capturePhase:details.capturePhase||'after-leading-setup-before-first-action',
+    fixtureBindingNames:Object.keys(allFixtures)
+   },
+   fixtureBindings:allFixtures
+  },
+  inputData:{
+   scenarioName:title,
+   callbackParameters,
+   outerFixtureBindings,
+   localSetupBindings,
+   fixtureBindings:allFixtures,
+   sourceContext,
+   testFile,
+   registrationLine,
+   parameterized:Boolean(details.parameterized),
+   capturePhase:details.capturePhase||'after-leading-setup-before-first-action'
+  },
+  intermediateGateResults:details.intermediateGateResults||[],
+  expected:details.expected??null,
+  actual:details.actual??null,
+  context:{
+   captureSource:details.captureSource||'test-callback-runtime-bindings',
+   fixtureBindingNames:Object.keys(allFixtures),
+   callbackParameterNames:Object.keys(callbackParameters),
+   scenarioOperations:details.scenarioOperations||null
+  }
+ });
+}
+
 function reportGateResult(gate,expected,actual,details={}){
  const status=details.status?String(details.status).toUpperCase():(Object.is(expected,actual)?'PASS':'FAIL');
  return appendRecord('GATE_RESULT',{gate,status,expected,actual,reason:details.reason||null,evidence:details.evidence||null,durationMs:details.durationMs??null,error:details.error?serializeError(details.error):null});
@@ -1116,4 +1171,4 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  return assertionLibrary;
 }
 
-module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,sourceScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions,captureScenarioBindings};
+module.exports={reportAutomaticTestContext,appendRecord,snapshot,serializeError,runtimeSnapshot,sourceScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions,captureScenarioBindings};
