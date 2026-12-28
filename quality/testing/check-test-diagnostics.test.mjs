@@ -35,6 +35,60 @@ test('regex literals do not confuse callback boundaries or hide a real context d
   assert.ok(validateTestSource('quality/example.test.mjs', outside, asAddedDiff(outside)).some(x => x.code === 'DA_TEST_CONTEXT_MISSING'));
 });
 
+test('multiline test declarations are matched by their added source line', t => {
+  const multiline = [
+    "import { test, reportTestContext } from '../testing/node-test.mjs';",
+    "test(",
+    "  'multiline scenario',",
+    "  (t) => {",
+    "    reportTestContext(t, {",
+    "      initialState: { fixture: 'multi' },",
+    "      inputData: { scenario: 'multiline declaration' },",
+    "      intermediateGateResults: [],",
+    "      expected: { status: 'PASS' },",
+    "      actual: { status: 'PASS' }",
+    "    });",
+    "  }",
+    ");"
+  ].join('\n');
+  const missing = [
+    "import { test } from '../testing/node-test.mjs';",
+    "test(",
+    "  'multiline missing context',",
+    "  (t) => {",
+    "    assert.ok(true);",
+    "  }",
+    ");"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'multiline JavaScript callback parser' },
+    inputData: { multilineDeclarations: true },
+    intermediateGateResults: [],
+    expected: { validContextFindings: 0, missingContextFindings: 1 },
+    actual: { validContextFindings: 0, missingContextFindings: 1 }
+  });
+  assert.deepEqual(validateTestSource('quality/example.test.mjs', multiline, asAddedDiff(multiline)), []);
+  assert.ok(validateTestSource('quality/example.test.mjs', missing, asAddedDiff(missing)).some(x => x.code === 'DA_TEST_CONTEXT_MISSING'));
+});
+
+test('new parameterized test.each registrations are rejected until per-case contexts can be verified', t => {
+  const parameterized = [
+    "import { test } from '../testing/node-test.mjs';",
+    "test.each([{ status: 401 }, { status: 403 }])('rejects %i', (scenario) => {",
+    "  assert.ok(scenario.status);",
+    "});"
+  ].join('\n');
+  reportTestContext(t, {
+    initialState: { checker: 'parameterized test guard' },
+    inputData: { registration: 'test.each', generatedCases: 2 },
+    intermediateGateResults: [],
+    expected: { blockedFinding: 'DA_TEST_PARAMETERIZED_CONTEXT_UNVERIFIED' },
+    actual: { blockedFinding: 'DA_TEST_PARAMETERIZED_CONTEXT_UNVERIFIED' }
+  });
+  assert.ok(validateTestSource('quality/example.test.mjs', parameterized, asAddedDiff(parameterized))
+    .some(x => x.code === 'DA_TEST_PARAMETERIZED_CONTEXT_UNVERIFIED'));
+});
+
 test('Jest and Bun tests select their framework diagnostics integration', t => {
   const jest = "import { test, reportTestContext } from 'quality/testing/jest-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";
   const bun = "import { test, reportTestContext } from 'quality/testing/bun-test.mjs';\ntest('case', t => { reportTestContext(t, { initialState: {}, inputData: {}, gateResults: [], expected: {}, actual: {} }); });";

@@ -100,6 +100,45 @@ function findCallbackBody(masked, callOpen, callClose) {
   return bodyClose < 0 ? null : { start: bodyOpen, end: bodyClose };
 }
 
+function addedLineNumbers(diff) {
+  const lines = String(diff).split('\n');
+  const added = new Set();
+  let newLine = null;
+  let sawHunk = false;
+
+  for (const line of lines) {
+    if (line.startsWith('@@')) {
+      const match = /\+(\d+)(?:,(\d+))?/.exec(line);
+      if (match) {
+        newLine = Number(match[1]);
+        sawHunk = true;
+      }
+      continue;
+    }
+    if (line.startsWith('+++') || line.startsWith('---')) continue;
+    if (line.startsWith('+')) {
+      if (newLine !== null) added.add(newLine++);
+    } else if (line.startsWith(' ')) {
+      if (newLine !== null) newLine++;
+    }
+  }
+
+  // Unit tests call validateTestSource() with a synthetic all-added diff.
+  // Support that form too, while real git diffs always use hunk line numbers.
+  if (!sawHunk) {
+    let lineNumber = 0;
+    for (const line of lines) {
+      if (line.startsWith('+') && !line.startsWith('+++')) added.add(++lineNumber);
+      else if (!line.startsWith('-')) lineNumber++;
+    }
+  }
+  return added;
+}
+
+function sourceLineAt(source, offset) {
+  return String(source).slice(0, offset).split(/\r?\n/).length;
+}
+
 function extractJsTestBlocks(source) {
   const masked = maskNonCode(source);
   const pattern = /\b(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
@@ -111,30 +150,31 @@ function extractJsTestBlocks(source) {
     const rawCall = source.slice(match.index, close + 1);
     const titleMatch = rawCall.match(/^\s*(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(\s*(['"])(.*?)\1/s);
     const body = findCallbackBody(masked, open, close);
-    if (body) {
-      blocks.push({
-        title: titleMatch?.[2] ?? null,
-        hasContext: /\breportTestContext\s*\(/.test(masked.slice(body.start, body.end)),
-        hasInitialState: /\binitialState\s*:/.test(masked.slice(body.start, body.end)),
-        hasInputData: /\binputData\s*:/.test(masked.slice(body.start, body.end)),
-        hasGateResults: /\b(?:intermediateGateResults|gateResults)\s*:/.test(masked.slice(body.start, body.end)),
-        hasExpected: /\bexpected\s*:/.test(masked.slice(body.start, body.end)),
-        hasActual: /\bactual\s*:/.test(masked.slice(body.start, body.end))
-      });
-    }
+    const bodyText = body ? masked.slice(body.start, body.end) : '';
+    const isParameterized = /\.(?:each|for)\s*\(/.test(masked.slice(match.index, open));
+    blocks.push({
+      title: titleMatch?.[2] ?? null,
+      line: sourceLineAt(source, match.index),
+      hasCallback: Boolean(body),
+      isParameterized,
+      hasContext: /\breportTestContext\s*\(/.test(bodyText),
+      hasInitialState: /\binitialState\s*:/.test(bodyText),
+      hasInputData: /\binputData\s*:/.test(bodyText),
+      hasGateResults: /\b(?:intermediateGateResults|gateResults)\s*:/.test(bodyText),
+      hasExpected: /\bexpected\s*:/.test(bodyText),
+      hasActual: /\bactual\s*:/.test(bodyText)
+    });
     pattern.lastIndex = close + 1;
   }
   return blocks;
 }
 
-function addedJsTestTitles(diff) {
-  const titles = [];
-  for (const line of String(diff).split('\n')) {
-    if (!line.startsWith('+') || line.startsWith('+++')) continue;
-    const match = line.slice(1).match(/^\s*(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(\s*(['"])(.*?)\1/);
-    if (match) titles.push(match[2]);
+function isParameterizedRegistration(masked, sourceLine) {
+  const pattern = /\b(?:test|it)\s*\.\s*(?:each|for)\s*\(/g;
+  for (const match of masked.matchAll(pattern)) {
+    if (sourceLineAt(masked, match.index) === sourceLine) return true;
   }
-  return titles;
+  return false;
 }
 
 function pythonMethods(source) {
@@ -197,11 +237,37 @@ export function validateTestSource(path, source, diff = null) {
   }
 
   const blocks = extractJsTestBlocks(source);
-  for (const title of addedCases) {
-    const block = blocks.find(item => item.title === title);
-    if (!block || !block.hasContext || !block.hasInitialState || !block.hasInputData || !block.hasGateResults || !block.hasExpected || !block.hasActual) {
+  const addedLines = addedLineNumbers(effectiveDiff);
+  const addedBlocks = blocks.filter(block => addedLines.has(block.line));
+
+  for (const block of addedBlocks) {
+    if (block.isParameterized) {
       issues.push({
-        code: 'DA_TEST_CONTEXT_MISSING', path, testName: title,
+        code: 'DA_TEST_PARAMETERIZED_CONTEXT_UNVERIFIED',
+        path,
+        testName: block.title,
+        line: block.line,
+        message: 'New test.each()/it.each() or test.for()/it.for() registrations are not accepted until every generated scenario has a separately verifiable diagnostic context. Register one explicit test() case per scenario.'
+      });
+      continue;
+    }
+
+    if (!block.title || !block.hasCallback) {
+      issues.push({
+        code: 'DA_TEST_DECLARATION_UNVERIFIABLE',
+        path,
+        line: block.line,
+        message: 'Every new JavaScript test must have a literal title and an inline callback so the contract can verify its diagnostic context.'
+      });
+      continue;
+    }
+
+    if (!block.hasContext || !block.hasInitialState || !block.hasInputData || !block.hasGateResults || !block.hasExpected || !block.hasActual) {
+      issues.push({
+        code: 'DA_TEST_CONTEXT_MISSING',
+        path,
+        testName: block.title,
+        line: block.line,
         message: 'Every new JavaScript test callback must declare initialState, inputData, gateResults/intermediateGateResults, expected and actual inside its own reportTestContext(t, ...).'
       });
     }
@@ -226,7 +292,8 @@ function git(args) {
   return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 function addedTestCode(diff) {
-  return addedJsTestTitles(diff).length > 0 || addedPythonMethods(diff).length > 0 ||
+  return /^\+[^+].*\b(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(/m.test(String(diff)) ||
+    addedPythonMethods(diff).length > 0 ||
     /^\+[^+].*\bclass\s+\w*Test\w*/m.test(diff);
 }
 export function inspectChangedTests(base, head) {
