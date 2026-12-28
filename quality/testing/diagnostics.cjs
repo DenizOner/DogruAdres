@@ -939,32 +939,63 @@ function contextHelperReturnEvidence(source,masked,testBlock,callInputEvidence){
  const byName=new Map(definitions.map(item=>[item.name,item]));
  const pending=(callInputEvidence||[]).map(item=>item.callee.split('.').at(-1)).filter(Boolean);
  const visited=new Set(),results=[];
- while(pending.length&&visited.size<24&&results.length<240){
+ while(pending.length&&visited.size<32&&results.length<240){
   const name=pending.shift();
   if(visited.has(name))continue;
   visited.add(name);
   const definition=byName.get(name);
   if(!definition)continue;
+
+  // Exclude nested function bodies from this helper's own lexical scope.
+  const nestedBlocks=definitions.filter(item=>
+   item!==definition&&item.start>=definition.start&&item.end<=definition.end
+  ).map(item=>({open:item.start-1,close:item.end}));
+  const directRanges=contextDirectScopeRanges(masked,definition.start,definition.end,nestedBlocks);
+  for(const range of directRanges){
+   // A helper may construct values in local bindings before returning them.
+   const bindings=contextBindingEvidence(source,masked,range.start,range.end,'helper:'+name);
+   for(const binding of bindings){
+    for(const item of binding.safeLiteralValues||[]){
+     results.push({...item,source:'local-helper-binding:'+name+':'+binding.name,line:binding.line});
+     if(results.length>=240)break;
+    }
+   }
+   // Follow only calls that resolve to local helper definitions. This captures
+   // factory chains such as persisted() -> source() without evaluating code.
+   const nestedCalls=contextCallInputEvidence(source,masked,range.start,range.end);
+   for(const call of nestedCalls){
+    const nested=call.callee.split('.').at(-1);
+    if(byName.has(nested)&&!visited.has(nested)&&pending.length<32)pending.push(nested);
+    for(const argument of call.arguments||[]){
+     for(const item of argument.safeLiteralValues||[]){
+      results.push({...item,source:'local-helper-call:'+name+'->'+call.callee,line:call.line});
+      if(results.length>=240)break;
+     }
+    }
+   }
+  }
+
   const region=masked.slice(definition.start,definition.end);
   const returnPattern=/\breturn\b/g;
   for(const match of region.matchAll(returnPattern)){
-   let start=definition.start+match.index+match[0].length;
-   while(start<definition.end&&/\s/.test(source[start]))start++;
-   if(start>=definition.end)continue;
-   const end=contextStatementEnd(masked,start,definition.end);
-   if(end<=start)continue;
-   const evidence=contextSafeLiteralEvidence(source,masked,start,end,'helper-return:'+name);
+   let returnStart=definition.start+match.index+match[0].length;
+   while(returnStart<definition.end&&/\s/.test(source[returnStart]))returnStart++;
+   if(returnStart>=definition.end)continue;
+   const returnEnd=contextStatementEnd(masked,returnStart,definition.end);
+   if(returnEnd<=returnStart)continue;
+   const evidence=contextSafeLiteralEvidence(source,masked,returnStart,returnEnd,'helper-return:'+name);
    for(const item of evidence){
-    results.push({...item,source:'local-helper-return:'+name,line:source.slice(0,start).split(/\r?\n/).length});
+    results.push({...item,source:'local-helper-return:'+name,line:source.slice(0,returnStart).split(/\r?\n/).length});
     if(results.length>=240)break;
    }
-   const returnedCalls=contextCallInputEvidence(source,masked,start,end);
+   const returnedCalls=contextCallInputEvidence(source,masked,returnStart,returnEnd);
    for(const call of returnedCalls){
     const nested=call.callee.split('.').at(-1);
-    if(byName.has(nested)&&!visited.has(nested)&&pending.length<24)pending.push(nested);
+    if(byName.has(nested)&&!visited.has(nested)&&pending.length<32)pending.push(nested);
    }
    if(results.length>=240)break;
   }
+
   if(definition.kind==='arrow-expression'&&!/\breturn\b/.test(region)){
    const evidence=contextSafeLiteralEvidence(source,masked,definition.start,definition.end,'helper-return:'+name);
    for(const item of evidence)results.push({...item,source:'local-helper-return:'+name,line:definition.line});
