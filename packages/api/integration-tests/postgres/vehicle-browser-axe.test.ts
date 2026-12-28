@@ -4,6 +4,8 @@
  * Zero external Playwright dependency — uses native headless browser + CDP WebSocket.
  */
 import assert from "node:assert/strict"
+import diagnostics from "../../../../quality/testing/diagnostics.cjs"
+const { reportTestContext } = diagnostics
 import { readFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { consoleStyles } from "../../src/workspaces/shared/shell/styles"
@@ -48,6 +50,42 @@ async function run() {
     ],
     daorg_beta: [],
   }
+
+  reportTestContext(null, {
+    scenario: {
+      name: "Vehicle workspace browser acceptance: validation, create/archive, quotes, read-only history and organization isolation",
+      source: "explicit-standalone-browser-acceptance-scenario",
+    },
+    initialState: {
+      browser: { engine: "Chromium", launchMode: "headless-CDP", axeVersion: "4.14.0" },
+      server: { mode: "in-process HTTP fixture", endpoint: "/organization", csrfRequired: true },
+      organizations: [
+        { id: "daorg_alpha", role: "owner", vehicleCount: 1, contactCount: 1 },
+        { id: "daorg_beta", role: "member", vehicleCount: 0, contactCount: 0 },
+      ],
+      initialVehicle: { id: "daveh_seed_1", plate: "34 abc 123", make: "VW", model: "Caddy", year: 2022 },
+      requestCounters: { vehiclePostRequests: 0, expectedCreateRequests: 0 },
+    },
+    inputData: {
+      negativeCase: { caseId: "VEH-02", plate: "34 ıbc 123", expectedValidation: "Only English letters A-Z, digits, spaces and hyphens are accepted" },
+      positiveCase: { caseId: "VEH-06", plate: "06 def 456", expectedNormalizedPreview: "06DEF456" },
+      quoteFlow: { title: "Bakim Teklifi E2E", itemDescription: "Fren Seti", unitPrice: 1200, contactFixture: "dacnt_1", transitions: ["draft", "approved", "sent"] },
+      archiveFlow: { archivedVehicle: "35 ARCH 99", expectedMode: "read-only", forbiddenActions: ["assign order", "link contact", "create quote", "unlink contact", "remove order"] },
+      organizationSwitch: { targetOrganization: "Beta Lojistik", expectedRole: "member", expectedVehicleList: "empty" },
+      accessibilityScans: ["initial populated state", "detail view", "validation error", "empty organization state"],
+    },
+    intermediateGateResults: [],
+    expected: {
+      invalidVehiclePostRequests: 0,
+      validVehiclePostRequests: 1,
+      totalVehiclePostRequests: 1,
+      quoteLifecycle: "draft -> approved -> sent",
+      archivedVehicleReadOnly: true,
+      organizationSwitchClearsPreviousData: true,
+      wcagViolations: 0,
+    },
+    actual: { status: "RUNNING" },
+  });
 
   const pageHtml = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>DoğruAdres Araç Kabul</title><style>${consoleStyles}</style></head><body>${organizationConsoleHtml}<script>${organizationConsoleScripts}</script></body></html>`
 
