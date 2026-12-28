@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, test } from '../../quality/testing/bun-test.mjs';
 import nextConfig from './next.config';
 
 describe('Storefront security headers configuration', () => {

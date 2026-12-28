@@ -1,4 +1,4 @@
-import { describe, it, expect, mock, beforeAll } from "bun:test"
+import { describe, it, expect, mock, beforeAll } from '../../../../../../../../quality/testing/bun-test.mjs'
 import React from "react"
 
 let activeLocale = "tr"

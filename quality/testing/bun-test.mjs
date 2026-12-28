@@ -1,4 +1,4 @@
-import { test as bunTest, describe, it as bunIt, expect, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
+import { test as bunTest, describe, it as bunIt, expect, mock, beforeAll, afterAll, beforeEach, afterEach } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import diagnostics from './diagnostics.cjs';
@@ -32,6 +32,6 @@ export const it = diagnostics.createDiagnosticTest(bunIt, {
   runner: 'bun:test',
   resolveContext: () => ({ testFile: resolveTestFile() })
 });
-export { describe, expect, beforeAll, afterAll, beforeEach, afterEach };
+export { describe, expect, mock, beforeAll, afterAll, beforeEach, afterEach };
 export const reportTestContext = diagnostics.reportTestContext;
 export const reportGateResult = diagnostics.reportGateResult;
