@@ -1849,44 +1849,6 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  return assertionLibrary;
 }
 
-module.exports={reportAutomaticTestContext,appendRecord,snapshot,serializeError,runtimeSnapshot,sourceScenarioContext,sourceFileScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions,captureScenarioBindings};
-+'{')&&!text.slice(1,-1).includes('\\')){
-  const value=redactString(text.slice(1,-1));
-  if(value!=='[REDACTED]')append(value,basePath,'template-literal',originalStart,originalStart+text.length);
-  return results;
- }
- const quoted=text.length>=2&&((text[0]==='"'&&text.at(-1)==='"')||(text[0]==="'"&&text.at(-1)==="'"));
- if(quoted){
-  const inner=text.slice(1,-1);
-  // Only decode string literals that need no escape processing. This avoids eval
-  // and avoids reporting source spelling as a different runtime string value.
-  if(!inner.includes('\\')){
-   const value=redactString(inner);
-   if(value!=='[REDACTED]')append(value,basePath,'string-literal',originalStart,originalStart+text.length);
-  }
-  return results;
- }
- const literal=contextDescribeLiteral(text,basePath.split('.').at(-1)||'');
- if(literal!==undefined){
-  if(literal!=='[REDACTED]')append(literal,basePath,typeof literal,originalStart,originalStart+text.length);
-  return results;
- }
- // A safe literal nested inside a constructor/factory call is still a
- // statically extractable input: e.g. makeRequest({method:'POST'}).
- const call=text.match(/^(?:new\s+)?[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*\(/);
- if(call){
-  const open=masked.indexOf('(',originalStart),close=contextMatchingDelimiter(masked,open,'(',')');
-  if(close>open&&close<end){
-   const args=contextTopLevelSegments(masked,open+1,close);
-   for(let index=0;index<args.length;index++){
-    results.push(...contextSafeLiteralEvidence(source,masked,args[index].start,args[index].end,
-      (basePath||'$call')+'.argument['+index+']',depth+1));
-    if(results.length>=80)return results.slice(0,80);
-   }
-  }
- }
- return results;
-}
 function contextDescribeExpression(raw,masked){
  const text=String(raw||'').trim(),code=String(masked||'').trim();
  if(!text)return{kind:'empty'};
