@@ -129,7 +129,7 @@ function main() {
       if (prAfter.state === 'open' && prAfter.head?.sha === envelope.head &&
           prAfter.base?.sha === envelope.base && prAfter.base?.ref === defaultBranch) {
         conclusion = 'success'
-        summary = 'The trusted owner-dispatched main-branch gate re-read live GitHub state and verified exact-HEAD REVIEW-PROVENANCE-v2, TASK-GAP-AUDIT-v3, feedback inventory, settled CI evidence, protections and the learning checkpoint.\n\n' + sanitize(output)
+        summary = 'The trusted owner-dispatched main-branch gate re-read live GitHub state and verified exact-HEAD REVIEW-PROVENANCE-v3, TASK-GAP-AUDIT-v4, stable finding lifecycle, classified feedback inventory, catalogued branch and coverage checks, settled CI evidence, protections and the learning checkpoint.\n\n' + sanitize(output)
       } else {
         headForCheck = prAfter.head?.sha
         summary = 'The PR target changed while the final gate was being re-evaluated; this check fails closed on the current HEAD.'
