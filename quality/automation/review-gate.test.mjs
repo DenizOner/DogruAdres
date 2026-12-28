@@ -1030,7 +1030,8 @@ test('source-only preflight skips CI reads when no trusted GAP receipt needs CI 
     pr: inventory.pr, head: inventory.head, base: inventory.base,
     feedbackVersion: inventory.feedbackVersion, mode: 'normal',
     dispositions: inventory.items.filter(item => !item.automaticDisposition).map(item => ({
-      key: item.key, status: 'informational', evidence: 'No actionable review finding exists in this item.'
+      key: item.key, version: item.version, status: 'informational',
+      evidence: 'No actionable review finding exists in this item.'
     }))
   }
   assert.deepEqual(evaluateStage(loaded, 'pre-review', assessment).failures, [],
@@ -1043,7 +1044,8 @@ test('source-only preflight skips CI reads when no trusted GAP receipt needs CI 
     pr: readyInventory.pr, head: readyInventory.head, base: readyInventory.base,
     feedbackVersion: readyInventory.feedbackVersion, mode: 'normal',
     dispositions: readyInventory.items.filter(item => !item.automaticDisposition).map(item => ({
-      key: item.key, status: 'informational', evidence: 'No actionable review finding exists in this item.'
+      key: item.key, version: item.version, status: 'informational',
+      evidence: 'No actionable review finding exists in this item.'
     }))
   }
   assert.deepEqual(evaluateStage(readyState, 'pre-ready', readyAssessment).failures, [],
