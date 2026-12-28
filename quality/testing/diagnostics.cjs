@@ -101,28 +101,43 @@ function stableTestId(testFile,testName,sourceLine=null){
  ].join('\\0')).digest('hex').slice(0,32);
 }
 function appendRecord(event,fields={},options={}){
- let context=options.isolateTestContext ? null : (storage.getStore() || (process.env.DA_TEST_CASE_ID ? (commandContextCache ||= {
-  id:process.env.DA_TEST_CASE_ID,
-  name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),
-  file:process.env.DA_TEST_CASE_FILE||null,
-  line:null,
-  runner:process.env.DA_TEST_RUNNER||'command-wrapper',
-  scenario:{name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),source:'runner-command-context',file:process.env.DA_TEST_CASE_FILE||null},
-  gateResults:[],lastGateResult:null,reportedContext:false,
-  automaticContext:{initialState:runtimeSnapshot(),inputData:{script:process.env.DA_TEST_CASE_FILE||null,arguments:snapshot(process.argv.slice(1)),captureSource:'runner-command-context'},intermediateGateResults:[],expected:{exitCode:0},actual:{status:'RUNNING'}}
- }) : null));
+ let context=options.isolateTestContext ? null : storage.getStore();
  if(!options.isolateTestContext){
-  if(context?.id)context=getTestLedger(context.id,context);
-  else if(fields?.testId)context=getTestLedger(fields.testId,{
-   id:fields.testId,name:fields.testName||'unnamed test',file:fields.testFile||null,
-   runner:options.runner||process.env.DA_TEST_RUNNER||'unknown',
-   scenario:fields.scenario||{name:fields.testName||'unnamed test',source:'framework-test-reporter',file:fields.testFile||null},
-   automaticContext:{
-    initialState:fields.initialState||runtimeSnapshot(),
-    inputData:fields.inputData||{testName:fields.testName||'unnamed test',testFile:fields.testFile||null,captureSource:'framework-test-reporter'},
-    intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'RUNNING'}
-   }
-  });
+  const explicitTestId=fields?.testId==null?null:String(fields.testId);
+  if(explicitTestId&&String(context?.id||'')!==explicitTestId){
+   context=getTestLedger(explicitTestId,{
+    id:explicitTestId,
+    name:fields.testName||'unnamed test',
+    file:fields.testFile||null,
+    line:fields.testLine??fields.line??null,
+    runner:options.runner||fields.runner||process.env.DA_TEST_RUNNER||'unknown',
+    scenario:fields.scenario||{name:fields.testName||'unnamed test',source:'framework-test-reporter',file:fields.testFile||null},
+    gateResults:[],
+    lastGateResult:null,
+    reportedContext:false,
+    automaticContext:{
+     scenario:fields.scenario||{name:fields.testName||'unnamed test',source:'framework-test-reporter',file:fields.testFile||null},
+     initialState:fields.initialState||runtimeSnapshot(),
+     inputData:fields.inputData||{testName:fields.testName||'unnamed test',testFile:fields.testFile||null,captureSource:'framework-test-reporter'},
+     intermediateGateResults:[],
+     expected:{status:'PASS'},
+     actual:{status:'RUNNING'}
+    }
+   });
+  }else if(context?.id){
+   context=getTestLedger(context.id,context);
+  }else if(!context&&process.env.DA_TEST_CASE_ID){
+   context=commandContextCache ||= {
+    id:process.env.DA_TEST_CASE_ID,
+    name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),
+    file:process.env.DA_TEST_CASE_FILE||null,
+    line:null,
+    runner:process.env.DA_TEST_RUNNER||'command-wrapper',
+    scenario:{name:redactString(process.env.DA_TEST_CASE_NAME||'script-level acceptance scenario'),source:'runner-command-context',file:process.env.DA_TEST_CASE_FILE||null},
+    gateResults:[],lastGateResult:null,reportedContext:false,
+    automaticContext:{initialState:runtimeSnapshot(),inputData:{script:process.env.DA_TEST_CASE_FILE||null,arguments:snapshot(process.argv.slice(1)),captureSource:'runner-command-context'},intermediateGateResults:[],expected:{exitCode:0},actual:{status:'RUNNING'}}
+   };
+  }
  }
  // Keep a bounded, per-test ledger so terminal records carry the exact
  // assertion/gate path that led to PASS or FAIL, not just the final status.
@@ -352,14 +367,16 @@ function createDiagnosticExpect(expectationFactory,options={}){
    const name=resolved.testName||inherited?.name||process.env.DA_TEST_CASE_NAME||'unnamed test';
    const file=resolved.testFile||inherited?.file||process.env.DA_TEST_CASE_FILE||null;
    const testId=resolved.testId||inherited?.id||process.env.DA_TEST_CASE_ID||stableTestId(file,name,resolved.line??null);
-   const context=getTestLedger(testId,inherited||{
+   const useInherited=inherited&&(!resolved.testId||String(inherited.id||'')===String(resolved.testId));
+   const seed=useInherited?inherited:{
     id:testId,name:redactString(name),file,line:resolved.line??null,
     runner:options.runner||'unknown',scenario:{name:redactString(name),source:'framework-test-name',file,line:resolved.line??null},
     gateResults:[],lastGateResult:null,reportedContext:false,
     automaticContext:{scenario:{name:redactString(name),source:'framework-test-name',file},initialState:runtimeSnapshot(),
      inputData:{scenarioName:redactString(name),testName:redactString(name),testFile:file,captureSource:'framework-test-state',declared:false},
      intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}}
-   });
+   };
+   const context=getTestLedger(testId,seed);
    const expectation=Reflect.apply(target,thisArg,args);
    return instrumentExpectTree(expectation,context,args[0],[],options);
   },
