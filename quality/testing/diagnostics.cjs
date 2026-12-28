@@ -760,7 +760,10 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   fixtureStateCapture:{
    status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':testBlock?'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES':'SOURCE_IDENTIFIERS_ONLY',
    runtimeValuesCaptured:false,fixtureDeclarationCount:fixtureDeclarations.length,literalFixtureValueCount,
-   reason:'Static source declarations only. An empty inventory means the resolved module, suite, setup and test scopes declare no local fixture variables; runtime lexical values remain separate.'
+   safeLiteralInputValueCount,safeLiteralInputEvidenceCases:safeLiteralInputValueCount>0?1:0,
+   sourceCallInputLiteralValueCount:callSafeLiteralEvidence.length,
+   parameterizedLiteralInputValueCount:parameterizedInputEvidence.length,
+   reason:'Static source declarations, direct test-body call arguments and parameterized case tables are included. An empty result means no safe literal was statically resolvable in the inspected source; runtime values remain separate.'
   },
   contextLimitations:'Static source declarations describe fixture construction and scenario operations, not their runtime values. Callback arguments, assertion operands and actual runtime fixtures are recorded separately when available.'
  };
@@ -786,7 +789,16 @@ function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scen
  const masked=contextMaskSource(source);
  const fixtureDeclarations=contextBindingEvidence(source,masked,0,masked.length,'script-file');
  const callInputEvidence=contextCallInputEvidence(source,masked,0,masked.length);
- const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>sum+(item.literalProperties?.length||('value'in item?1:0)),0);
+ const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>
+  sum+(item.safeLiteralValues?.length||item.literalProperties?.length||('value'in item?1:0)),0);
+ const bindingSafeLiteralEvidence=fixtureDeclarations.flatMap(binding=>
+  (binding.safeLiteralValues||[]).map(item=>({...item,source:'binding:'+binding.scope+':'+binding.name,line:binding.line}))
+ );
+ const callSafeLiteralEvidence=callInputEvidence.flatMap(call=>
+  call.arguments.flatMap(argument=>(argument.safeLiteralValues||[]).map(item=>({...item,source:'call:'+call.callee,line:call.line})))
+ );
+ const safeLiteralInputEvidence=[...bindingSafeLiteralEvidence,...callSafeLiteralEvidence].slice(0,240);
+ const safeLiteralInputValueCount=safeLiteralInputEvidence.length;
  const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd();
  const sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
  const inventoryStatus=fixtureDeclarations.length?'DECLARATIONS_FOUND':'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES';
@@ -796,6 +808,7 @@ function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scen
   declarationCount:fixtureDeclarations.length,
   declarations:fixtureDeclarations,
   scenarioInputEvidenceCount:callInputEvidence.length,
+  safeLiteralInputValueCount,safeLiteralInputEvidence,
   noLocalDeclarationsIsValid:fixtureDeclarations.length===0
  };
  return{
@@ -821,7 +834,7 @@ function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scen
    assertionMatchers:contextAssertionNames(masked,0,masked.length),
    controlFlow:{scriptLevel:true}
   },
-  fixtureDeclarations,
+  fixtureDeclarations,safeLiteralInputEvidence,safeLiteralInputValueCount,callInputEvidence,
   fixtureDeclarationInventory:inventory,
   nearbyFixtureBindingNames:fixtureDeclarations.map(item=>item.name).slice(0,80),
   sourceFingerprint:crypto.createHash('sha256').update(source).digest('hex').slice(0,16),
@@ -829,8 +842,8 @@ function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scen
    status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':inventoryStatus,
    runtimeValuesCaptured:false,
    fixtureDeclarationCount:fixtureDeclarations.length,
-   literalFixtureValueCount,
-   reason:'Standalone source inventory is static; it never claims that local variables were observed at runtime.'
+   literalFixtureValueCount,safeLiteralInputValueCount,
+   reason:'Standalone source inventory includes safe literals from local declarations and direct call arguments; it never claims that local variables were observed at runtime.'
   },
   contextLimitations:'One script-level inventory represents a standalone acceptance script, not a registered test() callback. Runtime assertions and live script inputs are recorded separately.'
  };
@@ -859,6 +872,8 @@ function appendRecord(event,fields={},options={}){
     sourceContext:reporterSourceContext,
     fixtureDeclarationInventory:reporterSourceContext.fixtureDeclarationInventory||{status:'UNRESOLVED',declarationCount:0,declarations:[]},
     fixtureDeclarations:reporterSourceContext.fixtureDeclarations||[],
+    safeLiteralInputEvidence:reporterSourceContext.safeLiteralInputEvidence||[],
+    safeLiteralInputValueCount:reporterSourceContext.safeLiteralInputValueCount||0,
     moduleFixtureDeclarations:reporterSourceContext.moduleFixtureDeclarations||[],
     suiteFixtureDeclarations:reporterSourceContext.suiteFixtureDeclarations||[],
     setupHookFixtureDeclarations:reporterSourceContext.setupHookFixtureDeclarations||[],
