@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { appendRecord } from './diagnostics.cjs';
+import { appendRecord, sourceScenarioContext } from './diagnostics.cjs';
 import { extractJsTestBlocks, pythonMethods, isTestPath } from './check-test-diagnostics.mjs';
 
 const TEST_FILE = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py)$/i;
@@ -119,6 +119,7 @@ function auditFile(head, path, changed) {
   if (/\.py$/i.test(path)) {
     const methods = pythonMethods(source);
     const classification = classifyPython(path, source, methods);
+    const sourceContextSupportedCases = methods.filter(method => Number.isInteger(method.line) && method.line > 0).length;
     return {
       path, changedInPr: changed, ...classification,
       testCaseRegistrations: methods.length,
@@ -126,6 +127,9 @@ function auditFile(head, path, changed) {
       missingDeclaredContexts: methods.filter(method => !method.hasContext).map(method => method.name),
       parameterizedRegistrations: 0,
       explicitContextCalls: explicitContexts,
+      scenarioContextStrategy: 'unittest-method-location-and-live-TestCase-fixture-snapshot',
+      sourceContextSupportedCases,
+      sourceContextUnavailableCases: methods.length - sourceContextSupportedCases,
       assertionInstrumentation: classification.grade === 'FULL_AUTO'
     };
   }
@@ -133,16 +137,32 @@ function auditFile(head, path, changed) {
   const blocks = extractJsTestBlocks(source);
   const classification = classifyJavaScript(path, source, blocks);
   const contextBlocks = blocks.filter(block => block.hasContext);
+  const sourceContexts = blocks.map(block => sourceScenarioContext(resolve(path), block.title, block.line));
+  const sourceContextSupportedCases = sourceContexts.filter(context => context.status === 'available').length;
+  const isStandaloneCommand = classification.adapter === 'bun-standalone-script-context-and-assertion-gates';
+  const scriptScenarioSupported = isStandaloneCommand && explicitContexts > 0;
   return {
     path, changedInPr: changed, ...classification,
-    testCaseRegistrations: blocks.length || (classification.adapter === 'bun-standalone-script-context-and-assertion-gates' ? 1 : 0),
-    explicitScenarioContexts: contextBlocks.length ||
-      (classification.adapter === 'bun-standalone-script-context-and-assertion-gates' ? Math.min(1, explicitContexts) : 0),
+    testCaseRegistrations: blocks.length || (isStandaloneCommand ? 1 : 0),
+    explicitScenarioContexts: contextBlocks.length || (isStandaloneCommand ? Math.min(1, explicitContexts) : 0),
     missingDeclaredContexts: blocks.filter(block => !block.hasContext).map(block => ({
       name: block.title, line: block.line
     })),
     parameterizedRegistrations,
     explicitContextCalls: explicitContexts,
+    scenarioContextStrategy: blocks.length
+      ? 'test-source-location-setup-hooks-fixture-identifiers-and-live-assertion-inputs'
+      : scriptScenarioSupported
+        ? 'runner-command-scenario-source-file-and-live-assertion-inputs'
+        : 'no-testcase-source-context',
+    sourceContextSupportedCases: sourceContextSupportedCases + (scriptScenarioSupported ? 1 : 0),
+    sourceContextUnavailableCases: Math.max(0, blocks.length - sourceContextSupportedCases),
+    sourceContextStatusCounts: {
+      available: sourceContexts.filter(context => context.status === 'available').length,
+      partial: sourceContexts.filter(context => context.status === 'partial').length,
+      unavailable: sourceContexts.filter(context => context.status === 'unavailable').length,
+      outsideWorkspace: sourceContexts.filter(context => context.status === 'outside-workspace').length
+    },
     assertionInstrumentation: classification.grade === 'FULL_AUTO'
   };
 }
@@ -153,6 +173,9 @@ function summarize(files, baseCount, changedCount) {
   const explicitContexts = files.reduce((sum, file) => sum + (file.explicitScenarioContexts || 0), 0);
   const missingContexts = files.reduce((sum, file) => sum + (file.missingDeclaredContexts?.length || 0), 0);
   const contextCoverageDenominator = explicitContexts + missingContexts;
+  const sourceContextSupportedCases = files.reduce((sum, file) => sum + (file.sourceContextSupportedCases || 0), 0);
+  const sourceContextUnavailableCases = files.reduce((sum, file) => sum + (file.sourceContextUnavailableCases || 0), 0);
+  const sourceContextDenominator = sourceContextSupportedCases + sourceContextUnavailableCases;
   return {
     baseTestFiles: baseCount,
     headTestFiles: files.length,
@@ -168,6 +191,12 @@ function summarize(files, baseCount, changedCount) {
     explicitScenarioContextCoveragePercent: contextCoverageDenominator
       ? Number((explicitContexts / contextCoverageDenominator * 100).toFixed(1))
       : 100,
+    sourceContextSupportedCases,
+    sourceContextUnavailableCases,
+    sourceContextMetadataCoveragePercent: sourceContextDenominator
+      ? Number((sourceContextSupportedCases / sourceContextDenominator * 100).toFixed(1))
+      : 100,
+    filesWithSourceContextMetadata: files.filter(file => (file.sourceContextSupportedCases || 0) > 0).length,
     parameterizedRegistrations: files.reduce((sum, file) => sum + (file.parameterizedRegistrations || 0), 0),
     sourceReadFailures: files.filter(file => file.adapter === 'source-unavailable').length,
     coveragePercent: files.length ? Number((count('FULL_AUTO') / files.length * 100).toFixed(1)) : 0
