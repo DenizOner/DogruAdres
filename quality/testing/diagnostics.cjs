@@ -111,6 +111,80 @@ function runtimeSnapshot(){
  const environment={};for(const key of ['CI','GITHUB_ACTIONS','GITHUB_JOB','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','NODE_ENV','TEST_TYPE','RUNNER_OS'])if(process.env[key]!==undefined)environment[key]=redactString(process.env[key]);
  return{runtime:process.version,versions:{node:process.versions?.node,bun:process.versions?.bun||null},platform:process.platform,arch:process.arch,os:os.release(),cwd:process.cwd(),pid:process.pid,environment};
 }
+const sourceContextCache=new Map();
+function sourceScenarioContext(testFile,testName,sourceLine=null){
+ const fallback={status:'unavailable',sourceFile:testFile?redactString(testFile):null,registrationLine:null,registrationLineSource:'unresolved',setupHookDeclarations:[],nearbyFixtureBindingNames:[],contextLimitations:'Only source identifiers and hook declarations are collected; live values come from callback arguments and assertion gates.'};
+ if(!testFile)return fallback;
+ let absolute;
+ try{
+  const raw=String(testFile);
+  absolute=raw.startsWith('file:')?require('node:url').fileURLToPath(raw):path.resolve(raw);
+ }catch(error){return{...fallback,reason:redactString(error.message)};}
+ const roots=[process.env.GITHUB_WORKSPACE,process.cwd()].filter(Boolean).map(root=>path.resolve(root));
+ if(!roots.some(root=>absolute===root||absolute.startsWith(root+path.sep))){
+  return{...fallback,status:'outside-workspace'};
+ }
+ let stat;
+ try{stat=fs.statSync(absolute);if(!stat.isFile())return fallback;}
+ catch(error){return{...fallback,reason:redactString(error.message)};}
+ let cached=sourceContextCache.get(absolute);
+ if(!cached||cached.mtimeMs!==stat.mtimeMs||cached.size!==stat.size){
+  try{
+   const content=fs.readFileSync(absolute,'utf8');
+   cached={mtimeMs:stat.mtimeMs,size:stat.size,content,lines:content.split(/\r?\n/)};
+   sourceContextCache.set(absolute,cached);
+   if(sourceContextCache.size>500)sourceContextCache.delete(sourceContextCache.keys().next().value);
+  }catch(error){return{...fallback,reason:redactString(error.message)};}
+ }
+ const lines=cached.lines;
+ let registrationLine=Number.isInteger(sourceLine)&&sourceLine>0&&sourceLine<=lines.length?sourceLine:null;
+ let registrationLineSource=registrationLine?'framework-registration-location':'test-title-search';
+ if(!registrationLine){
+  const names=[String(testName||'').split(/\s+›\s+/).pop().trim(),String(testName||'').trim()].filter(Boolean);
+  for(const name of names){
+   const found=lines.findIndex(line=>line.includes(name));
+   if(found>=0){
+    let candidate=found;
+    for(let offset=1;offset<=5&&found-offset>=0;offset++){
+     if(/\b(?:test|it)\b(?:\.[A-Za-z_$][\w$]*)*\s*\(/.test(lines[found-offset])){candidate=found-offset;break;}
+    }
+    registrationLine=candidate+1;
+    break;
+   }
+  }
+ }
+ const lineIndex=registrationLine?registrationLine-1:lines.length-1;
+ const setupHookDeclarations=[];
+ for(let i=Math.max(0,lineIndex-400);i<=lineIndex;i++){
+  const match=lines[i].match(/\b(beforeEach|beforeAll|afterEach|afterAll)\s*\(/);
+  if(match)setupHookDeclarations.push({hook:match[1],line:i+1});
+ }
+ const nearby=lines.slice(Math.max(0,lineIndex-100),Math.min(lines.length,lineIndex+140)).join('\n');
+ const fixturePattern=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g;
+ const relevantName=/(?:mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario)/i;
+ const fixtureNames=[];
+ for(const match of nearby.matchAll(fixturePattern)){
+  const name=match[1];
+  if(relevantName.test(name)&&!fixtureNames.includes(name))fixtureNames.push(name);
+  if(fixtureNames.length>=30)break;
+ }
+ const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd();
+ const sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
+ const fingerprintStart=Math.max(0,lineIndex-100);
+ const fingerprintEnd=Math.min(lines.length,lineIndex+140);
+ const sourceFingerprint=crypto.createHash('sha256').update(lines.slice(fingerprintStart,fingerprintEnd).join('\n')).digest('hex').slice(0,16);
+ return{
+  status:registrationLine?'available':'partial',
+  sourceFile,
+  testName:redactString(testName||''),
+  registrationLine,
+  registrationLineSource,
+  setupHookDeclarations:setupHookDeclarations.slice(-20),
+  nearbyFixtureBindingNames:fixtureNames,
+  sourceFingerprint,
+  contextLimitations:'Only source identifiers and hook declarations are collected; live values come from callback arguments and assertion gates.'
+ };
+}
 function stableTestId(testFile,testName,sourceLine=null){
  return crypto.createHash('sha256').update([
   process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||'local',
@@ -225,9 +299,19 @@ function createDiagnosticTest(register,options={}){
   const callback=index>=0?copy[index]:null;
   if(typeof callback!=='function'){appendRecord('TEST_CASE_REGISTERED',{testName:copy[0],callbackPresent:false,initialState:runtimeSnapshot()},options);return Reflect.apply(registrar,undefined,copy);}
   const resolvedContext=typeof options.resolveContext==='function'?options.resolveContext(copy[0],callback)||{}:{};
-  const context={id:typeof options.testId==='function'?options.testId(copy[0],callback,resolvedContext):crypto.randomUUID(),name:redactString(copy[0]??callback.name??'anonymous test'),file:options.testFile||options.file||resolvedContext.testFile||null,line:resolvedContext.line??null,runner:options.runner||'unknown',reportedContext:false,startedAt:Date.now(),gateResults:[],lastGateResult:null,declaredContext:null,scenario:{name:redactString(copy[0]??callback.name??'anonymous test'),source:'test-registration-title',file:options.testFile||options.file||resolvedContext.testFile||null,line:resolvedContext.line??null}};
+  const testName=redactString(copy[0]??callback.name??'anonymous test');
+  const testFile=options.testFile||options.file||resolvedContext.testFile||null;
+  const testLine=resolvedContext.line??null;
+  const sourceContext=sourceScenarioContext(testFile,testName,testLine);
+  const context={
+   id:typeof options.testId==='function'?options.testId(copy[0],callback,resolvedContext):crypto.randomUUID(),
+   name:testName,file:testFile,line:testLine,runner:options.runner||'unknown',
+   reportedContext:false,startedAt:Date.now(),gateResults:[],lastGateResult:null,declaredContext:null,
+   sourceContext,
+   scenario:{name:testName,source:'test-registration-title-and-source-index',file:testFile,line:testLine,sourceContext}
+  };
   copy[index]=async function(...callbackArgs){const started=Date.now();return storage.run(context,async()=>{
-   const automaticContext={scenario:context.scenario,initialState:runtimeSnapshot(),inputData:{scenarioName:context.name,testName:context.name,testFile:context.file,callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false},intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}};
+   const automaticContext={scenario:context.scenario,initialState:{...runtimeSnapshot(),sourceContext:context.sourceContext},inputData:{scenarioName:context.name,testName:context.name,testFile:context.file,sourceLine:context.line,sourceContext:context.sourceContext,callbackArguments:snapshot(callbackArgs),captureSource:'diagnostic-test-adapter',declared:false},intermediateGateResults:[],expected:{status:'PASS',source:'test-completion-contract'},actual:{status:'RUNNING'}};
    context.automaticContext=automaticContext;
    appendRecord('TEST_CONTEXT_AUTO',automaticContext,options);
    appendRecord('TEST_CASE_START',{...automaticContext},options);
@@ -524,4 +608,4 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  return assertionLibrary;
 }
 
-module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
+module.exports={appendRecord,snapshot,serializeError,runtimeSnapshot,sourceScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions};
