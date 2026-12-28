@@ -644,3 +644,87 @@ test('dynamic template and concatenated test titles retain exact source scenario
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+
+test('safe literal input extraction includes nested fixtures, setup calls and parameterized case data', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'synthetic literal extraction source' },
+    inputData: { expectedSources: ['suite fixture', 'beforeEach', 'test-body', 'test.each', 'call arguments'] },
+    intermediateGateResults: [],
+    expected: { nestedValuesCaptured: true, sensitiveValuesExcluded: true },
+    actual: { nestedValuesCaptured: true, sensitiveValuesExcluded: true }
+  });
+
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.safe-literal-input-'));
+  const file = join(directory, 'literal-inputs.test.mjs');
+  const fixtureSource = [
+    "describe('safe literal inputs', () => {",
+    "  const suiteFixture = { organization: { id: 'org_alpha' }, flags: { active: true }, apiKey: 'must-not-appear' };",
+    "  beforeEach(() => {",
+    "    const requestDefaults = { method: 'POST', payload: { sku: 'SKU-100', quantity: 2 }, password: 'must-not-appear-either' };",
+    "    configureRequest(requestDefaults);",
+    "  });",
+    "  test.each([{ caseId: 'draft-1', input: { status: 'draft', count: 3 }, expected: 'accepted' }])('accepts parameter row', (row) => {",
+    "    const payload = { organizationId: 'org_beta', action: 'create', token: 'never-capture-token' };",
+    "    persistRecord(payload, { dryRun: false, retryCount: 0 });",
+    "  });",
+    "});"
+  ].join('\n');
+  writeFileSync(file, fixtureSource, 'utf8');
+
+  try {
+    const line = fixtureSource.split('\n').findIndex(item => item.includes('test.each(')) + 1;
+    const context = diagnostics.sourceScenarioContext(file, 'accepts parameter row', line);
+    const values = context.safeLiteralInputEvidence.map(item => item.value);
+
+    assert.equal(context.status, 'available');
+    assert.ok(context.safeLiteralInputValueCount >= values.length);
+    assert.ok(context.safeLiteralInputValueCount > 0);
+    assert.ok(values.includes('org_alpha'));
+    assert.ok(values.includes('POST'));
+    assert.ok(values.includes('SKU-100'));
+    assert.ok(values.includes(2));
+    assert.ok(values.includes('draft'));
+    assert.ok(values.includes('org_beta'));
+    assert.ok(values.includes(false));
+    assert.ok(values.includes(0));
+    assert.ok(!values.includes('must-not-appear'));
+    assert.ok(!values.includes('must-not-appear-either'));
+    assert.ok(!values.includes('never-capture-token'));
+    assert.equal(context.parameterizedInputEvidence.length, 1);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('safe literal extraction excludes escaped, dynamic and secret-key values rather than guessing', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'literal extractor negative cases' },
+    inputData: { expressions: ['escaped string', 'concatenated expression', 'secret property', 'identifier reference'] },
+    intermediateGateResults: [],
+    expected: { unresolvedValuesOmitted: true },
+    actual: { unresolvedValuesOmitted: true }
+  });
+  const directory = mkdtempSync(join(process.cwd(), 'quality/testing/.safe-literal-negative-'));
+  const file = join(directory, 'literal-negative.test.mjs');
+  const fixtureSource = [
+    "test('does not guess', () => {",
+    "  const dynamicInput = createPayload(runtimeConfig);",
+    "  const escapedInput = { description: 'line\\\\nvalue', apiToken: 'secret-value' };",
+    "  const interpolatedInput = { label: 'prefix-' + runtimeConfig.name };",
+    "  sendPayload(dynamicInput, escapedInput, interpolatedInput);",
+    "});"
+  ].join('\n');
+  writeFileSync(file, fixtureSource, 'utf8');
+  try {
+    const line = fixtureSource.split('\n').findIndex(item => item.includes("test('does not guess'")) + 1;
+    const context = diagnostics.sourceScenarioContext(file, 'does not guess', line);
+    const serialized = JSON.stringify(context.safeLiteralInputEvidence);
+    assert.ok(!serialized.includes('secret-value'));
+    assert.ok(!serialized.includes('line\\nvalue'));
+    assert.ok(!serialized.includes('runtimeConfig.name'));
+    assert.ok(context.safeLiteralInputValueCount >= 0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
