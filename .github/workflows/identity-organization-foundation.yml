@@ -2539,11 +2539,14 @@ jobs:
             echo "FILE_BACKEND_URL=http://127.0.0.1:19040/static"
             echo "STOREFRONT_URL=https://store.example.invalid"
           } >> "$GITHUB_ENV"
-          for name in JWT_SECRET COOKIE_SECRET DOGRUADRES_INVITATION_SECRET DOGRUADRES_MFA_ENCRYPTION_KEY DOGRUADRES_AUDIT_CURSOR_KEY; do
+          for name in JWT_SECRET COOKIE_SECRET DOGRUADRES_INVITATION_SECRET DOGRUADRES_MFA_ENCRYPTION_KEY; do
             value="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('base64url'))")"
             echo "::add-mask::$value"
             printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
           done
+          cursor_key="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
+          echo "::add-mask::$cursor_key"
+          printf 'DOGRUADRES_AUDIT_CURSOR_KEY=%s\\n' "$cursor_key" >> "$GITHUB_ENV"
       - name: Migrate the task-owned disposable PostgreSQL 16 database
         working-directory: packages/api
         timeout-minutes: 12
