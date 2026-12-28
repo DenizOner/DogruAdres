@@ -813,7 +813,7 @@ function fixture(options = {}) {
     }
     const path = args.at(-1)
     if (path.endsWith('/rulesets')) return [{id:1,name:'main rules',target:'branch',enforcement:'active'}]
-    if (path.includes('/rulesets/')) return {rules:[{type:'required_status_checks',parameters:{required_status_checks:REQUIRED_CHECKS.map(r=>({context:r.context}))}}]}
+    if (path.includes('/rulesets/')) return {rules:[{type:'required_status_checks',parameters:{required_status_checks:RULESET_REQUIRED_CHECKS.map(r=>({context:r.context,integration_id:r.integrationId}))}}]}
     if (path.endsWith('/pulls/1')) return {merge_commit_sha:'e'.repeat(40)}
     if (path.includes('/actions/artifacts?name=')) return {artifacts:[{id:77,name:'ci-impact-plan-'+'e'.repeat(40),expired:false}]}
     if (path.includes('/check-runs?')) return [{total_count:options.badTotal?2:REQUIRED_CHECKS.length,check_runs:REQUIRED_CHECKS.map((r,i)=>({id:100+i,app:{id:15368,slug:'github-actions'},name:r.context,status:'completed',conclusion:'success',started_at:early,completed_at:done,head_sha:head,external_id:'external-'+(100+i),check_suite:{id:900+i},details_url:'https://github.com/DenizOner/DogruAdres/actions/runs/'+(500+i)+'/job/'+(100+i)}))}]
