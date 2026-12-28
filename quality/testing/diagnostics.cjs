@@ -855,9 +855,10 @@ function attachHookFixture(context,item){
  context.fixtureStateRuntimeCaptured=true;
  return true;
 }
-function takePendingHookFixtures(metadata){
+function takePendingHookFixtures(metadata,skipScopeIds=new Set()){
  const result=[],ambiguous=[],scopeIds=metadata.suiteScopeIds||['__root__'];
  for(const scopeId of scopeIds){
+  if(skipScopeIds.has(scopeId))continue;
   const key=hookFixtureScopeKey(metadata,scopeId);
   const pending=pendingHookFixtureCaptures.get(key);
   if(!pending)continue;
@@ -1015,12 +1016,16 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
   // Bind framework hook-local snapshots to this test only when the framework
   // passes the same context object or the per-suite hook queue is unambiguous.
   const correlatedHooks=[];
+  const contextMatchedScopes=new Set();
   if(contextParameter){
    const fromContext=hookFixtureCapturesByContext.get(contextParameter)||[];
-   for(const item of fromContext)correlatedHooks.push({...item,correlation:'SHARED_TEST_CONTEXT_OBJECT'});
+   for(const item of fromContext){
+    correlatedHooks.push({...item,correlation:'SHARED_TEST_CONTEXT_OBJECT'});
+    if(item.hookScopeId)contextMatchedScopes.add(item.hookScopeId);
+   }
    hookFixtureCapturesByContext.delete(contextParameter);
   }
-  const pending=takePendingHookFixtures(metadata);
+  const pending=takePendingHookFixtures(metadata,contextMatchedScopes);
   correlatedHooks.push(...pending.fixtures);
   if(correlatedHooks.length){
    initial.hookFixtureBindings=correlatedHooks;
