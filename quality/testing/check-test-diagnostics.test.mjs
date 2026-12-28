@@ -85,8 +85,10 @@ test('new parameterized test.each registrations are rejected until per-case cont
     expected: { blockedFinding: 'DA_TEST_PARAMETERIZED_CONTEXT_UNVERIFIED' },
     actual: { blockedFinding: 'DA_TEST_PARAMETERIZED_CONTEXT_UNVERIFIED' }
   });
-  assert.ok(validateTestSource('quality/example.test.mjs', parameterized, asAddedDiff(parameterized))
-    .some(x => x.code === 'DA_TEST_PARAMETERIZED_CONTEXT_UNVERIFIED'));
+  const findings = validateTestSource('quality/example.test.mjs', parameterized, asAddedDiff(parameterized));
+  assert.ok(findings.some(x => x.code === 'DA_TEST_PARAMETERIZED_CONTEXT_UNVERIFIED'));
+  assert.ok(!findings.some(x => x.code === 'DA_TEST_DECLARATION_UNVERIFIABLE'),
+    'parameterized calls must receive the explicit unsupported-pattern finding');
 });
 
 test('Jest and Bun tests select their framework diagnostics integration', t => {

@@ -151,7 +151,7 @@ function extractJsTestBlocks(source) {
     const titleMatch = rawCall.match(/^\s*(?:test|it)(?:\.[A-Za-z_$][\w$]*)*\s*\(\s*(['"])(.*?)\1/s);
     const body = findCallbackBody(masked, open, close);
     const bodyText = body ? masked.slice(body.start, body.end) : '';
-    const isParameterized = /\.(?:each|for)\s*\(/.test(masked.slice(match.index, open));
+    const isParameterized = /\.(?:each|for)\s*\(/.test(masked.slice(match.index, open + 1));
     blocks.push({
       title: titleMatch?.[2] ?? null,
       line: sourceLineAt(source, match.index),
