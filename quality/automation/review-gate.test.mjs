@@ -850,7 +850,7 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   const s = good()
   s.prFiles = [{ filename: 'src/example.ts', status: 'modified', sha: 'd'.repeat(40) }]
   const expected = reviewDiffFingerprint(s)
-  const stale = reviewFor(s, { reviewFingerprint: '0'.repeat(64) }, 10, late)
+  const stale = reviewFor(s, { reviewFingerprint: '0'.repeat(64) }, 10, done)
   // Preserve the original receipt in history; the corrected report must
   // reconcile exact immutable versions, never a version overwritten in place.
   s.comments.push(stale)
