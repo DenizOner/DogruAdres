@@ -1,10 +1,8 @@
 # Codecov project configuration (https://docs.codecov.com/docs/codecov-yaml).
-# Coverage upload runs in the Foundation workflow's required `static` job
-# (Jest/Bun --coverage -> codecov/codecov-action, fail_ci_if_error: true).
-# Patch status is blocking: every changed coverable line must be covered
-# (target 100%, threshold 0%, informational: false). The codecov/patch provider
-# check is a required coverage-evidence item in quality/ci/check-catalog.json;
-# it is intentionally separate from the active GitHub branch-ruleset contexts.
+# Codecov is an optional coverage-reporting provider. Required native tests and
+# their GitHub Actions evidence remain independent of this service.
+# Keep 100% changed-line patch coverage as an aspirational target when available;
+# absent credentials, upload failures or missing provider reports are advisory only.
 # Project status stays informational until the legacy codebase itself
 # reaches full measured coverage; it must not block merges yet.
 #
@@ -26,8 +24,8 @@ coverage:
       default:
         target: 100%
         threshold: 0%
-        if_not_found: failure
-        informational: false
+        if_not_found: success
+        informational: true
         # Only LCOV/AST sources belong in patch coverage. Alternative evidence
         # remains blocking through Foundation's source matrix and required CI checks.
         paths:

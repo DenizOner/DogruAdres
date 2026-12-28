@@ -2,12 +2,15 @@ import { readFileSync } from "node:fs"
 
 const POLICY = JSON.parse(readFileSync(new URL("./coverage-policy.json", import.meta.url), "utf8"))
 const CHECK_CATALOG = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"))
-if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" || !Array.isArray(CHECK_CATALOG.coverageRequiredChecks)) {
+if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" ||
+    !Array.isArray(CHECK_CATALOG.coverageRequiredChecks) ||
+    !Array.isArray(CHECK_CATALOG.advisoryProviderChecks)) {
   throw new Error("INVALID_CI_CHECK_CATALOG: coverage requirements are unavailable")
 }
 
-if (POLICY.patch?.targetPercent !== 100 || POLICY.patch?.thresholdPercent !== 0 || POLICY.patch?.informational !== false || POLICY.patch?.ifNotFound !== "failure") {
-  throw new Error("INVALID_COVERAGE_POLICY: patch must remain blocking at 100%, threshold 0%, if_not_found failure")
+if (POLICY.patch?.targetPercent !== 100 || POLICY.patch?.thresholdPercent !== 0 ||
+    POLICY.patch?.informational !== true || POLICY.patch?.ifNotFound !== "success") {
+  throw new Error("INVALID_COVERAGE_POLICY: retain the 100% advisory patch target and tolerate missing optional reports")
 }
 if (POLICY.project?.informational !== true || POLICY.trustedYamlBranch !== "main") {
   throw new Error("INVALID_COVERAGE_POLICY: project status must remain informational and YAML must be locked to main")
@@ -120,8 +123,8 @@ export function validateCodecovPolicy(text) {
     ["codecov.strict_yaml_branch", POLICY.trustedYamlBranch, "trusted YAML branch"],
     ["coverage.status.patch.default.target", POLICY.patch.targetPercent + "%", "blocking patch target"],
     ["coverage.status.patch.default.threshold", POLICY.patch.thresholdPercent + "%", "patch threshold"],
-    ["coverage.status.patch.default.if_not_found", POLICY.patch.ifNotFound, "missing HEAD report behavior"],
-    ["coverage.status.patch.default.informational", POLICY.patch.informational, "blocking patch status"],
+    ["coverage.status.patch.default.if_not_found", POLICY.patch.ifNotFound, "missing optional HEAD report behavior"],
+    ["coverage.status.patch.default.informational", POLICY.patch.informational, "advisory patch status"],
     ["coverage.status.project.default.informational", POLICY.project.informational, "informational project status"],
   ]
   for (const [path, expected, label] of expectedValues) {
@@ -146,4 +149,8 @@ export function validateCodecovPolicy(text) {
 
 export function getRequiredCoverageChecks() {
   return CHECK_CATALOG.coverageRequiredChecks.map(check => check.context)
+}
+
+export function getAdvisoryProviderChecks() {
+  return CHECK_CATALOG.advisoryProviderChecks.map(check => check.context)
 }

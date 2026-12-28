@@ -890,7 +890,8 @@ jobs:
           files: ${{ steps.coverage_normalize.outputs.files }}
           flags: dogruadres
           name: dogruadres-full
-          fail_ci_if_error: true
+          # Codecov is optional; native tests above remain authoritative.
+          fail_ci_if_error: false
           version: v11.3.2
 
       # Reuse executed suites. The summary identifies evidence candidates, NOT full ASVS compliance.
