@@ -593,26 +593,29 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const suiteBlocks=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.bodyEnd>registrationOffset&&block.bodyStart<registrationOffset).sort((a,b)=>a.bodyStart-b.bodyStart);
  const suitePath=suiteBlocks.map(block=>({name:block.title||'unnamed suite',line:block.line}));
  const setupBlocks=allBlocks.filter(block=>
-  /^(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&block.line<=(registrationLine||lines.length)&&block.close<registrationOffset&&
-  (suiteBlocks.length===0||suiteBlocks.some(suite=>block.open>suite.bodyStart&&block.close<suite.bodyEnd))
- ).slice(-20);
+  /^(?:(?:t|ctx|context)\.)?(?:beforeEach|beforeAll|afterEach|afterAll)(?:\.|$)/.test(block.name)&&block.bodyStart>=0&&
+  suiteBlocks.some(suite=>block.open>suite.bodyStart&&block.close<suite.bodyEnd)
+ ).slice(-40);
  const setupHookDeclarations=setupBlocks.map(block=>({hook:block.name,line:block.line}));
  const setupHookFixtureDeclarations=setupBlocks.flatMap(block=>contextBindingEvidence(original,masked,block.bodyStart,block.bodyEnd,block.name));
  const suiteFixtureDeclarations=suiteBlocks.flatMap(suite=>{
-  const children=allBlocks.filter(block=>
-   block!==suite&&block.open>suite.bodyStart&&block.close<suite.bodyEnd&&
-   /^(?:describe|suite|test|it)(?:\.|$)/.test(block.name)
-  );
-  const firstChild=children.reduce((lowest,block)=>Math.min(lowest,block.open),suite.bodyEnd);
-  return contextBindingEvidence(original,masked,suite.bodyStart,firstChild,'suite:'+String(suite.title||'unnamed suite'));
+  const children=allBlocks.filter(block=>block!==suite&&block.open>suite.bodyStart&&block.close<suite.bodyEnd);
+  return contextBindingsInScope(original,masked,suite.bodyStart,suite.bodyEnd,children,'suite:'+String(suite.title||'unnamed suite'));
  });
- const firstRootSuite=allBlocks.filter(block=>/^(?:describe|suite)(?:\.|$)/.test(block.name)&&block.bodyStart>=0).reduce((lowest,block)=>Math.min(lowest,block.open),testBlock?.open??original.length);
- const moduleFixtureDeclarations=contextBindingEvidence(original,masked,0,firstRootSuite,'module-scope');
- const testBodyBindings=testBlock?contextBindingEvidence(original,masked,testBlock.bodyStart,testBlock.bodyEnd,'test-body'):[];
+ const rootBlocks=allBlocks.filter(block=>block.open>=0&&block.close<original.length)
+  .filter(block=>!allBlocks.some(parent=>parent!==block&&parent.open<block.open&&parent.close>block.close));
+ const moduleFixtureDeclarations=contextBindingsInScope(original,masked,0,masked.length,rootBlocks,'module-scope');
+ const testBodyBindings=testBlock&&testBlock.bodyStart>=0?contextBindingEvidence(original,masked,testBlock.bodyStart,testBlock.bodyEnd,'test-body'):[];
+ const callbackParameterNames=testBlock?contextCallbackParameters(masked,testBlock):[];
+ const callbackParameterBindings=callbackParameterNames.map(name=>({
+  name,line:testBlock.line,scope:'test-callback-parameter',declarationKind:'callback-parameter',kind:'callback-parameter'
+ }));
+ const callInputEvidence=testBlock&&testBlock.bodyStart>=0?contextCallInputEvidence(original,masked,testBlock.bodyStart,testBlock.bodyEnd):[];
  const testBodyEvidence=testBlock?{
-  title:testBlock.title,line:testBlock.line,callbackParameters:contextCallbackParameters(masked,testBlock),
-  sourceRange:{startLine:original.slice(0,testBlock.bodyStart).split(/\r?\n/).length,endLine:original.slice(0,testBlock.bodyEnd).split(/\r?\n/).length},
+  title:testBlock.title,line:testBlock.line,callbackParameters:callbackParameterNames,
+  sourceRange:{startLine:testBlock.bodyStart>=0?original.slice(0,testBlock.bodyStart).split(/\r?\n/).length:testBlock.line,endLine:testBlock.bodyEnd>=0?original.slice(0,testBlock.bodyEnd).split(/\r?\n/).length:testBlock.endLine||testBlock.line},
   localBindings:testBodyBindings,actionCalls:contextCallNames(masked,testBlock.bodyStart,testBlock.bodyEnd),
+  callInputEvidence,
   assertionMatchers:contextAssertionNames(masked,testBlock.bodyStart,testBlock.bodyEnd),
   controlFlow:{
    ifCount:(masked.slice(testBlock.bodyStart,testBlock.bodyEnd).match(/\bif\s*\(/g)||[]).length,
@@ -625,8 +628,15 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const nearby=lines.slice(Math.max(0,lineIndex-100),Math.min(lines.length,lineIndex+140)).join('\n');
  const fixturePattern=/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g,relevantName=/(?:mock|fake|stub|fixture|state|input|payload|request|response|user|person|org|organization|store|vehicle|service|repo|client|db|event|token|auth|session|cart|order|result|expected|actual|body|data|scenario)/i,fixtureNames=[];
  for(const match of nearby.matchAll(fixturePattern)){if(relevantName.test(match[1])&&!fixtureNames.includes(match[1]))fixtureNames.push(match[1]);if(fixtureNames.length>=30)break;}
- const fixtureDeclarations=[...moduleFixtureDeclarations,...suiteFixtureDeclarations,...setupHookFixtureDeclarations,...testBodyBindings].slice(0,120);
+ const fixtureDeclarations=[...moduleFixtureDeclarations,...suiteFixtureDeclarations,...setupHookFixtureDeclarations,...testBodyBindings,...callbackParameterBindings].slice(0,240);
  const literalFixtureValueCount=fixtureDeclarations.reduce((sum,item)=>sum+(item.literalProperties?.length||('value'in item?1:0)),0);
+ const fixtureDeclarationInventory={
+  status:!testBlock?'UNRESOLVED':fixtureDeclarations.length?'DECLARATIONS_FOUND':'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES',
+  scopesInspected:['module-scope',...suiteBlocks.map(block=>'suite:'+String(block.title||'unnamed suite')),...setupBlocks.map(block=>block.name),'test-body','test-callback-parameter'],
+  declarationCount:fixtureDeclarations.length,declarations:fixtureDeclarations,
+  scenarioInputEvidenceCount:callInputEvidence.length,
+  noLocalDeclarationsIsValid:fixtureDeclarations.length===0&&Boolean(testBlock)
+ };
  const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd(),sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
  const fingerprintStart=Math.max(0,lineIndex-100),fingerprintEnd=Math.min(lines.length,lineIndex+140);
  const sourceFingerprint=crypto.createHash('sha256').update(lines.slice(fingerprintStart,fingerprintEnd).join('\n')).digest('hex').slice(0,16);
@@ -635,12 +645,12 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   testName:redactString(testName||''),registrationLine,reportedLine,registrationLineSource,
   sourceMapping:{matched:Boolean(testBlock),matchMethod,reportedLine,registrationLine:testBlock?.line??null,scenarioTitle:testBlock?.title??null,scenarioName:redactString(testName||'')},suitePath,
   setupHookDeclarations,moduleFixtureDeclarations,suiteFixtureDeclarations,
-  setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,
+  setupHookFixtureDeclarations,testBodyEvidence,fixtureDeclarations,fixtureDeclarationInventory,
   nearbyFixtureBindingNames:fixtureNames,sourceFingerprint,
   fixtureStateCapture:{
-   status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':'SOURCE_IDENTIFIERS_ONLY',
+   status:literalFixtureValueCount?'SOURCE_LITERAL_DECLARATIONS_AVAILABLE':fixtureDeclarations.length?'SOURCE_DECLARATIONS_AVAILABLE':testBlock?'NO_LOCAL_DECLARATIONS_IN_RESOLVED_SCOPES':'SOURCE_IDENTIFIERS_ONLY',
    runtimeValuesCaptured:false,fixtureDeclarationCount:fixtureDeclarations.length,literalFixtureValueCount,
-   reason:'These are static source declarations only. Runtime lexical values remain unavailable unless the test explicitly reports its initialState.'
+   reason:'Static source declarations only. An empty inventory means the resolved module, suite, setup and test scopes declare no local fixture variables; runtime lexical values remain separate.'
   },
   contextLimitations:'Static source declarations describe fixture construction and scenario operations, not their runtime values. Callback arguments, assertion operands and actual runtime fixtures are recorded separately when available.'
  };
