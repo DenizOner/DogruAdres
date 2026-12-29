@@ -686,6 +686,22 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'a later valid GAP report may reconcile a malformed task-bound receipt by exact version')
 })
 
+test('a pre-task audit comment edited afterward cannot answer a new Review task', () => {
+  const s = sourceSnapshot()
+  const historical = review({}, 800, early)
+  historical.created_at = early
+  historical.updated_at = late
+  s.comments.push(historical)
+  const requestKey = ensureRequest(s, 'review', 801)
+  const request = s.comments.map(parseQualityRequestComment)
+    .find(meta => meta?.stage === 'review' && meta.requestKey === requestKey)
+  assert.ok(request)
+  assert.ok(Date.parse(historical.updated_at) < Date.parse(request.issuedAt))
+  assert.ok(Date.parse(historical.created_at) < Date.parse(request.issuedAt))
+  assert.equal(currentReviewReport(s), null,
+    'updated_at cannot make a historical report appear to be a newly posted response')
+})
+
 test('Codex inline findings remain actionable feedback while its status summary is excluded from the source digest', () => {
   const s = sourceSnapshot()
   const status = comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)

@@ -116,6 +116,7 @@ export function stableReadFingerprint(s) {
 }
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
+const createdTimestamp = c => c.created_at ?? c.submitted_at ?? timestamp(c)
 const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(c.body)
 const report3Like = c => typeof c.body === 'string' && /^REVIEW-PROVENANCE-v3(?:\r?\n|$)/.test(c.body)
 const report2Like = c => typeof c.body === 'string' && /^REVIEW-PROVENANCE-v2(?:\r?\n|$)/.test(c.body)
@@ -130,22 +131,18 @@ function taskBoundAuditReply(c, s, expectedStage = null) {
   if (!trustedAuditAuthor(c) || !Number.isSafeInteger(c?.id) ||
       !time(timestamp(c)) || !(reportLike(c) || gapLike(c))) return false
   const lines = String(c.body ?? '').split(/\r?\n/)
-  const requestLines = lines.filter(line => /^request_key:\s*/.test(line))
-  // A response with a malformed or incorrect request key is still an audit
-  // receipt when it arrives after a genuine task of the same stage. Keeping it
-  // out of the source-feedback digest prevents the response from invalidating
-  // its own request; the active report selector records it as INVALID instead.
-  if (requestLines.length !== 1) return false
+  const keys = lines.filter(line => /^request_key: [a-f0-9]{64}$/.test(line))
+  if (keys.length !== 1) return false
+  const requestKey = keys[0].slice('request_key: '.length)
   const stage = reportLike(c) ? 'review' : 'gap'
   if (expectedStage && stage !== expectedStage) return false
-  const responseAt = Date.parse(timestamp(c))
+  // Only a newly created report can answer a task; editing a historical
+  // comment after the task is not a fresh independent receipt.
+  const responseAt = Date.parse(createdTimestamp(c))
   return (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
-    // The prior request's PR/HEAD/base identity is immutable history. Its
-    // request key is validated by the report selector, not this classifier.
-    // Late replies stay audit history; they cannot become source feedback.
-    return meta?.stage === stage && meta.pr === s.pr &&
-      sha(meta.head) && sha(meta.base) &&
+    return meta?.stage === stage && meta.requestKey === requestKey &&
+      meta.pr === s.pr && sha(meta.head) && sha(meta.base) &&
       Date.parse(meta.issuedAt) <= responseAt
   })
 }
@@ -1285,7 +1282,7 @@ export function currentReviewReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && reportLike(c))
     .map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
-    .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
+    .sort((a, b) => Date.parse(createdTimestamp(b.c)) - Date.parse(createdTimestamp(a.c)))
 
   // A different request key is historical evidence. It cannot freeze a new
   // feedback/HEAD cycle. A report carrying the active key must, however,
@@ -1297,14 +1294,10 @@ export function currentReviewReport(s) {
     .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c }) => {
-    const lines = String(c.body ?? '').split(/\r?\n/)
-    // Exact request binding wins even for a malformed report. Any report-shaped
-    // comment posted after this task is surfaced too: a valid-looking response
-    // with a stale/wrong request_key must not silently wedge the state machine.
-    if (lines.includes('request_key: ' + requestKey)) return true
-    const postedAfterCurrentTask = requestIssuedAt !== null &&
-      Number.isFinite(Date.parse(timestamp(c))) && Date.parse(timestamp(c)) >= requestIssuedAt
-    return postedAfterCurrentTask
+    // A report must be a newly created comment after the task was issued.
+    // Its request_key is validated below; a wrong key is visible as INVALID.
+    const postedAt = Date.parse(createdTimestamp(c))
+    return requestIssuedAt !== null && Number.isFinite(postedAt) && postedAt >= requestIssuedAt
   })
   if (!matchingRows.length) return null
   const { c, r } = matchingRows[0]
@@ -1327,7 +1320,7 @@ export function currentGapReport(s) {
     .filter(c => trustedAuditAuthor(c) && gapLike(c))
     .map(c => ({ c, r: gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
       gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c) }))
-    .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
+    .sort((a, b) => Date.parse(createdTimestamp(b.c)) - Date.parse(createdTimestamp(a.c)))
 
   // A new CI/checkpoint or feedback identity gets a new request. Old receipts
   // remain immutable history, while an answer to the active request must match
@@ -1339,11 +1332,9 @@ export function currentGapReport(s) {
     .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c }) => {
-    const lines = String(c.body ?? '').split(/\r?\n/)
-    if (lines.includes('request_key: ' + requestKey)) return true
-    const postedAfterCurrentTask = requestIssuedAt !== null &&
-      Number.isFinite(Date.parse(timestamp(c))) && Date.parse(timestamp(c)) >= requestIssuedAt
-    return postedAfterCurrentTask
+    // Editing a report created before the active task does not answer it.
+    const postedAt = Date.parse(createdTimestamp(c))
+    return requestIssuedAt !== null && Number.isFinite(postedAt) && postedAt >= requestIssuedAt
   })
   if (!matchingRows.length) return null
   const { c, r } = matchingRows[0]
@@ -1367,7 +1358,7 @@ export function qualityAssessmentFromAuditReports(s) {
   const candidates = [
     ...(review.diagnostics.valid ? review.passes : []),
     ...(gap.diagnostics.valid ? gap.passes : [])
-  ].sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
+  ].sort((a, b) => Date.parse(createdTimestamp(b.c)) - Date.parse(createdTimestamp(a.c)))
   const sourceItems = new Map(feedbackSourceInventory(s).items.map(x => [x.key, x]))
   const dispositions = []
   for (const item of inventory.items) {

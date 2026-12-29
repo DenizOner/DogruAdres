@@ -1,4 +1,5 @@
 import { test, reportTestContext } from '../testing/node-test.mjs'
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
@@ -540,4 +541,29 @@ test('full event lifecycle simulation is idempotent and has no autonomous retry 
   assert.equal(deriveQualityPlan(input).action, 'WAIT')
   input.closed = true
   assert.equal(deriveQualityPlan(input).action, 'CLOSED')
+})
+
+
+test('PR quality workflow is event-driven, protected-main-only and has no dispatch prerequisite', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'workflow trigger/security contract', externalServices:false },
+    inputData: { scenario:'normal PR progress wakes from lifecycle, feedback, audit and check events; manual dispatch is not a required transition' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS', workflowDispatchRequired:false },
+    actual: { status:'RUNNING' }
+  })
+  const workflow = readFileSync(new URL('../../.github/workflows/pr-quality-orchestrator.yml', import.meta.url), 'utf8')
+  for (const event of ['pull_request_target:', 'issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'schedule:']) {
+    assert.ok(workflow.includes(event), 'automatic wake-up event is missing: ' + event)
+  }
+  assert.match(workflow, /cron:\s*['"]\*\/15 \* \* \* \*['"]/,
+    'scheduled reconciliation is the automatic recovery backstop')
+  assert.match(workflow, /cancel-in-progress:\s*false/,
+    'a newer event must not cancel an in-flight state transition')
+  assert.match(workflow, /github\.workflow_ref == 'DenizOner\/DogruAdres\/\.github\/workflows\/pr-quality-orchestrator\.yml@refs\/heads\/main'/,
+    'the privileged workflow must run only from protected main')
+  assert.match(workflow, /ref:\s*\$\{\{ github\.workflow_sha \}\}/,
+    'the runner must checkout the exact trusted workflow revision')
+  assert.doesNotMatch(workflow, /^\s*workflow_dispatch:/m,
+    'manual workflow dispatch cannot be part of ordinary PR orchestration')
 })
