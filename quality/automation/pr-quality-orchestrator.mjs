@@ -163,7 +163,7 @@ export function deriveQualityPlan(input) {
   // independent review immediately. Review/GAP/merge remain separate gates.
   if (input.draft) return {
     ...base, action:'MARK_READY_FOR_REVIEW', phase:'READY_FOR_REVIEW',
-    detail:'Source prerequisites and exact-HEAD CI are complete. Mark the PR Ready for review and publish the single persistent independent Review handoff.'
+    detail:'Source prerequisites and exact-HEAD CI are complete. Mark the PR Ready for review and publish the single persistent independent PR Review handoff.'
   }
 
   if (!input.reviewPass) {

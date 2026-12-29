@@ -32,6 +32,7 @@ test('first commit waits for exact-HEAD CI before it requests a reviewer', (t) =
   })
 
   const input = baseInput()
+  input.draft = true
   input.ciSettled = false
   assert.equal(deriveQualityPlan(input).action, 'WAIT')
   assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
