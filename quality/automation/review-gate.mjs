@@ -119,6 +119,9 @@ export function codecovPatchCoverage(s) {
     codecovComments.filter(comment => Date.parse(timestamp(comment)) >= headCommitTime)
   const latestComment = latestCodecovEvent(currentEvents)
   const latestReport = latestComment ? parseCodecovPatchReport(latestComment) : null
+  if (!latestComment && reportCount === 0) return {
+    present:false, required:false, passed:true, reportCount:0, report:null
+  }
   if (!latestComment) return {
     present:false, required:false, passed:true, reportCount, report:null,
     staleReportCount:reportCount
