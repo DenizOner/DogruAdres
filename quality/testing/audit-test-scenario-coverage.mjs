@@ -137,6 +137,8 @@ export function executableModuleSpecifiers(source) {
 }
 
 export function hasExecutableDefaultImport(source, moduleName) {
+  // Use the exact source rewriter installed by node-preload.mjs. Audit and
+  // runtime classification therefore cannot disagree on import syntax.
   if (moduleName !== 'node:test') return false;
   return rewriteDefaultNodeTestImports(String(source), maskNonCode).rewrittenImports > 0;
 }
