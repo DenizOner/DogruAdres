@@ -430,15 +430,24 @@ export function activeQualityRequest(s, stage) {
   const sourceVersion = feedbackSourceInventory(s).feedbackVersion
   const ledger = auditLedgerForSnapshot(s)
   const meta = ledger.request
+  const expectedItems = feedbackSourceInventory(s).items
+    .map(({key,version})=>({key,version}))
+  const metaItemsMatch = meta && JSON.stringify(meta.feedbackItems) === JSON.stringify(expectedItems)
+  const metaBindingsMatch = stage === 'review'
+    ? meta?.reviewFingerprint === reviewDiffFingerprint(s)
+    : meta?.ciEvidenceFingerprint === ciEvidenceFingerprint(s.ci) &&
+      meta?.learningCheckpointVersion === (currentFinalLearningCheckpoint(s)?.version ?? 'NONE')
   if (meta?.stage === stage && meta.pr === s.pr &&
       meta.head === s.head && meta.base === s.base &&
-      meta.requestKey === requestKey && meta.feedbackVersion === sourceVersion) return meta
+      meta.requestKey === requestKey && meta.feedbackVersion === sourceVersion &&
+      metaItemsMatch && metaBindingsMatch) return meta
   // After the status comment advances to GAP, retain the independently passed
   // Review identity through its active receipt. A later status edit must not
   // invalidate the earlier Review just because the single comment was updated.
   const active = ledger.activeReceipts?.[stage]
   const report = active?.report
   if (!active || !report || active.requestKey !== requestKey ||
+      report.request_key !== requestKey ||
       report.HEAD_SHA !== s.head || report.base_SHA !== s.base ||
       report.feedbackVersion !== sourceVersion) return null
   if (stage === 'review' && report.reviewFingerprint !== reviewDiffFingerprint(s)) return null
@@ -2951,9 +2960,10 @@ export function auditLedgerForSnapshot(s) {
   // The status comment is the single cross-commit ledger. Keep its history
   // even when the PR advances to a new HEAD/base and the active request changes.
   const latestRequest = (s.comments ?? []).map(comment => ({
-    comment, meta:parseQualityRequestComment(comment)
+    comment, status:parseQualityStatusComment(comment), meta:parseQualityRequestComment(comment)
   })).filter(item => item.meta?.pr === s.pr)
-    .sort((a, b) => Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))
+    .sort((a, b) => Number(!!b.status) - Number(!!a.status) ||
+      Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))
     .map(item => item.meta)[0] ?? null
   const receipts = latestRequest?.auditReceipts ?? []
   const activeReceipts = latestRequest?.activeReceipts ?? { review:null, gap:null }
