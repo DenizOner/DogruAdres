@@ -1095,25 +1095,30 @@ export function parseGapReportV4(c) {
 }
 const gap2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v2\b/.test(c.body)
 function gapStateResult(s) {
-  const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
+  const liveReports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && gapLike(c))
   const target = REPO + ' PR #' + s.pr
-  if (!reports.length) return { versions: null, diagnostics: {
-    valid: false, reasonCodes: ['GAP_REPORT_MISSING'], target, head: s.head, base: s.base,
-    expectedFeedbackVersion: null, expectedCiEvidenceFingerprint: null, reportCount: 0, reports: []
-  }, parsed: [], passes: [] }
   const expectedFeedback = feedbackSourceInventory(s).feedbackVersion
   const expectedCi = ciEvidenceFingerprint(s.ci)
   const mapReport = c => gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
     gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
-  const parsed = reports.map(c => ({ c, r: mapReport(c) }))
+  const parsed = mergeAuditReceipts(
+    liveReports.map(c => ({ c, r:mapReport(c) })),
+    archivedAuditReceipts(s, 'gap')
+  )
+  const reports = parsed
+  if (!reports.length) return { versions: null, diagnostics: {
+    valid: false, reasonCodes: ['GAP_REPORT_MISSING'], target, head: s.head, base: s.base,
+    expectedFeedbackVersion: expectedFeedback, expectedCiEvidenceFingerprint: expectedCi,
+    reportCount: 0, reports: []
+  }, parsed:[], passes:[] }
   const activeRequestKey = qualityRequestKey(s, 'gap')
   // An answer to the current GAP task must be validated even if it reports a
   // stale or substituted HEAD/base; only reports from older request keys may
   // be ignored as historical receipts.
-  const current = parsed.filter(({ c, r }) => !r || r.target !== target ||
-    (r.HEAD_SHA === s.head && r.base_SHA === s.base) ||
-    (r.schema === 'TASK-GAP-AUDIT-v4' && r.request_key === activeRequestKey))
+  const current = parsed.filter(({ c, r, archived }) => !archived &&
+    (!r || r.target !== target || (r.HEAD_SHA === s.head && r.base_SHA === s.base) ||
+      (r.schema === 'TASK-GAP-AUDIT-v4' && r.request_key === activeRequestKey)))
   const validLearningVersion = currentLearningCheckpointVersion(s)
   const ciIsSettled = ciSettled(s.ci)
   const validPass = candidate => {
@@ -1130,11 +1135,18 @@ function gapStateResult(s) {
       priorReceiptResolutionsAreComplete(candidate, parsed, s)
   }
   const passes = current.filter(validPass)
-  const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(({ c: p, r: pr }) =>
-    time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr)))
+  const unresolved = current.filter(x => !validPass(x)).filter(({ c, r }) => !passes.some(pass =>
+    time(timestamp(c)) && Date.parse(timestamp(pass.c)) > Date.parse(timestamp(c)) &&
+    resolveVersions(pass.r.resolves).includes(version(c)) && findingRegistryCovers(r, pass.r)))
   const ledgerContinuous = resolvedFindingLedgersAreContinuous(passes, parsed)
-  const valid = passes.length > 0 && unresolved.length === 0 && ledgerContinuous
+  const archivedUnresolved = parsed.filter(archivedReceiptBlocks).filter(prior =>
+    !passes.some(pass => time(timestamp(pass.c)) &&
+      Date.parse(timestamp(pass.c)) > Date.parse(timestamp(prior.c)) &&
+      resolveVersions(pass.r.resolves).includes(receiptVersionOf(prior)) &&
+      findingRegistryCovers(prior.r, pass.r) &&
+      priorReceiptResolutionsAreComplete(pass, parsed, s)))
+  const valid = passes.length > 0 && unresolved.length === 0 &&
+    archivedUnresolved.length === 0 && ledgerContinuous
   const exactTarget = parsed.filter(({ r }) => r?.target === target)
   const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
   const reasonCodes = new Set()
@@ -1166,13 +1178,14 @@ function gapStateResult(s) {
     if (exactSource.some(({ r }) => r?.schema === 'TASK-GAP-AUDIT-v4' && !feedbackDispositionCoverage(s, r)))
       reasonCodes.add('GAP_FEEDBACK_DISPOSITION_INCOMPLETE')
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('GAP_PRIOR_REPORT_UNRESOLVED')
+    if (archivedUnresolved.length) reasonCodes.add('GAP_ARCHIVED_REPORT_UNRESOLVED')
     if (!ledgerContinuous) reasonCodes.add('GAP_FINDING_LEDGER_DISCONTINUITY')
   }
-  const diagnosticReports = reports.map(c => {
-    const r = trustedAuditAuthor(c) ? mapReport(c) : null
-    const resolver = passes.find(({ c: p, r: pr }) => time(c.updated_at) &&
-      Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-      resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr))
+  const diagnosticReports = reports.map(({ c, r, archived, receiptVersion }) => {
+    const resolver = passes.find(pass => time(timestamp(c)) &&
+      Date.parse(timestamp(pass.c)) > Date.parse(timestamp(c)) &&
+      resolveVersions(pass.r.resolves).includes(receiptVersion ?? version(c)) &&
+      findingRegistryCovers(r, pass.r))
     const reportReasons = new Set()
     if (!r) reportReasons.add('GAP_REPORT_SCHEMA_INVALID')
     else {
@@ -1193,8 +1206,9 @@ function gapStateResult(s) {
     }
     return {
       commentId: Number.isSafeInteger(c.id) ? c.id : null, trusted: trusted(c),
-      schema: gap4Like(c) ? 'TASK-GAP-AUDIT-v4' : gap3Like(c) ? 'TASK-GAP-AUDIT-v3' :
-        gap2Like(c) ? 'TASK-GAP-AUDIT-v2' : 'TASK-GAP-AUDIT-v1',
+      schema: r?.schema ?? (gap4Like(c) ? 'TASK-GAP-AUDIT-v4' : gap3Like(c) ? 'TASK-GAP-AUDIT-v3' :
+        gap2Like(c) ? 'TASK-GAP-AUDIT-v2' : 'TASK-GAP-AUDIT-v1'),
+      archived:!!archived, receiptVersion:receiptVersion ?? version(c),
       target: r?.target ?? null, headSha: r?.HEAD_SHA ?? null, baseSha: r?.base_SHA ?? null,
       verdict: r?.verdict ?? null, requiredProof: r?.required_proof ?? null,
       reportedFeedbackVersion: r?.feedbackVersion ?? null, feedbackMatches: r?.feedbackVersion === expectedFeedback,
@@ -1205,7 +1219,7 @@ function gapStateResult(s) {
       readOnly: r?.read_only ?? null, findingCount: r?.findingRegistry?.length ?? null,
       openFindingIds: r?.findingRegistry?.filter(x => x.status === 'OPEN').map(x => x.id) ?? [],
       resolves: r?.resolves ?? null, resolvedByCommentId: resolver?.c.id ?? null,
-      priorReceiptResolution: r ? priorReceiptResolutionDiagnostics({ c, r }, parsed, s) : null,
+      priorReceiptResolution: r ? priorReceiptResolutionDiagnostics({ c, r, receiptVersion }, parsed, s) : null,
       exactRequestKey: r?.request_key ?? null,
       requestMatchesCurrent: r?.request_key === qualityRequestKey(s, 'gap'),
       reasonCodes: [...reportReasons],
