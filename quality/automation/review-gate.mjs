@@ -424,20 +424,36 @@ export function parseQualityRequestComment(comment) {
     return meta
   } catch { return null }
 }
+export function activeQualityRequest(s, stage) {
+  if (!['review','gap'].includes(stage)) throw Error('Unknown quality request stage')
+  const requestKey = qualityRequestKey(s, stage)
+  const sourceVersion = feedbackSourceInventory(s).feedbackVersion
+  const ledger = auditLedgerForSnapshot(s)
+  const meta = ledger.request
+  if (meta?.stage === stage && meta.pr === s.pr &&
+      meta.head === s.head && meta.base === s.base &&
+      meta.requestKey === requestKey && meta.feedbackVersion === sourceVersion) return meta
+  // After the status comment advances to GAP, retain the independently passed
+  // Review identity through its active receipt. A later status edit must not
+  // invalidate the earlier Review just because the single comment was updated.
+  const active = ledger.activeReceipts?.[stage]
+  const report = active?.report
+  if (!active || !report || active.requestKey !== requestKey ||
+      report.HEAD_SHA !== s.head || report.base_SHA !== s.base ||
+      report.feedbackVersion !== sourceVersion) return null
+  if (stage === 'review' && report.reviewFingerprint !== reviewDiffFingerprint(s)) return null
+  if (stage === 'gap' && (report.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci) ||
+      report.learning_checkpoint_version !== (currentFinalLearningCheckpoint(s)?.version ?? 'NONE'))) return null
+  return {
+    schema:QUALITY_REQUEST_SCHEMA, stage, pr:s.pr, head:s.head, base:s.base,
+    requestKey:active.requestKey, reportCommentId:active.commentId,
+    feedbackVersion:report.feedbackVersion, issuedAt:active.updatedAt,
+    activeReceipt:true
+  }
+}
 export function hasQualityRequest(s, stage, requestKey) {
-  const source = feedbackSourceInventory(s)
-  if (requestKey !== qualityRequestKey(s, stage)) return false
-  const expectedItems = source.items.map(({ key, version }) => ({ key, version }))
-  return (s.comments ?? []).some(comment => {
-    const meta = parseQualityRequestComment(comment)
-    if (meta?.stage !== stage || meta.pr !== s.pr || meta.head !== s.head ||
-        meta.base !== s.base || meta.requestKey !== requestKey ||
-        meta.feedbackVersion !== source.feedbackVersion ||
-        JSON.stringify(meta.feedbackItems) !== JSON.stringify(expectedItems)) return false
-    if (stage === 'review') return meta.reviewFingerprint === reviewDiffFingerprint(s)
-    return meta.ciEvidenceFingerprint === ciEvidenceFingerprint(s.ci) &&
-      meta.learningCheckpointVersion === (currentFinalLearningCheckpoint(s)?.version ?? 'NONE')
-  })
+  return requestKey === qualityRequestKey(s, stage) &&
+    activeQualityRequest(s, stage)?.requestKey === requestKey
 }
 
 export function parseQualityStatusComment(comment) {
@@ -1418,89 +1434,83 @@ export function currentFinalLearningCheckpoint(s) {
 export function reviewStateReceiptVersions(s) { return reviewState(s) }
 export function currentReviewReport(s) {
   const target = REPO + ' PR #' + s.pr
-  // Keep all trusted Review-shaped comments until their request identity is
-  // compared. Filtering on HEAD first used to silently ignore an agent reply
-  // that answered the active task but reported the wrong HEAD/base.
+  const request = activeQualityRequest(s, 'review')
+  if (!request) return null
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && reportLike(c))
-    .map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
-    .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
-
-  // A different request key is historical evidence. It cannot freeze a new
-  // feedback/HEAD cycle. A report carrying the active key must, however,
-  // match the exact PR/HEAD/base or it is explicitly INVALID.
-  const requestKey = qualityRequestKey(s, 'review')
-  if (!hasQualityRequest(s, 'review', requestKey)) return null
-  const requestPublishedAt = (s.comments ?? [])
-    .filter(comment => {
-      const meta = parseQualityRequestComment(comment)
-      return meta?.stage === 'review' && meta.requestKey === requestKey
-    })
-    .map(comment => Date.parse(timestamp(comment))).filter(Number.isFinite)
-    .sort((a, b) => b - a)[0] ?? null
-  const matchingRows = rows.filter(({ c }) => {
-    // Use GitHub's server-assigned chronology for both comments. The task
-    // marker's issuedAt is retained as provenance but is not a cross-clock
-    // ordering primitive.
-    const postedAt = Date.parse(timestamp(c))
-    return requestPublishedAt !== null && Number.isFinite(postedAt) && postedAt >= requestPublishedAt
+    .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
+  const matching = rows.filter(c => {
+    const line = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
+    return line?.slice('request_key:'.length).trim() === request.requestKey
   })
-  if (!matchingRows.length) return null
-  const { c, r } = matchingRows[0]
-  if (!r) return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
-    reason: 'A report for the current Review request exists but does not satisfy the required schema.' }
-  if (r.target !== target || r.HEAD_SHA !== s.head || r.base_SHA !== s.base)
-    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
-      reason: 'The report answered the current Review request but its target, HEAD or base does not match the live PR revision.' }
-  if (r.request_key !== requestKey)
-    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
-      reason: 'The report request_key does not match the active Review task.' }
-  if (r.verdict === 'PASS' && !reviewStateResult(s).diagnostics.valid)
-    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
-      reason: 'The Review PASS does not currently satisfy all report, feedback, finding-ledger and exact-revision checks.' }
-  return { ...r, commentId: c.id, updatedAt: timestamp(c), validSchema: true }
+  if (!matching.length) return null
+  if (matching.length > 1) return {
+    verdict:'INVALID', commentId:matching[0].id, updatedAt:timestamp(matching[0]),
+    validSchema:false, reason:'More than one Review report comment answered the same request. Keep one report comment and edit it in place.'
+  }
+  const c = matching[0]
+  if (request.reportCommentId != null && c.id !== request.reportCommentId) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
+    reason:'The Review report must edit the existing report comment #' + request.reportCommentId + '; duplicate report comments are not accepted.'
+  }
+  const r = report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c)
+  if (!r) return { verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
+    reason:'A report for the current Review request exists but does not satisfy the required schema.' }
+  if (r.target !== target || r.HEAD_SHA !== s.head || r.base_SHA !== s.base) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:true,
+    reason:'The report answered the current Review request but its target, HEAD or base does not match the live PR revision.'
+  }
+  if (r.request_key !== request.requestKey) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:true,
+    reason:'The report request_key does not match the active Review task.'
+  }
+  if (r.verdict === 'PASS' && !reviewStateResult(s).diagnostics.valid) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:true,
+    reason:'The Review PASS does not currently satisfy all report, feedback, finding-ledger and exact-revision checks.'
+  }
+  return { ...r, commentId:c.id, updatedAt:timestamp(c), validSchema:true }
 }
+
 export function currentGapReport(s) {
   const target = REPO + ' PR #' + s.pr
+  const request = activeQualityRequest(s, 'gap')
+  if (!request) return null
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && gapLike(c))
-    .map(c => ({ c, r: gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
-      gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c) }))
-    .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
-
-  // A new CI/checkpoint or feedback identity gets a new request. Old receipts
-  // remain immutable history, while an answer to the active request must match
-  // the exact PR/HEAD/base or be reported as INVALID (not silently ignored).
-  const requestKey = qualityRequestKey(s, 'gap')
-  if (!hasQualityRequest(s, 'gap', requestKey)) return null
-  const requestPublishedAt = (s.comments ?? [])
-    .filter(comment => {
-      const meta = parseQualityRequestComment(comment)
-      return meta?.stage === 'gap' && meta.requestKey === requestKey
-    })
-    .map(comment => Date.parse(timestamp(comment))).filter(Number.isFinite)
-    .sort((a, b) => b - a)[0] ?? null
-  const matchingRows = rows.filter(({ c }) => {
-    // Editing a report created before the active task does not answer it.
-    // Compare GitHub server timestamps, not the runner clock embedded in meta.
-    const postedAt = Date.parse(timestamp(c))
-    return requestPublishedAt !== null && Number.isFinite(postedAt) && postedAt >= requestPublishedAt
+    .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
+  const matching = rows.filter(c => {
+    const line = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
+    return line?.slice('request_key:'.length).trim() === request.requestKey
   })
-  if (!matchingRows.length) return null
-  const { c, r } = matchingRows[0]
-  if (!r) return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: false,
-    reason: 'A report for the current GAP request exists but does not satisfy the required schema.' }
-  if (r.target !== target || r.HEAD_SHA !== s.head || r.base_SHA !== s.base)
-    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
-      reason: 'The report answered the current GAP request but its target, HEAD or base does not match the live PR revision.' }
-  if (r.request_key !== requestKey)
-    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
-      reason: 'The report request_key does not match the active GAP task.' }
-  if (r.verdict === 'GAP PASS' && !gapStateResult(s).diagnostics.valid)
-    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
-      reason: 'The GAP PASS does not currently satisfy all report, feedback, learning, CI, finding-ledger and exact-revision checks.' }
-  return { ...r, commentId: c.id, updatedAt: timestamp(c), validSchema: true }
+  if (!matching.length) return null
+  if (matching.length > 1) return {
+    verdict:'INVALID', commentId:matching[0].id, updatedAt:timestamp(matching[0]),
+    validSchema:false, reason:'More than one GAP report comment answered the same request. Keep one report comment and edit it in place.'
+  }
+  const c = matching[0]
+  if (request.reportCommentId != null && c.id !== request.reportCommentId) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
+    reason:'The GAP report must edit the existing report comment #' + request.reportCommentId + '; duplicate report comments are not accepted.'
+  }
+  const r = gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
+    gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
+  if (!r) return { verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
+    reason:'A report for the current GAP request exists but does not satisfy the required schema.' }
+  if (r.target !== target || r.HEAD_SHA !== s.head || r.base_SHA !== s.base) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:true,
+    reason:'The report answered the current GAP request but its target, HEAD or base does not match the live PR revision.'
+  }
+  if (r.request_key !== request.requestKey) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:true,
+    reason:'The report request_key does not match the active GAP task.'
+  }
+  if (r.verdict === 'GAP PASS' && !gapStateResult(s).diagnostics.valid) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:true,
+    reason:'The GAP PASS does not currently satisfy all report, feedback, learning, CI, finding-ledger and exact-revision checks.'
+  }
+  return { ...r, commentId:c.id, updatedAt:timestamp(c), validSchema:true }
 }
+
 export function qualityAssessmentFromAuditReports(s) {
   const inventory = feedbackInventory(s)
   const review = reviewStateResult(s)
