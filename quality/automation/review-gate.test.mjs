@@ -497,8 +497,14 @@ test('orchestration request and single status receipts are authenticated and exa
     body: request.body.replace(QUALITY_REQUEST_MARKER, '') }), false)
   assert.equal(qualityControlComment({ ...request, user:{ login:'maintainer', type:'User' } }), false)
   assert.equal(qualityControlComment({ ...request, user:{ login:'github-actions[bot]', type:'Bot', id:1 } }), false)
-  const source = sourceSnapshot()
+  const source = { ...sourceSnapshot(), draft:true }
   const baseFeedback = feedbackSourceInventory(source).feedbackVersion
+  const afterReady = {
+    ...source, draft:false, mergeable:'MERGEABLE',
+    timeline:[{ event:'ready_for_review', created_at:late, actor:{ login:user.login } }]
+  }
+  assert.equal(feedbackSourceInventory(afterReady).feedbackVersion, baseFeedback,
+    'the orchestrator Ready transition is operational state and must not invalidate successful Review/GAP receipts')
   source.comments.push(request)
   assert.equal(feedbackSourceInventory(source).feedbackVersion, baseFeedback,
     'a valid request marker is control metadata, not source feedback')
