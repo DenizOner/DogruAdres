@@ -339,6 +339,13 @@ test("Bun adapter resolves importer, file URL, stack, environment and fallback l
   });
   expect(fromStackUrl).toEqual({ testFile: "/repo/tests/from-stack.test.ts", line: 42 });
 
+  const fromMalformedStackUrl = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
+    env: {},
+    stack: "Error\n at malformed (file:///repo/%ZZ.test.ts:2:3)"
+  });
+  expect(fromMalformedStackUrl).toEqual({ testFile: "/repo/%ZZ.test.ts", line: 2 });
+
   const fromPlainStack = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
     env: {},
