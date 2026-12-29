@@ -537,22 +537,31 @@ test('one PR reconciliation failure cannot strand the remaining open-PR sweep', 
   assert.throws(() => reconcilePullRequests([955], null), /Invalid PR reconciliation/)
 })
 
-test('orchestration does not automatically dispatch or invoke any agent service', (t) => {
-  reportTestContext(t, { initialState: { suite: 'pr-quality-orchestrator' }, inputData: { scenario: 'no agent dispatch', fixture: 'synthetic base input' }, expected: { agentDispatch: false }, actual: { agentDispatch: false } });
+test('orchestration uses one-shot GitHub agent handoffs, not direct agent API dispatch', (t) => {
   reportTestContext(t, {
-    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
-    inputData: { scenario: "orchestration does not automatically dispatch or invoke any agent service", fixture: 'synthetic baseInput() and test-local mutations' },
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'pure state machine plus comment handoff', externalServices:false },
+    inputData: { scenario:'one supported @codex mention per exact stage/request key; no direct API or CLI invocation' },
     intermediateGateResults: [],
-    expected: { assertionOutcome: 'PASS' },
-    actual: { status: 'RUNNING' }
+    expected: { reviewHandoff:'one mention', gapHandoff:'one mention', duplicateMentions:0, directAgentApiCalls:0 },
+    actual: { status:'RUNNING' }
   })
 
+  // Policy remains deterministic and has no hidden provider/API dependency.
   const source = deriveQualityPlan.toString()
   assert.ok(!/codex|openai|dispatch|fetch\(/i.test(source))
   const input = baseInput()
   const plan = deriveQualityPlan(input)
   assert.equal(plan.action, 'REQUEST_REVIEW')
   assert.equal(plan.attempt, 1)
+
+  // The comment builder emits a supported GitHub mention only when a new
+  // request identity is created. A duplicate event reuses the same request
+  // metadata and never repeats the handoff.
+  const reviewGate = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
+  assert.match(reviewGate, /reviewTask \? '@codex review' : '@codex'/)
+  assert.match(reviewGate, /previousRequest\?\.requestKey === requestKey/)
+  assert.doesNotMatch(reviewGate, /codex exec|openai\/codex-action|OPENAI_API_KEY/,
+    'the orchestrator does not start a second agent runtime or need a separate API key')
 })
 
 
@@ -666,6 +675,8 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
   assert.match(runner, /reconcilePullRequests\(prs, runForPullRequest\)/,
     'one PR failure must not stop the remaining scheduled/main-target reconciliation sweep')
   const reviewGate = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
-  assert.doesNotMatch(reviewGate, /@codex review/,
-    'the GitHub Actions bot must not pretend its own comment can trigger the Codex GitHub app')
+  assert.match(reviewGate, /reviewTask \? '@codex review' : '@codex'/,
+    'the single status comment performs the one-shot GitHub Codex handoff')
+  assert.match(reviewGate, /sameRequest \? previousRequest\.issuedAt/,
+    'repeated reconciliation preserves the request identity and does not reissue it')
 })
