@@ -113,8 +113,8 @@ function buildScenarioReport(fields = {}, event = 'TEST_CASE_PASS', context = nu
  const inputDataSource = fields.inputData ?? declared.inputData ?? automatic.inputData ?? {};
  // The current terminal event has already snapshotted its fields. For the
  // scenario report, restore the original callback arguments from the per-test
- // ledger so the report applies exactly one bounded snapshot and keeps the
- // documented { type: 'Array', length, values: [...] } representation.
+ // ledger so appendRecord can apply the bounded per-item snapshot and preserve
+ // the callback arguments as a semantic JSON array for machine consumers.
  const originalCallbackArguments = context?.automaticContext?.inputData?.callbackArguments;
  const inputData = Array.isArray(originalCallbackArguments)
   ? { ...inputDataSource, callbackArguments: originalCallbackArguments }
