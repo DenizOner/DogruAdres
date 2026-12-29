@@ -722,25 +722,62 @@ test('Codex inline findings remain actionable feedback while its status summary 
   assert.equal(item.automaticDisposition, undefined)
 })
 
-test('valid-schema Review and GAP reports with a wrong request key after the active task become INVALID', () => {
+test('valid-schema Review and GAP reports with a wrong request key remain INVALID audit receipts without changing feedback identity', () => {
   const reviewSnapshot = sourceSnapshot()
   const activeReviewKey = ensureRequest(reviewSnapshot, 'review', 1901)
   const wrongReview = review({ request_key:'f'.repeat(64) }, 1902,
     afterRequest(reviewSnapshot, 'review', activeReviewKey))
+  const reviewFeedbackBeforeReply = feedbackSourceInventory(reviewSnapshot).feedbackVersion
   reviewSnapshot.comments.push(wrongReview)
+  assert.equal(feedbackSourceInventory(reviewSnapshot).feedbackVersion, reviewFeedbackBeforeReply,
+    'a newly created wrong-key Review reply is an audit receipt, not new source feedback')
   const reviewResult = currentReviewReport(reviewSnapshot)
   assert.equal(reviewResult?.verdict, 'INVALID')
   assert.match(reviewResult.reason, /request_key/)
 
+  const correctedReview = reviewFor(reviewSnapshot, {}, 1905,
+    afterRequest(reviewSnapshot, 'review', activeReviewKey))
+  const correctedReviewData = parseReviewV3(correctedReview)
+  const correctedReviewDispositions = [
+    ...correctedReviewData.feedbackDispositions,
+    { key:'conversation:1902', receipt_version:version(wrongReview),
+      status:'not-a-defect', evidence:'The exact wrong-key task receipt was inspected and replaced by this complete v3 report.' }
+  ]
+  correctedReview.body = correctedReview.body.split('\n')
+    .map(line => line.startsWith('feedback_dispositions:')
+      ? 'feedback_dispositions: ' + JSON.stringify(correctedReviewDispositions) : line)
+    .join('\n')
+  reviewSnapshot.comments.push(correctedReview)
+  assert.equal(reviewStateDiagnostics(reviewSnapshot).valid, true,
+    'the corrected Review PASS reconciles the wrong-key receipt by exact comment version')
+
   const gapSnapshot = good()
   const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1903)
-  assert.equal(hasQualityRequest(gapSnapshot, 'gap', activeGapKey), true)
   const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904,
     afterRequest(gapSnapshot, 'gap', activeGapKey))
+  const gapFeedbackBeforeReply = feedbackSourceInventory(gapSnapshot).feedbackVersion
   gapSnapshot.comments.push(wrongGap)
+  assert.equal(feedbackSourceInventory(gapSnapshot).feedbackVersion, gapFeedbackBeforeReply,
+    'a newly created wrong-key GAP reply is an audit receipt, not new source feedback')
   const gapResult = currentGapReport(gapSnapshot)
   assert.equal(gapResult?.verdict, 'INVALID')
   assert.match(gapResult.reason, /request_key/)
+
+  const correctedGap = gapFor(gapSnapshot, {}, 1906,
+    afterRequest(gapSnapshot, 'gap', activeGapKey))
+  const correctedGapData = parseGapReportV4(correctedGap)
+  const correctedGapDispositions = [
+    ...correctedGapData.feedbackDispositions,
+    { key:'conversation:1904', receipt_version:version(wrongGap),
+      status:'not-a-defect', evidence:'The exact wrong-key task receipt was inspected and replaced by this complete v4 report.' }
+  ]
+  correctedGap.body = correctedGap.body.split('\n')
+    .map(line => line.startsWith('feedback_dispositions:')
+      ? 'feedback_dispositions: ' + JSON.stringify(correctedGapDispositions) : line)
+    .join('\n')
+  gapSnapshot.comments.push(correctedGap)
+  assert.equal(gapStateDiagnostics(gapSnapshot).valid, true,
+    'the corrected GAP PASS reconciles the wrong-key receipt by exact comment version')
 })
 
 test('Codex inline findings remain actionable feedback while status summaries stay out of the source digest', (t) => {
