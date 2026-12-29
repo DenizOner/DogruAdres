@@ -415,7 +415,10 @@ test('automatic testcase summaries aggregate callback results and every recorded
   });
   assert.equal(terminal.scenarioContextCompleteness.initialState, 'SOURCE_IDENTIFIERS_ONLY');
   assert.equal(terminal.initialState.fixtureStateCapture.status, 'SOURCE_IDENTIFIERS_ONLY');
-  assert.deepEqual(terminal.inputData.callbackArguments.values[0], {
+  assert.ok(Array.isArray(terminal.inputData.callbackArguments),
+    'callback arguments are preserved as a bounded semantic array')
+  assert.equal(terminal.inputData.callbackArguments.length, 1)
+  assert.deepEqual(terminal.inputData.callbackArguments[0], {
     scenarioId: 'synthetic-scenario-955'
   });
   assert.equal(terminal.inputData.observedGateInputsTotal, 3);
