@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import vm from "node:vm"
 import { organizationConsoleHtml, personalConsoleHtml, platformConsoleHtml } from "../../../shared/composition/html"
 import { organizationConsoleScripts, scriptApiClient, scriptVehicles } from "../../../shared/composition/scripts"
