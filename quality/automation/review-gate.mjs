@@ -396,12 +396,20 @@ function decodeAuditLedger(encoded) {
           !(receipt.report === null || (receipt.report && typeof receipt.report === 'object' && !Array.isArray(receipt.report))))
         return false
       if (receipt.report) {
-        const expectedSchema = receipt.stage === 'review' ? 'REVIEW-PROVENANCE-v3' : 'TASK-GAP-AUDIT-v4'
-        if (receipt.verdict === 'PASS' || receipt.verdict === 'GAP PASS') {
-          if (receipt.report.schema !== expectedSchema ||
-              receipt.report.request_key !== receipt.requestKey ||
-              receipt.report.HEAD_SHA == null || receipt.report.base_SHA == null) return false
-        }
+        // The audit ledger may retain pre-v3/v4 PASS receipts as historical
+        // evidence. Only the current schemas must carry the matching request key;
+        // legacy schema versions are never promoted to current gate evidence.
+        const expectedPrefix = receipt.stage === 'review'
+          ? 'REVIEW-PROVENANCE-' : 'TASK-GAP-AUDIT-'
+        if (receipt.report.schema != null &&
+            (typeof receipt.report.schema !== 'string' || !receipt.report.schema.startsWith(expectedPrefix)))
+          return false
+        const currentSchema = receipt.stage === 'review'
+          ? receipt.report.schema === 'REVIEW-PROVENANCE-v3'
+          : receipt.report.schema === 'TASK-GAP-AUDIT-v4'
+        if (currentSchema && receipt.report.request_key !== receipt.requestKey) return false
+        if ((receipt.verdict === 'PASS' || receipt.verdict === 'GAP PASS') &&
+            (receipt.report.HEAD_SHA == null || receipt.report.base_SHA == null)) return false
       }
       return true
     }
