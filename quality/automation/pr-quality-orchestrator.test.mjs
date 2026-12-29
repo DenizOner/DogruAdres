@@ -321,28 +321,6 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('workflow_dispatch', {}, prs), [])
 })
 
-test('quality check-run lifecycle updates the existing pending check instead of orphaning it', () => {
-  assert.deepEqual(planQualityCheckRun('CLOSED', null), { action:'skip' })
-  assert.deepEqual(planQualityCheckRun('WAITING_FOR_REVIEW', null),
-    { action:'create', status:'in_progress' })
-  assert.deepEqual(planQualityCheckRun('WAITING_FOR_REVIEW',
-    { id:41, status:'in_progress', conclusion:null }),
-    { action:'update', checkRunId:41, status:'in_progress' })
-  assert.deepEqual(planQualityCheckRun('COMPLETE',
-    { id:41, status:'in_progress', conclusion:null }),
-    { action:'update', checkRunId:41, status:'completed' })
-  assert.deepEqual(planQualityCheckRun('COMPLETE',
-    { id:41, status:'completed', conclusion:'success' }),
-    { action:'reuse', checkRunId:41 })
-  assert.deepEqual(planQualityCheckRun('WAITING_FOR_CI',
-    { id:41, status:'completed', conclusion:'success' }),
-    { action:'create', status:'in_progress' },
-    'a previously successful gate is not reused after the quality state regresses')
-  assert.deepEqual(planQualityCheckRun('COMPLETE',
-    { id:41, status:'completed', conclusion:'failure' }),
-    { action:'create', status:'completed' })
-})
-
 test('check-run lifecycle updates the existing pending run and avoids duplicate contexts', (t) => {
   reportTestContext(t, {
     initialState: { suite:'pr-quality-orchestrator', evaluator:'pure deterministic check-run lifecycle policy', externalServices:false },
