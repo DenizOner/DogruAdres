@@ -919,7 +919,7 @@ test('masks comments, strings, templates and regular expressions without hiding 
     "const quoted = \"test('hidden quoted test', () => {})\";",
     "const escaped = 'it(\\'hidden escaped test\\')';",
     "const template = `beforeEach(() => {}) test('hidden template test')`;",
-    "const pattern = /test\\('masked'\\)/gi;",
+    String.raw`const pattern = /[\\/]test\\(['\\"]masked['\\"]\\)/gi;`,
     "const matcher = value => /a\\/[b-d]+/i.test(value);",
     'const division = numerator / denominator;',
     "// test('hidden line comment', () => {});",
