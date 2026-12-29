@@ -10,7 +10,9 @@ import { PlatformStaffOperations } from "../platform/staff-grants"
 type DiagnosticScenarioDetails = Record<string, unknown>;
 const reportTestContext = (details: DiagnosticScenarioDetails): void => {
   const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
-  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  // The isolated Stryker Jest config intentionally omits diagnostic setup;
+  // diagnostic reporting must never become a prerequisite for the tested contract.
+  if (typeof diagnostics?.reportTestContext !== "function") return;
   diagnostics.reportTestContext(null, details);
 };
 describe("DogruAdres organization security rules", () => {
