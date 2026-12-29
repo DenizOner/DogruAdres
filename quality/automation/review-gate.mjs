@@ -1760,10 +1760,13 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
   const requestKey = qualityRequestKey(s, stage)
   const sameRequest = previousRequest?.stage === stage && previousRequest?.requestKey === requestKey
 
-  // Always refresh the two-stage receipt ledger, not merely the stage currently
-  // being requested. The Review PASS may be the event that advances directly
-  // to GAP in the same workflow execution; there may be no intermediate Review
-  // status-comment edit after the report arrives.
+  // Review and GAP are separate live report comments with separate stable IDs.
+  // latestReport('review') must never select or replace the GAP report, and
+  // latestReport('gap') must never select or replace the Review report.
+  // The shared status comment is only the orchestration carrier: reportCommentId
+  // is stage-local, while activeReceipts and archived entries retain both histories.
+  // Always refresh both stage ledgers, including when Review advances directly
+  // to GAP in one workflow execution without an intermediate status-comment edit.
   const latestReport = auditStage => (s.comments ?? [])
     .filter(c => trustedAuditAuthor(c) && (auditStage === 'review' ? reportLike(c) : gapLike(c)))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
