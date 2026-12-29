@@ -159,6 +159,13 @@ export function deriveQualityPlan(input) {
       : 'Waiting for all exact-HEAD required CI, security, planner and coverage evidence to settle.'
   }
 
+  // Once source prerequisites and exact-HEAD CI are green, expose the PR for
+  // independent review immediately. Review/GAP/merge remain separate gates.
+  if (input.draft) return {
+    ...base, action:'MARK_READY_FOR_REVIEW', phase:'READY_FOR_REVIEW',
+    detail:'Source prerequisites and exact-HEAD CI are complete. Mark the PR Ready for review and publish the single persistent independent Review handoff.'
+  }
+
   if (!input.reviewPass) {
     const report = input.reviewReport
     if (report?.verdict === 'INVALID') return {
@@ -174,11 +181,11 @@ export function deriveQualityPlan(input) {
     if (hasRequest(input.requests, 'review', input.reviewRequestKey)) return {
       ...base, action: 'WAIT', phase: 'WAITING_FOR_REVIEW',
       requestKey: input.reviewRequestKey,
-      detail: 'The exact Review task has already been published. Waiting for the user or local agent to post its structured report.'
+      detail: 'The exact Review task is visible in the persistent PR Quality status comment. Waiting for the independent reviewer to update its single report comment.'
     }
     return { ...base, action: 'REQUEST_REVIEW', phase: 'REVIEW_REQUESTED',
       requestKey: input.reviewRequestKey, attempt: 1,
-      detail: 'CI and source prerequisites are ready. Publish one task comment requesting the independent PR Review.' }
+      detail: 'CI and source prerequisites are ready. Publish the task inside the single persistent PR Quality status comment; do not create a separate request comment.' }
   }
 
   if (!input.learningValid) return {
@@ -201,11 +208,11 @@ export function deriveQualityPlan(input) {
     if (hasRequest(input.requests, 'gap', input.gapRequestKey)) return {
       ...base, action: 'WAIT', phase: 'WAITING_FOR_GAP',
       requestKey: input.gapRequestKey,
-      detail: 'The exact GAP task has already been published. Waiting for the user or local agent to post its structured audit report.'
+      detail: 'The exact GAP task is visible in the persistent PR Quality status comment. Waiting for the independent auditor to update its single report comment.'
     }
     return { ...base, action: 'REQUEST_GAP', phase: 'GAP_REQUESTED',
       requestKey: input.gapRequestKey, attempt: 1,
-      detail: 'Review and learning are complete. Publish one task comment requesting the independent GAP audit.' }
+      detail: 'Review and learning are complete. Publish the GAP task in the persistent PR Quality status comment; the auditor edits the existing GAP report comment.' }
   }
 
   const finalBlockers = input.finalFailures.filter(id => id !== 'PR-READY-04')
@@ -214,8 +221,8 @@ export function deriveQualityPlan(input) {
     detail: 'Independent Review and GAP passed, but one or more final readiness or feedback-disposition conditions remain unsatisfied.'
   }
 
-  if (input.draft) return { ...base, action: 'MARK_READY', phase: 'READY',
-    detail: 'The current HEAD/base has passed Review, learning, GAP, CI and feedback gates. Mark the PR ready; the trusted runner then enables per-PR squash auto-merge, while GitHub retains responsibility for the final protected merge.' }
+  if (input.draft) return { ...base, action:'MARK_READY', phase:'READY',
+    detail:'All quality gates passed. Restore Ready status before enabling per-PR squash auto-merge.' }
 
   return { ...base, action: 'COMPLETE', phase: 'COMPLETE',
     detail: 'The current HEAD/base has passed the complete automated PR quality process. GitHub per-PR squash auto-merge is enabled; GitHub will perform the final merge only after every required protection condition passes.' }
