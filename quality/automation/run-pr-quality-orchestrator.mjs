@@ -221,8 +221,8 @@ function statusDetail(snapshot, plan, derived) {
 }
 
 function listOpenPullRequests() {
-  const rows = gh(['pr', 'list', '--repo', REPO, '--state', 'open', '--limit', '1000',
-    '--json', 'number,headRefOid'])
+  const rows = gh(['pr', 'list', '--repo', REPO, '--state', 'open', '--base', 'main',
+    '--limit', '1000', '--json', 'number,headRefOid'])
   return rows.map(pr => ({ number: pr.number, head: { sha: pr.headRefOid } }))
 }
 

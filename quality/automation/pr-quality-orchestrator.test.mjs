@@ -325,6 +325,34 @@ test('quality check-run lifecycle updates the existing pending check instead of 
     { action:'create', status:'completed' })
 })
 
+test('check-run lifecycle updates the existing pending run and avoids duplicate contexts', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'pure deterministic check-run lifecycle policy', externalServices:false },
+    inputData: { scenario:'existing in-progress check-run is updated in place; completed runs are only reused or replaced' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS' },
+    actual: { status:'RUNNING' }
+  })
+  assert.deepEqual(planQualityCheckRun('CLOSED', null), { action:'skip' })
+  assert.deepEqual(planQualityCheckRun('WAITING_FOR_REVIEW', null),
+    { action:'create', status:'in_progress' })
+  assert.deepEqual(planQualityCheckRun('WAITING_FOR_REVIEW',
+    { id:41, status:'in_progress', conclusion:null }),
+    { action:'update', checkRunId:41, status:'in_progress' })
+  assert.deepEqual(planQualityCheckRun('COMPLETE',
+    { id:41, status:'in_progress', conclusion:null }),
+    { action:'update', checkRunId:41, status:'completed' })
+  assert.deepEqual(planQualityCheckRun('COMPLETE',
+    { id:41, status:'completed', conclusion:'success' }),
+    { action:'reuse', checkRunId:41 })
+  assert.deepEqual(planQualityCheckRun('WAITING_FOR_CI',
+    { id:41, status:'completed', conclusion:'success' }),
+    { action:'create', status:'in_progress' })
+  assert.deepEqual(planQualityCheckRun('COMPLETE',
+    { id:41, status:'completed', conclusion:'failure' }),
+    { action:'create', status:'completed' })
+})
+
 test('trusted workflow context admits exact main-target review events and rejects ref spoofing', (t) => {
   reportTestContext(t, {
     initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },

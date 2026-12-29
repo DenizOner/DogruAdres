@@ -179,9 +179,6 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
     const isAuthenticControlComment = event.comment?.user?.type === 'Bot' &&
       event.comment?.user?.login === 'github-actions[bot]' &&
       event.comment?.user?.id === GITHUB_ACTIONS_BOT_ID
-    const isCodexAppComment = event.comment?.user?.type === 'Bot' &&
-      event.comment?.user?.login === 'chatgpt-codex-connector[bot]' &&
-      event.comment?.user?.id === CODEX_REVIEW_BOT_ID
     if (hasControlMarker && isAuthenticControlComment) {
       // Create/edit events from the real automation App are our own status/task
       // updates and are ignored. A deleted control comment is a recovery signal:

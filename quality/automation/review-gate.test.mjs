@@ -708,6 +708,58 @@ test('valid-schema Review and GAP reports with a wrong request key after the act
   assert.match(gapResult.reason, /request_key/)
 })
 
+test('Codex inline findings remain actionable feedback while status summaries stay out of the source digest', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'review-gate', evaluator:'canonical source-feedback inventory', externalServices:false },
+    inputData: { scenario:'distinguish a Codex status summary from a substantive Codex inline review finding' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS' },
+    actual: { status:'RUNNING' }
+  })
+  const s = sourceSnapshot()
+  const status = comment('<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)
+  status.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
+  status.author_association = 'NONE'
+  s.comments.push(status)
+  const inline = comment('Potential authorization bypass: this path skips the membership check.', 1802, late)
+  inline.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
+  inline.author_association = 'NONE'
+  s.inline.push(inline)
+  const source = feedbackSourceInventory(s)
+  assert.ok(!source.items.some(item => item.key === 'conversation:1801'))
+  assert.ok(source.items.some(item => item.key === 'inline:1802'))
+  const item = feedbackInventory(s).items.find(x => x.key === 'inline:1802')
+  assert.equal(item.category, 'ACTIONABLE')
+  assert.equal(item.automaticDisposition, undefined)
+})
+
+test('valid-schema reports with an incorrect request key after the active task are INVALID, not ignored', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'review-gate', evaluator:'current task/report identity binding', externalServices:false },
+    inputData: { scenario:'a well-formed but stale-request Review/GAP report must not leave WAITING state indefinitely' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS' },
+    actual: { status:'RUNNING' }
+  })
+  const reviewSnapshot = sourceSnapshot()
+  const activeReviewKey = ensureRequest(reviewSnapshot, 'review', 1901)
+  assert.ok(activeReviewKey)
+  const wrongReview = review({ request_key:'f'.repeat(64) }, 1902, late)
+  reviewSnapshot.comments.push(wrongReview)
+  const reviewResult = currentReviewReport(reviewSnapshot)
+  assert.equal(reviewResult?.verdict, 'INVALID')
+  assert.match(reviewResult.reason, /request_key/)
+
+  const gapSnapshot = good()
+  const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1903)
+  assert.equal(hasQualityRequest(gapSnapshot, 'gap', activeGapKey), true)
+  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904, late)
+  gapSnapshot.comments.push(wrongGap)
+  const gapResult = currentGapReport(gapSnapshot)
+  assert.equal(gapResult?.verdict, 'INVALID')
+  assert.match(gapResult.reason, /request_key/)
+})
+
 test('canonical snapshot exposes the same feedbackVersion as its paired feedback inventory', () => {
   const s = snapshot()
   const payload = snapshotPayload(s)
