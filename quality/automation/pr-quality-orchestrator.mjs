@@ -1,4 +1,7 @@
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
+import { CODEX_REVIEW_BOT_ID } from './review-gate.mjs'
+
+export { CODEX_REVIEW_BOT_ID }
 
 // Pure, event-driven orchestration policy for PR quality.
 // Human or local agents perform the requested review/audit and post a report.
@@ -159,6 +162,9 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
     const isAuthenticControlComment = event.comment?.user?.type === 'Bot' &&
       event.comment?.user?.login === 'github-actions[bot]' &&
       event.comment?.user?.id === GITHUB_ACTIONS_BOT_ID
+    const isCodexAppComment = event.comment?.user?.type === 'Bot' &&
+      event.comment?.user?.login === 'chatgpt-codex-connector[bot]' &&
+      event.comment?.user?.id === CODEX_REVIEW_BOT_ID
     if (hasControlMarker && isAuthenticControlComment) {
       // Create/edit events from the real automation App are our own status/task
       // updates and are ignored. A deleted control comment is a recovery signal:
@@ -166,6 +172,10 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
       if (event.action !== 'deleted') return []
       return event.issue?.pull_request ? unique([event.issue.number]) : []
     }
+    // Codex App comments are external feedback/receipt events, not our own
+    // control comments. Re-read the PR to consume a structured receipt or
+    // incorporate new feedback into a refreshed task identity.
+    if (isCodexAppComment && event.issue?.pull_request) return unique([event.issue.number])
     // A maintainer can paste a marker into ordinary feedback. Only the actual
     // GitHub Actions App identity is allowed to suppress an issue_comment event.
     const trustedActor = event.comment?.user?.type === 'User' &&
@@ -177,7 +187,10 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
     const record = event.review ?? event.comment
     const trustedActor = record?.user?.type === 'User' &&
       ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(record?.author_association)
-    return trustedActor && event.pull_request ? unique([event.pull_request.number]) : []
+    const codexActor = record?.user?.type === 'Bot' &&
+      record?.user?.login === 'chatgpt-codex-connector[bot]' &&
+      record?.user?.id === CODEX_REVIEW_BOT_ID
+    return (trustedActor || codexActor) && event.pull_request ? unique([event.pull_request.number]) : []
   }
 
   if (eventName === 'check_run') {

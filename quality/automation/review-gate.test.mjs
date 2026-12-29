@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, qualityRequestKey as rawQualityRequestKey, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, qualityRequestKey as rawQualityRequestKey, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -483,7 +483,15 @@ test('orchestration request and single status receipts are authenticated and exa
   assert.equal(builtBody.split(/\r?\n/).at(-1).startsWith(QUALITY_REQUEST_MARKER), true)
   assert.equal(parseQualityRequestComment(builtRequest)?.stage, 'review')
   assert.equal(qualityControlComment(builtRequest), true)
+  assert.equal(builtBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 1,
+    'the first exact-HEAD Review handoff optionally triggers connected Codex Code Review')
   const withBuiltRequest = { ...source, comments:[builtRequest] }
+  const repeatedSameHeadBody = buildQualityRequestComment(withBuiltRequest, 'review')
+  assert.equal(repeatedSameHeadBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 0,
+    'a feedback refresh on the same HEAD never repeatedly invokes Codex')
+  const gapBody = buildQualityRequestComment(withBuiltRequest, 'gap')
+  assert.equal(gapBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 0,
+    'GAP is a distinct read-only task and never re-triggers code review')
   assert.equal(feedbackSourceInventory(withBuiltRequest).feedbackVersion, baseFeedback,
     'the actual production hand-off comment cannot self-invalidate the feedback digest')
 })
@@ -3352,6 +3360,80 @@ test('F4: pagination completeness and duplicate job across pages', () => {
 })
 
 
+
+test('learning checkpoint writes accept only exact protected workflow events and PR refs', (t) => {
+  reportTestContext(t, {
+    initialState: { suite: 'review-gate', evaluator: 'pure workflow trust policy', externalServices: false },
+    inputData: { scenario: 'learning writer event provenance and native PR merge refs', fixture: 'synthetic GitHub workflow events' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome: 'PASS' },
+    actual: { status: 'RUNNING' }
+  })
+  const orchestratorRef = 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
+  const preflightRef = 'DenizOner/DogruAdres/.github/workflows/pr-feedback-preflight.yml@refs/heads/main'
+  const common = {
+    orchestrated:true, actions:'true', repository:'DenizOner/DogruAdres',
+    ref:'refs/heads/main', workflowRef:orchestratorRef, pullRequestNumber:955,
+    baseRef:'main', head
+  }
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'issue_comment',
+    event:{ issue:{ number:955, pull_request:{} } }
+  }), true)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'pull_request_target',
+    event:{ pull_request:{ number:955, base:{ref:'main'}, head:{sha:head} } }
+  }), true)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'pull_request_review', ref:'refs/pull/955/merge',
+    event:{ pull_request:{ number:955, base:{ref:'main'}, head:{sha:head} } }
+  }), true, 'native review events use refs/pull/<number>/merge')
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'pull_request_review_comment', ref:'refs/pull/955/merge',
+    event:{ pull_request:{ number:955, base:{ref:'main'}, head:{sha:head} } }
+  }), true)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'check_run',
+    event:{ check_run:{ head_sha:head, pull_requests:[{number:955}] } }
+  }), true)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, workflowRef:preflightRef, eventName:'workflow_dispatch',
+    event:{ inputs:{ pr_number:'955' } }
+  }), true)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, workflowRef:preflightRef, eventName:'workflow_dispatch',
+    event:{ inputs:{ pr_number:'956' } }
+  }), false)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'pull_request_review', ref:'refs/pull/956/merge',
+    event:{ pull_request:{ number:955, base:{ref:'main'}, head:{sha:head} } }
+  }), false, 'a different PR merge ref is not authorized')
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'pull_request_review', ref:'refs/pull/955/merge',
+    event:{ pull_request:{ number:955, base:{ref:'main'}, head:{sha:'f'.repeat(40)} } }
+  }), false, 'a stale HEAD cannot authorize a write')
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'pull_request_review', ref:'refs/heads/main',
+    event:{ pull_request:{ number:955, base:{ref:'main'}, head:{sha:head} } }
+  }), false, 'native review events must use the exact synthetic merge ref')
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'pull_request_review', baseRef:'release',
+    ref:'refs/pull/955/merge',
+    event:{ pull_request:{ number:955, base:{ref:'release'}, head:{sha:head} } }
+  }), false)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'issue_comment', actions:'false',
+    event:{ issue:{ number:955, pull_request:{} } }
+  }), false)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'issue_comment',
+    workflowRef:orchestratorRef.replace('@refs/heads/main','@refs/heads/feature'),
+    event:{ issue:{ number:955, pull_request:{} } }
+  }), false)
+  assert.equal(isTrustedLearningOrchestratorContext({
+    ...common, eventName:'workflow_dispatch', event:{}
+  }), false, 'the PR orchestrator cannot be manually dispatched')
+})
 
 test('remote review-gate workflow accepts only owner-dispatched, default-branch, exact-PR assessment inputs', () => {
   const assessment = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64), mode: 'reconcile', dispositions: [] }

@@ -1,7 +1,7 @@
 import { test, reportTestContext } from '../testing/node-test.mjs'
 import assert from 'node:assert/strict'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext
+  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext, CODEX_REVIEW_BOT_ID
 } from './pr-quality-orchestrator.mjs'
 
 const head = 'a'.repeat(40)
@@ -240,6 +240,25 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   const owner = { user:{ type:'User' }, author_association:'OWNER' }
   assert.deepEqual(selectPullRequestNumbers('pull_request_target', { pull_request:{number:955} }, prs), [955])
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'REVIEW-PROVENANCE-v3'} }, prs), [955])
+  const codex = { user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:CODEX_REVIEW_BOT_ID}, author_association:'NONE' }
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', {
+    issue:{number:955,pull_request:{}},
+    comment:{...codex,body:'REVIEW-PROVENANCE-v3\\ntarget: ...'}
+  }, prs), [955], 'a structured Codex receipt automatically advances the state machine')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', {
+    issue:{number:955,pull_request:{}},
+    comment:{...codex,body:'You have reached your Codex usage limits for code reviews.'}
+  }, prs), [955], 'Codex delivery status wakes orchestration to publish a waiting state')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', {
+    issue:{number:955,pull_request:{}},
+    comment:{...codex,user:{...codex.user,id:1},body:'REVIEW-PROVENANCE-v3\\ntarget: ...'}
+  }, prs), [], 'a different bot ID cannot advance the state machine')
+  assert.deepEqual(selectPullRequestNumbers('pull_request_review', {
+    pull_request:{number:955}, review:{...codex,state:'COMMENTED'}
+  }, prs), [955], 'Codex submitted review events refresh feedback')
+  assert.deepEqual(selectPullRequestNumbers('pull_request_review_comment', {
+    pull_request:{number:955}, comment:{...codex,body:'Codex finding'}
+  }, prs), [955], 'Codex inline review comments refresh the feedback inventory')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'<!-- da-pr-quality-status:v1 -->'} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
     user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',

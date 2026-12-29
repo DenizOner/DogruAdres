@@ -563,7 +563,9 @@ test('suite inventory resolves TypeScript, destructured, loop and deferred setup
     assert.ok(first.setupHookFixtureDeclarations.some(item => item.name === 'actor' && item.callee === 'makeActor'));
     assert.ok(first.setupHookFixtureDeclarations.some(item =>
       item.name === 'actor' &&
-      item.literalProperties?.some(property => property.key === 'organizationId' && property.value === 'org_alpha')
+      item.safeLiteralValues?.some(value =>
+        value.path === 'actor.argument[0].organizationId' && value.value === 'org_alpha'
+      )
     ));
 
     assert.equal(parameterized.sourceMapping.matched, true);

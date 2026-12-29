@@ -4,7 +4,7 @@
 
 Bu belge PR #955 ile eklenen kalite orkestrasyonunun tek operasyonel devir kaynağıdır. Yeni bir coder, Task Lead veya bağımsız denetçi, bu sohbetin geçmişine erişmeden depodaki kaynakları ve canlı GitHub kayıtlarını okuyarak çalışmaya devam edebilmelidir.
 
-Orkestratör; kanıt toplama durumunu, görev sırasını, raporların doğrulanmasını ve PR durumunu yönetir. **Kod yazmaz, bağımsız denetim yapmaz, bir agent/model çağırmaz, PR merge etmez ve deployment yapmaz.** Bağımsız denetim, kodu yazandan ayrı bir ChatGPT oturumu, kullanıcı tarafından çalıştırılan yerel/browser agent veya bağımsız insan tarafından gerçekleştirilir.
+Orkestratör; kanıt toplama durumunu, görev sırasını, raporların doğrulanmasını ve PR durumunu yönetir. **Kod yazmaz, bağımsız denetim yapmaz, agent API çağırmaz, PR merge etmez ve deployment yapmaz.** İlk Review görev yorumunda, depo Codex Code Review ile bağlıysa aynı HEAD için yalnızca bir kez `@codex review` komutu bulunur; Codex'in standart özeti özel rapor yerine geçmez. Bağımsız denetim, kodu yazandan ayrı bir ChatGPT oturumu, kullanıcı tarafından çalıştırılan yerel/browser agent veya bağımsız insan tarafından gerçekleştirilir.
 
 **Ücretli veya harici bir sağlayıcı zorunlu değildir.** Codex, Copilot, Codecov ve benzerleri yalnızca isteğe bağlı yardımcı kaynaklardır. Kota, bağlantı, abonelik, sağlayıcı arızası veya servis kesintisi kalite kapısını bloke edemez. Buna karşılık kaynak kodun kendi testleri, gerekli güvenlik kontrolleri, ilgili PostgreSQL/browser kabul testleri ve gerçek GitHub branch-ruleset kontrolleri zorunlu kalır. Sağlayıcı yorum bırakmışsa o gerçek yorum/inceleme girdisi yine değerlendirilir; sağlayıcının kendisi zorunlu değildir.
 
@@ -115,6 +115,8 @@ The comment produced by `buildQualityRequestComment` contains the exact schema, 
 - Same-PR events are serialized and `cancel-in-progress: false`; duplicate events cannot silently cancel a completed transition.
 - One task request per exact stage identity. Review key binds PR, HEAD, base, feedbackVersion and review fingerprint. GAP key additionally binds learning checkpoint and settled-CI fingerprint.
 - Duplicate webhook delivery, status edits and own task/status comments cannot create repeated tasks.
+- The first Review task comment for an exact HEAD may summon connected Codex Code Review once with `@codex review`. If later feedback changes the request without changing HEAD, Codex is not summoned again; a separate local/browser reviewer can consume the refreshed task.
+- Exact Codex App issue/review events wake the orchestrator. Only a schema-bound `REVIEW-PROVENANCE-v3` or `TASK-GAP-AUDIT-v4` receipt advances a stage; normal Codex summaries and inline findings refresh feedback and remain subject to independent assessment.
 - If no separate reviewer/agent is available, status WAITING olarak kalır. Otomatik agent dispatch, tekrar deneme döngüsü veya sahte PASS yoktur.
 - New HEAD/base or meaningful feedback starts a new cycle. CI-only changes refresh GAP binding without repeating Review when source/feedback identity is unchanged.
 

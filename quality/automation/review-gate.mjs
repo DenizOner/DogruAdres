@@ -16,6 +16,48 @@ export const PR_QUALITY_ORCHESTRATOR_CONTEXT = 'PR Quality Orchestrator'
 // Pinned identity observed on this repository's Codex review summaries.
 export const CODEX_REVIEW_BOT_ID = 199175422
 export const GITHUB_ACTIONS_BOT_ID = 41898282
+export function isTrustedLearningOrchestratorContext({
+  orchestrated, actions, repository, ref, workflowRef, eventName,
+  pullRequestNumber, baseRef, head, event
+}) {
+  if (orchestrated !== true || actions !== 'true' || repository !== REPO ||
+      !Number.isSafeInteger(pullRequestNumber) || pullRequestNumber < 1 ||
+      baseRef !== 'main' || !sha(head)) return false
+
+  const preflightRef = REPO + '/.github/workflows/pr-feedback-preflight.yml@refs/heads/main'
+  const orchestratorRef = REPO + '/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
+
+  if (workflowRef === preflightRef) {
+    const requestedPr = event?.inputs?.pr_number ?? event?.inputs?.pr
+    return eventName === 'workflow_dispatch' && ref === 'refs/heads/main' &&
+      (requestedPr == null || Number(requestedPr) === pullRequestNumber)
+  }
+  if (workflowRef !== orchestratorRef) return false
+
+  const exactPullRequest = pull =>
+    pull?.number === pullRequestNumber && pull?.base?.ref === 'main' && pull?.head?.sha === head
+
+  if (eventName === 'pull_request_target')
+    return ref === 'refs/heads/main' && exactPullRequest(event?.pull_request)
+
+  if (eventName === 'issue_comment')
+    return ref === 'refs/heads/main' && event?.issue?.number === pullRequestNumber &&
+      Boolean(event?.issue?.pull_request)
+
+  if (eventName === 'check_run') {
+    const run = event?.check_run
+    const linked = Array.isArray(run?.pull_requests) ? run.pull_requests : []
+    return ref === 'refs/heads/main' && run?.head_sha === head &&
+      (linked.length === 0 || linked.some(pull => pull?.number === pullRequestNumber))
+  }
+
+  if (eventName === 'pull_request_review' || eventName === 'pull_request_review_comment')
+    return ref === 'refs/pull/' + pullRequestNumber + '/merge' &&
+      exactPullRequest(event?.pull_request)
+
+  return false
+}
+
 export const QUALITY_STATUS_MARKER = '<!-- da-pr-quality-status:v1 -->'
 export const QUALITY_REQUEST_MARKER = '<!-- da-pr-quality-request:v2 '
 const QUALITY_STATUS_STATE_MARKER = '<!-- da-pr-quality-state:v1 '
@@ -1361,6 +1403,12 @@ export function buildQualityRequestComment(s, stage) {
   const instructions = reviewTask
     ? 'Inspect the exact PR diff, relevant consumers, tests, security boundaries and all feedback records.'
     : 'Independently verify that the work and every applicable requirement are actually complete.'
+  const codexAlreadyInvitedForHead = reviewTask && (s.comments ?? []).some(comment => {
+    const prior = parseQualityRequestComment(comment)
+    return prior?.stage === 'review' && prior.pr === s.pr && prior.head === s.head &&
+      String(comment.body ?? '').split(/\r?\n/).some(line => line.trim() === '@codex review')
+  })
+  const inviteCodex = reviewTask && !codexAlreadyInvitedForHead
   return [
     '## Automated quality handoff — ' + title,
     '',
@@ -1384,7 +1432,9 @@ export function buildQualityRequestComment(s, stage) {
     '**Feedback inventory for this request:**',
     '```json', JSON.stringify(meta.feedbackItems, null, 2), '```',
     '',
-    'Post the structured report as a **new PR conversation comment**. Do not edit this request comment. Codex is optional and is not required for either audit.',
+    'Post the structured report as a **new PR conversation comment**. Do not edit this request comment.',
+    'A connected Codex Code Review may be invited once for this exact HEAD. Its standard summary is advisory only and does not satisfy this structured receipt. If Codex is unavailable or has already been invited for this HEAD, an independent local/browser agent may complete the same request.',
+    ...(inviteCodex ? ['', '@codex review'] : []),
     '',
     QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->'
   ].join('\n')
@@ -2512,9 +2562,18 @@ export function client(run = gh, runBuffer = ghBuffer) {
       REPO + '/.github/workflows/pr-feedback-preflight.yml@refs/heads/main',
       REPO + '/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
     ])
-    const trustedOrchestrator = orchestrated && process.env.GITHUB_ACTIONS === 'true' &&
-      process.env.GITHUB_REPOSITORY === REPO && process.env.GITHUB_REF === 'refs/heads/main' &&
-      trustedWorkflowRefs.has(process.env.GITHUB_WORKFLOW_REF)
+    let workflowEvent = null
+    if (orchestrated && process.env.GITHUB_EVENT_PATH) {
+      try { workflowEvent = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) }
+      catch { workflowEvent = null }
+    }
+    const trustedOrchestrator = trustedWorkflowRefs.has(process.env.GITHUB_WORKFLOW_REF) &&
+      isTrustedLearningOrchestratorContext({
+        orchestrated, actions:process.env.GITHUB_ACTIONS,
+        repository:process.env.GITHUB_REPOSITORY, ref:process.env.GITHUB_REF,
+        workflowRef:process.env.GITHUB_WORKFLOW_REF, eventName:process.env.GITHUB_EVENT_NAME,
+        pullRequestNumber:pr, baseRef:s.baseRef, head:s.head, event:workflowEvent
+      })
     if (!trustedOrchestrator && s.author !== api('user').login)
       throw Error('Only the accountable PR author or trusted main-branch PR orchestrator may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
