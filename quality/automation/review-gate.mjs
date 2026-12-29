@@ -377,11 +377,62 @@ function decodeAuditLedger(encoded) {
     const value = JSON.parse(inflateRawSync(Buffer.from(encoded, 'base64')).toString('utf8'))
     if (!value || !Array.isArray(value.receipts) || value.receipts.length > 512 ||
         !value.activeReceipts || typeof value.activeReceipts !== 'object' ||
-        Array.isArray(value.activeReceipts)) return null
-    const validReceipt = receipt => receipt && ['review','gap'].includes(receipt.stage) &&
-      Number.isSafeInteger(receipt.commentId) && receipt.commentId > 0 &&
-      typeof receipt.version === 'string' &&
-      new RegExp('^' + receipt.commentId + ':[a-f0-9]{64}
+        Array.isArray(value.activeReceipts) ||
+        Object.keys(value.activeReceipts).some(key => !['review', 'gap'].includes(key))) return null
+
+    const validReceipt = (receipt, expectedStage = null) => {
+      if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
+          Object.keys(receipt).some(key => ![
+            'stage', 'commentId', 'version', 'updatedAt', 'requestKey', 'verdict', 'report'
+          ].includes(key)) ||
+          !['review', 'gap'].includes(receipt.stage) ||
+          (expectedStage && receipt.stage !== expectedStage) ||
+          !Number.isSafeInteger(receipt.commentId) || receipt.commentId < 1 ||
+          typeof receipt.version !== 'string' ||
+          !new RegExp('^' + receipt.commentId + ':[a-f0-9]{64}$').test(receipt.version) ||
+          !time(receipt.updatedAt) ||
+          !(receipt.requestKey === null || /^[a-f0-9]{64}$/.test(receipt.requestKey)) ||
+          !['PASS', 'CHANGES REQUIRED', 'BLOCKED', 'GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED', 'INVALID'].includes(receipt.verdict) ||
+          !(receipt.report === null || (receipt.report && typeof receipt.report === 'object' && !Array.isArray(receipt.report))))
+        return false
+      if (receipt.report) {
+        const expectedSchema = receipt.stage === 'review' ? 'REVIEW-PROVENANCE-v3' : 'TASK-GAP-AUDIT-v4'
+        if (receipt.verdict === 'PASS' || receipt.verdict === 'GAP PASS') {
+          if (receipt.report.schema !== expectedSchema ||
+              receipt.report.request_key !== receipt.requestKey ||
+              receipt.report.HEAD_SHA == null || receipt.report.base_SHA == null) return false
+        }
+      }
+      return true
+    }
+
+    const versions = new Set()
+    for (const receipt of value.receipts) {
+      if (!validReceipt(receipt) || versions.has(receipt.version)) return null
+      versions.add(receipt.version)
+    }
+
+    for (const stage of ['review', 'gap']) {
+      const active = value.activeReceipts[stage] ?? null
+      if (active !== null && (!validReceipt(active, stage) ||
+          versions.has(active.version) ||
+          (stage === 'review' && active.verdict.startsWith('GAP ')) ||
+          (stage === 'gap' && ['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(active.verdict))))
+        return null
+    }
+    if (Object.keys(value.activeReceipts).length !== 2 ||
+        !Object.hasOwn(value.activeReceipts, 'review') ||
+        !Object.hasOwn(value.activeReceipts, 'gap')) return null
+
+    return { receipts: value.receipts, activeReceipts: {
+      review: value.activeReceipts.review ?? null,
+      gap: value.activeReceipts.gap ?? null
+    } }
+  } catch {
+    return null
+  }
+}
+
 export function parseQualityRequestComment(comment) {
   if (comment?.user?.type !== 'Bot' || comment?.user?.login !== 'github-actions[bot]' ||
       comment?.user?.id !== GITHUB_ACTIONS_BOT_ID ||
