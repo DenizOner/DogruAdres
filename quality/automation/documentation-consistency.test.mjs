@@ -58,6 +58,19 @@ test('OSV per-advisory evaluation record for the current lockfile remains presen
     'quality/security/osv-evaluation.md must exist for the current lockfile')
 })
 
+test('PR handoff uses event-driven quality gates with no manual assessment dispatch', () => {
+  const handoff = read('.agents/skills/github-task-handoff/SKILL.md')
+  assert.ok(handoff.includes('PR Quality Orchestrator'))
+  assert.ok(handoff.includes('pull_request_target'))
+  assert.ok(handoff.includes('workflow_run'))
+  assert.ok(handoff.includes('issue_comment'))
+  assert.ok(handoff.includes('PR_FEEDBACK_GATE_CONTEXT'))
+  assert.ok(handoff.includes('no manual gate dispatch'))
+  assert.doesNotMatch(handoff, /Actions → PR Feedback Preflight → Run workflow/)
+  assert.doesNotMatch(handoff, /paste the complete assessment JSON into/)
+  assert.match(handoff, /bootstrap PR #955 only[\\s\\S]*PR-description handoff/)
+})
+
 test('PR review, GAP, and learning instructions share one paired evidence capture command', () => {
   const review = read('.agents/skills/independent-pr-review/SKILL.md')
   const gap = read('.agents/skills/task-completion-audit/SKILL.md')
