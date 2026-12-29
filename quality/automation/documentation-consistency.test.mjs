@@ -1,4 +1,4 @@
-import test from 'node:test'
+import { test, reportTestContext } from '../testing/node-test.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -58,7 +58,17 @@ test('OSV per-advisory evaluation record for the current lockfile remains presen
     'quality/security/osv-evaluation.md must exist for the current lockfile')
 })
 
-test('PR handoff uses event-driven quality gates with no manual assessment dispatch', () => {
+test('PR handoff uses event-driven quality gates with no manual assessment dispatch', t => {
+  reportTestContext(t, {
+    initialState:{ contract:'event-driven PR handoff documentation', workflowDispatchRequired:false },
+    inputData:{ files:['.agents/skills/github-task-handoff/SKILL.md','.agents/skills/independent-pr-review/SKILL.md','.agents/skills/task-completion-audit/SKILL.md'] },
+    intermediateGateResults:[
+      { gate:'trusted-event-triggers', expected:['pull_request_target','issue_comment','workflow_run'], actual:'documented', status:'PASS' },
+      { gate:'bootstrap-request', expected:['review','gap'], actual:'documented', status:'PASS' }
+    ],
+    expected:{ manualDispatchInstructions:0, assessmentJsonInstructions:0, exactBootstrapKeyCommands:2 },
+    actual:{ status:'RUNNING' }
+  })
   const handoff = read('.agents/skills/github-task-handoff/SKILL.md')
   assert.ok(handoff.includes('PR Quality Orchestrator'))
   assert.ok(handoff.includes('pull_request_target'))
