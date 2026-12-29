@@ -1588,13 +1588,17 @@ export function currentReviewReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && reportLike(c))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
-  const requestTime = Date.parse(request.requestPublishedAt ?? request.issuedAt ?? 0)
+  const requestTimes = [request.requestPublishedAt, request.issuedAt]
+    .map(value => Date.parse(value ?? ''))
+    .filter(Number.isFinite)
+  const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
   const matching = rows.filter(c => {
     const keyLine = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
     const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
-    const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId
+    const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId &&
+      Number.isFinite(requestTime) && Date.parse(timestamp(c)) > requestTime
     const isAfterHandoff = Number.isFinite(requestTime) &&
-      Date.parse(timestamp(c)) >= requestTime
+      Date.parse(timestamp(c)) > requestTime
     return answerKey === request.requestKey || isExistingReport || isAfterHandoff
   })
   if (!matching.length) return null
@@ -1638,13 +1642,17 @@ export function currentGapReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && gapLike(c))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
-  const requestTime = Date.parse(request.requestPublishedAt ?? request.issuedAt ?? 0)
+  const requestTimes = [request.requestPublishedAt, request.issuedAt]
+    .map(value => Date.parse(value ?? ''))
+    .filter(Number.isFinite)
+  const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
   const matching = rows.filter(c => {
     const keyLine = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
     const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
-    const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId
+    const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId &&
+      Number.isFinite(requestTime) && Date.parse(timestamp(c)) > requestTime
     const isAfterHandoff = Number.isFinite(requestTime) &&
-      Date.parse(timestamp(c)) >= requestTime
+      Date.parse(timestamp(c)) > requestTime
     return answerKey === request.requestKey || isExistingReport || isAfterHandoff
   })
   if (!matching.length) return null
