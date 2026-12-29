@@ -3,6 +3,10 @@ import { CODEX_REVIEW_BOT_ID } from './review-gate.mjs'
 
 export { CODEX_REVIEW_BOT_ID }
 
+// Only these native CI workflows may wake the orchestrator on completion.
+// The workflow-run payload is a signal, never acceptance evidence.
+export const CI_WORKFLOW_RUN_NAMES = Object.freeze(["Identity Organization Foundation","CI Workflow & Secret Hygiene","Architecture & Code Quality","Security Deep Audit","Real Application DAST (OWASP ZAP)","Mutation & Load Testing","Real API Load (k6)","Isolated release filesystem contract","Medusa Redis Event Bus integration","Redis ACL template integration","Safe branch lifecycle inventory (NO DELETION)","Governance automation and browser tooling"])
+
 // Pure, event-driven orchestration policy for PR quality.
 // Human or local agents perform the requested review/audit and post a report.
 // GitHub evaluates the report event and advances one stage. No agent API,
@@ -24,9 +28,9 @@ export function isTrustedOrchestratorContext({
   if (actions !== 'true' || repository !== 'DenizOner/DogruAdres' ||
       workflowRef !== expectedWorkflowRef) return false
 
-  // PR lifecycle, issue-comment, check-run and scheduled reconciliation
+  // PR lifecycle, issue-comment, check-run, workflow-run and scheduled reconciliation
   // events execute from protected main. No PR-ref workflow code is executed.
-  if (['pull_request_target', 'issue_comment', 'check_run', 'schedule'].includes(eventName))
+  if (['pull_request_target', 'issue_comment', 'check_run', 'workflow_run', 'schedule'].includes(eventName))
     return ref === 'refs/heads/main'
 
   // GitHub native review events use refs/pull/<number>/merge while the workflow
@@ -248,8 +252,21 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
     ])
     if (name === 'PR Feedback Preflight — exact HEAD review, GAP & learning' ||
         name === 'PR Quality Orchestrator' || !accepted.has(name)) return []
-    const sha = event.check_run?.head_sha
-    return unique(openPullRequests.filter(pr => pr.head?.sha === sha).map(pr => pr.number))
+    const headSha = event.check_run?.head_sha
+    return unique(openPullRequests.filter(pr => pr.head?.sha === headSha).map(pr => pr.number))
+  }
+
+  if (eventName === 'workflow_run') {
+    const run = event.workflow_run
+    // GitHub Actions does not emit a usable check_run wake-up for Actions-
+    // created suites. This explicit allow-list supplies immediate completion
+    // signals; the actual PR/CI evidence is always re-read from GitHub.
+    if (run?.event !== 'pull_request' ||
+        !CI_WORKFLOW_RUN_NAMES.includes(run?.name) ||
+        !sha40(run?.head_sha)) return []
+    return unique(openPullRequests
+      .filter(pr => pr.head?.sha === run.head_sha)
+      .map(pr => pr.number))
   }
 
   return []

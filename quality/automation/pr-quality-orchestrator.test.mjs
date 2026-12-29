@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
   planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
-  CODEX_REVIEW_BOT_ID
+  CODEX_REVIEW_BOT_ID, CI_WORKFLOW_RUN_NAMES
 } from './pr-quality-orchestrator.mjs'
 
 const head = 'a'.repeat(40)
@@ -309,10 +309,25 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'Foundation static checks',head_sha:head} }, prs), [955])
   assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'Unknown external check',head_sha:head} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'codecov/patch',head_sha:head} }, prs), [])
-  assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{head_sha:head} }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{
+    name:'Identity Organization Foundation', event:'pull_request', head_sha:head, conclusion:'success'
+  } }, prs), [955], 'a completed trusted CI run wakes the exact current PR immediately')
+  assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{
+    name:'Identity Organization Foundation', event:'pull_request', head_sha:'f'.repeat(40), conclusion:'success'
+  } }, prs), [956], 'correlation uses the immutable run head SHA against live open PR heads')
+  assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{
+    name:'Unknown workflow', event:'pull_request', head_sha:head
+  } }, prs), [], 'unlisted workflows cannot wake privileged orchestration')
+  assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{
+    name:'Identity Organization Foundation', event:'push', head_sha:head
+  } }, prs), [], 'push completions cannot be attributed to a PR')
+
   assert.deepEqual(selectPullRequestNumbers('schedule', {}, prs), [955,956],
     'scheduled reconciliation re-reads all open main-target PRs and relies on idempotent task keys')
   assert.deepEqual(selectPullRequestNumbers('workflow_dispatch', {}, prs), [])
+  assert.ok(CI_WORKFLOW_RUN_NAMES.includes('Identity Organization Foundation'))
+  assert.equal(new Set(CI_WORKFLOW_RUN_NAMES).size, CI_WORKFLOW_RUN_NAMES.length,
+    'workflow completion allow-list must not contain duplicates')
 })
 
 test('check-run lifecycle updates the existing pending run and avoids duplicate contexts', (t) => {
@@ -405,7 +420,7 @@ test('trusted workflow context admits exact main-target review events and reject
   const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
   const common = { actions:'true', repository:'DenizOner/DogruAdres', workflowRef }
 
-  for (const eventName of ['pull_request_target', 'issue_comment', 'check_run', 'schedule']) {
+  for (const eventName of ['pull_request_target', 'issue_comment', 'check_run', 'workflow_run', 'schedule']) {
     assert.equal(isTrustedOrchestratorContext({
       ...common, eventName, ref:'refs/heads/main'
     }), true)
@@ -553,8 +568,13 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
     actual: { status:'RUNNING' }
   })
   const workflow = readFileSync(new URL('../../.github/workflows/pr-quality-orchestrator.yml', import.meta.url), 'utf8')
-  for (const event of ['pull_request_target:', 'issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'schedule:']) {
+  for (const event of ['pull_request_target:', 'issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'workflow_run:', 'schedule:']) {
     assert.ok(workflow.includes(event), 'automatic wake-up event is missing: ' + event)
+  }
+  const workflowRunBlock = workflow.split('  workflow_run:\n')[1]?.split('\n  schedule:')[0] ?? ''
+  for (const name of CI_WORKFLOW_RUN_NAMES) {
+    assert.ok(workflowRunBlock.includes('- "' + name + '"'),
+      'workflow_run trigger must include ' + name)
   }
   assert.match(workflow, /cron:\s*['"]\*\/15 \* \* \* \*['"]/,
     'scheduled reconciliation is the automatic recovery backstop')

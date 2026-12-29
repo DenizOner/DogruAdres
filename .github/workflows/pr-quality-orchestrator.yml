@@ -17,6 +17,24 @@ on:
     types: [created, edited, deleted]
   check_run:
     types: [completed]
+  # zizmor: ignore[dangerous-triggers]
+  # Wake-up only: never download upstream artifacts, checkout a PR head or
+  # execute upstream code. Correlate exact run.head_sha with live open PRs.
+  workflow_run:
+    workflows:
+      - "Identity Organization Foundation"
+      - "CI Workflow & Secret Hygiene"
+      - "Architecture & Code Quality"
+      - "Security Deep Audit"
+      - "Real Application DAST (OWASP ZAP)"
+      - "Mutation & Load Testing"
+      - "Real API Load (k6)"
+      - "Isolated release filesystem contract"
+      - "Medusa Redis Event Bus integration"
+      - "Redis ACL template integration"
+      - "Safe branch lifecycle inventory (NO DELETION)"
+      - "Governance automation and browser tooling"
+    types: [completed]
   schedule:
     - cron: '*/15 * * * *'
 permissions:
@@ -28,7 +46,7 @@ permissions:
   actions: read
 
 # One repository-wide serialization lane prevents task creation/check-run races
-# across issue_comment, review and check_run events. GitHub can retain only one
+# across issue_comment, review, check_run and workflow_run events. GitHub can retain only one
 # pending run per concurrency group; the 15-minute reconciliation sweep recovers
 # coalesced events by re-reading every open main-target PR. Requests/check updates
 # are idempotent, so recovery never creates a second task for the same identity.
