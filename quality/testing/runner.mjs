@@ -219,3 +219,4 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
   spawnError:spawnError?d.serializeError(spawnError):null,diagnosticFile:outputFile
  });
 
+ process.exitCode=finalCode===null?1:finalCode;});
