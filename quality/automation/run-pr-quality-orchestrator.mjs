@@ -250,11 +250,17 @@ function statusDetail(snapshot, plan, derived) {
   // When CI is blocked or the PR is closed, hide the stale task instructions
   // but retain the compressed receipt ledger in the same single status comment.
   const ledgerMarker = !taskDetail ? buildQualityLedgerMarker(previousRequest) : ''
-  const codecovLine = derived.input.codecov?.present
-    ? '- Actual Codecov patch report: **' + (derived.input.codecov.passed ? 'PASS' : 'BLOCKED') +
-      '** — ' + derived.input.codecov.patchPercent + '%; ' + derived.input.codecov.missingLines +
-      ' missing changed lines (report #' + derived.input.codecov.commentId + ').'
-    : '- Codecov patch report: **NOT PRESENT / ADVISORY** — no measured PR report; provider status, quota or credits messages do not block.'
+  const codecov = derived.input.codecov
+  const codecovLine = codecov?.present
+    ? '- Actual Codecov patch report: **' + (codecov.passed ? 'PASS' : 'BLOCKED') +
+      '** — ' + codecov.patchPercent + '%; ' + codecov.missingLines +
+      ' missing changed lines (report #' + codecov.commentId + ').'
+    : codecov?.staleReportCount
+      ? '- Codecov patch report: **STALE / ADVISORY** — ' + codecov.staleReportCount +
+        ' historical measured report(s) predate the current HEAD; no current-HEAD measurement is available, so this does not block.'
+      : codecov?.latestStatusCommentId
+        ? '- Codecov patch report: **NOT PRESENT / ADVISORY** — latest provider update is a status/quota/credits notice, not a measured PR report; this does not block.'
+        : '- Codecov patch report: **NOT PRESENT / ADVISORY** — no measured PR report; provider status, quota or credits messages do not block.'
   return [
     '## PR Quality Process',
     '',
