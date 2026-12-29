@@ -115,10 +115,13 @@ export function codecovPatchCoverage(s) {
   // measured result. The old report remains visible but is not a current PR
   // coverage result when Codecov has subsequently reported that no measurement
   // could be produced.
+  if (!latestComment) return {
+    present:false, required:false, passed:true, reportCount:0, report:null
+  }
   if (!latestReport) return {
     present:false, required:false, passed:true, reportCount, report:null,
-    latestStatusCommentId:latestComment?.id ?? null,
-    latestStatusUpdatedAt:latestComment ? timestamp(latestComment) : null
+    latestStatusCommentId:latestComment.id,
+    latestStatusUpdatedAt:timestamp(latestComment)
   }
   return {
     present:true, required:true, passed:latestReport.meetsTarget,
