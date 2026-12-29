@@ -26,6 +26,8 @@ test('JUnit fallback writes legacy Bun test identity and result into the shared 
  // Its synthetic TEST_CASE_FAIL records must not leak into the parent test run.
  const fixtureDirectory=mkdtempSync(join(tmpdir(),'dogruadres-junit-fixture-'));
  const diagnosticsFile=join(fixtureDirectory,'fixture.jsonl');
+ const previousDiagnosticsFile=process.env.DA_TEST_DIAGNOSTICS_FILE;
+ process.env.DA_TEST_DIAGNOSTICS_FILE=diagnosticsFile;
  try {
   const xml='<testsuite><testcase classname="legacy.access" name="rejects expired invitation" time="0.015" file="legacy-bun.test.ts" line="27"><failure message="AssertionError">Expected: 410\\nReceived: 200</failure></testcase></testsuite>';
   const cases=recordJUnit(xml,{command:'bun test legacy-bun.test.ts',diagnosticsFile});
@@ -46,6 +48,9 @@ test('JUnit fallback writes legacy Bun test identity and result into the shared 
     record.event==='TEST_CASE_FAIL' && record.testName==='rejects expired invitation'
   ),'the synthetic fixture failure must not leak into the parent test-run ledger');
  } finally {
+  // Restore the parent runner's sink even if one of the fixture assertions fails.
+  if(previousDiagnosticsFile===undefined) delete process.env.DA_TEST_DIAGNOSTICS_FILE;
+  else process.env.DA_TEST_DIAGNOSTICS_FILE=previousDiagnosticsFile;
   rmSync(fixtureDirectory,{recursive:true,force:true});
  }
 });
