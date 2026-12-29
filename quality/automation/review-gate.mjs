@@ -1400,12 +1400,6 @@ export function buildQualityRequestComment(s, stage) {
   const instructions = reviewTask
     ? 'Inspect the exact PR diff, relevant consumers, tests, security boundaries and all feedback records.'
     : 'Independently verify that the work and every applicable requirement are actually complete.'
-  const codexAlreadyInvitedForHead = reviewTask && (s.comments ?? []).some(comment => {
-    const prior = parseQualityRequestComment(comment)
-    return prior?.stage === 'review' && prior.pr === s.pr && prior.head === s.head &&
-      String(comment.body ?? '').split(/\r?\n/).some(line => line.trim() === '@codex review')
-  })
-  const inviteCodex = reviewTask && !codexAlreadyInvitedForHead
   return [
     '## Automated quality handoff — ' + title,
     '',
@@ -1430,8 +1424,7 @@ export function buildQualityRequestComment(s, stage) {
     '```json', JSON.stringify(meta.feedbackItems, null, 2), '```',
     '',
     'Post the structured report as a **new PR conversation comment**. Do not edit this request comment.',
-    'A connected Codex Code Review may be invited once for this exact HEAD. Its standard summary is advisory only and does not satisfy this structured receipt. If Codex is unavailable or has already been invited for this HEAD, an independent local/browser agent may complete the same request.',
-    ...(inviteCodex ? ['', '@codex review'] : []),
+    'This request does not invoke an agent service or use a user token. A separate read-only reviewer must perform the task and publish the required structured report as a new PR conversation comment. Optional provider summaries never substitute for the exact receipt.',
     '',
     QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->'
   ].join('\n')
