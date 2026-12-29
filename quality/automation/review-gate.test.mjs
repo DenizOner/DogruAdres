@@ -168,7 +168,8 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
   }
   assert.equal(parseCodecovPatchReport(quota), null)
   assert.deepEqual(codecovPatchCoverage({ ...base, comments:[quota] }), {
-    present:false, required:false, passed:true, reportCount:0, report:null
+    present:false, required:false, passed:true, reportCount:0, report:null,
+    latestStatusCommentId:501, latestStatusUpdatedAt:done
   })
   assert.equal(feedbackSourceInventory({ ...base, comments:[quota] }).items.some(x => x.key === 'conversation:501'), false,
     'quota-only provider status is not source feedback')
@@ -185,6 +186,21 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
       ({ present, required, passed, patchPercent, missingLines }))(codecovPatchCoverage({ ...base, comments:[deficient] })),
     { present:true, required:true, passed:false, patchPercent:85.78947, missingLines:81 }
   )
+
+  // A later quota/service-status event supersedes an earlier measured report:
+  // the old metrics are not evidence for the current PR state when Codecov
+  // explicitly reports that it could not produce a newer measurement.
+  const latestQuota = {
+    ...comment('Codecov upload skipped: account has reached its monthly credit limit.', 505, late),
+    user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
+  }
+  const superseded = { ...base, comments:[deficient, latestQuota] }
+  assert.deepEqual(codecovPatchCoverage(superseded), {
+    present:false, required:false, passed:true, reportCount:1,
+    report:null, latestStatusCommentId:505, latestStatusUpdatedAt:late
+  })
+  assert.equal(feedbackSourceInventory(superseded).items.some(x => x.key === 'conversation:502'), false,
+    'a stale Codecov report no longer appears as current source feedback after a newer quota status')
   const deficientSnapshot = { ...base, comments:[deficient] }
   const item = feedbackSourceInventory(deficientSnapshot).items.find(x => x.key === 'conversation:502')
   assert.equal(item.state, 'CODECOV_PATCH_COVERAGE_INCOMPLETE')
