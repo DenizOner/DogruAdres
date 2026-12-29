@@ -60,7 +60,7 @@ Yeni workflow main'e yerleştirildikten sonraki PR'larda:
 - PR lifecycle/CI/feedback/review olayları otomatik orchestrator'ı çalıştırır.
 - Tam ve exact request'e bağlı Review raporu otomatik learning checkpoint yazımını ve GAP görevini başlatır.
 - Tam ve exact request'e bağlı GAP PASS tüm kalite koşullarını doğrular ve PR'ı Ready yapar.
-- GitHub'ın önceden etkinleştirilmiş auto-merge ayarı, branch protection/required checks ve review koşulları tamamlandığında merge işlemini yürütür. Orchestrator kendisi merge etmez.
+- Repository'de Allow auto-merge açıksa orchestrator, final durum doğrulandıktan sonra per-PR squash auto-merge'i GraphQL ile etkinleştirir (exact HEAD precondition ile). Orchestrator doğrudan merge API çağırmaz; GitHub kendi branch protection, required checks ve review koşulları tamamlanmadan merge işlemini yapmaz.
 
 PR #955, bu otomasyonun ilk kurulum değişikliğidir. Bu yüzden PR #955'in kendi yeni workflow'u merge öncesinde kendi başına Review/GAP yorumlarına tepki veremez; bu, kod eksikliği değil GitHub'ın base-branch workflow yükleme kuralıdır. PR #955'i manuel dispatch olmadan bu ilk dağıtım sınırını aşmış gibi göstermek mümkün değildir. Sonraki PR'larda manuel dispatch gerekliliği bulunmayacaktır.
 

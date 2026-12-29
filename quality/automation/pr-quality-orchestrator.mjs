@@ -6,7 +6,7 @@ export { CODEX_REVIEW_BOT_ID }
 // Pure, event-driven orchestration policy for PR quality.
 // Human or local agents perform the requested review/audit and post a report.
 // GitHub evaluates the report event and advances one stage. No agent API,
-// paid Codex subscription, manual workflow dispatch, retry loop or merge action
+// paid Codex subscription, manual workflow dispatch or agent retry loop; it never invokes a direct merge API
 // is required by this module.
 
 const STAGES = new Set(['review', 'gap'])
@@ -185,10 +185,10 @@ export function deriveQualityPlan(input) {
   }
 
   if (input.draft) return { ...base, action: 'MARK_READY', phase: 'READY',
-    detail: 'The current HEAD/base has passed Review, learning, GAP, CI and feedback gates. Mark the PR ready for review; never merge it automatically.' }
+    detail: 'The current HEAD/base has passed Review, learning, GAP, CI and feedback gates. Mark the PR ready; the trusted runner then enables per-PR squash auto-merge, while GitHub retains responsibility for the final protected merge.' }
 
   return { ...base, action: 'COMPLETE', phase: 'COMPLETE',
-    detail: 'The current HEAD/base has passed the complete automated PR quality process. No merge action was taken.' }
+    detail: 'The current HEAD/base has passed the complete automated PR quality process. GitHub per-PR squash auto-merge is enabled; GitHub will perform the final merge only after every required protection condition passes.' }
 }
 
 /**
