@@ -613,13 +613,37 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
       priorCommentId:prior.c.id, priorUpdatedAt:timestamp(prior.c),
       candidateUpdatedAt:reportAt, reason:'PRIOR_RECEIPT_NOT_STRICTLY_EARLIER'
     }
-    if (prior.r) return {
-      receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
-      priorSchema:prior.r.schema ?? null,
-      priorUpdatedAt:prior.c.updated_at,
-      currentUpdatedAt:c.updated_at,
-      priorFindingCount:prior.r.findingRegistry?.length ?? null,
-      registryCovered:findingRegistryCovers(prior.r, r)
+    if (prior.r) {
+      const priorHasRegistry = Array.isArray(prior.r.findingRegistry)
+      let registryCovered
+      if (priorHasRegistry) {
+        registryCovered = findingRegistryCovers(prior.r, r)
+      } else {
+        // Legacy schemas have no stable finding registry. Historical reports
+        // predate the task protocol and must be adjudicated as source feedback;
+        // task-bound legacy reports require the immutable receipt_version form.
+        const stage = String(r.schema ?? '').startsWith('REVIEW-PROVENANCE') ? 'review' :
+          String(r.schema ?? '').startsWith('TASK-GAP-AUDIT') ? 'gap' : null
+        const key = (s.comments ?? []).some(x => x.id === prior.c.id)
+          ? 'conversation:' + prior.c.id : 'submitted:' + prior.c.id
+        const isTaskBound = !!s && !!stage && taskBoundAuditReply(prior.c, s, stage)
+        const sourceItem = sourceItems.find(item => item.key === key)
+        const disposition = isTaskBound
+          ? r.feedbackDispositions?.find(entry =>
+              entry.key === key && entry.receipt_version === receiptVersion)
+          : sourceItem && r.feedbackDispositions?.find(entry =>
+              entry.key === sourceItem.key && entry.version === sourceItem.version)
+        registryCovered = !!disposition && disposition.status !== 'awaiting-independent-confirmation'
+      }
+      return {
+        receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
+        priorSchema:prior.r.schema ?? null,
+        priorUpdatedAt:prior.c.updated_at,
+        currentUpdatedAt:c.updated_at,
+        priorFindingCount:prior.r.findingRegistry?.length ?? null,
+        legacyRegistryAdjudicated:!priorHasRegistry ? registryCovered : null,
+        registryCovered
+      }
     }
     const source = sourceItems.find(item =>
       item.key === 'conversation:' + prior.c.id || item.key === 'submitted:' + prior.c.id)
