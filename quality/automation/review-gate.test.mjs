@@ -514,15 +514,17 @@ test('orchestration request and single status receipts are authenticated and exa
   assert.equal(builtBody.split(/\r?\n/).at(-1).startsWith(QUALITY_REQUEST_MARKER), true)
   assert.equal(parseQualityRequestComment(builtRequest)?.stage, 'review')
   assert.equal(qualityControlComment(builtRequest), true)
-  assert.equal(builtBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 1,
-    'the first exact-HEAD Review handoff optionally triggers connected Codex Code Review')
+  assert.equal(builtBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 0,
+    'a GitHub Actions-authored task comment never assumes that its mention will invoke a separate agent service')
+  assert.match(builtBody, /A separate read-only reviewer must perform the task/,
+    'the human-readable task asks for an independent reviewer without invoking an agent')
   const withBuiltRequest = { ...source, comments:[builtRequest] }
   const repeatedSameHeadBody = buildQualityRequestComment(withBuiltRequest, 'review')
   assert.equal(repeatedSameHeadBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 0,
-    'a feedback refresh on the same HEAD never repeatedly invokes Codex')
+    'same-HEAD task refreshes never invoke Codex or any other agent service')
   const gapBody = buildQualityRequestComment(withBuiltRequest, 'gap')
   assert.equal(gapBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 0,
-    'GAP is a distinct read-only task and never re-triggers code review')
+    'GAP is a distinct read-only task and never invokes code review')
   assert.equal(feedbackSourceInventory(withBuiltRequest).feedbackVersion, baseFeedback,
     'the actual production hand-off comment cannot self-invalidate the feedback digest')
 })
