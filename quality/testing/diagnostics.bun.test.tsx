@@ -369,6 +369,16 @@ test("Bun adapter resolves importer, file URL, stack, environment and fallback l
   });
   expect(invalidImporterFileUrl).toEqual({ testFile: null, line: null });
 
+  // A valid outer URL may contain a malformed, nested file URL. The importer
+  // decoder must reject that value without falling through to an unrelated
+  // stack frame or throwing during module registration.
+  const malformedImporterEncoding = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs?da_test_file=file%3A%2F%2F%2Frepo%2Fbad%25ZZ.test.ts",
+    env: {},
+    stack: "Error"
+  });
+  expect(malformedImporterEncoding).toEqual({ testFile: null, line: null });
+
   const noLocation = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
     env: {},
