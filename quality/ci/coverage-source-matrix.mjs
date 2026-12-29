@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { basename, resolve } from "node:path"
-import { getCoveragePolicy } from "./coverage-policy.mjs"
+import { getCoveragePolicy, getRequiredCoverageChecks } from "./coverage-policy.mjs"
 
 const MATRIX = JSON.parse(readFileSync(new URL("./coverage-source-matrix.json", import.meta.url), "utf8"))
 const POLICY = getCoveragePolicy()
+const REQUIRED_CHECKS = new Set(getRequiredCoverageChecks())
 
 function normalizePath(value) {
   return String(value).replace(/\\/g, "/").replace(/^\.\//, "")
@@ -152,7 +153,7 @@ export function validateCoverageEvidence(relativePath, repositoryRoot = process.
   if (!classification) return ["UNCLASSIFIED:" + relativePath]
   const failures = []
 
-  if (!POLICY.requiredChecks.includes(classification.requiredCheck)) {
+  if (!REQUIRED_CHECKS.has(classification.requiredCheck)) {
     failures.push("MISSING_REQUIRED_STATUS_CONTEXT:" + classification.requiredCheck + " (source " + relativePath + ")")
   }
 
