@@ -350,6 +350,7 @@ export function parseQualityRequestComment(comment) {
         !/^[a-f0-9]{64}$/.test(meta.feedbackVersion) ||
         !Array.isArray(meta.feedbackItems) || meta.feedbackItems.length > 500 ||
         !Number.isSafeInteger(meta.attempt) || meta.attempt < 1 || meta.attempt > 3 ||
+        (meta.reportCommentId != null && (!Number.isSafeInteger(meta.reportCommentId) || meta.reportCommentId < 1)) ||
         !time(meta.issuedAt)) return null
     const keys = new Set()
     for (const item of meta.feedbackItems) {
@@ -396,7 +397,7 @@ export function parseQualityStatusComment(comment) {
         !sha(state.head) || !sha(state.base) ||
         !['DRAFT','WAITING_FOR_CI','REVIEW_REQUESTED','WAITING_FOR_REVIEW',
           'REVIEW_CHANGES_REQUIRED','REVIEW_REPORT_INVALID','LEARNING_CHECKPOINT','GAP_REQUESTED','WAITING_FOR_GAP',
-          'GAP_CHANGES_REQUIRED','GAP_REPORT_INVALID','CI_BLOCKED','READY','COMPLETE','BLOCKED','CLOSED','AUTOMATION_ERROR'].includes(state.phase) ||
+          'GAP_CHANGES_REQUIRED','GAP_REPORT_INVALID','CI_BLOCKED','READY_FOR_REVIEW','READY','COMPLETE','BLOCKED','CLOSED','AUTOMATION_ERROR'].includes(state.phase) ||
         !time(state.updatedAt) ||
         (state.checkRunId != null && (!Number.isSafeInteger(state.checkRunId) || state.checkRunId < 1)))
       return null
