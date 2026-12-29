@@ -6,23 +6,27 @@ import diagnostics from './diagnostics.cjs';
 
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 
-function resolveTestLocation() {
-  const importerFile = new URL(import.meta.url).searchParams.get('da_test_file');
+export function resolveTestLocation({
+  moduleUrl = import.meta.url,
+  env = process.env,
+  stack = String(new Error().stack || '')
+} = {}) {
+  const importerFile = new URL(moduleUrl).searchParams.get('da_test_file');
   const importerPath = importerFile
     ? (() => { try { return importerFile.startsWith('file:') ? resolve(fileURLToPath(importerFile)) : resolve(importerFile); } catch { return null; } })()
-    : (process.env.DA_TEST_FILE ? resolve(process.env.DA_TEST_FILE) : null);
+    : (env.DA_TEST_FILE ? resolve(env.DA_TEST_FILE) : null);
 
   // Prefer the real registration callsite. The adapter module's own frames
   // are skipped so duplicate titles can still be disambiguated by line.
-  const stack = String(new Error().stack || '').split(/\r?\n/);
-  for (const line of stack) {
-    if (/bun-test\.mjs|diagnostics\.cjs/.test(line)) continue;
-    const match = line.match(/(file:\/\/\/.*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
+  const stackLines = String(stack).split(/\\r?\\n/);
+  for (const line of stackLines) {
+    if (/bun-test\\.mjs|diagnostics\\.cjs/.test(line)) continue;
+    const match = line.match(/(file:\\/\\/\\/.*?\\.(?:test|spec)\\.[cm]?[jt]sx?):(\\d+):\\d+/i);
     if (match) {
       try { return { testFile: resolve(fileURLToPath(match[1])), line: Number(match[2]) }; }
       catch { /* continue to plain-path discovery */ }
     }
-    const plain = line.match(/((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
+    const plain = line.match(/((?:[A-Za-z]:)?[\\\\/].*?\\.(?:test|spec)\\.[cm]?[jt]sx?):(\\d+):\\d+/i);
     if (plain) return { testFile: resolve(plain[1]), line: Number(plain[2]) };
   }
   return { testFile: importerPath, line: null };
