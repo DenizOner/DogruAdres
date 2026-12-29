@@ -1022,7 +1022,9 @@ test('finds function-based suites and setup hooks while excluding teardown exit 
   const transformed = transformer.instrumentTestSource(source, '/repo/function-hooks.test.mjs');
   assert.equal(transformed.callbacks, 1);
   assert.equal(transformed.hooks, 3);
-  assert.ok(transformed.code.includes('"phase":"HOOK_EXIT"'));
+  assert.match(transformed.code, /"hookName":"beforeEach"[^;]*"phase":"HOOK_EXIT"/);
+  assert.match(transformed.code, /"hookName":"context\.beforeAll"[^;]*"phase":"HOOK_EXIT"/);
+  assert.doesNotMatch(transformed.code, /"hookName":"afterEach"[^;]*"phase":"HOOK_EXIT"/);
   assert.doesNotThrow(() => new vm.Script(transformed.code));
 });
 
@@ -1032,8 +1034,8 @@ test('preserves for-await headers, optional chains and multiline initializers', 
     initialState: { parser: 'declaration-boundary continuations', fixture: 'synthetic async source' },
     inputData: { continuations: ['for await', 'ternary', 'optional chaining', 'nullish coalescing', 'tagged template'] },
     intermediateGateResults: [],
-    expected: { codeParses: true, loopHeaderNotInstrumented: true, localCaptures: 3 },
-    actual: { codeParses: true, loopHeaderNotInstrumented: true, localCaptures: 3 }
+    expected: { codeParses: true, loopHeaderNotInstrumented: true, localCaptures: 4 },
+    actual: { codeParses: true, loopHeaderNotInstrumented: true, localCaptures: 4 }
   });
 
   const source = [
