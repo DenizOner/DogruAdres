@@ -239,8 +239,13 @@ function statusDetail(snapshot, plan, derived) {
     plan.phase === 'WAITING_FOR_GAP' ? 'gap' : null
   // The one status comment carries the cross-stage audit ledger. Pass its
   // latest request metadata forward even when the stage/request key changes.
-  const previousRequest = snapshot.comments.map(parseQualityRequestComment)
-    .find(meta => meta?.pr === snapshot.pr) ?? null
+  const currentStatus = snapshot.comments.filter(comment => parseQualityStatusComment(comment))
+    .sort((a,b) => Date.parse(b.updated_at ?? b.created_at) - Date.parse(a.updated_at ?? a.created_at))[0]
+  const previousRequest = (currentStatus && parseQualityRequestComment(currentStatus)) ??
+    snapshot.comments.map(comment => ({ comment, meta:parseQualityRequestComment(comment) }))
+      .filter(item => item.meta?.pr === snapshot.pr)
+      .sort((a,b) => Date.parse(b.comment.updated_at ?? b.comment.created_at) -
+        Date.parse(a.comment.updated_at ?? a.comment.created_at))[0]?.meta ?? null
   const taskDetail = stage ? buildQualityRequestComment(snapshot, stage, previousRequest) : null
   const codecovLine = derived.input.codecov?.present
     ? '- Actual Codecov patch report: **' + (derived.input.codecov.passed ? 'PASS' : 'BLOCKED') +
