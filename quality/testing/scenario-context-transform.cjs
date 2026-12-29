@@ -350,10 +350,6 @@ function declarationBindingNames(masked, body, includeAll = false) {
   const pattern = /\b(?:const|let|var)\b/g;
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
     const start = match.index;
-    // Do not insert executable statements into a for-loop declaration header.
-    if (forHeaders.some(([headerStart, headerEnd]) => start >= headerStart && start < headerEnd)) {
-      continue;
-    }
     if (start <= body.start || start >= body.end) continue;
     const patternStart = start + match[0].length;
     const declarationEnd = statementEnd(masked, start, body.end);
@@ -509,6 +505,10 @@ function localDeclarations(masked, body) {
   const pattern = /\b(?:const|let|var)\b/g;
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
     const start = match.index;
+    // Do not insert executable statements into a for-loop declaration header.
+    if (forHeaders.some(([headerStart, headerEnd]) => start >= headerStart && start < headerEnd)) {
+      continue;
+    }
     if (start <= body.start || start >= body.end) continue;
     const patternStart = start + match[0].length;
     const end = statementEnd(masked, start, body.end);
