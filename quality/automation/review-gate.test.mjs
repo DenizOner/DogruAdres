@@ -74,7 +74,8 @@ const review = (overrides = {}, id = 1, stamp = early) => {
     writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'source',
     coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
     feedbackVersion: feedbackSourceInventory(sourceSnapshot()).feedbackVersion, feedback_dispositions: '[]',
-    learning_record: JSON.stringify(learningInput()), request_key: qualityRequestKey(sourceSnapshot(), 'review'), finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'REV-FIXTURE', fingerprint: findingFingerprint({ id: 'REV-FIXTURE', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }), status: 'OPEN', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }]) : '[]'),
+    learning_record: JSON.stringify(learningInput()), request_key: qualityRequestKey(sourceSnapshot(), 'review'),
+    engineering_challenge: 'ACCEPTABLE', finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'REV-FIXTURE', fingerprint: findingFingerprint({ id: 'REV-FIXTURE', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }), status: 'OPEN', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }]) : '[]'),
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
   return comment(['REVIEW-PROVENANCE-v3', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
