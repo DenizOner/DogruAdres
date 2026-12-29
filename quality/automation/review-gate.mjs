@@ -2930,13 +2930,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 }
 const receiptVersionOf = entry => entry.receiptVersion ?? version(entry.c)
 export function auditLedgerForSnapshot(s) {
-  const latestRequest = (s.comments ?? []).map(parseQualityRequestComment)
-    .filter(meta => meta?.pr === s.pr && meta.head === s.head && meta.base === s.base)
-    .sort((a, b) => {
-      const ac = (s.comments ?? []).find(c => parseQualityRequestComment(c)?.requestKey === a.requestKey)
-      const bc = (s.comments ?? []).find(c => parseQualityRequestComment(c)?.requestKey === b.requestKey)
-      return Date.parse(timestamp(bc)) - Date.parse(timestamp(ac))
-    })[0] ?? null
+  // The status comment is the single cross-commit ledger. Keep its history
+  // even when the PR advances to a new HEAD/base and the active request changes.
+  const latestRequest = (s.comments ?? []).map(comment => ({
+    comment, meta:parseQualityRequestComment(comment)
+  })).filter(item => item.meta?.pr === s.pr)
+    .sort((a, b) => Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))
+    .map(item => item.meta)[0] ?? null
   const receipts = latestRequest?.auditReceipts ?? []
   const activeReceipts = latestRequest?.activeReceipts ?? { review:null, gap:null }
   return { request:latestRequest, receipts, activeReceipts }
