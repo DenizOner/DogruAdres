@@ -89,12 +89,13 @@ export function parseCodecovPatchReport(comment) {
   const body = String(comment.body ?? '')
   if (!/##\s*(?:\[Codecov\](?:\([^)]+\))?|\[?Codecov\]?)\s+Report/i.test(body)) return null
   const match = body.match(/Patch coverage is\s+(?:\x60)?([0-9]+(?:\.[0-9]+)?)%(?:\x60)?\s+with\s+(?:\x60)?([0-9,]+)\s+lines?(?:\x60)?\s+in your changes missing coverage/i)
-  if (!match) return null
+  if (!match) return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
   const patchPercent = Number(match[1])
   const missingLines = Number(match[2].replace(/,/g, ''))
   if (!Number.isFinite(patchPercent) || patchPercent < 0 || patchPercent > 100 ||
-      !Number.isSafeInteger(missingLines) || missingLines < 0) return null
-  return { patchPercent, missingLines, meetsTarget: patchPercent >= 100 && missingLines === 0 }
+      !Number.isSafeInteger(missingLines) || missingLines < 0)
+    return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
+  return { patchPercent, missingLines, meetsTarget: patchPercent >= 100 && missingLines === 0, parseable:true }
 }
 const codecovStatusComment = c => c?.user?.type === 'Bot' &&
   c?.user?.login === 'codecov[bot]' && !parseCodecovPatchReport(c)
@@ -109,7 +110,7 @@ export function codecovPatchCoverage(s) {
     present:true, required:true, passed:latest.report.meetsTarget,
     reportCount:reports.length, commentId:latest.comment.id,
     updatedAt:timestamp(latest.comment), patchPercent:latest.report.patchPercent,
-    missingLines:latest.report.missingLines
+    missingLines:latest.report.missingLines, parseable:latest.report.parseable === true
   }
 }
 // Codex quota notices are delivery status only; they contain no review finding.
