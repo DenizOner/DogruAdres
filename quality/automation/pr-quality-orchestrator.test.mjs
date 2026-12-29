@@ -575,10 +575,18 @@ test('full event lifecycle simulation is idempotent and has no autonomous retry 
   })
 
   const input = baseInput()
+  input.draft = true
   input.ciSettled = false
   assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
   input.ciSettled = true
+
+  // Once exact-HEAD CI is green, the real workflow makes the draft PR Ready
+  // before the independent Review task is requested.
   let plan = deriveQualityPlan(input)
+  assert.equal(plan.action, 'MARK_READY_FOR_REVIEW')
+  assert.equal(plan.phase, 'READY_FOR_REVIEW')
+  input.draft = false // Reflect the successful GitHub ready_for_review update.
+  plan = deriveQualityPlan(input)
   assert.equal(plan.action, 'REQUEST_REVIEW')
   assert.equal(plan.attempt, 1)
   const firstReviewKey = plan.requestKey
@@ -607,10 +615,7 @@ test('full event lifecycle simulation is idempotent and has no autonomous retry 
     assert.equal(plan.requestKey, firstGapKey)
   }
 
-  input.draft = true
   input.gapPass = true
-  assert.equal(deriveQualityPlan(input).action, 'MARK_READY')
-  input.draft = false
   assert.equal(deriveQualityPlan(input).action, 'COMPLETE')
 
   // A new commit invalidates old receipts and starts one new identity cycle.
