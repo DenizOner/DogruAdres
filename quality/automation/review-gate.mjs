@@ -1517,14 +1517,27 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
   const existingReport = (s.comments ?? [])
     .filter(c => trustedAuditAuthor(c) && (stage === 'review' ? reportLike(c) : gapLike(c)))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
-  const reportCommentId = sameRequest && Number.isSafeInteger(previousRequest.reportCommentId)
-    ? previousRequest.reportCommentId
-    : (existingReport?.id ?? null)
+  const auditReceipts = [...(previousRequest?.auditReceipts ?? [])]
+  const activeReceipts = {
+    review:previousRequest?.activeReceipts?.review ?? null,
+    gap:previousRequest?.activeReceipts?.gap ?? null
+  }
+  const previousActive = activeReceipts[stage]
+  const currentActive = existingReport ? compactAuditReceipt(existingReport, stage) : null
+  if (previousActive && (!currentActive || previousActive.version !== currentActive.version)) {
+    if (!auditReceipts.some(receipt => receipt.version === previousActive.version))
+      auditReceipts.push(previousActive)
+  }
+  activeReceipts[stage] = currentActive
+  const uniqueReceipts = [...new Map(auditReceipts.map(receipt => [receipt.version, receipt])).values()]
+  if (uniqueReceipts.length > 512) throw Error('PR audit history reached the safe 512-receipt limit; preserving history and refusing to overwrite it')
+  const reportCommentId = existingReport?.id ?? null
+  const auditLedger = encodeAuditLedger(uniqueReceipts, activeReceipts)
   const meta = {
     schema: QUALITY_REQUEST_SCHEMA, stage, pr: s.pr, head: s.head, base: s.base,
     requestKey, feedbackVersion: source.feedbackVersion,
     feedbackItems: source.items.map(({ key, version }) => ({ key, version })),
-    reportCommentId,
+    reportCommentId, auditLedger,
     ...(stage === 'review' ? { reviewFingerprint: reviewDiffFingerprint(s) } : {
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
       learningCheckpointVersion: currentFinalLearningCheckpoint(s)?.version ?? 'NONE' }),
@@ -1538,9 +1551,11 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
   const instructions = reviewTask
     ? 'Inspect the exact PR diff, relevant consumers, tests, security boundaries and all feedback records.'
     : 'Independently verify that the work and every applicable requirement are actually complete.'
+  const reportAuthor = existingReport?.user?.login ?? null
   const reportInstruction = reportCommentId
     ? 'Update your previous report in place by PATCHing PR conversation comment #' + reportCommentId +
-      '. Keep the same comment ID; replace its complete body with the new exact-request report. Do not create another report comment.'
+      (reportAuthor ? ' (current author: ' + reportAuthor + ')' : '') +
+      '. The same GitHub identity that authored it must edit it. Preserve the same comment ID; replace its complete body with the new exact-request report. Do not create another report comment. If you cannot edit it, stop and report the permission/identity blocker; never create a duplicate.'
     : 'No prior report comment exists for this stage. Create exactly one PR conversation report comment. Every later run must edit that same comment rather than creating another.'
   return [
     '## Automated quality handoff — ' + title,
