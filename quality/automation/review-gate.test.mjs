@@ -849,7 +849,8 @@ test('valid-schema reports with an incorrect request key after the active task a
   const reviewSnapshot = sourceSnapshot()
   const activeReviewKey = ensureRequest(reviewSnapshot, 'review', 1901)
   assert.ok(activeReviewKey)
-  const wrongReview = review({ request_key:'f'.repeat(64) }, 1902, late)
+  const wrongReview = review({ request_key:'f'.repeat(64) }, 1902,
+    afterRequest(reviewSnapshot, 'review', activeReviewKey))
   reviewSnapshot.comments.push(wrongReview)
   const reviewResult = currentReviewReport(reviewSnapshot)
   assert.equal(reviewResult?.verdict, 'INVALID')
@@ -858,7 +859,8 @@ test('valid-schema reports with an incorrect request key after the active task a
   const gapSnapshot = good()
   const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1903)
   assert.equal(hasQualityRequest(gapSnapshot, 'gap', activeGapKey), true)
-  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904, late)
+  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904,
+    afterRequest(gapSnapshot, 'gap', activeGapKey))
   gapSnapshot.comments.push(wrongGap)
   const gapResult = currentGapReport(gapSnapshot)
   assert.equal(gapResult?.verdict, 'INVALID')
@@ -1836,7 +1838,11 @@ test('legacy or native adverse reports must be reconciled instead of ignored', (
   const legacy = comment('# REVIEW-PROVENANCE-v1\nverdict: BLOCKED',7,early)
   s.comments.push(legacy)
   blocked(s,'PR-READY-03')
-  s.comments.push(reviewFor(s, {}, 8, late))
+  // Adding the legacy report changes the feedback identity and therefore
+  // creates a new exact Review task. The corrective receipt must be posted
+  // after that task, not merely after the original good() fixture timestamp.
+  const activeReviewKey = ensureRequest(s, 'review', 800)
+  s.comments.push(reviewFor(s, {}, 8, afterRequest(s, 'review', activeReviewKey)))
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
   const native = good()
   native.submitted.push({...review({verdict:'BLOCKED'},9,late),submitted_at:late})
