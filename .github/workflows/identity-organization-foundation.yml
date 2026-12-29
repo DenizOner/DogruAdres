@@ -525,8 +525,10 @@ jobs:
         with:
           bun-version: '1.4.2'
           no-cache: true
-      - name: Test the shared Bun diagnostic lifecycle and matcher adapter
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/diagnostics.bun.test.tsx
+      - name: Test Bun diagnostic adapters and scenario transformer with LCOV coverage
+        run: |
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/diagnostics.bun.test.tsx --coverage --coverage-reporter=lcov --coverage-dir=coverage/bun-diagnostics-adapter
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/scenario-context-transform.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=coverage/bun-scenario-transform
       - name: Upload Bun diagnostic self-test artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -939,6 +941,18 @@ jobs:
           # tests is not falsely reported as uncovered.
           for name in bun-api-smtp bun-api-secrets bun-api-helpers bun-api-security bun-api-company-launcher; do
             add_report "coverage/$name/lcov.info" required "$API_ABS" "$API_SRC" "$API_INTEG"
+          done
+          # These focused contracts directly exercise the changed shared test
+          # infrastructure; include their LCOV so Codecov sees those executions.
+          for name in bun-diagnostics-adapter bun-scenario-transform; do
+            add_report "coverage/$name/lcov.info" required 's|^SF:.*/quality/testing/|SF:quality/testing/|'
+          done
+          # Fail closed if a required helper is absent from both focused reports.
+          for source in quality/testing/scenario-context-transform.cjs quality/testing/bun-plugin-loader.mjs quality/testing/bun-test.mjs; do
+            if ! grep -h -q "^SF:$source$" coverage/bun-diagnostics-adapter/lcov.info coverage/bun-scenario-transform/lcov.info; then
+              echo "ERROR: focused test coverage did not include $source"
+              exit 1
+            fi
           done
           add_report "coverage/bun-storefront-price/lcov.info" optional 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
           for name in bun-storefront-all bun-storefront-navigation bun-storefront-forgot bun-storefront-reset-action bun-storefront-lock-redirect; do
