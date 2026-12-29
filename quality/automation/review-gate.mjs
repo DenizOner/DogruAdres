@@ -87,7 +87,7 @@ export const trustedAuditAuthor = c => trusted(c) || bot(c)
 export function parseCodecovPatchReport(comment) {
   if (comment?.user?.type !== 'Bot' || comment?.user?.login !== 'codecov[bot]') return null
   const body = String(comment.body ?? '')
-  if (!/##\s*\[?Codecov\]? Report/i.test(body)) return null
+  if (!/##\s*(?:\[Codecov\](?:\([^)]+\))?|\[?Codecov\]?)\s+Report/i.test(body)) return null
   const match = body.match(/Patch coverage is\s+(?:\x60)?([0-9]+(?:\.[0-9]+)?)%(?:\x60)?\s+with\s+(?:\x60)?([0-9,]+)\s+lines?(?:\x60)?\s+in your changes missing coverage/i)
   if (!match) return null
   const patchPercent = Number(match[1])
