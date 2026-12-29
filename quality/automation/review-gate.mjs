@@ -495,8 +495,10 @@ export function buildQualityStatusComment(state, detail) {
       !sha(state.head) || !sha(state.base) || typeof state.phase !== 'string' ||
       !time(state.updatedAt) || typeof detail !== 'string')
     throw Error('Invalid PR quality status payload')
+  if (detail.length > 60000)
+    throw Error('PR quality status comment exceeds the safe GitHub comment size; preserve the request/audit ledger and do not truncate it')
   const machine = QUALITY_STATUS_STATE_MARKER + JSON.stringify(state) + ' -->'
-  return [QUALITY_STATUS_MARKER, machine, detail.slice(0, 12000)].join('\n')
+  return [QUALITY_STATUS_MARKER, machine, detail].join('\n')
 }
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
