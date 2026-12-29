@@ -232,6 +232,10 @@ test("Bun onLoad validates source and transform contracts and resolves all loade
     () => createBunTestOnLoadHandler({ readFile: "not a function", transform: () => ({ changed: false }) }),
     TypeError
   );
+  assert.throws(
+    () => createBunTestOnLoadHandler({ readFile: async () => "source", transform: "not a function" }),
+    TypeError
+  );
 
   const nonTextSource = createBunTestOnLoadHandler({
     readFile: async () => new Uint8Array([1, 2, 3]),
@@ -268,7 +272,7 @@ test("Bun onLoad excludes both internal adapters and Windows node_modules paths"
       paths: [
         "/repo/quality/testing/bun-test.mjs",
         "/repo/quality/testing/scenario-context-transform.cjs",
-        "C:\\\\repo\\\\node_modules\\\\dependency\\\\example.test.ts"
+        "C:\\repo\\\\node_modules\\\\dependency\\\\example.test.ts"
       ]
     },
     intermediateGateResults: [],
@@ -292,7 +296,7 @@ test("Bun onLoad excludes both internal adapters and Windows node_modules paths"
   const paths = [
     "/repo/quality/testing/bun-test.mjs",
     "/repo/quality/testing/scenario-context-transform.cjs",
-    "C:\\\\repo\\\\node_modules\\\\dependency\\\\example.test.ts"
+    "C:\\repo\\\\node_modules\\\\dependency\\\\example.test.ts"
   ];
   for (const path of paths) {
     const result = await handler({ path });
@@ -317,7 +321,7 @@ test("Bun adapter resolves importer, file URL, stack, environment and fallback l
   const fromImporterPath = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs?da_test_file=%2Frepo%2Ffrom-import.test.ts",
     env: {},
-    stack: "Error\\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
+    stack: "Error\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
   });
   expect(fromImporterPath).toEqual({ testFile: "/repo/from-import.test.ts", line: null });
 
@@ -331,35 +335,35 @@ test("Bun adapter resolves importer, file URL, stack, environment and fallback l
   const fromStackUrl = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
     env: {},
-    stack: "Error\\n at register (file:///repo/tests/from-stack.test.ts:42:9)"
+    stack: "Error\n at register (file:///repo/tests/from-stack.test.ts:42:9)"
   });
   expect(fromStackUrl).toEqual({ testFile: "/repo/tests/from-stack.test.ts", line: 42 });
 
   const fromPlainStack = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
     env: {},
-    stack: "Error\\n at register (/repo/tests/from-plain-stack.test.ts:54:7)"
+    stack: "Error\n at register (/repo/tests/from-plain-stack.test.ts:54:7)"
   });
   expect(fromPlainStack).toEqual({ testFile: "/repo/tests/from-plain-stack.test.ts", line: 54 });
 
   const fromEnvironment = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
     env: { DA_TEST_FILE: "/repo/tests/from-env.test.ts" },
-    stack: "Error\\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
+    stack: "Error\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
   });
   expect(fromEnvironment).toEqual({ testFile: "/repo/tests/from-env.test.ts", line: null });
 
   const invalidImporterUri = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs?da_test_file=file%3A%25ZZ",
     env: {},
-    stack: "Error\\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)"
+    stack: "Error\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)"
   });
   expect(invalidImporterUri).toEqual({ testFile: null, line: null });
 
   const noLocation = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
     env: {},
-    stack: "Error\\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
+    stack: "Error\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
   });
   expect(noLocation).toEqual({ testFile: null, line: null });
 });
