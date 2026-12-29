@@ -41,7 +41,7 @@ registerHooks({
       fileURLToPath(url)
     );
 
-        if (!rewrittenImports && !transformed.changed) return loaded;
+    if (!rewrittenImports && !transformed.changed) return loaded;
     if (transformed.changed) {
       diagnostics.appendRecord('NODE_TEST_SOURCE_CONTEXT_INSTRUMENTATION', {
         status: 'PASS',

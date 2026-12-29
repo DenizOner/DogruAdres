@@ -251,7 +251,7 @@ test('setup-hook audit count ignores non-hook members named callback', t => {
   const count = countDeclaredSetupHookCalls(source);
   const preview = assessSourceTransformPreview(
     'quality/hook-member-count.test.mjs',
-    source + "\\ntest('scenario', () => true);",
+    source + '\n' + "test('scenario', () => true);",
     1,
     { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' }
   );
