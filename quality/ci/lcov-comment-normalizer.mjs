@@ -15,6 +15,7 @@ const SHARED_TEST_HELPER_PATHS = new Set([
   "quality/testing/bun-preload.mjs",
   "quality/testing/bun-test.mjs",
   "quality/testing/bun-plugin-loader.mjs",
+  "quality/testing/scenario-context-transform.cjs",
 ])
 
 // A Bun test may run from packages/api while importing shared diagnostics

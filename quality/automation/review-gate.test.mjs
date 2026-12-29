@@ -1865,8 +1865,8 @@ test('every feedback surface including ordinary and untrusted comments requires 
   stagePass(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'tracked-out-of-scope', issue: 12, owner: 'owner' } }))
 })
 
-test('new, edited or deleted feedback, source drift and PR identity invalidate the assessment', (t) => {
-  reportTestContext(t, {
+test('new, edited or deleted feedback, source drift and PR identity invalidate the assessment', (testContext) => {
+  reportTestContext(testContext, {
     initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
     inputData: { scenario: "new, edited or deleted feedback, source drift and PR identity invalidate the assessment", repositoryMutations: 'test-local synthetic fixtures only' },
     intermediateGateResults: [],
