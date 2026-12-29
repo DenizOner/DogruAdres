@@ -612,6 +612,7 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
     actual: { status:'RUNNING' }
   })
   const workflow = readFileSync(new URL('../../.github/workflows/pr-quality-orchestrator.yml', import.meta.url), 'utf8')
+  const runner = readFileSync(new URL('./run-pr-quality-orchestrator.mjs', import.meta.url), 'utf8')
   for (const event of ['pull_request_target:', 'issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'workflow_run:', 'schedule:']) {
     assert.ok(workflow.includes(event), 'automatic wake-up event is missing: ' + event)
   }
@@ -630,4 +631,13 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
     'the runner must checkout the exact trusted workflow revision')
   assert.doesNotMatch(workflow, /^\s*workflow_dispatch:/m,
     'manual workflow dispatch cannot be part of ordinary PR orchestration')
+  assert.match(runner, /event\.issue\?\.pull_request\s*\?\s*Number\(event\.issue\.number\)/,
+    'issue_comment events must carry an identifiable PR number into the trusted-context check')
+  assert.match(runner, /if \(snapshot\.baseRef !== 'main'\)/,
+    'issue_comment wake-ups for non-main-target PRs must be rejected after live lookup')
+  assert.match(runner, /reconcilePullRequests\(prs, runForPullRequest\)/,
+    'one PR failure must not stop the remaining scheduled/main-target reconciliation sweep')
+  const reviewGate = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
+  assert.doesNotMatch(reviewGate, /@codex review/,
+    'the GitHub Actions bot must not pretend its own comment can trigger the Codex GitHub app')
 })
