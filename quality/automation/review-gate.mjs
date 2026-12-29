@@ -254,21 +254,22 @@ function taskBoundAuditReply(c, s, expectedStage = null) {
   // changing the feedback digest that authenticates that same task. Its exact
   // immutable comment version is reconciled separately.
   const responseAt = Date.parse(timestamp(c))
+  const ledger = auditLedgerForSnapshot(s)
+  const activeReceipt = ledger.activeReceipts?.[stage]
+  // A status-comment PATCH advances its updated_at beyond an already-posted
+  // report. Stable comment ID + exact report version + persisted task key is
+  // the durable provenance for that unchanged live receipt.
+  const boundByActiveReceipt = activeReceipt?.commentId === c.id &&
+    activeReceipt.version === version(c) &&
+    /^[a-f0-9]{64}$/.test(activeReceipt.taskRequestKey ?? '')
   const hasPublishedTask = (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
-    // GitHub server timestamps are the authoritative ordering signal. The
-    // runner clock inside issuedAt is informational only; comparing it to
-    // comment.created_at could reject a valid reply under small clock skew.
     const publishedAt = Date.parse(timestamp(request))
     return meta?.stage === stage && meta.pr === s.pr &&
       sha(meta.head) && sha(meta.base) && Number.isFinite(publishedAt) &&
       Number.isFinite(responseAt) && publishedAt <= responseAt
   })
-  // Before PR #955's orchestrator reaches main, the PR-body bootstrap itself
-  // is the published task. Keep trusted stage replies out of their own source
-  // digest; task-key, time, duplicate and stable-ID checks remain enforced by
-  // activeQualityRequest() and auditTaskReply().
-  return hasPublishedTask || (isPR955Bootstrap(s) &&
+  return boundByActiveReceipt || hasPublishedTask || (isPR955Bootstrap(s) &&
     Number.isFinite(responseAt) && responseAt > Date.parse(s.createdAt))
 }
 const gap3Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v3(?:\r?\n|$)/.test(c.body)
@@ -425,7 +426,8 @@ export function feedbackDispositionCoverage(s, report) {
       const commentId = Number(item.key.slice('conversation:'.length))
       return archivedReceipts.some(receipt =>
         receipt.commentId === commentId && receipt.version === item.receipt_version &&
-        typeof receipt.body === 'string' && receipt.body.length > 0)
+        typeof receipt.body === 'string' && receipt.body.length > 0 &&
+        /^[a-f0-9]{64}$/.test(receipt.taskRequestKey ?? ''))
     }
     return false
   })
@@ -443,7 +445,7 @@ export function qualityRequestKey(s, stage) {
   }
   return digest(identity)
 }
-function compactAuditReceipt(comment, stage) {
+function compactAuditReceipt(comment, stage, taskRequestKey = null) {
   const parsed = stage === 'review'
     ? (report3Like(comment) ? parseReviewV3(comment) :
       report2Like(comment) ? parseReviewV2(comment) : parseReview(comment))
@@ -472,6 +474,7 @@ function compactAuditReceipt(comment, stage) {
     // Keep the complete body: a digest plus selected parsed fields is not a
     // recoverable immutable receipt after the live GitHub comment is edited.
     body:comment.body,
+    taskRequestKey,
     author:{
       login:comment.user?.login ?? null,
       type:comment.user?.type ?? null,
@@ -501,7 +504,7 @@ function decodeAuditLedger(encoded) {
     const validReceipt = (receipt, expectedStage = null) => {
       if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
           Object.keys(receipt).some(key => ![
-            'stage', 'commentId', 'version', 'updatedAt', 'requestKey', 'verdict', 'report', 'body', 'author'
+            'stage', 'commentId', 'version', 'updatedAt', 'requestKey', 'verdict', 'report', 'body', 'taskRequestKey', 'author'
           ].includes(key)) ||
           !['review', 'gap'].includes(receipt.stage) ||
           (expectedStage && receipt.stage !== expectedStage) ||
@@ -510,6 +513,7 @@ function decodeAuditLedger(encoded) {
           !new RegExp('^' + receipt.commentId + ':[a-f0-9]{64}$').test(receipt.version) ||
           !time(receipt.updatedAt) ||
           !(receipt.requestKey === null || /^[a-f0-9]{64}$/.test(receipt.requestKey)) ||
+          !(receipt.taskRequestKey == null || /^[a-f0-9]{64}$/.test(receipt.taskRequestKey)) ||
           !['PASS', 'CHANGES REQUIRED', 'BLOCKED', 'GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED', 'INVALID'].includes(receipt.verdict) ||
           !(receipt.report === null || (receipt.report && typeof receipt.report === 'object' && !Array.isArray(receipt.report))))
         return false
@@ -666,7 +670,7 @@ function archivedAuditReceipts(s, stage) {
       author_association:receipt.author?.association ?? 'NONE'
     },
     r:receipt.report, receiptVersion:receipt.version, archived:true,
-    stage:receipt.stage, requestKey:receipt.requestKey
+    stage:receipt.stage, requestKey:receipt.requestKey, taskRequestKey:receipt.taskRequestKey ?? null
   }))
 }
 function mergeAuditReceipts(live, archived) {
@@ -1962,8 +1966,18 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
   }
   for (const auditStage of ['review', 'gap']) {
     const existing = latestReport(auditStage)
-    const currentActive = existing ? compactAuditReceipt(existing, auditStage) : null
     const previousActive = activeReceipts[auditStage]
+    const currentVersion = existing ? version(existing) : null
+    const taskRequestKey = existing && previousActive?.commentId === existing.id &&
+      previousActive.version === currentVersion &&
+      /^[a-f0-9]{64}$/.test(previousActive.taskRequestKey ?? '')
+      ? previousActive.taskRequestKey
+      : existing && previousRequest?.stage === auditStage &&
+        taskBoundAuditReply(existing, s, auditStage)
+        ? previousRequest.requestKey : null
+    const currentActive = existing
+      ? compactAuditReceipt(existing, auditStage, taskRequestKey)
+      : null
     if (previousActive && currentActive && previousActive.version !== currentActive.version) {
       if (!auditReceipts.some(receipt => receipt.version === previousActive.version))
         auditReceipts.push(previousActive)

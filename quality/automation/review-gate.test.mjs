@@ -1081,6 +1081,7 @@ test('direct REVIEW PASS to GAP handoff preserves the live Review receipt withou
   const reviewRequest = parseQualityRequestComment(reviewStatus)
   assert.ok(reviewRequest)
   assert.equal(reviewRequest.activeReceipts.review, null)
+  const originalFeedbackVersion = feedbackSourceInventory(s).feedbackVersion
   const report = review({}, 951, afterRequest(s, 'review', reviewRequest.requestKey))
   s.comments.push(report)
   // This is the actual fast path: do not call buildQualityRequestComment for
@@ -1102,11 +1103,16 @@ test('direct REVIEW PASS to GAP handoff preserves the live Review receipt withou
   assert.equal(gapRequest.stage, 'gap')
   assert.equal(gapRequest.activeReceipts.review?.commentId, report.id)
   assert.equal(gapRequest.activeReceipts.review?.version, version(report))
+  assert.equal(gapRequest.activeReceipts.review?.taskRequestKey, reviewRequest.requestKey)
   // The shared status comment is PATCHed in place to the GAP task.
   const statusIndex = s.comments.findIndex(comment => comment.id === reviewStatus.id)
   assert.ok(statusIndex >= 0)
   s.comments[statusIndex] = gapStatus
   assert.equal(s.comments.filter(comment => comment.id === reviewStatus.id).length, 1)
+  assert.equal(feedbackSourceInventory(s).feedbackVersion, originalFeedbackVersion,
+    'PATCHing the one status comment must not reclassify its bound Review report as source feedback')
+  assert.equal(taskBoundAuditReply(report, s, 'review'), true,
+    'the live report remains task-bound after the status comment is edited')
   assert.equal(activeQualityRequest(s, 'review')?.requestKey, reviewRequest.requestKey,
     'Review stays verifiable after the one status comment advances directly to GAP')
   assert.equal(activeQualityRequest(s, 'gap')?.requestKey, gapRequest.requestKey)
