@@ -699,16 +699,15 @@ export function activeQualityRequest(s, stage) {
   // invalidate the earlier Review just because the single comment was updated.
   const active = ledger.activeReceipts?.[stage]
   const report = active?.report
-  if (!active || !report || active.requestKey !== requestKey ||
-      report.request_key !== requestKey ||
-      report.HEAD_SHA !== s.head || report.base_SHA !== s.base ||
-      report.feedbackVersion !== sourceVersion) return null
-  if (active && report && active.requestKey === requestKey &&
-      report.request_key === requestKey && report.HEAD_SHA === s.head &&
-      report.base_SHA === s.base && report.feedbackVersion === sourceVersion &&
+  if (active && report &&
+      active.requestKey === requestKey &&
+      report.request_key === requestKey &&
+      report.HEAD_SHA === s.head &&
+      report.base_SHA === s.base &&
+      report.feedbackVersion === sourceVersion &&
       (stage !== 'review' || report.reviewFingerprint === reviewDiffFingerprint(s)) &&
       (stage !== 'gap' || (report.ciEvidenceFingerprint === ciEvidenceFingerprint(s.ci) &&
-        report.learning_checkpoint_version === (currentFinalLearningCheckpoint(s)?.version ?? 'NONE')))) {
+        report.learning_checkpoint_version === (currentFinalLearningCheckpoint(s)?.version ?? 'NONE'))) {
     return {
       schema:QUALITY_REQUEST_SCHEMA, stage, pr:s.pr, head:s.head, base:s.base,
       requestKey:active.requestKey, reportCommentId:active.commentId,
