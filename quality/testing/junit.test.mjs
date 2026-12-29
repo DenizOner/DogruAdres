@@ -1,4 +1,9 @@
-import assert from 'node:assert/strict';import{readFileSync}from'node:fs';import{test,reportTestContext}from'./node-test.mjs';import{parseJUnit,recordJUnit}from'./junit.mjs';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test, reportTestContext } from './node-test.mjs';
+import { parseJUnit, recordJUnit } from './junit.mjs';
 test('JUnit parser keeps testcase identity and expected/actual failure context',t=>{
  reportTestContext(t,{initialState:{fixture:'JUnit testcase XML'},inputData:{testcases:3,oneFailure:true,oneSkipped:true},intermediateGateResults:[],expected:{statuses:['FAIL','SKIP','PASS'],expected:'410',actual:'200'},actual:{statuses:['FAIL','SKIP','PASS'],expected:'410',actual:'200'}});
  const xml='<testsuite><testcase classname="access.policy" name="rejects expired token" time="0.012" file="policy.test.ts"><failure message="AssertionError">Expected: 410\nReceived: 200</failure></testcase><testcase name="skip"><skipped message="unsupported"/></testcase><testcase name="pass"/></testsuite>';
@@ -13,22 +18,37 @@ test('JUnit fallback writes legacy Bun test identity and result into the shared 
   expected:{fallbackContext:true,finalStatus:'FAIL'},
   actual:{status:'RUNNING'}
  });
- const diagnosticsFile=process.env.DA_TEST_DIAGNOSTICS_FILE;
- assert.ok(diagnosticsFile,'the shared runner must provide the JSONL output path');
- const xml='<testsuite><testcase classname="legacy.access" name="rejects expired invitation" time="0.015" file="legacy-bun.test.ts" line="27"><failure message="AssertionError">Expected: 410\\nReceived: 200</failure></testcase></testsuite>';
- const cases=recordJUnit(xml,{command:'bun test legacy-bun.test.ts',diagnosticsFile});
- assert.equal(cases[0].status,'FAIL');
- const records=readFileSync(diagnosticsFile,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
- const context=records.find(record=>record.event==='TEST_CONTEXT_AUTO'&&record.testName==='rejects expired invitation');
- const result=records.find(record=>record.event==='TEST_CASE_FAIL'&&record.testName==='rejects expired invitation');
- assert.ok(context,'legacy Bun testcase receives a structured context record');
- assert.equal(context.testFile,'legacy-bun.test.ts');
- assert.equal(context.inputData.line,'27');
- assert.equal(result.actual.status,'FAIL');
- assert.equal(result.expected.status,'PASS');
- assert.match(result.error,/Expected: 410/);
-});
 
+ const parentDiagnosticsFile=process.env.DA_TEST_DIAGNOSTICS_FILE;
+ assert.ok(parentDiagnosticsFile,'the shared runner must provide the JSONL output path');
+
+ // This fixture intentionally represents one failing legacy Bun testcase.
+ // Its synthetic TEST_CASE_FAIL records must not leak into the parent test run.
+ const fixtureDirectory=mkdtempSync(join(tmpdir(),'dogruadres-junit-fixture-'));
+ const diagnosticsFile=join(fixtureDirectory,'fixture.jsonl');
+ try {
+  const xml='<testsuite><testcase classname="legacy.access" name="rejects expired invitation" time="0.015" file="legacy-bun.test.ts" line="27"><failure message="AssertionError">Expected: 410\\nReceived: 200</failure></testcase></testsuite>';
+  const cases=recordJUnit(xml,{command:'bun test legacy-bun.test.ts',diagnosticsFile});
+  assert.equal(cases[0].status,'FAIL');
+
+  const records=readFileSync(diagnosticsFile,'utf8').trim().split(/\\r?\\n/).map(line=>JSON.parse(line));
+  const context=records.find(record=>record.event==='TEST_CONTEXT_AUTO'&&record.testName==='rejects expired invitation');
+  const result=records.find(record=>record.event==='TEST_CASE_FAIL'&&record.testName==='rejects expired invitation');
+  assert.ok(context,'legacy Bun testcase receives a structured context record');
+  assert.equal(context.testFile,'legacy-bun.test.ts');
+  assert.equal(context.inputData.line,'27');
+  assert.equal(result.actual.status,'FAIL');
+  assert.equal(result.expected.status,'PASS');
+  assert.match(result.error,/Expected: 410/);
+
+  const parentRecords=readFileSync(parentDiagnosticsFile,'utf8').trim().split(/\\r?\\n/).map(line=>JSON.parse(line));
+  assert.ok(!parentRecords.some(record =>
+    record.event==='TEST_CASE_FAIL' && record.testName==='rejects expired invitation'
+  ),'the synthetic fixture failure must not leak into the parent test-run ledger');
+ } finally {
+  rmSync(fixtureDirectory,{recursive:true,force:true});
+ }
+});
 test('JUnit parser decodes XML entities and accepts self-closing testcase elements',t=>{
  reportTestContext(t,{initialState:{fixture:'minimal-junit'},inputData:{testcases:2,xmlEntities:true},gateResults:[{gate:'xml-entity-decode',expected:'a & b',actual:'a & b',status:'PASS'}],expected:{parsedCases:2},actual:{parsedCases:2}});
  const cases=parseJUnit('<testsuite><testcase name="a &amp; b" classname="x"/><testcase name="err"><error>Bearer abcdefghijklmnop</error></testcase></testsuite>');
