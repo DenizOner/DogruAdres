@@ -234,7 +234,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     name: Foundation static checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Full diagnostic-rich contract and application suites need more than 25 minutes.
+    # Preserve all checks; do not truncate the job during the SMTP/API test stages.
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
