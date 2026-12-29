@@ -608,10 +608,32 @@ test('final GAP gate rejects duplicate report comments even when both answer the
 
 function refreshQualityStatusRequest(s, stage, previousRequest = null) {
   if (!['review','gap'].includes(stage)) throw Error('Unknown quality request stage')
-  const statusIndex = s.comments.findIndex(comment => parseQualityStatusComment(comment))
-  if (statusIndex < 0) throw Error('Fixture is missing the single PR Quality status comment')
+  let statusIndex = s.comments.findIndex(comment => parseQualityStatusComment(comment))
 
-  // Model the production behavior: update one status comment in place. The
+  // Older unit fixtures created a request marker directly. Promote that same
+  // existing comment into the single status/timeline comment rather than
+  // creating a second top-level comment. Production already starts in this form.
+  if (statusIndex < 0) {
+    const requestIndex = s.comments.findIndex(comment => parseQualityRequestComment(comment))
+    if (requestIndex < 0)
+      throw Error('Fixture is missing the single PR Quality status/task comment')
+    const requestComment = s.comments[requestIndex]
+    const requestMeta = previousRequest ?? parseQualityRequestComment(requestComment)
+    const state = {
+      schema:'DA-PR-QUALITY-STATE-v1',
+      pr:s.pr, head:s.head, base:s.base,
+      phase:stage === 'review' ? 'WAITING_FOR_REVIEW' : 'WAITING_FOR_GAP',
+      updatedAt:requestComment.updated_at ?? requestComment.created_at
+    }
+    s.comments[requestIndex] = {
+      ...requestComment,
+      body:buildQualityStatusComment(state, requestComment.body)
+    }
+    statusIndex = requestIndex
+    previousRequest = requestMeta
+  }
+
+  // Model the production behavior: PATCH one status comment in place. The
   // compressed request marker carries both stage-local report IDs and histories.
   const current = s.comments[statusIndex]
   const previous = previousRequest ?? parseQualityRequestComment(current)
@@ -634,6 +656,8 @@ function refreshQualityStatusRequest(s, stage, previousRequest = null) {
     updated_at:updatedAt
   }
   s.comments[statusIndex] = replacement
+  if (s.comments.filter(comment => parseQualityStatusComment(comment)).length !== 1)
+    throw Error('Fixture status upgrade created more than one PR Quality status comment')
   const parsed = parseQualityRequestComment(replacement)
   if (!parsed) throw Error('Updated status comment did not retain a valid stage request and audit ledger')
   return parsed
