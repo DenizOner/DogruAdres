@@ -5,11 +5,29 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { classifyCoverageSource, validateCoverageEvidence, getCoverageSourceMatrix, isCodecovPatchPathIncluded } from "./coverage-source-matrix.mjs"
 
+function reportTestContext(details) {
+  const diagnostics = globalThis.__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+}
 test("source evidence matrix is explicit, versioned and has unique IDs", () => {
   const matrix = getCoverageSourceMatrix()
   assert.equal(matrix.schemaVersion, 1)
   assert.ok(matrix.rules.length >= 7)
   const ids = matrix.rules.map((rule) => rule.id)
+  const observed = { schemaVersion: matrix.schemaVersion, ruleCount: matrix.rules.length, uniqueRuleCount: new Set(ids).size };
+  reportTestContext({
+    scenario: { name: "Coverage source evidence matrix is explicit, versioned and has unique IDs", contract: "coverage provenance matrix schema" },
+    initialState: { minimumRuleCount: 7, uniqueRuleIdsRequired: true },
+    inputData: { requiredFields: ["id", "match", "mode", "proof", "requiredCheck"], allowedModes: ["lcov-ast", "alternative"] },
+    intermediateGateResults: [
+      { gate: "schema-version", expected: 1, actual: observed.schemaVersion, status: observed.schemaVersion === 1 ? "PASS" : "FAIL" },
+      { gate: "minimum-rule-count", expected: 7, actual: observed.ruleCount, status: observed.ruleCount >= 7 ? "PASS" : "FAIL" },
+      { gate: "unique-rule-ids", expected: observed.ruleCount, actual: observed.uniqueRuleCount, status: observed.ruleCount === observed.uniqueRuleCount ? "PASS" : "FAIL" },
+    ],
+    expected: { schemaVersion: 1, minimumRuleCount: 7, allRuleIdsUnique: true },
+    actual: observed,
+  });
   assert.equal(new Set(ids).size, ids.length)
   for (const rule of matrix.rules) {
     assert.ok(rule.id && rule.match && rule.mode && rule.proof && rule.requiredCheck)
