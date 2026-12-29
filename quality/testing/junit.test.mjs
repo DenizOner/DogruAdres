@@ -31,7 +31,7 @@ test('JUnit fallback writes legacy Bun test identity and result into the shared 
   const cases=recordJUnit(xml,{command:'bun test legacy-bun.test.ts',diagnosticsFile});
   assert.equal(cases[0].status,'FAIL');
 
-  const records=readFileSync(diagnosticsFile,'utf8').trim().split(/\\r?\\n/).map(line=>JSON.parse(line));
+  const records=readFileSync(diagnosticsFile,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
   const context=records.find(record=>record.event==='TEST_CONTEXT_AUTO'&&record.testName==='rejects expired invitation');
   const result=records.find(record=>record.event==='TEST_CASE_FAIL'&&record.testName==='rejects expired invitation');
   assert.ok(context,'legacy Bun testcase receives a structured context record');
@@ -41,7 +41,7 @@ test('JUnit fallback writes legacy Bun test identity and result into the shared 
   assert.equal(result.expected.status,'PASS');
   assert.match(result.error,/Expected: 410/);
 
-  const parentRecords=readFileSync(parentDiagnosticsFile,'utf8').trim().split(/\\r?\\n/).map(line=>JSON.parse(line));
+  const parentRecords=readFileSync(parentDiagnosticsFile,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
   assert.ok(!parentRecords.some(record =>
     record.event==='TEST_CASE_FAIL' && record.testName==='rejects expired invitation'
   ),'the synthetic fixture failure must not leak into the parent test-run ledger');
