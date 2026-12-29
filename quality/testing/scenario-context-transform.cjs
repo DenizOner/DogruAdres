@@ -60,58 +60,6 @@ function findMatching(masked, start, open, close) {
   return -1;
 }
 
-function callbackBody(masked, open, close) {
-  let depth = 0, callbackStart = -1;
-  for (let i = open + 1; i < close; i++) {
-    const character = masked[i];
-    if (character === '(' || character === '[' || character === '{') depth++;
-    else if (character === ')' || character === ']' || character === '}') depth--;
-    else if (character === ',' && depth === 0) {
-      callbackStart = i + 1;
-      break;
-    }
-  }
-  if (callbackStart < 0) return null;
-  const callbackText = masked.slice(callbackStart, close);
-  const arrow = findTopLevelArrow(masked, segmentStart, segmentEnd) - segmentStart;
-  let bodyStart = -1;
-  let parameterStart = -1;
-  let parameterEnd = -1;
-  if (arrow >= 0) {
-    const beforeArrow = callbackText.slice(0, arrow).trimEnd();
-    const openParen = beforeArrow.lastIndexOf('(');
-    if (openParen >= 0 && beforeArrow.endsWith(')')) {
-      parameterStart = callbackStart + openParen + 1;
-      parameterEnd = callbackStart + beforeArrow.length - 1;
-    } else {
-      const simple = beforeArrow.match(/(?:^|\s)([A-Za-z_$][\w$]*)$/);
-      if (simple) {
-        parameterStart = callbackStart + beforeArrow.length - simple[1].length;
-        parameterEnd = parameterStart + simple[1].length;
-      }
-    }
-    bodyStart = callbackStart + arrow + 2;
-    while (bodyStart < close && /\s/.test(masked[bodyStart])) bodyStart++;
-    if (masked[bodyStart] !== '{') return null;
-  } else {
-    const functionIndex = callbackText.indexOf('function');
-    if (functionIndex < 0) return null;
-    const functionOpen = masked.indexOf('(', callbackStart + functionIndex);
-    if (functionOpen < 0 || functionOpen >= close) return null;
-    const functionClose = findMatching(masked, functionOpen, '(', ')');
-    if (functionClose < 0 || functionClose >= close) return null;
-    parameterStart = functionOpen + 1;
-    parameterEnd = functionClose;
-    bodyStart = masked.indexOf('{', functionClose + 1);
-  }
-  const bodyEnd = findMatching(masked, bodyStart, '{', '}');
-  if (bodyStart < 0 || bodyEnd < 0 || bodyEnd > close) return null;
-  const parameters = parameterStart >= 0 && parameterEnd >= parameterStart
-    ? patternBindingNames(masked, parameterStart, parameterEnd)
-    : [];
-  return { start: bodyStart, end: bodyEnd, parameters, usesOwnThis: arrow < 0 };
-}
-
 function findTopLevelArrow(masked,start,end) {
   let parentheses=0,brackets=0,braces=0;
   for(let index=start;index<end-1;index++){
