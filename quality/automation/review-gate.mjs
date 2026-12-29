@@ -718,7 +718,7 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
       receiptVersion, foundEarlier: false, registryCovered:false,
       candidateUpdatedAt: reportAt,
       availablePriorReceipts: reports.map(({ c: item }) => ({
-        commentId:item.id, updatedAt:timestamp(item), version:version(item),
+        commentId:item.c.id, updatedAt:timestamp(item.c), version:receiptVersionOf(item),
         earlierThanCandidate:time(timestamp(item)) && time(reportAt) &&
           Date.parse(reportAt) > Date.parse(timestamp(item))
       }))
@@ -3011,7 +3011,7 @@ function mergeAuditReceipts(live, archived) {
   for (const item of [...live, ...archived]) {
     const key = receiptVersionOf(item)
     const prior = byVersion.get(key)
-    if (!prior || (!prior.archived && item.archived)) byVersion.set(key, item)
+    if (!prior || (prior.archived && !item.archived)) byVersion.set(key, item)
   }
   return [...byVersion.values()].sort((a,b) =>
     Date.parse(timestamp(a.c)) - Date.parse(timestamp(b.c)))
