@@ -16,6 +16,12 @@ import {
  */
 
 // ── provisionOrganizationBody ─────────────────────────────────────────────
+type DiagnosticScenarioDetails = Record<string, unknown>;
+const reportTestContext = (details: DiagnosticScenarioDetails): void => {
+  const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+};
 describe("provisionOrganizationBody", () => {
   const validActor = { actor_type: "user", actor_id: "user_1" }
 
@@ -203,7 +209,16 @@ describe("createInvitationBody", () => {
 // ── acceptInvitationBody ──────────────────────────────────────────────────
 describe("acceptInvitationBody", () => {
   it("accepts a valid token", () => {
-    const result = acceptInvitationBody.safeParse({ token: "some-invitation-token" })
+    const invitationValue = "some-invitation-token"
+    const result = acceptInvitationBody.safeParse({ token: invitationValue })
+    reportTestContext({
+      scenario: { name: "Accept-invitation validator accepts a valid synthetic token", contract: "valid token input" },
+      initialState: { validator: "acceptInvitationBody", tokenConstraint: "non-empty string" },
+      inputData: { payload: { tokenLength: invitationValue.length }, syntheticValueKind: "non-empty token" },
+      intermediateGateResults: [{ gate: "accept-invitation-safe-parse", expected: true, actual: result.success, status: result.success ? "PASS" : "FAIL" }],
+      expected: { success: true },
+      actual: { success: result.success, tokenLength: invitationValue.length },
+    })
     expect(result.success).toBe(true)
   })
 
@@ -223,7 +238,16 @@ describe("acceptInvitationBody", () => {
   })
 
   it("accepts a token of exactly 1 character", () => {
-    const result = acceptInvitationBody.safeParse({ token: "x" })
+    const oneCharacterValue = "x"
+    const result = acceptInvitationBody.safeParse({ token: oneCharacterValue })
+    reportTestContext({
+      scenario: { name: "Accept-invitation validator accepts the minimum token length", contract: "one-character boundary" },
+      initialState: { validator: "acceptInvitationBody", minimumTokenLength: 1 },
+      inputData: { payload: { tokenLength: oneCharacterValue.length }, syntheticValueKind: "single-character" },
+      intermediateGateResults: [{ gate: "minimum-token-length", expected: true, actual: result.success, status: result.success ? "PASS" : "FAIL" }],
+      expected: { success: true },
+      actual: { success: result.success, tokenLength: oneCharacterValue.length },
+    })
     expect(result.success).toBe(true)
   })
 
