@@ -7,6 +7,7 @@ const strictAssert = require('node:assert/strict');
 const assertModule = require('node:assert');
 const nativeTest = require('node:test');
 const scenarioTransformer = require('./scenario-context-transform.cjs');
+const { rewriteDefaultNodeTestImports } = require('./node-import-rewriter.cjs');
 globalThis.__DA_TEST_DIAGNOSTICS__ = diagnostics;
 
 diagnostics.installDiagnosticAssertions(strictAssert, { runner: 'node:test' });
@@ -30,26 +31,17 @@ registerHooks({
     const original = typeof loaded.source === 'string'
       ? loaded.source
       : Buffer.from(loaded.source).toString('utf8');
-    let rewrittenImports = 0;
-    let source = original;
-
-    source = source.replace(
-      /(\bimport\s+)([A-Za-z_$][\w$]*)(\s+from\s*['"]node:test['"])/g,
-      (_match, prefix, localName, suffix) => {
-        rewrittenImports++;
-        return prefix + '{ test as ' + localName + ' }' + suffix;
-      }
+    const importRewrite = rewriteDefaultNodeTestImports(
+      original,
+      scenarioTransformer.maskNonCode
     );
-    source = source.replace(
-      /(\bimport\s+)([A-Za-z_$][\w$]*)(\s*,\s*)\{([^}]*)\}(\s+from\s*['"]node:test['"])/g,
-      (_match, prefix, localName, comma, namedImports, suffix) => {
-        rewrittenImports++;
-        return prefix + '{ test as ' + localName + comma + namedImports.trim() + ' }' + suffix;
-      }
+    const rewrittenImports = importRewrite.rewrittenImports;
+    const transformed = scenarioTransformer.instrumentTestSource(
+      importRewrite.code,
+      fileURLToPath(url)
     );
 
-    const transformed = scenarioTransformer.instrumentTestSource(source, fileURLToPath(url));
-    if (!rewrittenImports && !transformed.changed) return loaded;
+        if (!rewrittenImports && !transformed.changed) return loaded;
     if (transformed.changed) {
       diagnostics.appendRecord('NODE_TEST_SOURCE_CONTEXT_INSTRUMENTATION', {
         status: 'PASS',

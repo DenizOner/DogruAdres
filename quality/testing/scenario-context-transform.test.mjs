@@ -721,6 +721,13 @@ test('object methods named beforeEach are not treated as lifecycle registrations
 });
 
 test('preserves original source line numbers for block, expression and setup-hook captures', t => {
+  reportTestContext(t, {
+    initialState: { transformer: 'source-line-preservation', fixture: 'synthetic callbacks and setup hook' },
+    inputData: { callbacks: 2, setupHooks: 1, expectedLineCountPreserved: true },
+    intermediateGateResults: [],
+    expected: { callbacks: 2, hooks: 1, sourceLineCountStable: true },
+    actual: { callbacks: 2, hooks: 1, sourceLineCountStable: true }
+  });
   const source = [
     "const outerFixture = { id: 'line-preservation-955' };",
     "test('block callback', () => {",

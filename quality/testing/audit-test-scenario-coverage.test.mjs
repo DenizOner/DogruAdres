@@ -249,6 +249,12 @@ test('setup-hook audit count ignores non-hook members named callback', t => {
     "const sandbox = { beforeEach(callback) { hooks.push(callback); } };"
   ].join('\n');
   const count = countDeclaredSetupHookCalls(source);
+  const preview = assessSourceTransformPreview(
+    'quality/hook-member-count.test.mjs',
+    source + "\\ntest('scenario', () => true);",
+    1,
+    { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' }
+  );
   reportTestContext(t, {
     initialState: { audit: 'setup-hook-registration-count', fixture: 'synthetic source' },
     inputData: { realHookRegistrations: 1, unrelatedMemberCalls: 2, mockMethods: 1 },
@@ -262,4 +268,51 @@ test('setup-hook audit count ignores non-hook members named callback', t => {
     actual: { setupHookRegistrations: count }
   });
   assert.equal(count, 1);
+  assert.equal(preview.setupHookTransformPreviewCases, 1);
+  assert.equal(preview.setupHookTransformPreviewDetectedCases, 1);
+  assert.equal(preview.setupHookTransformPreviewCapturedCases, 1);
+  assert.equal(preview.setupHookTransformPreviewUnresolvedCases, 0);
+  assert.equal(preview.sourceTransformPreviewStatus, 'PREVIEW_COMPLETE');
+});
+
+test('setup-hook audit preview ignores callback-member invocations', t => {
+  const source = [
+    "const sandbox = { beforeEach(callback) { return callback; }, beforeAll(callback) { return callback; } };",
+    "sandbox.beforeEach.callback();",
+    "sandbox.beforeAll.callback();",
+    "beforeEach(() => { fixture = true; });",
+    "test('reads the prepared fixture', () => fixture);"
+  ].join('\n');
+  const preview = assessSourceTransformPreview(
+    'quality/hook-callback-member.test.mjs',
+    source,
+    1,
+    { adapter: 'node-preload-test-and-assertion-adapter', grade: 'FULL_AUTO' }
+  );
+
+  reportTestContext(t, {
+    initialState: { audit: 'hook-callback-member-exclusion', fixture: 'synthetic source' },
+    inputData: { realRegistrations: 1, callbackMemberInvocations: 2, methodDefinitions: 2 },
+    intermediateGateResults: [{
+      gate: 'source-hook-preview',
+      expected: { registrations: 1, captured: 1, unresolved: 0 },
+      actual: {
+        registrations: preview.setupHookTransformPreviewCases,
+        captured: preview.setupHookTransformPreviewCapturedCases,
+        unresolved: preview.setupHookTransformPreviewUnresolvedCases
+      },
+      status: preview.sourceTransformPreviewStatus === 'PREVIEW_COMPLETE' ? 'PASS' : 'FAIL'
+    }],
+    expected: { status: 'PREVIEW_COMPLETE', setupHooks: 1, unresolved: 0 },
+    actual: {
+      status: preview.sourceTransformPreviewStatus,
+      setupHooks: preview.setupHookTransformPreviewCases,
+      unresolved: preview.setupHookTransformPreviewUnresolvedCases
+    }
+  });
+  assert.equal(preview.setupHookTransformPreviewCases, 1);
+  assert.equal(preview.setupHookTransformPreviewDetectedCases, 1);
+  assert.equal(preview.setupHookTransformPreviewCapturedCases, 1);
+  assert.equal(preview.setupHookTransformPreviewUnresolvedCases, 0);
+  assert.equal(preview.sourceTransformPreviewStatus, 'PREVIEW_COMPLETE');
 });

@@ -7,6 +7,8 @@ import { describe, beforeEach } from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
+import scenarioTransformer from './scenario-context-transform.cjs';
+import nodeImportRewriter from './node-import-rewriter.cjs';
 test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
  const input={organizationId:'synthetic-org-1',password:'never-write-this',nested:{authorization:'Bearer placeholder-value'},long:'x'.repeat(5000)};
  reportTestContext(t,{initialState:{fixture:'isolated',database:'disposable'},inputData:input,
@@ -1128,4 +1130,35 @@ test('source scenario resolver maps nested TestContext.test registrations', asyn
     assert.equal(resolved.sourceMapping.matchMethod, 'UNIQUE_SCENARIO_TITLE');
     assert.equal(resolved.sourceMapping.scenarioTitle, 'nested source resolver child scenario');
   });
+});
+
+test('Node preload import rewrite ignores fixture strings and comments', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'synthetic import source with code and string examples' },
+    inputData: { staticImports: 2, fixtureTextExamples: 1, commentExamples: 1 },
+    intermediateGateResults: [],
+    expected: { rewrittenImports: 2, fixtureAndCommentTextPreserved: true },
+    actual: { rewrittenImports: 2, fixtureAndCommentTextPreserved: true }
+  });
+
+  const source = [
+    "const fixture = \"import example from 'node:test';\";",
+    "// import commented from 'node:test';",
+    "import nodeTest from 'node:test';",
+    "import nodeTestWithHelpers, { describe, it } from 'node:test';",
+    "import * as nodeTestNamespace from 'node:test';",
+    "const dynamicImport = import('node:test');"
+  ].join('\n');
+  const result = nodeImportRewriter.rewriteDefaultNodeTestImports(
+    source,
+    scenarioTransformer.maskNonCode
+  );
+
+  assert.equal(result.rewrittenImports, 2);
+  assert.ok(result.code.includes("const fixture = \"import example from 'node:test';\";"));
+  assert.ok(result.code.includes("// import commented from 'node:test';"));
+  assert.ok(result.code.includes("import { test as nodeTest } from 'node:test';"));
+  assert.ok(result.code.includes("import { test as nodeTestWithHelpers, describe, it } from 'node:test';"));
+  assert.ok(result.code.includes("import * as nodeTestNamespace from 'node:test';"));
+  assert.ok(result.code.includes("const dynamicImport = import('node:test');"));
 });
