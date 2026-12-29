@@ -107,17 +107,24 @@ function latestCodecovEvent(comments = []) {
 }
 export function codecovPatchCoverage(s) {
   const codecovComments = (s.comments ?? []).filter(comment =>
-    comment?.user?.type === 'Bot' && comment?.user?.login === 'codecov[bot]')
-  const latestComment = latestCodecovEvent(codecovComments)
-  const latestReport = latestComment ? parseCodecovPatchReport(latestComment) : null
+    comment?.user?.type === 'Bot' && comment?.user?.login === 'codecov[bot]' &&
+    time(timestamp(comment)))
   const reportCount = codecovComments.filter(comment => parseCodecovPatchReport(comment)).length
-  // A later quota, missing-upload or service-status comment supersedes an older
-  // measured result. The old report remains visible but is not a current PR
-  // coverage result when Codecov has subsequently reported that no measurement
-  // could be produced.
+  const headCommitTime = time(s.headCommittedAt) ? Date.parse(s.headCommittedAt) : null
+  // Codecov's PR conversation comment does not carry a reliable SHA field.
+  // Bind its server update time to the live HEAD commit timestamp. Reports
+  // older than the current commit are historical and must not block a newer
+  // revision when Codecov did not publish a replacement.
+  const currentEvents = headCommitTime === null ? codecovComments :
+    codecovComments.filter(comment => Date.parse(timestamp(comment)) >= headCommitTime)
+  const latestComment = latestCodecovEvent(currentEvents)
+  const latestReport = latestComment ? parseCodecovPatchReport(latestComment) : null
   if (!latestComment) return {
-    present:false, required:false, passed:true, reportCount:0, report:null
+    present:false, required:false, passed:true, reportCount, report:null,
+    staleReportCount:reportCount
   }
+  // A newer quota, missing-upload or service-status comment supersedes any
+  // older measured result. Non-report status comments never create an obligation.
   if (!latestReport) return {
     present:false, required:false, passed:true, reportCount, report:null,
     latestStatusCommentId:latestComment.id,
@@ -2875,6 +2882,12 @@ export function client(run = gh, runBuffer = ghBuffer) {
       'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt'])
     if (!sha(p.headRefOid) || !sha(p.baseRefOid)) throw Error('Invalid PR revisions')
     const root = 'repos/' + REPO
+    // A Codecov PR comment does not reliably expose the analyzed SHA. Record
+    // the live commit timestamp so a report from an earlier HEAD cannot block
+    // the current revision after a new push.
+    const headCommit = api(root + '/commits/' + p.headRefOid)
+    const headCommittedAt = headCommit?.commit?.committer?.date ??
+      headCommit?.commit?.author?.date ?? null
     const main = api(root + '/branches/main').commit.sha
     const comparison = api(root + '/compare/' + p.baseRefOid + '...' + p.headRefOid)
     let mainDeltaFiles = []
@@ -2970,7 +2983,9 @@ export function client(run = gh, runBuffer = ghBuffer) {
           sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
   
     }
-    return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
+    return { pr, head: p.headRefOid, base: p.baseRefOid, main,
+      headCommittedAt:time(headCommittedAt) ? headCommittedAt : null,
+      baseRef: p.baseRefName, state: p.state,
       reviewDecision: p.reviewDecision ?? null,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
       inline, submitted, reactions, ci, body: p.body, author: p.author?.login, createdAt: p.createdAt, prFiles, mainDeltaFiles }
