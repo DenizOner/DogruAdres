@@ -512,6 +512,13 @@ test('PR #955 bootstrap publishes exact live Review/GAP keys without a synthetic
   assert.equal(s.comments.filter(comment => comment.id === firstReview.id).length, 1)
   assert.equal(s.comments.filter(comment => comment.id === firstGap.id).length, 1)
 
+  // The read-only bootstrap command exposes the exact request identity without
+  // creating a comment, dispatching a workflow, or accepting a manual assessment.
+  const cli = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
+  assert.match(cli, /bootstrap-request <PR> <review\\|gap>/)
+  assert.match(cli, /command === 'bootstrap-request'/)
+  assert.match(cli, /const request = bootstrapQualityRequest\\(s, phase\\)/)
+
   // Once the trusted event-driven status is published, the bootstrap fallback
   // must stop and the canonical status ledger owns future revisions.
   const statusUpdatedAt = new Date(Date.parse(firstGap.updated_at)+1000).toISOString()

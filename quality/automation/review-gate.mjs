@@ -198,8 +198,8 @@ export function isPR955Bootstrap(snapshot) {
 }
 
 function bootstrapReportCommentId(snapshot, stage) {
-  const rows = [...(snapshot.comments ?? []),
-    ...(snapshot.submitted ?? []).map(comment => ({ ...comment, updated_at:timestamp(comment) }))]
+  // Bootstrap reports are PR conversation comments, never submitted review objects.
+  const rows = (snapshot.comments ?? [])
     .filter(comment => trustedAuditAuthor(comment) &&
       (stage === 'review' ? reportLike(comment) : gapLike(comment)) &&
       Number.isSafeInteger(comment.id) &&
