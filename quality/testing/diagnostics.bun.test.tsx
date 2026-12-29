@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
+import diagnostics from "./diagnostics.cjs";
 import { expect, test, it, reportTestContext, resolveTestLocation } from "./bun-test.mjs";
 import { test as nativeTest, expect as nativeExpect } from "bun:test";
 import { bunLoaderForPath, createBunTestOnLoadHandler } from "./bun-plugin-loader.mjs";
@@ -374,4 +375,153 @@ test("Bun adapter resolves importer, file URL, stack, environment and fallback l
     stack: "Error\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
   });
   expect(noLocation).toEqual({ testFile: null, line: null });
+});
+
+
+test("shared diagnostics runtime covers context, source inventory, traces and assertion adapters", async (t) => {
+  reportTestContext(t, {
+    initialState: { fixture: "diagnostics runtime API contracts" },
+    inputData: { branches: ["source file outcomes", "isolated contexts", "trace success and failure", "assertion success and failure"] },
+    intermediateGateResults: [],
+    expected: { everyDiagnosticApiReturnsOrRecords: true },
+    actual: { status: "RUNNING" }
+  });
+
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  expect(output).toBeDefined();
+
+  // Safe snapshots redact secret keys and circular values without throwing.
+  const circular = { organizationId: "synthetic-org" };
+  circular.self = circular;
+  const safe = diagnostics.snapshot({
+    accessToken: "do-not-persist",
+    nested: { password: "also-secret" },
+    circular
+  });
+  expect(safe.accessToken).toBe("[REDACTED]");
+  expect(safe.nested.password).toBe("[REDACTED]");
+  expect(safe.circular.self).toBe("[Circular]");
+  expect(diagnostics.redactString("Bearer synthetic-token-value")).not.toContain("synthetic-token-value");
+  expect(diagnostics.runtimeSnapshot().runtime).toBeDefined();
+
+  const error = new Error("diagnostic error serialization");
+  error.actual = { status: 500 };
+  error.expected = { status: 200 };
+  error.cause = new Error("nested cause");
+  const serialized = diagnostics.serializeError(error);
+  expect(serialized.actual).toEqual({ status: 500 });
+  expect(serialized.expected).toEqual({ status: 200 });
+  expect(serialized.cause.message).toBe("nested cause");
+
+  const firstId = diagnostics.stableTestId("/repo/synthetic.test.ts", "stable scenario", 42);
+  expect(diagnostics.stableTestId("/repo/synthetic.test.ts", "stable scenario", 42)).toBe(firstId);
+  expect(diagnostics.stableTestId("/repo/synthetic.test.ts", "stable scenario", 43)).not.toBe(firstId);
+
+  const sourceFile = diagnostics.sourceFileScenarioContext(import.meta.url, "Bun diagnostics source inventory");
+  expect(sourceFile.status).toBe("available");
+  expect(sourceFile.sourceMapping.matchMethod).toBe("STANDALONE_SCRIPT_SOURCE_INVENTORY");
+  expect(Array.isArray(sourceFile.fixtureDeclarations)).toBe(true);
+  expect(diagnostics.sourceFileScenarioContext(null).status).toBe("unavailable");
+  expect(diagnostics.sourceFileScenarioContext("/tmp/outside-repository.test.ts").status).toBe("outside-workspace");
+  const missingSource = diagnostics.sourceFileScenarioContext(
+    new URL("./does-not-exist.test.ts", import.meta.url).href,
+    "missing source file"
+  );
+  expect(missingSource.status).toBe("unavailable");
+  expect(missingSource.reason).toContain("ENOENT");
+
+  // The adapter preserves registrations without callbacks and reports the
+  // absence as metadata rather than inventing a testcase invocation.
+  const registrations = [];
+  const register = (...args) => {
+    registrations.push(args);
+    return "registered-without-callback";
+  };
+  const adapter = diagnostics.createDiagnosticTest(register, {
+    runner: "bun-diagnostics-self-test",
+    testFile: "synthetic-registration.test.ts"
+  });
+  expect(adapter("registration without callback", { timeout: 50 })).toBe("registered-without-callback");
+  expect(registrations[0][0]).toBe("registration without callback");
+
+  // Optional native APIs may throw when accessed under CI. The adapter must
+  // keep initializing and record each unavailable option without hiding it.
+  const guardedRegister = (...args) => args;
+  for (const property of ["skip", "todo", "concurrent", "failing", "each", "for", "skipIf", "todoIf"]) {
+    Object.defineProperty(guardedRegister, property, {
+      configurable: true,
+      get() { throw new Error("synthetic unavailable " + property); }
+    });
+  }
+  expect(() => diagnostics.createDiagnosticTest(guardedRegister, { runner: "bun-options-self-test" })).not.toThrow();
+
+  const context = diagnostics.createTestContext({
+    id: "bun-diagnostic-context-self-test",
+    name: "diagnostic context lifecycle",
+    file: "diagnostics.bun.test.tsx",
+    runner: "bun:test"
+  });
+  expect(context.id).toBe("bun-diagnostic-context-self-test");
+  await diagnostics.withTestContext(context, async () => {
+    expect(diagnostics.currentTestContext().id).toBe(context.id);
+    diagnostics.reportAutomaticTestContext("diagnostic runtime context", {
+      initialState: { fixture: "declared under isolated AsyncLocalStorage context" },
+      callbackParameters: { values: [1, 2], argumentCount: 2 },
+      expected: { status: "PASS" },
+      actual: { status: "PASS" }
+    });
+    await Promise.resolve();
+    expect(diagnostics.currentTestContext().id).toBe(context.id);
+  });
+  expect(diagnostics.currentTestContext()).toBeDefined();
+
+  // Keep failure-path traces out of this testcase's own gate ledger; they are
+  // intentionally asserted here and are separately inspected in JSONL.
+  await diagnostics.withTestContext(null, async () => {
+    const tracedAdd = diagnostics.traceDiagnosticCall("synthetic-add", (a, b) => a + b);
+    expect(tracedAdd(2, 3)).toBe(5);
+
+    const tracedThrow = diagnostics.traceDiagnosticCall("synthetic-throw", () => {
+      throw new Error("synthetic traced failure");
+    });
+    expect(() => tracedThrow()).toThrow("synthetic traced failure");
+
+    const tracedAsync = diagnostics.traceDiagnosticCall("synthetic-async", async value => value * 2);
+    await expect(tracedAsync(4)).resolves.toBe(8);
+
+    const tracedAsyncReject = diagnostics.traceDiagnosticCall("synthetic-async-reject", async () => {
+      throw new Error("synthetic async rejection");
+    });
+    await expect(tracedAsyncReject()).rejects.toThrow("synthetic async rejection");
+  });
+
+  const isolatedAssert = diagnostics.createDiagnosticAssert(assert, {
+    runner: "bun-diagnostics-assert-self-test",
+    isolateTestContext: true
+  });
+  expect(isolatedAssert(true)).toBeUndefined();
+  isolatedAssert.strictEqual("same", "same");
+  expect(() => isolatedAssert.strictEqual("actual", "expected")).toThrow();
+  isolatedAssert.throws(() => { throw new Error("expected assertion throw"); }, /expected assertion throw/);
+  await isolatedAssert.rejects(Promise.reject(new Error("expected assertion rejection")), /expected assertion rejection/);
+
+  const records = readFileSync(output, "utf8").split(/\\r?\\n/)
+    .filter(Boolean).map(line => JSON.parse(line));
+  const tracedEvents = records.filter(record =>
+    ["GATE_CALL_RESULT", "GATE_CALL_THROW"].includes(record.event) &&
+    String(record.gate || "").startsWith("synthetic-")
+  );
+  expect(tracedEvents.some(record => record.gate === "synthetic-add" && record.status === "PASS")).toBe(true);
+  expect(tracedEvents.some(record => record.gate === "synthetic-throw" && record.status === "FAIL")).toBe(true);
+  expect(tracedEvents.some(record => record.gate === "synthetic-async" && record.status === "PASS")).toBe(true);
+  expect(tracedEvents.some(record => record.gate === "synthetic-async-reject" && record.status === "FAIL")).toBe(true);
+
+  const assertionEvents = records.filter(record =>
+    record.runner === "bun-diagnostics-assert-self-test" &&
+    record.event === "GATE_RESULT" && String(record.gate).startsWith("assertion:")
+  );
+  expect(assertionEvents.some(record => record.gate === "assertion:strictEqual" && record.status === "PASS")).toBe(true);
+  expect(assertionEvents.some(record => record.gate === "assertion:strictEqual" && record.status === "FAIL")).toBe(true);
+  expect(assertionEvents.some(record => record.gate === "assertion:throws" && record.status === "PASS")).toBe(true);
+  expect(assertionEvents.some(record => record.gate === "assertion:rejects" && record.status === "PASS")).toBe(true);
 });
