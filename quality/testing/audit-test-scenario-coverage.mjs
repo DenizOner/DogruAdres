@@ -14,7 +14,9 @@ import diagnostics from './diagnostics.cjs';
 const { appendRecord, sourceScenarioContext, sourceFileScenarioContext } = diagnostics;
 import { extractJsTestBlocks, pythonMethods, isTestPath } from './check-test-diagnostics.mjs';
 import scenarioTransformer from './scenario-context-transform.cjs';
+import nodeImportRewriter from './node-import-rewriter.cjs';
 const { instrumentTestSource, maskNonCode, findHookCalls } = scenarioTransformer;
+const { rewriteDefaultNodeTestImports } = nodeImportRewriter;
 
 const TEST_FILE = /(?:^|\/)(?:__tests__\/.*|tests?\/.*|[^/]*\.(?:test|spec)\.[cm]?[jt]sx?|test_[^/]+\.py|[^/]+_test\.py)$/i;
 
@@ -135,15 +137,8 @@ export function executableModuleSpecifiers(source) {
 }
 
 export function hasExecutableDefaultImport(source, moduleName) {
-  const original = String(source);
-  const masked = maskNonCode(original);
-  const pattern = /\bimport\s+([A-Za-z_$][\w$]*)\s+from\b/g;
-  for (const match of masked.matchAll(pattern)) {
-    const remaining = original.slice(match.index + match[0].length);
-    const literal = remaining.match(/^\s*(['"])([^'"]+)\1/);
-    if (literal?.[2] === moduleName) return true;
-  }
-  return false;
+  if (moduleName !== 'node:test') return false;
+  return rewriteDefaultNodeTestImports(String(source), maskNonCode).rewrittenImports > 0;
 }
 
 export function classifyJavaScript(path, source, blocks) {
