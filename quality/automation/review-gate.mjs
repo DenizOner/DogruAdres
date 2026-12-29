@@ -440,8 +440,8 @@ function decodeAuditLedger(encoded) {
       // write them, and a body/hash mismatch invalidates the entire ledger.
       if (Object.hasOwn(receipt, 'body')) {
         const reportLikeBody = receipt.stage === 'review'
-          ? /^(?:#{1,6}\\s+)?REVIEW-PROVENANCE(?:-v\\d+)?\\b/.test(receipt.body)
-          : /^(?:#{1,6}\\s+)?TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(receipt.body)
+          ? /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(receipt.body)
+          : /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(receipt.body)
         if (typeof receipt.body !== 'string' || receipt.body.length > 65536 ||
             !reportLikeBody ||
             receipt.version !== String(receipt.commentId) + ':' + digest([receipt.updatedAt, receipt.body]))
