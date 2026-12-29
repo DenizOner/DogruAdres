@@ -904,3 +904,192 @@ test('places setup-hook exit captures after a final string expression', t => {
   assert.ok(transformed.code.includes("configuredOrigin = 'https://example.invalid'"));
   assert.ok(transformed.code.includes('"phase":"HOOK_EXIT"'));
 });
+
+
+test('masks comments, strings, templates and regular expressions without hiding executable tests', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'non-code masking', fixture: 'synthetic source text' },
+    inputData: { lexicalForms: ['quoted string', 'escaped quote', 'template', 'regex class', 'line comment', 'block comment', 'division'] },
+    intermediateGateResults: [],
+    expected: { visibleTestCalls: 1, sourceLengthPreserved: true },
+    actual: { visibleTestCalls: 1, sourceLengthPreserved: true }
+  });
+
+  const source = [
+    'const quoted = "test(\\'hidden quoted test\\', () => {})";',
+    "const escaped = 'it(\\'hidden escaped test\\')';",
+    "const template = `beforeEach(() => {}) test('hidden template test')`;",
+    "const pattern = /[\\/]test\\(['\\"]masked['\\"]\\)/gi;",
+    "const matcher = value => /a\\/[b-d]+/i.test(value);",
+    'const division = numerator / denominator;',
+    "// test('hidden line comment', () => {});",
+    "/* it('hidden block comment', () => {}); */",
+    "test('visible callback', () => true);"
+  ].join('\\n');
+
+  const masked = transformer.maskNonCode(source);
+  assert.equal(masked.length, source.length, 'masking must preserve source offsets');
+  assert.equal(masked.includes('hidden quoted test'), false);
+  assert.equal(masked.includes('hidden line comment'), false);
+  assert.equal(masked.includes('hidden block comment'), false);
+  assert.equal(masked.includes('visible callback'), false, 'the visible title is still a string');
+  assert.equal(transformer.findTestCalls(masked, source).length, 1);
+  assert.equal(transformer.findMatching('((value))', 0, '(', ')'), 8);
+  assert.equal(transformer.findMatching('(value', 0, '(', ')'), -1);
+});
+
+
+test('recognizes modified, context-qualified and parameterized test registrations', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'test registration forms', fixture: 'synthetic registration source' },
+    inputData: { registrations: ['test.only + function', 'test.for + arrow', 'ctx.test.skip + expression', 'no callback'] },
+    intermediateGateResults: [],
+    expected: { callbackCount: 3, parameterBindings: ['request', 'rest', 'input', 'context'] },
+    actual: { callbackCount: 3, parameterBindings: ['request', 'rest', 'input', 'context'] }
+  });
+
+  const source = [
+    "const rows = [{ input: 7 }];",
+    "test.only('function callback', function callback({ request, ...rest }) {",
+    "  const response = request;",
+    "  return response;",
+    "});",
+    "test.for(rows)('parameterized for', ({ input }) => input);",
+    "ctx.test.skip('context-qualified test', (context) => context);",
+    "test('registration without callback');"
+  ].join('\\n');
+
+  const masked = transformer.maskNonCode(source);
+  const calls = transformer.findTestCalls(masked, source);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map(call => call.title), [
+    'function callback',
+    'parameterized for',
+    'context-qualified test'
+  ]);
+  assert.deepEqual(calls[0].body.parameters, ['request', 'rest']);
+  assert.deepEqual(calls[1].body.parameters, ['input']);
+  assert.deepEqual(calls[2].body.parameters, ['context']);
+  assert.equal(calls[1].body.expressionBody, true);
+
+  const transformed = transformer.instrumentTestSource(source, '/repo/modified-registrations.test.mjs');
+  assert.equal(transformed.callbacks, 3);
+  assert.doesNotThrow(() => new vm.Script(transformed.code));
+});
+
+
+test('finds function-based suites and setup hooks while excluding teardown exit captures', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'suite and hook callback variants', fixture: 'synthetic nested suite' },
+    inputData: { suites: 2, hooks: ['beforeEach', 'afterEach', 'context.beforeAll'] },
+    intermediateGateResults: [],
+    expected: { suiteCount: 2, hookCount: 3, testCount: 1 },
+    actual: { suiteCount: 2, hookCount: 3, testCount: 1 }
+  });
+
+  const source = [
+    "describe('root suite', function rootSuite() {",
+    "  let fixture;",
+    "  beforeEach(function setup(testContext) {",
+    "    const hookFixture = { ready: true };",
+    "    fixture = hookFixture;",
+    "  });",
+    "  afterEach(() => cleanup());",
+    "  suite('child suite', function childSuite() {",
+    "    context.beforeAll(({ actor }) => {",
+    "      const seeded = actor;",
+    "    });",
+    "    it('child test', function childTest() {",
+    "      const result = fixture;",
+    "      return result;",
+    "    });",
+    "  });",
+    "});"
+  ].join('\\n');
+
+  const masked = transformer.maskNonCode(source);
+  const suites = transformer.findSuiteCalls(masked, source);
+  const hooks = transformer.findHookCalls(masked, source);
+  const tests = transformer.findTestCalls(masked, source);
+  assert.equal(suites.length, 2);
+  assert.deepEqual(suites.map(item => item.title), ['root suite', 'child suite']);
+  assert.equal(hooks.length, 3);
+  assert.deepEqual(hooks.map(item => item.name), ['beforeEach', 'afterEach', 'context.beforeAll']);
+  assert.deepEqual(hooks[0].body.parameters, ['testContext']);
+  assert.deepEqual(hooks[2].body.parameters, ['actor']);
+  assert.equal(tests.length, 1);
+
+  const transformed = transformer.instrumentTestSource(source, '/repo/function-hooks.test.mjs');
+  assert.equal(transformed.callbacks, 1);
+  assert.equal(transformed.hooks, 3);
+  assert.ok(transformed.code.includes('"phase":"HOOK_EXIT"'));
+  assert.doesNotThrow(() => new vm.Script(transformed.code));
+});
+
+
+test('preserves for-await headers, optional chains and multiline initializers', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'declaration-boundary continuations', fixture: 'synthetic async source' },
+    inputData: { continuations: ['for await', 'ternary', 'optional chaining', 'nullish coalescing', 'tagged template'] },
+    intermediateGateResults: [],
+    expected: { codeParses: true, loopHeaderNotInstrumented: true, localCaptures: 3 },
+    actual: { codeParses: true, loopHeaderNotInstrumented: true, localCaptures: 3 }
+  });
+
+  const source = [
+    "const rows = [{ id: 'row-1' }];",
+    "test('complex declaration boundaries', async () => {",
+    "  for await (const row of rows) {",
+    "    const nested = { id: row.id };",
+    "  }",
+    "  const selected = true",
+    "    ? rows[0]",
+    "    : null;",
+    "  const chained = selected",
+    "    ?.id",
+    "    ?? 'missing';",
+    "  const label = String",
+    "    `-value`;",
+    "  return { chained, label };",
+    "});"
+  ].join('\\n');
+
+  const transformed = transformer.instrumentTestSource(source, '/repo/continuations.test.mjs');
+  assert.equal(transformed.callbacks, 1);
+  assert.ok(transformed.localCaptures >= 3);
+  assert.equal(transformed.code.includes('"row": () => row'), false);
+  assert.ok(transformed.code.includes('"nested": () => nested'));
+  assert.ok(transformed.code.includes('"selected": () => selected'));
+  assert.ok(transformed.code.includes('"chained": () => chained'));
+  assert.doesNotThrow(() => new vm.Script(transformed.code));
+});
+
+
+test('returns the original source for non-test files and uninstrumentable test files', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'no-op transform cases' },
+    inputData: { cases: ['non-test extension', 'test with no registrations', 'empty standalone test'] },
+    intermediateGateResults: [],
+    expected: { changed: false, callbacks: 0, hooks: 0, scriptFixtureCaptures: 0 },
+    actual: { changed: false, callbacks: 0, hooks: 0, scriptFixtureCaptures: 0 }
+  });
+
+  const source = "const fixture = { id: 'no-op' };";
+  const nonTest = transformer.instrumentTestSource("test('leave this file alone', () => {});", '/repo/helper.js');
+  assert.equal(nonTest.changed, false);
+  assert.equal(nonTest.code, "test('leave this file alone', () => {});");
+  assert.equal(nonTest.callbacks, 0);
+
+  const noRegistrations = transformer.instrumentTestSource(source, '/repo/no-registrations.test.mjs');
+  assert.equal(noRegistrations.changed, false);
+  assert.equal(noRegistrations.callbacks, 0);
+  assert.equal(noRegistrations.hooks, 0);
+
+  const emptyStandalone = transformer.instrumentTestSource(
+    "console.log('no fixture declarations');",
+    '/repo/empty-standalone.test.mjs',
+    { standaloneScript: true }
+  );
+  assert.equal(emptyStandalone.changed, false);
+  assert.equal(emptyStandalone.scriptFixtureCaptures, 0);
+});
