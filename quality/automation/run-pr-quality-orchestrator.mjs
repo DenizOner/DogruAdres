@@ -9,7 +9,7 @@ import {
   PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID, PR_QUALITY_ORCHESTRATOR_CONTEXT
 } from './review-gate.mjs'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
+  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext, reconcilePullRequests,
   planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
@@ -262,6 +262,16 @@ function eventPullRequests(eventName, event) {
 
 function runForPullRequest(pr) {
   let snapshot = gates.load(pr, { includeCi: true })
+  // issue_comment fires from the default branch for any PR in the repository.
+  // Never publish status, checks, learning writes or auto-merge for a PR whose
+  // live base is not main, even if its comment was a valid wake-up signal.
+  if (snapshot.baseRef !== 'main') {
+    process.stdout.write(JSON.stringify({
+      pr, head:snapshot.head, base:snapshot.base, action:'SKIP',
+      reason:'NON_MAIN_TARGET_PR'
+    }) + '\n')
+    return
+  }
   let derived = derive(snapshot)
   let plan = deriveQualityPlan(derived.input)
 
@@ -332,19 +342,33 @@ function runForPullRequest(pr) {
 function main() {
   const eventName = process.env.GITHUB_EVENT_NAME
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+  const eventPrNumber = event.pull_request?.number ??
+    (event.issue?.pull_request ? Number(event.issue.number) : undefined)
   if (!isTrustedOrchestratorContext({
     actions: process.env.GITHUB_ACTIONS,
     repository: process.env.GITHUB_REPOSITORY,
     ref: process.env.GITHUB_REF,
     workflowRef: process.env.GITHUB_WORKFLOW_REF,
     eventName,
-    pullRequestNumber: event.pull_request?.number,
+    pullRequestNumber: eventPrNumber,
     baseRef: event.pull_request?.base?.ref
   })) {
     throw Error('Untrusted event or workflow context; refusing to mutate the PR')
   }
   const prs = eventPullRequests(eventName, event)
-  for (const pr of prs) runForPullRequest(pr)
+  const results = reconcilePullRequests(prs, runForPullRequest)
+  for (const failure of results.failures) {
+    const message = String(failure.error?.message ?? failure.error)
+      .replace(/\\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\\b/g, '[REDACTED]')
+      .slice(0, 500)
+    process.stderr.write('PR #' + failure.pr + ' reconciliation failed: ' + message + '\\n')
+  }
+  if (results.failures.length) {
+    // The workflow fails visibly, but every other PR in the batch has already
+    // received its own reconciliation attempt. The next event/sweep retries
+    // this PR from live state; no stale event payload is replayed.
+    process.exitCode = 1
+  }
 }
 
 try { main() } catch (error) {
