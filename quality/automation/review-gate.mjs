@@ -389,7 +389,16 @@ function compactAuditReceipt(comment, stage) {
     }))
   } : null
   return {
-    stage, commentId:comment.id, version:version(comment), updatedAt:timestamp(comment),
+    stage, commentId:comment.id, version:version(comment), updatedAt:comment.updated_at,
+    // Keep the complete body: a digest plus selected parsed fields is not a
+    // recoverable immutable receipt after the live GitHub comment is edited.
+    body:comment.body,
+    author:{
+      login:comment.user?.login ?? null,
+      type:comment.user?.type ?? null,
+      id:Number.isSafeInteger(comment.user?.id) ? comment.user.id : null,
+      association:comment.author_association ?? null
+    },
     requestKey:parsed?.request_key ?? (requestLine ? requestLine.slice('request_key:'.length).trim() : null),
     verdict:parsed?.verdict ?? 'INVALID', report:fields
   }
@@ -413,7 +422,7 @@ function decodeAuditLedger(encoded) {
     const validReceipt = (receipt, expectedStage = null) => {
       if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) ||
           Object.keys(receipt).some(key => ![
-            'stage', 'commentId', 'version', 'updatedAt', 'requestKey', 'verdict', 'report'
+            'stage', 'commentId', 'version', 'updatedAt', 'requestKey', 'verdict', 'report', 'body', 'author'
           ].includes(key)) ||
           !['review', 'gap'].includes(receipt.stage) ||
           (expectedStage && receipt.stage !== expectedStage) ||
@@ -425,6 +434,29 @@ function decodeAuditLedger(encoded) {
           !['PASS', 'CHANGES REQUIRED', 'BLOCKED', 'GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED', 'INVALID'].includes(receipt.verdict) ||
           !(receipt.report === null || (receipt.report && typeof receipt.report === 'object' && !Array.isArray(receipt.report))))
         return false
+
+      // New ledger entries retain the exact report text and GitHub author.
+      // Older ledgers without these fields remain readable; new edits always
+      // write them, and a body/hash mismatch invalidates the entire ledger.
+      if (Object.hasOwn(receipt, 'body')) {
+        const reportLikeBody = receipt.stage === 'review'
+          ? /^(?:#{1,6}\\s+)?REVIEW-PROVENANCE(?:-v\\d+)?\\b/.test(receipt.body)
+          : /^(?:#{1,6}\\s+)?TASK-GAP-AUDIT(?:-v\\d+)?\\b/.test(receipt.body)
+        if (typeof receipt.body !== 'string' || receipt.body.length > 65536 ||
+            !reportLikeBody ||
+            receipt.version !== String(receipt.commentId) + ':' + digest([receipt.updatedAt, receipt.body]))
+          return false
+      }
+      if (Object.hasOwn(receipt, 'author')) {
+        const author = receipt.author
+        if (!author || typeof author !== 'object' || Array.isArray(author) ||
+            Object.keys(author).some(key => !['login','type','id','association'].includes(key)) ||
+            !(author.login === null || nonempty(author.login)) ||
+            !(author.type === null || nonempty(author.type)) ||
+            !(author.id === null || (Number.isSafeInteger(author.id) && author.id > 0)) ||
+            !(author.association === null || typeof author.association === 'string'))
+          return false
+      }
       if (receipt.report) {
         // The audit ledger may retain pre-v3/v4 PASS receipts as historical
         // evidence. Only the current schemas must carry the matching request key;
@@ -546,8 +578,13 @@ function archivedAuditReceipts(s, stage) {
   }).map(receipt => ({
     c: {
       id:receipt.commentId, created_at:receipt.updatedAt, updated_at:receipt.updatedAt,
-      body:'', user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
-      author_association:'NONE'
+      body:receipt.body ?? '',
+      user:receipt.author ? {
+        login:receipt.author.login,
+        type:receipt.author.type,
+        ...(Number.isSafeInteger(receipt.author.id) ? { id:receipt.author.id } : {})
+      } : { login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
+      author_association:receipt.author?.association ?? 'NONE'
     },
     r:receipt.report, receiptVersion:receipt.version, archived:true,
     stage:receipt.stage, requestKey:receipt.requestKey

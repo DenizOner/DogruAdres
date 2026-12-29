@@ -307,8 +307,15 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     'a Review edit explicitly resolves its own previous immutable receipt')
   assert.equal(afterReviewEdit.activeReceipts.review.commentId, 901)
   assert.equal(afterReviewEdit.activeReceipts.review.version, version(editedReview))
-  assert.ok(afterReviewEdit.auditReceipts.some(receipt =>
-    receipt.stage === 'review' && receipt.commentId === 901 && receipt.version === version(firstReview)))
+  const archivedReview = afterReviewEdit.auditReceipts.find(receipt =>
+    receipt.stage === 'review' && receipt.commentId === 901 && receipt.version === version(firstReview))
+  assert.ok(archivedReview)
+  assert.equal(archivedReview.body, firstReview.body)
+  assert.equal(archivedReview.updatedAt, firstReview.updated_at)
+  assert.deepEqual(archivedReview.author, {
+    login:firstReview.user.login, type:firstReview.user.type,
+    id:firstReview.user.id, association:firstReview.author_association
+  })
   assert.equal(afterReviewEdit.activeReceipts.gap.commentId, 902)
   assert.equal(afterReviewEdit.activeReceipts.gap.version, version(firstGap),
     'editing Review cannot edit, replace or discard GAP')
@@ -330,8 +337,15 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
   assert.equal(finalStatus.reportCommentId, 902)
   assert.equal(finalStatus.activeReceipts.gap.commentId, 902)
   assert.equal(finalStatus.activeReceipts.gap.version, version(editedGap))
-  assert.ok(finalStatus.auditReceipts.some(receipt =>
-    receipt.stage === 'gap' && receipt.commentId === 902 && receipt.version === version(firstGap)))
+  const archivedGap = finalStatus.auditReceipts.find(receipt =>
+    receipt.stage === 'gap' && receipt.commentId === 902 && receipt.version === version(firstGap))
+  assert.ok(archivedGap)
+  assert.equal(archivedGap.body, firstGap.body)
+  assert.equal(archivedGap.updatedAt, firstGap.updated_at)
+  assert.deepEqual(archivedGap.author, {
+    login:firstGap.user.login, type:firstGap.user.type,
+    id:firstGap.user.id, association:firstGap.author_association
+  })
   assert.equal(finalStatus.activeReceipts.review.commentId, 901)
   assert.equal(finalStatus.activeReceipts.review.version, version(editedReview))
   assert.ok(finalStatus.auditReceipts.some(receipt =>
@@ -384,6 +398,26 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     receipt.stage === 'review' && receipt.version === version(firstReview)))
   assert.ok(persisted.auditReceipts.some(receipt =>
     receipt.stage === 'gap' && receipt.version === version(firstGap)))
+  assert.equal(persisted.auditReceipts.find(receipt => receipt.stage === 'review').body, firstReview.body)
+  assert.equal(persisted.auditReceipts.find(receipt => receipt.stage === 'gap').body, firstGap.body)
+
+  // The stored text is checked against comment ID + updated_at + exact body.
+  // Tampering with archived text without a matching immutable version rejects
+  // the complete status marker instead of silently trusting partial metadata.
+  const tampered = {
+    ...persisted,
+    auditReceipts:persisted.auditReceipts.map((receipt,index) =>
+      index === 0 ? { ...receipt, body:receipt.body + '\\nTampered' } : receipt)
+  }
+  const tamperedStatus = {
+    ...statusWithLedger,
+    body:buildQualityStatusComment({
+      ...parseQualityStatusComment(statusWithLedger),
+      updatedAt:new Date(Date.now()+2000).toISOString()
+    }, 'CI is still pending.\\n' + buildQualityLedgerMarker(tampered))
+  }
+  assert.equal(parseQualityRequestComment(tamperedStatus), null,
+    'a report body that no longer matches its archived immutable version must be rejected')
 })
 
 
