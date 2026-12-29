@@ -1067,6 +1067,52 @@ test('preserves for-await headers, optional chains and multiline initializers', 
 });
 
 
+test('standalone mode does not misclassify files that still contain setup hooks', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'standalone mode with a registered setup hook' },
+    inputData: { options: { standaloneScript: true }, source: 'module fixture plus beforeEach and afterEach hooks' },
+    intermediateGateResults: [],
+    expected: { callbacks: 0, hooks: 2, scriptFixtureCaptures: 0, changed: true },
+    actual: { callbacks: 0, hooks: 2, scriptFixtureCaptures: 0, changed: true }
+  });
+
+  const source = [
+    "const sharedFixture = { id: 'shared' };",
+    "beforeEach(() => { const perTestFixture = { id: 'per-test' }; });",
+    "afterEach(async () => { await cleanup(sharedFixture); });"
+  ].join("\n");
+  const result = transformer.instrumentTestSource(
+    source,
+    '/repo/setup-only.test.mjs',
+    { standaloneScript: true }
+  );
+  assert.equal(result.changed, true);
+  assert.equal(result.callbacks, 0);
+  assert.equal(result.hooks, 2);
+  assert.equal(result.scriptFixtureCaptures, 0,
+    'a file with setup hooks is not a standalone acceptance script');
+  assert.ok(result.code.includes('HOOK_ENTRY'));
+  assert.ok(result.code.includes('HOOK_EXIT'));
+
+  const beforeAllOnly = transformer.instrumentTestSource(
+    "beforeAll(() => initializeSharedFixture());",
+    '/repo/before-all-only.test.mjs',
+    { standaloneScript: true }
+  );
+  assert.equal(beforeAllOnly.hooks, 1);
+  assert.equal(beforeAllOnly.changed, true);
+  assert.equal(beforeAllOnly.scriptFixtureCaptures, 0);
+
+  const callbackFile = transformer.instrumentTestSource(
+    "test('registered', () => useFixture());",
+    '/repo/registered-with-standalone-option.test.mjs',
+    { standaloneScript: true }
+  );
+  assert.equal(callbackFile.callbacks, 1);
+  assert.equal(callbackFile.hooks, 0);
+  assert.equal(callbackFile.scriptFixtureCaptures, 0);
+});
+
 test('returns the original source for non-test files and uninstrumentable test files', t => {
   reportTestContext(t, {
     initialState: { parser: 'no-op transform cases' },
