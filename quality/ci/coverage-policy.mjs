@@ -3,9 +3,15 @@ import { readFileSync } from "node:fs"
 const POLICY = JSON.parse(readFileSync(new URL("./coverage-policy.json", import.meta.url), "utf8"))
 const CHECK_CATALOG = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"))
 if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" ||
+    !Array.isArray(CHECK_CATALOG.plannerChecks) ||
+    !CHECK_CATALOG.plannerChecks.every(check =>
+      typeof check?.key === "string" &&
+      typeof check?.context === "string" &&
+      typeof check?.controllable === "boolean"
+    ) ||
     !Array.isArray(CHECK_CATALOG.coverageRequiredChecks) ||
     !Array.isArray(CHECK_CATALOG.advisoryProviderChecks)) {
-  throw new Error("INVALID_CI_CHECK_CATALOG: coverage requirements are unavailable")
+  throw new Error("INVALID_CI_CHECK_CATALOG: canonical planner and coverage requirements are unavailable")
 }
 
 if (POLICY.patch?.targetPercent !== 100 || POLICY.patch?.thresholdPercent !== 0 ||
@@ -145,6 +151,15 @@ export function validateCodecovPolicy(text) {
     }
   }
   return [...new Set(errors)]
+}
+
+// Coverage source-matrix evidence must reference a real, controllable
+// workflow check. This is broader than coverageRequiredChecks, which is the
+// smaller subset required by the repository ruleset.
+export function getCoverageEvidenceCheckContexts() {
+  return CHECK_CATALOG.plannerChecks
+    .filter(check => check.controllable)
+    .map(check => check.context)
 }
 
 export function getRequiredCoverageChecks() {
