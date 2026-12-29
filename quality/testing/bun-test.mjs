@@ -18,15 +18,15 @@ export function resolveTestLocation({
 
   // Prefer the real registration callsite. The adapter module's own frames
   // are skipped so duplicate titles can still be disambiguated by line.
-  const stackLines = String(stack).split(/\\r?\\n/);
+  const stackLines = String(stack).split(/\r?\n/);
   for (const line of stackLines) {
-    if (/bun-test\\.mjs|diagnostics\\.cjs/.test(line)) continue;
-    const match = line.match(/(file:\\/\\/\\/.*?\\.(?:test|spec)\\.[cm]?[jt]sx?):(\\d+):\\d+/i);
+    if (/bun-test\.mjs|diagnostics\.cjs/.test(line)) continue;
+    const match = line.match(/(file:\/\/\/.*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (match) {
       try { return { testFile: resolve(fileURLToPath(match[1])), line: Number(match[2]) }; }
       catch { /* continue to plain-path discovery */ }
     }
-    const plain = line.match(/((?:[A-Za-z]:)?[\\\\/].*?\\.(?:test|spec)\\.[cm]?[jt]sx?):(\\d+):\\d+/i);
+    const plain = line.match(/((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (plain) return { testFile: resolve(plain[1]), line: Number(plain[2]) };
   }
   return { testFile: importerPath, line: null };
