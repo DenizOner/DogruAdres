@@ -2589,6 +2589,7 @@ test('R11 invalid transition configuration fails closed at module initialization
       // relative ESM import resolution from the temporary directory.
       .replace("from '../ci/ci-impact-plan.mjs'", `from '${new URL('../ci/ci-impact-plan.mjs', import.meta.url).href}'`)
       .replace("from './session-contract.mjs'", `from '${new URL('./session-contract.mjs', import.meta.url).href}'`)
+      .replace("from '../pr-gate-app/constants.mjs'", `from '${new URL('../pr-gate-app/constants.mjs', import.meta.url).href}'`)
       .replace(/CHALLENGE_REQUIRED_FROM = '[^']*'/, "CHALLENGE_REQUIRED_FROM = 'not-canonical'")
     assert.ok(source.includes("'not-canonical'"))
     writeFileSync(join(dir, 'gate.mjs'), source)
@@ -2603,6 +2604,9 @@ test('R11 invalid transition configuration fails closed at module initialization
       stdout = String(e.stdout ?? '') + String(e.stderr ?? '')
     }
     assert.notEqual(status, 0)
+    assert.ok(stdout.includes('Invalid CHALLENGE_REQUIRED_FROM transition boundary'),
+      'the child must fail at the intended canonical-boundary guard, not at dependency resolution')
+    assert.ok(!stdout.includes('ERR_MODULE_NOT_FOUND'), 'all copied module dependencies must resolve')
     assert.ok(!stdout.includes('IMPORTED_OK'))
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
