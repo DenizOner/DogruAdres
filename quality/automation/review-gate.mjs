@@ -673,8 +673,8 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
   // Every requested immutable receipt must exist earlier than this report.
   // Keep each comparison visible so CI diagnostics identify the exact failure.
   const reportAt = timestamp(c)
-  const allReceipts = new Map(reports.map(({ c: prior, r: priorReport }) =>
-    [version(prior), { c: prior, r: priorReport }]))
+  const allReceipts = new Map(reports.map(entry =>
+    [receiptVersionOf(entry), entry]))
   const sourceItems = s ? feedbackSourceInventory(s).items : []
   const items = requested.map(receiptVersion => {
     const prior = allReceipts.get(receiptVersion)
@@ -687,6 +687,7 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
           Date.parse(reportAt) > Date.parse(timestamp(item))
       }))
     }
+    const priorVersion = receiptVersionOf(prior)
     if (!time(timestamp(prior.c)) || !time(reportAt) ||
         Date.parse(reportAt) <= Date.parse(timestamp(prior.c))) return {
       receiptVersion, foundEarlier:false, registryCovered:false,
@@ -706,7 +707,8 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
           String(r.schema ?? '').startsWith('TASK-GAP-AUDIT') ? 'gap' : null
         const key = (s.comments ?? []).some(x => x.id === prior.c.id)
           ? 'conversation:' + prior.c.id : 'submitted:' + prior.c.id
-        const isTaskBound = !!s && !!stage && taskBoundAuditReply(prior.c, s, stage)
+        const isTaskBound = prior.archived === true ||
+          (!!s && !!stage && taskBoundAuditReply(prior.c, s, stage))
         const sourceItem = sourceItems.find(item => item.key === key)
         const disposition = isTaskBound
           ? r.feedbackDispositions?.find(entry =>
@@ -743,7 +745,7 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
     const key = (s.comments ?? []).some(x => x.id === prior.c.id)
       ? 'conversation:' + prior.c.id
       : 'submitted:' + prior.c.id
-    const disposition = taskBoundAuditReply(prior.c, s, stage) &&
+    const disposition = (prior.archived === true || taskBoundAuditReply(prior.c, s, stage)) &&
       r.feedbackDispositions?.find(entry => entry.key === key && entry.receipt_version === receiptVersion)
     return {
       receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
@@ -758,12 +760,12 @@ function priorReceiptResolutionsAreComplete(candidate, reports, s) {
   return priorReceiptResolutionDiagnostics(candidate, reports, s).valid
 }
 function resolvedFindingLedgersAreContinuous(passes, reports) {
-  return passes.every(({ c: pass, r }) => {
-    const resolvedVersions = new Set(resolveVersions(r.resolves))
-    return reports.filter(({ c: prior }) => time(prior.updated_at) &&
-      Date.parse(pass.updated_at) > Date.parse(prior.updated_at) &&
-      resolvedVersions.has(version(prior)))
-      .every(({ r: prior }) => findingRegistryCovers(prior, r))
+  return passes.every(pass => {
+    const resolvedVersions = new Set(resolveVersions(pass.r.resolves))
+    return reports.filter(prior => time(timestamp(prior.c)) &&
+      Date.parse(timestamp(pass.c)) > Date.parse(timestamp(prior.c)) &&
+      resolvedVersions.has(receiptVersionOf(prior)))
+      .every(prior => findingRegistryCovers(prior.r, pass.r))
   })
 }
 export function parseReviewV3(c) {
@@ -881,14 +883,15 @@ function reviewStateResult(s) {
   const reportShaped = source.filter(reportLike)
   const reports = reportShaped.filter(c => trustedAuditAuthor(c))
   const target = REPO + ' PR #' + s.pr
-  const parsed = reports.map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
+  const liveParsed = reports.map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
+  const parsed = mergeAuditReceipts(liveParsed, archivedAuditReceipts(s, 'review'))
   const activeRequestKey = qualityRequestKey(s, 'review')
   // Preserve the exact-request reply even when it falsely reports another
   // HEAD/base. Otherwise a wrong-revision answer would be discarded as stale
   // while an older PASS remained active and the orchestrator could advance.
-  const current = parsed.filter(({ c, r }) => !r || r.target !== target ||
-    (r.HEAD_SHA === s.head && r.base_SHA === s.base) ||
-    (r.schema === 'REVIEW-PROVENANCE-v3' && r.request_key === activeRequestKey))
+  const current = parsed.filter(({ c, r, archived }) => !archived &&
+    (!r || r.target !== target || (r.HEAD_SHA === s.head && r.base_SHA === s.base) ||
+      (r.schema === 'REVIEW-PROVENANCE-v3' && r.request_key === activeRequestKey)))
   const expectedFingerprint = reviewDiffFingerprint(s)
   const expectedFeedbackVersion = feedbackSourceInventory(s).feedbackVersion
   const validPass = candidate => {
@@ -907,7 +910,14 @@ function reviewStateResult(s) {
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
     resolveVersions(pr.resolves).includes(version(c)) && findingRegistryCovers(r, pr)))
   const ledgerContinuous = resolvedFindingLedgersAreContinuous(passes, parsed)
-  const valid = passes.length > 0 && unresolved.length === 0 && ledgerContinuous
+  const archivedUnresolved = parsed.filter(archivedReceiptBlocks).filter(prior =>
+    !passes.some(pass => time(timestamp(pass.c)) &&
+      Date.parse(timestamp(pass.c)) > Date.parse(timestamp(prior.c)) &&
+      resolveVersions(pass.r.resolves).includes(receiptVersionOf(prior)) &&
+      findingRegistryCovers(prior.r, pass.r) &&
+      priorReceiptResolutionsAreComplete(pass, parsed, s)))
+  const valid = passes.length > 0 && unresolved.length === 0 &&
+    archivedUnresolved.length === 0 && ledgerContinuous
   const exactTarget = parsed.filter(({ r }) => r?.target === target)
   const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
   const reasonCodes = new Set()
@@ -936,6 +946,7 @@ function reviewStateResult(s) {
     if (exactSource.some(({ r }) => r?.schema === 'REVIEW-PROVENANCE-v3' && !feedbackDispositionCoverage(s, r)))
       reasonCodes.add('REVIEW_FEEDBACK_DISPOSITION_INCOMPLETE')
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('REVIEW_PRIOR_REPORT_UNRESOLVED')
+    if (archivedUnresolved.length) reasonCodes.add('REVIEW_ARCHIVED_REPORT_UNRESOLVED')
     if (!ledgerContinuous) reasonCodes.add('REVIEW_FINDING_LEDGER_DISCONTINUITY')
   }
   const diagnosticReports = reportShaped.map(c => {
