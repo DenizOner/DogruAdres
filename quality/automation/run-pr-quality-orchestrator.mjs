@@ -237,8 +237,11 @@ function statusDetail(snapshot, plan, derived) {
   const rows = timeline.map(([name, result]) => '- ' + name + ': **' + result + '**')
   const stage = plan.phase === 'WAITING_FOR_REVIEW' ? 'review' :
     plan.phase === 'WAITING_FOR_GAP' ? 'gap' : null
-  const previousRequest = stage ? snapshot.comments.map(parseQualityRequestComment)
-    .find(meta => meta?.stage === stage && meta.requestKey === plan.requestKey) ?? null : null
+  // The one status comment carries the cross-stage audit ledger. Pass its
+  // latest request metadata forward even when the stage/request key changes.
+  const previousRequest = snapshot.comments.map(parseQualityRequestComment)
+    .find(meta => meta?.pr === snapshot.pr && meta.head === snapshot.head &&
+      meta.base === snapshot.base) ?? null
   const taskDetail = stage ? buildQualityRequestComment(snapshot, stage, previousRequest) : null
   const codecovLine = derived.input.codecov?.present
     ? '- Actual Codecov patch report: **' + (derived.input.codecov.passed ? 'PASS' : 'BLOCKED') +
