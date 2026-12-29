@@ -182,6 +182,66 @@ const gap4Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v4(?:\r?\n|
 // source feedback. Keep it out of the digest so it cannot invalidate the very
 // request it is supposed to answer; the active-report selector below still
 // surfaces it as INVALID and keeps the state machine fail-closed.
+// PR #955 is the single bootstrap PR whose privileged orchestrator cannot
+// run until its workflow is on the protected base branch. Its exact handoff
+// is explicitly recorded in the PR body. This exception is PR-, author-,
+// base- and marker-bound; it never enables manual workflow_dispatch.
+export function isPR955Bootstrap(snapshot) {
+  return snapshot?.pr === 955 &&
+    snapshot.author === 'DenizOner' &&
+    snapshot.baseRef === 'main' &&
+    snapshot.state === 'OPEN' &&
+    sha(snapshot.head) && sha(snapshot.base) &&
+    time(snapshot.createdAt) &&
+    typeof snapshot.body === 'string' &&
+    snapshot.body.includes('**Bootstrap handoff — PR #955:**')
+}
+
+function bootstrapReportCommentId(snapshot, stage) {
+  const rows = [...(snapshot.comments ?? []),
+    ...(snapshot.submitted ?? []).map(comment => ({ ...comment, updated_at:timestamp(comment) }))]
+    .filter(comment => trustedAuditAuthor(comment) &&
+      (stage === 'review' ? reportLike(comment) : gapLike(comment)) &&
+      Number.isSafeInteger(comment.id) &&
+      Date.parse(timestamp(comment)) > Date.parse(snapshot.createdAt))
+  return rows.length === 1 ? rows[0].id : null
+}
+
+// No synthetic GitHub comment is created. The PR-body handoff is the task
+// publication timestamp and exact target. Review is eligible immediately;
+// GAP is eligible only after exact Review PASS, final learning and settled CI.
+export function bootstrapQualityRequest(snapshot, stage) {
+  if (!['review', 'gap'].includes(stage) || !isPR955Bootstrap(snapshot)) return null
+  if ((snapshot.comments ?? []).some(comment => parseQualityStatusComment(comment)) ||
+      (snapshot.comments ?? []).some(comment => parseQualityRequestComment(comment)))
+    return null
+
+  if (stage === 'gap') {
+    if (!ciSettled(snapshot.ci) ||
+        !currentFinalLearningCheckpoint(snapshot) ||
+        !reviewStateResult(snapshot).diagnostics.valid) return null
+  }
+
+  const source = feedbackSourceInventory(snapshot)
+  const requestKey = qualityRequestKey(snapshot, stage)
+  return {
+    schema:QUALITY_REQUEST_SCHEMA, stage, pr:snapshot.pr,
+    head:snapshot.head, base:snapshot.base,
+    requestKey, feedbackVersion:source.feedbackVersion,
+    feedbackItems:source.items.map(({key,version})=>({key,version})),
+    ...(stage === 'review' ? { reviewFingerprint:reviewDiffFingerprint(snapshot) } : {
+      ciEvidenceFingerprint:ciEvidenceFingerprint(snapshot.ci),
+      learningCheckpointVersion:currentFinalLearningCheckpoint(snapshot)?.version ?? 'NONE'
+    }),
+    attempt:1,
+    issuedAt:snapshot.createdAt,
+    requestPublishedAt:snapshot.createdAt,
+    requestCommentId:null,
+    reportCommentId:bootstrapReportCommentId(snapshot, stage),
+    bootstrap:true
+  }
+}
+
 function taskBoundAuditReply(c, s, expectedStage = null) {
   if (!trustedAuditAuthor(c) || !Number.isSafeInteger(c?.id) ||
       !time(timestamp(c)) || !(reportLike(c) || gapLike(c))) return false
@@ -194,7 +254,7 @@ function taskBoundAuditReply(c, s, expectedStage = null) {
   // changing the feedback digest that authenticates that same task. Its exact
   // immutable comment version is reconciled separately.
   const responseAt = Date.parse(timestamp(c))
-  return (s.comments ?? []).some(request => {
+  const hasPublishedTask = (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
     // GitHub server timestamps are the authoritative ordering signal. The
     // runner clock inside issuedAt is informational only; comparing it to
@@ -204,6 +264,12 @@ function taskBoundAuditReply(c, s, expectedStage = null) {
       sha(meta.head) && sha(meta.base) && Number.isFinite(publishedAt) &&
       Number.isFinite(responseAt) && publishedAt <= responseAt
   })
+  // Before PR #955's orchestrator reaches main, the PR-body bootstrap itself
+  // is the published task. Keep trusted stage replies out of their own source
+  // digest; task-key, time, duplicate and stable-ID checks remain enforced by
+  // activeQualityRequest() and auditTaskReply().
+  return hasPublishedTask || (isPR955Bootstrap(s) &&
+    Number.isFinite(responseAt) && responseAt > Date.parse(s.createdAt))
 }
 const gap3Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v3(?:\r?\n|$)/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
@@ -637,17 +703,27 @@ export function activeQualityRequest(s, stage) {
       report.request_key !== requestKey ||
       report.HEAD_SHA !== s.head || report.base_SHA !== s.base ||
       report.feedbackVersion !== sourceVersion) return null
-  if (stage === 'review' && report.reviewFingerprint !== reviewDiffFingerprint(s)) return null
-  if (stage === 'gap' && (report.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci) ||
-      report.learning_checkpoint_version !== (currentFinalLearningCheckpoint(s)?.version ?? 'NONE'))) return null
-  return {
-    schema:QUALITY_REQUEST_SCHEMA, stage, pr:s.pr, head:s.head, base:s.base,
-    requestKey:active.requestKey, reportCommentId:active.commentId,
-    feedbackVersion:report.feedbackVersion, issuedAt:active.updatedAt,
-    requestCommentId:ledger.requestComment?.id ?? null,
-    requestPublishedAt:timestamp(ledger.requestComment) ?? active.updatedAt,
-    activeReceipt:true
+  if (active && report && active.requestKey === requestKey &&
+      report.request_key === requestKey && report.HEAD_SHA === s.head &&
+      report.base_SHA === s.base && report.feedbackVersion === sourceVersion &&
+      (stage !== 'review' || report.reviewFingerprint === reviewDiffFingerprint(s)) &&
+      (stage !== 'gap' || (report.ciEvidenceFingerprint === ciEvidenceFingerprint(s.ci) &&
+        report.learning_checkpoint_version === (currentFinalLearningCheckpoint(s)?.version ?? 'NONE')))) {
+    return {
+      schema:QUALITY_REQUEST_SCHEMA, stage, pr:s.pr, head:s.head, base:s.base,
+      requestKey:active.requestKey, reportCommentId:active.commentId,
+      feedbackVersion:report.feedbackVersion, issuedAt:active.updatedAt,
+      requestCommentId:ledger.requestComment?.id ?? null,
+      requestPublishedAt:timestamp(ledger.requestComment) ?? active.updatedAt,
+      activeReceipt:true
+    }
   }
+
+  // PR #955 bootstrap: the PR-body handoff is the published request while
+  // pull_request_target is unavailable on the PR's own head. This fallback is
+  // deliberately unavailable to every other PR and stops once a status/task
+  // marker exists, so it cannot bypass the normal event-driven task lifecycle.
+  return bootstrapQualityRequest(s, stage)
 }
 export function hasQualityRequest(s, stage, requestKey) {
   return requestKey === qualityRequestKey(s, stage) &&
@@ -3173,21 +3249,40 @@ function main() {
   const reportValidators = ['validate-review-report', 'validate-gap-report', 'validate-learning']
   const validArgs = Number.isSafeInteger(pr) && pr > 0 && extra.length === 0 && (
     (['snapshot', 'snapshot-pair', 'pre-resume'].includes(command) && !phase && !file) ||
+    (command === 'bootstrap-request' && ['review', 'gap'].includes(phase) && !file) ||
     (stages.includes(command) && phase && !file) ||
     (command === 'validate-assessment' && stages.includes(phase) && file) ||
     (reportValidators.includes(command) && phase && !file) ||
     (command === 'record' && ['interim', 'final', 'observation'].includes(phase) && file)
   )
   if (!validArgs)
-    throw Error('Usage: review-gate.mjs snapshot <PR> | snapshot-pair <PR> | pre-resume <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | validate-assessment <PR> <stage> <assessment.json> | validate-review-report <PR> <report.txt> | validate-gap-report <PR> <report.txt> | validate-learning <PR> <learning.json> | record <PR> <interim|final|observation> <JSON file>')
+    throw Error('Usage: review-gate.mjs snapshot <PR> | snapshot-pair <PR> | pre-resume <PR> | bootstrap-request <PR> <review|gap> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | validate-assessment <PR> <stage> <assessment.json> | validate-review-report <PR> <report.txt> | validate-gap-report <PR> <report.txt> | validate-learning <PR> <learning.json> | record <PR> <interim|final|observation> <JSON file>')
   const c = client()
   if (command === 'record') {
     console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
     return
   }
   const needsFullCi = ['snapshot', 'snapshot-pair', 'check', 'validate-gap-report', 'validate-learning'].includes(command) ||
+    (command === 'bootstrap-request' && phase === 'gap') ||
     (command === 'validate-assessment' && phase === 'check')
   const s = c.load(pr, { includeCi: needsFullCi })
+  if (command === 'bootstrap-request') {
+    const request = bootstrapQualityRequest(s, phase)
+    if (!request) throw Error('PR-body bootstrap handoff is not currently valid for this PR/stage; require the exact PR #955 marker, exact identity, and for GAP a current Review PASS, final learning checkpoint and settled CI')
+    console.log(JSON.stringify({
+      schema:request.schema, stage:request.stage, pr:request.pr,
+      head:request.head, base:request.base, request_key:request.requestKey,
+      feedbackVersion:request.feedbackVersion,
+      feedbackItems:request.feedbackItems,
+      ...(phase === 'review' ? { reviewFingerprint:request.reviewFingerprint } : {
+        ciEvidenceFingerprint:request.ciEvidenceFingerprint,
+        learningCheckpointVersion:request.learningCheckpointVersion
+      }),
+      issuedAt:request.issuedAt,
+      reportCommentId:request.reportCommentId
+    }, null, 2))
+    return
+  }
   if (command === 'validate-review-report') {
     const result = validateReviewReportBody(s, readFileSync(phase, 'utf8'))
     if (!result.valid) throw Error(result.errors.join(', '))
