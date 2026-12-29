@@ -1449,12 +1449,24 @@ function validationComment(s, body, updatedAt) {
   const all = [...(s.comments ?? []), ...(s.submitted ?? [])]
   const ids = all.map(x => x.id).filter(Number.isSafeInteger)
   const latest = all.map(x => Date.parse(timestamp(x))).filter(Number.isFinite)
-  const id = Math.max(0, ...ids) + 1
+  const header = String(body ?? '').split(/\r?\n/, 1)[0]
+  const isReview = header === 'REVIEW-PROVENANCE-v3'
+  const isGap = header === 'TASK-GAP-AUDIT-v4'
+  // A report stage owns one stable GitHub comment ID. Validation of an edit
+  // must impersonate the existing trusted author and replace that ID; creating
+  // a synthetic second comment would correctly fail the live one-comment gate.
+  const existing = all
+    .filter(comment => trustedAuditAuthor(comment) &&
+      (isReview ? reportLike(comment) : isGap ? gapLike(comment) : false))
+    .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
+  const id = existing?.id ?? Math.max(0, ...ids) + 1
   const at = updatedAt ?? new Date(Math.max(Date.now(), ...latest.map(x => x + 1))).toISOString()
   return {
-    id, body, updated_at: at,
-    user: { login: 'local-report-validator', type: 'User' },
-    author_association: 'OWNER'
+    id, body,
+    ...(existing?.created_at ? { created_at: existing.created_at } : {}),
+    updated_at: at,
+    user: existing?.user ?? { login: 'local-report-validator', type: 'User' },
+    author_association: existing?.author_association ?? 'OWNER'
   }
 }
 
@@ -1487,7 +1499,11 @@ export function validateReviewReportBody(s, body, updatedAt) {
     if (parsed.base_SHA !== s.base) errors.push('REVIEW_BASE_MISMATCH')
     if (parsed.reviewFingerprint !== reviewDiffFingerprint(s)) errors.push('REVIEW_FINGERPRINT_MISMATCH')
   }
-  const state = reviewStateResult({ ...s, comments: [...(s.comments ?? []), candidate] })
+  const state = reviewStateResult({
+    ...s,
+    comments: [...(s.comments ?? []).filter(comment => comment.id !== candidate.id), candidate],
+    submitted: (s.submitted ?? []).filter(comment => comment.id !== candidate.id)
+  })
   // A correctly bound adverse report is valid evidence to publish even though
   // it must leave the merge gate closed. Only a proposed PASS must also clear
   // every earlier adverse/malformed report through the live review-state gate.
@@ -1533,7 +1549,11 @@ export function validateGapReportBody(s, body, updatedAt) {
   }
   // Evaluate the complete report set once and expose the same diagnostics the
   // final gate uses. This replaces the old opaque GAP_PASS_NOT_ACCEPTED error.
-  const evaluated = gapStateResult({ ...s, comments: [...(s.comments ?? []), candidate] })
+  const evaluated = gapStateResult({
+    ...s,
+    comments: [...(s.comments ?? []).filter(comment => comment.id !== candidate.id), candidate],
+    submitted: (s.submitted ?? []).filter(comment => comment.id !== candidate.id)
+  })
   // Findings/blocked receipts remain publishable evidence even before CI and
   // checkpoint settlement; only a proposed PASS must clear the complete gate.
   if (parsed?.verdict === 'GAP PASS' && !evaluated.versions)
