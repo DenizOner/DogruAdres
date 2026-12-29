@@ -667,17 +667,18 @@ test('orchestration request and single status receipts are authenticated and exa
   assert.equal(builtBody.split(/\r?\n/).at(-1).startsWith(QUALITY_REQUEST_MARKER), true)
   assert.equal(parseQualityRequestComment(builtRequest)?.stage, 'review')
   assert.equal(qualityControlComment(builtRequest), true)
-  assert.equal(builtBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 0,
-    'a GitHub Actions-authored task comment never assumes that its mention will invoke a separate agent service')
-  assert.match(builtBody, /A separate read-only reviewer must perform the task/,
-    'the human-readable task asks for an independent reviewer without invoking an agent')
+  assert.equal(builtBody.split(/\r?\n/)[0], '@codex review',
+    'the first exact Review task explicitly wakes Codex through its supported PR mention')
+  assert.match(builtBody, /Independently inspect|independent reviewer|read-only reviewer/i,
+    'the task is an independent read-only review, not a coding request')
   const withBuiltRequest = { ...source, comments:[builtRequest] }
-  const repeatedSameHeadBody = buildQualityRequestComment(withBuiltRequest, 'review')
+  const priorRequest = parseQualityRequestComment(builtRequest)
+  const repeatedSameHeadBody = buildQualityRequestComment(withBuiltRequest, 'review', priorRequest)
   assert.equal(repeatedSameHeadBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 0,
-    'same-HEAD task refreshes never invoke Codex or any other agent service')
-  const gapBody = buildQualityRequestComment(withBuiltRequest, 'gap')
-  assert.equal(gapBody.split(/\r?\n/).filter(line => line.trim() === '@codex review').length, 0,
-    'GAP is a distinct read-only task and never invokes code review')
+    'same-key status refreshes do not repeat the agent handoff')
+  const gapBody = buildQualityRequestComment(withBuiltRequest, 'gap', priorRequest)
+  assert.equal(gapBody.split(/\r?\n/)[0], '@codex',
+    'the first distinct GAP task wakes the auditor through its own one-time mention')
   assert.equal(feedbackSourceInventory(withBuiltRequest).feedbackVersion, baseFeedback,
     'the actual production hand-off comment cannot self-invalidate the feedback digest')
 })
