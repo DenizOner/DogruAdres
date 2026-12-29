@@ -70,6 +70,10 @@ test('PR handoff uses event-driven quality gates with no manual assessment dispa
   assert.doesNotMatch(handoff, /paste the complete assessment JSON into/)
   assert.ok(handoff.includes('bootstrap PR #955 only'))
   assert.ok(handoff.includes('PR-description handoff'))
+  assert.ok(handoff.includes('bootstrap-request 955 review'))
+  assert.ok(handoff.includes('bootstrap-request 955 gap'))
+  assert.ok(read('.agents/skills/independent-pr-review/SKILL.md').includes('bootstrap-request 955 review'))
+  assert.ok(read('.agents/skills/task-completion-audit/SKILL.md').includes('bootstrap-request 955 gap'))
 })
 
 test('PR review, GAP, and learning instructions share one paired evidence capture command', () => {
