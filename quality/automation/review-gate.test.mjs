@@ -223,6 +223,8 @@ test('one status comment carries edited report history without creating duplicat
   const state = { schema:'DA-PR-QUALITY-STATE-v1', pr:1, head, base,
     phase:'WAITING_FOR_REVIEW', updatedAt:now }
   const firstDetail = buildQualityRequestComment(s, 'review')
+  assert.ok(firstDetail.startsWith('@codex review\\n'),
+    'the first Review task emits one Codex invocation')
   const status1 = {
     id:900, body:buildQualityStatusComment(state, firstDetail),
     created_at:now, updated_at:now,
@@ -237,6 +239,8 @@ test('one status comment carries edited report history without creating duplicat
   s.comments.push(firstReport)
 
   const secondDetail = buildQualityRequestComment(s, 'review', request)
+  assert.equal(secondDetail.startsWith('@codex review'), false,
+    'the same request never re-emits the Codex mention on status refresh')
   const status2 = { ...status1, body:buildQualityStatusComment({ ...state, updatedAt:new Date(Date.now()+1000).toISOString() }, secondDetail),
     updated_at:new Date(Date.now()+1000).toISOString() }
   s.comments[s.comments.findIndex(c => c.id === status1.id)] = status2
@@ -267,6 +271,13 @@ test('one status comment carries edited report history without creating duplicat
   // Move the one task marker to GAP. Review remains verifiable from its
   // archived active receipt even though the visible request stage changes.
   const gapDetail = buildQualityRequestComment(s, 'gap', request3)
+  assert.ok(gapDetail.startsWith('@codex\\n'),
+    'the first GAP task invokes the agent once when the stage changes')
+  const gapRefresh = buildQualityRequestComment(s, 'gap', parseQualityRequestComment({
+    ...status3, body:buildQualityStatusComment({ ...state, phase:'WAITING_FOR_GAP' }, gapDetail)
+  }))
+  assert.equal(gapRefresh.startsWith('@codex'), false,
+    'subsequent GAP status edits cannot re-trigger the agent')
   const status4 = { ...status3, body:buildQualityStatusComment({
     ...state, phase:'WAITING_FOR_GAP', updatedAt:new Date(Date.now()+4000).toISOString()
   }, gapDetail), updated_at:new Date(Date.now()+4000).toISOString() }
