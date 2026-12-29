@@ -235,3 +235,41 @@ Measure in existing task/learning records: mandatory verified coverage (target 1
 Every GAP finding receives a stable `GAP-...` ID and a deterministic 64-hex fingerprint equal to SHA-256 of `JSON.stringify(["DA-AUDIT-FINDING-v1", id, severity, summary.trim()])`. Keep both unchanged across subsequent audits of the same issue. `OPEN` blocks PASS. `RESOLVED` requires source/change and regression/acceptance evidence; `NOT_A_FINDING` requires explicit adjudication evidence; `ACCEPTED` requires a tracking Issue, named owner, a verifiable Product Owner authorization reference and acceptance evidence. Carry every prior registry item forward with the same ID and fingerprint; every earlier OPEN finding must be represented in a later GAP PASS registry with the same ID/fingerprint and a closed status; the exact prior report version must also be listed in `resolves`. The parser checks shape and continuity only; the independent auditor verifies semantic quality and authorization.
 
 The PR feedback inventory keeps every record bound into `feedbackVersion` and classifies it as `ACTIONABLE`, `INFORMATIONAL` or `AUDIT_RECORD`. Only a structurally valid current PASS that resolves the exact immutable receipt version and all its stable findings can supply an automatic disposition for that audit record. Ordinary human feedback, unresolved findings, malformed/stale reports and unsupported claims still require explicit Task Lead assessment. Auto-reconciled records are not deleted or omitted from the inventory; they remain visible and fingerprinted, but do not require duplicate manual disposition work.
+
+## Current v4 machine receipt contract
+
+## Current v4 machine receipt contract
+
+The parser accepts a new merge-authorizing completion audit only as `TASK-GAP-AUDIT-v4`. The first physical line must be exactly this schema name; do not prepend a Markdown heading. Emit each field once:
+
+```text
+TASK-GAP-AUDIT-v4
+target: DenizOner/DogruAdres PR #<number>
+HEAD_SHA: <exact 40-hex PR head>
+base_SHA: <exact 40-hex base commit>
+feedbackVersion: <64-hex source-feedback version>
+ciEvidenceFingerprint: <exact settled CI evidence fingerprint>
+transport: <how the independent read-only auditor inspected the PR>
+inspected: <complete PR diff, relevant source and evidence inspected>
+coverage: <requirements and acceptance criteria traced end-to-end>
+evidence: <commands, test/CI evidence and source references>
+learning_checkpoint: VERIFIED | FINDINGS | INCOMPLETE
+learning_checkpoint_version: <64-hex final learning checkpoint version, or NONE when not verified>
+findings: none | <real completion gaps only>
+required_proof: VERIFIED | INCOMPLETE
+independence: VERIFIED | UNVERIFIED | NOT_INDEPENDENT
+read_only: true
+resolves: none | <comma-separated immutable earlier GAP receipt versions>
+verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
+finding_registry: <one-line JSON array>
+feedback_dispositions: <one-line JSON array>
+request_key: <64-hex key copied from the active GAP task request>
+```
+
+**Feedback disposition coverage is mandatory.** Use the exact source-feedback inventory, not the report comments or machine status/task comments. Emit exactly one object for every source item, with exact `key` and `version` from the live inventory. Shape and allowed statuses are identical to REVIEW v3: `informational`, `fixed`, `not-a-defect`, `tracked-out-of-scope`, or `awaiting-independent-confirmation`; each requires 8–1200 characters of evidence; tracked out-of-scope additionally requires a real positive Issue number and named owner. No duplicate keys, omitted items, invented versions or conflicting dispositions. GAP PASS cannot contain `awaiting-independent-confirmation`.
+
+**Exact request binding is mandatory.** Copy `request_key` from the current machine-authored GAP task marker. It binds the exact PR/HEAD/base, feedback version, CI evidence fingerprint and learning checkpoint version. A stale or mismatching request key is INVALID; it cannot be rescued by a correct-looking PASS verdict.
+
+Every prior `GAP-...` finding must remain in the registry with the same stable ID and deterministic fingerprint. Close previously OPEN findings only with the specified change + regression evidence (RESOLVED), explicit adjudication (NOT_A_FINDING), or a real tracking Issue, owner, Product Owner authorization and acceptance evidence (ACCEPTED). Carry forward previously closed findings too; do not silently delete ledger history. Resolve the exact earlier report receipt version in `resolves`. A GAP PASS must be read-only, exact-HEAD/base, independent, use the current feedback/CI/checkpoint fingerprints, and have every finding and feedback item fully adjudicated.
+
+The orchestrator posts the GAP task when the current Review PASS and learning checkpoint are valid. The independent auditor posts the structured v4 report as a new PR conversation comment. Do not write PASS on behalf of the reviewer, modify source code, update the learning slot, mark the PR Ready, enable auto-merge or merge it.
