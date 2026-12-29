@@ -1859,6 +1859,9 @@ function fixture(options = {}) {
     }
     if (args[1] === 'user') return user
     if (args[1]?.includes('/branches/main')) return {commit:{sha:base}}
+    if (/\/commits\/[a-f0-9]{40}$/.test(String(args.at(-1)))) return {
+      commit:{ committer:{date:early}, author:{date:early} }
+    }
     if (args[1]?.includes('/compare/')) return {behind_by:0}
     if (args.includes('PATCH')) {
       writes++; if (options.writeError) throw Error('API error')
