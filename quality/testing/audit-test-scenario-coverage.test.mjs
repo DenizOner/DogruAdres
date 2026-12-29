@@ -84,6 +84,53 @@ test('repository audit summary reports source-only missing explicit scenario con
   assert.equal(result.sourceOnlyFixtureStateCases, 0);
 });
 
+test('standalone acceptance scripts require a real runtime fixture transform', t => {
+  reportTestContext(t, {
+    initialState: { audit: 'standalone-runtime-fixture-transform' },
+    inputData: { path: 'synthetic.pg16.test.ts', adapter: 'bun-standalone-script-context-and-assertion-gates' },
+    intermediateGateResults: [],
+    expected: { supportedCoverage: 100, unsupportedCoverage: 0 },
+    actual: { supportedCoverage: 100, unsupportedCoverage: 0 }
+  });
+
+  const source = [
+    "const adminUrl = 'postgres://invalid/invalid';",
+    "const organizationId = 'synthetic-org-955';",
+    "let databaseCreated = false;"
+  ].join(String.fromCharCode(10));
+  const classification = {
+    adapter: 'bun-standalone-script-context-and-assertion-gates',
+    grade: 'FULL_AUTO'
+  };
+
+  const supported = assessSourceTransformPreview(
+    'packages/api/integration-tests/postgres/synthetic.pg16.test.ts',
+    source,
+    0,
+    classification,
+    { standaloneFixtureCapture: true }
+  );
+  assert.equal(supported.sourceTransformPreviewStatus, 'PREVIEW_COMPLETE');
+  assert.equal(supported.sourceTransformPreviewCases, 1);
+  assert.equal(supported.sourceTransformPreviewCoveredCases, 1);
+  assert.equal(supported.sourceTransformPreviewUnresolvedCases, 0);
+  assert.equal(supported.plannedScriptFixtureCapturePoints, 3);
+
+  const unsupported = assessSourceTransformPreview(
+    'packages/api/integration-tests/postgres/synthetic.pg16.test.ts',
+    source,
+    0,
+    classification,
+    { standaloneFixtureCapture: false }
+  );
+  assert.equal(unsupported.sourceTransformPreviewStatus, 'UNSUPPORTED');
+  assert.equal(unsupported.sourceTransformPreviewCoveredCases, 0);
+  assert.equal(unsupported.sourceTransformPreviewUnresolvedCases, 1);
+  assert.ok(unsupported.sourceTransformPreviewReasons.includes(
+    'STANDALONE_SCRIPT_RUNTIME_FIXTURE_CAPTURE_NOT_CONFIRMED'
+  ));
+});
+
 test('runtime fixture capture summary reports unresolved source-only cases', t => {
   const result = summarize([{
     path: 'quality/partial-runtime-fixture.test.mjs',

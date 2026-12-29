@@ -38,7 +38,8 @@ registerHooks({
     const rewrittenImports = importRewrite.rewrittenImports;
     const transformed = scenarioTransformer.instrumentTestSource(
       importRewrite.code,
-      fileURLToPath(url)
+      fileURLToPath(url),
+      { standaloneScript: process.env.DA_TEST_RUNNER === 'node:script' }
     );
 
     if (!rewrittenImports && !transformed.changed) return loaded;

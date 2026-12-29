@@ -67,6 +67,47 @@ test('captures real outer fixture and test-local inputs from transformed callbac
   assert.ok(locals.some(record => record.bindings.actualStatus === 201 && record.bindings.isEnabled === true));
 });
 
+test('stores standalone runtime fixture bindings in the command scenario ledger', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'verify standalone command fixture ledger' },
+    inputData: { scenario: 'synthetic standalone acceptance script' },
+    intermediateGateResults: [],
+    expected: { fixtureState: 'RUNTIME_CAPTURED' },
+    actual: { fixtureState: 'RUNTIME_CAPTURED' }
+  });
+
+  const context = diagnostics.createTestContext({
+    id: 'standalone-fixture-ledger-955',
+    name: 'synthetic standalone acceptance script',
+    file: '/repo/synthetic.pg16.test.ts',
+    runner: 'bun:script'
+  });
+  let observed;
+  diagnostics.withTestContext(context, () => {
+    const result = diagnostics.captureScenarioBindings({
+      testFile: '/repo/synthetic.pg16.test.ts',
+      sourceLine: 12,
+      captureId: 'standalone-fixture-955',
+      phase: 'SCRIPT_FIXTURE_DECLARATION'
+    }, {
+      organization: () => ({ id: 'synthetic-org-955', status: 'ready' })
+    });
+    assert.equal(result.captured, 1);
+    observed = diagnostics.currentTestContext();
+  });
+
+  assert.equal(observed.automaticContext.initialState.fixtureStateCapture.status, 'RUNTIME_CAPTURED');
+  assert.equal(observed.automaticContext.initialState.fixtureStateCapture.runtimeValuesCaptured, true);
+  assert.equal(
+    observed.automaticContext.initialState.fixtureBindings.organization.value.id,
+    'synthetic-org-955'
+  );
+  assert.equal(
+    observed.automaticContext.inputData.fixtureBindings.organization.value.status,
+    'ready'
+  );
+});
+
 test('records real parameterized test data as callback input', async t => {
   reportTestContext(t, {
     initialState: { parameterRows: [{ id: 'case-955', expected: true }] },

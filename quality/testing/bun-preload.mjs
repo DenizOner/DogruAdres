@@ -33,7 +33,10 @@ try {
         build.onLoad({ filter: /\.(?:test|spec)\.[cm]?[jt]sx?$/i }, createBunTestOnLoadHandler({
           readFile: sourcePath => Bun.file(sourcePath).text(),
           transform: (original, sourcePath) =>
-            scenarioTransformer.instrumentTestSource(original, sourcePath),
+            scenarioTransformer.instrumentTestSource(original, sourcePath, {
+              standaloneScript: process.env.DA_TEST_RUNNER === 'bun:script' &&
+                (!process.env.DA_TEST_CASE_FILE || resolve(sourcePath) === resolve(process.env.DA_TEST_CASE_FILE))
+            }),
           onInstrumented: record => diagnostics.appendRecord(
             'BUN_TEST_SOURCE_CONTEXT_INSTRUMENTATION',
             { status: 'PASS', ...record },

@@ -115,16 +115,107 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
   else try{const cases=recordJUnit(readFileSync(junitFile,'utf8'),{command:label,diagnosticsFile:outputFile});if(!cases.length){junitError=new Error('Bun JUnit report contains no testcase records.');d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(junitError)});}}
   catch(e){junitError=e;d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(e)});}
  }
- const finalCode=code===0&&junitError?1:code;
- const status=finalCode===0?'PASS':'FAIL';
- let gateEvidence=[];
+ let finalCode=code===0&&junitError?1:code;
+ let diagnosticRecords=[],gateEvidence=[];
  try {
-  gateEvidence=readFileSync(outputFile,'utf8').split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line))
-   .filter(record=>record.event==='GATE_RESULT');
+  diagnosticRecords=readFileSync(outputFile,'utf8').split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line));
+  gateEvidence=diagnosticRecords.filter(record=>record.event==='GATE_RESULT');
  } catch(error) {
   d.appendRecord('DIAGNOSTIC_AGGREGATION_ERROR',{status:'WARN',error:d.serializeError(error),diagnosticFile:outputFile});
  }
+ const fixtureCaptureRequired=Boolean(
+  standaloneContextTarget&&
+  ['bun:script','node:script'].includes(contextRunner)&&
+  /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(standaloneTargetFile||'')
+ );
+ const scriptFixtureRecords=diagnosticRecords.filter(record=>
+  record.event==='TEST_FIXTURE_BINDINGS'&&
+  record.testId===process.env.DA_TEST_CASE_ID&&
+  record.phase==='SCRIPT_FIXTURE_DECLARATION'
+ );
+ const scriptFixtureBindings={};
+ for(const record of scriptFixtureRecords){
+  for(const [name,binding] of Object.entries(record.capturedBindings||{})){
+   if(binding&&binding.available===true)scriptFixtureBindings[name]=binding;
+  }
+ }
+ const scriptFixtureBindingCount=Object.keys(scriptFixtureBindings).length;
+ const scriptFixtureCheckpoints=scriptFixtureRecords.slice(-100).map(record=>({
+  sourceLine:record.sourceLine??null,
+  captureId:record.captureId??null,
+  capturedBindings:record.capturedBindings||{},
+  unavailableBindings:record.unavailableBindings||[]
+ }));
+ const fixtureCaptureStatus=scriptFixtureBindingCount>0?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_MISSING';
+ if(fixtureCaptureRequired){
+  const fixtureGate={
+   gate:'standalone-script-runtime-fixture-capture',
+   status:scriptFixtureBindingCount>0?'PASS':'FAIL',
+   expected:{minimumCapturedFixtureBindings:1,phase:'SCRIPT_FIXTURE_DECLARATION'},
+   actual:{captureRecords:scriptFixtureRecords.length,capturedBindings:scriptFixtureBindingCount}
+  };
+  d.appendRecord('GATE_RESULT',fixtureGate);
+  gateEvidence.push(fixtureGate);
+ }
+ if(fixtureCaptureRequired&&scriptFixtureBindingCount===0){
+  const captureError={name:'FixtureCaptureMissingError',message:'Standalone test script completed without a correlated runtime fixture snapshot.'};
+  d.appendRecord('RUN_FIXTURE_CAPTURE_FAIL',{
+   testId:process.env.DA_TEST_CASE_ID,testName:standaloneTargetName,testFile:standaloneTargetFile,
+   expected:{minimumCapturedFixtureBindings:1,phase:'SCRIPT_FIXTURE_DECLARATION'},
+   actual:{captureRecords:scriptFixtureRecords.length,capturedBindings:scriptFixtureBindingCount},
+   error:captureError
+  });
+  if(finalCode===0)finalCode=1;
+ }
+ const status=finalCode===0?'PASS':'FAIL';
  const failedGates=gateEvidence.filter(record=>record.status==='FAIL');
- d.appendRecord('RUN_FINISH',{runId,command:label,status,expected:{exitCode:0,junitCases:junit?'> 0':'not-required',failedGates:0},actual:{exitCode:finalCode,originalExitCode:code,signal,junitDiagnosticError:junitError?d.serializeError(junitError):null,assertionGateCount:gateEvidence.length,failedGateCount:failedGates.length},
- intermediateGateResults:gateEvidence.slice(-500),durationMs:Date.now()-started,stdoutTail:outTail,stderrTail:errTail,spawnError:spawnError?d.serializeError(spawnError):null,diagnosticFile:outputFile});
- process.exitCode=finalCode===null?1:finalCode;});
+ const childRuntime=diagnosticRecords.find(record=>record.event==='BUN_RUNTIME_START')?.runtime||
+  diagnosticRecords.find(record=>record.event==='RUN_START')?.initialState||null;
+ const runInitialState={
+  ...d.runtimeSnapshot(),
+  ...(childRuntime?{childRuntime}:{}),
+  captureSource:'standalone-script-runtime-fixture',
+  fixtureBindings:scriptFixtureBindings,
+  fixtureBindingCheckpoints:scriptFixtureCheckpoints,
+  fixtureBindingCheckpointsOmitted:Math.max(0,scriptFixtureRecords.length-scriptFixtureCheckpoints.length),
+  fixtureStateCapture:{
+   status:fixtureCaptureStatus,
+   runtimeValuesCaptured:scriptFixtureBindingCount>0,
+   capturedBindingCount:scriptFixtureBindingCount,
+   capturePointCount:scriptFixtureRecords.length,
+   capturePhase:'SCRIPT_FIXTURE_DECLARATION'
+  }
+ };
+ const runInputData={
+  cwd:process.cwd(),command:[executable,...safeArgs(finalArgs)].join(' '),
+  arguments:safeArgs(args),argumentCount:args.length,
+  fixtureBindings:scriptFixtureBindings,
+  fixtureBindingCheckpoints:scriptFixtureCheckpoints,
+  fixtureBindingCheckpointsOmitted:Math.max(0,scriptFixtureRecords.length-scriptFixtureCheckpoints.length),
+  fixtureStateCapture:{status:fixtureCaptureStatus,capturedBindingCount:scriptFixtureBindingCount,capturePointCount:scriptFixtureRecords.length}
+ };
+ d.appendRecord('RUN_FINISH',{
+  runId,command:label,status,
+  expected:{exitCode:0,junitCases:junit?'> 0':'not-required',failedGates:0,...(fixtureCaptureRequired?{minimumRuntimeFixtureBindings:1}:{})},
+  actual:{
+   exitCode:finalCode,originalExitCode:code,signal,
+   junitDiagnosticError:junitError?d.serializeError(junitError):null,
+   assertionGateCount:gateEvidence.length,failedGateCount:failedGates.length,
+   ...(fixtureCaptureRequired?{fixtureCaptureStatus,scriptFixtureBindingCount,scriptFixtureCapturePoints:scriptFixtureRecords.length}:{})
+  },
+  ...(fixtureCaptureRequired?{
+   initialState:runInitialState,
+   inputData:runInputData,
+   scenarioContextCompleteness:{
+    initialState:scriptFixtureBindingCount>0?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_MISSING',
+    inputData:scriptFixtureBindingCount>0?'RUNTIME_FIXTURE_VALUES_CAPTURED':'RUNTIME_FIXTURE_VALUES_MISSING',
+    intermediateGateResults:gateEvidence.length?'CAPTURED':'NO_ASSERTION_GATES',
+    expectedActual:'COMMAND_EXIT_AND_GATE_SUMMARY',
+    domainFixtureValues:scriptFixtureBindingCount>0?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_MISSING'
+   }
+  }:{}),
+  intermediateGateResults:gateEvidence.slice(-500),
+  durationMs:Date.now()-started,stdoutTail:outTail,stderrTail:errTail,
+  spawnError:spawnError?d.serializeError(spawnError):null,diagnosticFile:outputFile
+ });
+

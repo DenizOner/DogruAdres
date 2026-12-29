@@ -205,14 +205,16 @@ export function countDeclaredSetupHookCalls(maskedSource) {
   return count;
 }
 
-export function assessSourceTransformPreview(path, source, registrationCount, classification) {
-  const count = Math.max(0, Number(registrationCount) || 0);
+export function assessSourceTransformPreview(path, source, registrationCount, classification, adapterContracts = {}) {
   const adapter = String(classification?.adapter || '');
+  const standaloneScript = adapter === 'bun-standalone-script-context-and-assertion-gates';
+  const count = Math.max(0, Number(registrationCount) || 0) || (standaloneScript ? 1 : 0);
   const modules = executableModuleSpecifiers(source);
   const usesVitest = adapter.includes('vitest') || modules.includes('vitest') || modules.some(value => /(?:^|\/)vitest-test\.mjs$/i.test(value));
   const apiJestPath = path.startsWith('packages/api/');
   const jestExtensionSupported = /\.[jt]s$/i.test(path);
   const pipelineAvailable = !usesVitest && (
+    (standaloneScript && adapterContracts.standaloneFixtureCapture === true) ||
     adapter.startsWith('node-shared') ||
     adapter.startsWith('node-preload') ||
     adapter.startsWith('bun-shared') ||
@@ -230,18 +232,24 @@ export function assessSourceTransformPreview(path, source, registrationCount, cl
     /(?:^|\.)before(?:Each|All)(?:\.|$)/.test(String(hook.name || ''))
   ).length;
 
-  let preview = { changed: false, callbacks: 0, hookCaptures: 0, localCaptures: 0 };
+  let preview = { changed: false, callbacks: 0, hookCaptures: 0, localCaptures: 0, scriptFixtureCaptures: 0 };
   let transformError = null;
   if (count > 0) {
     try {
-      preview = instrumentTestSource(source, path);
+      preview = instrumentTestSource(source, path, { standaloneScript });
     } catch (error) {
       transformError = String(error?.message || error).slice(0, 600);
     }
   }
   const previewCallbacks = Math.min(count, Math.max(0, Number(preview.callbacks) || 0));
-  const coveredCallbacks = pipelineAvailable ? previewCallbacks : 0;
-  const unresolvedCallbacks = Math.max(count - coveredCallbacks, count > 0 ? Math.abs(Number(preview.callbacks || 0) - count) : 0);
+  const scriptFixturePreviewCovered = standaloneScript &&
+    pipelineAvailable && preview.changed && Number(preview.scriptFixtureCaptures || 0) > 0;
+  const coveredCallbacks = standaloneScript
+    ? (scriptFixturePreviewCovered ? 1 : 0)
+    : (pipelineAvailable ? previewCallbacks : 0);
+  const unresolvedCallbacks = Math.max(0, count - coveredCallbacks,
+    standaloneScript ? (scriptFixturePreviewCovered ? 0 : 1) :
+      (count > 0 ? Math.abs(Number(preview.callbacks || 0) - count) : 0));
 
   // Each detected beforeEach/beforeAll receives at least one fixture snapshot
   // insertion. An unrecognized alias/reference is intentionally left unresolved.
@@ -255,14 +263,22 @@ export function assessSourceTransformPreview(path, source, registrationCount, cl
     Math.abs(declaredSetupHooks - detectedSetupHooks),
     Math.abs(detectedLifecycleHooks - runtimeHookCount)
   );
-  const callbackPreviewComplete = unresolvedCallbacks === 0 &&
-    (count === 0 || (pipelineAvailable && preview.callbacks === count && preview.changed));
+  const callbackPreviewComplete = standaloneScript
+    ? scriptFixturePreviewCovered && unresolvedCallbacks === 0
+    : unresolvedCallbacks === 0 &&
+      (count === 0 || (pipelineAvailable && preview.callbacks === count && preview.changed));
   const setupHookPreviewComplete = unresolvedSetupHooks === 0;
   const reasons = [];
   if (usesVitest) reasons.push('VITEST_SOURCE_TRANSFORM_NOT_CONFIGURED');
-  else if (count > 0 && !pipelineAvailable) reasons.push('RUNTIME_TRANSFORM_PIPELINE_NOT_CONFIRMED');
+  else if (count > 0 && !pipelineAvailable) reasons.push(
+    standaloneScript ? 'STANDALONE_SCRIPT_RUNTIME_FIXTURE_CAPTURE_NOT_CONFIRMED' : 'RUNTIME_TRANSFORM_PIPELINE_NOT_CONFIRMED'
+  );
   if (transformError) reasons.push('SOURCE_TRANSFORM_ERROR: ' + transformError);
-  if (count > 0 && preview.callbacks !== count) reasons.push('TEST_CALLBACK_TRANSFORM_COUNT_MISMATCH');
+  if (standaloneScript && Number(preview.scriptFixtureCaptures || 0) === 0) {
+    reasons.push('STANDALONE_SCRIPT_FIXTURE_CAPTURE_INSERTION_MISSING');
+  } else if (!standaloneScript && count > 0 && preview.callbacks !== count) {
+    reasons.push('TEST_CALLBACK_TRANSFORM_COUNT_MISMATCH');
+  }
   if (declaredSetupHooks !== detectedSetupHooks) reasons.push('SETUP_HOOK_CALLBACK_NOT_INLINE_OR_UNSUPPORTED');
   if (declaredSetupHooks > hookCapturePoints) reasons.push('SETUP_HOOK_CAPTURE_INSERTION_MISSING');
 
@@ -289,6 +305,7 @@ export function assessSourceTransformPreview(path, source, registrationCount, cl
       : 100,
     plannedLocalBindingCapturePoints: Math.max(0, Number(preview.localCaptures) || 0),
     plannedHookBindingCapturePoints: Math.max(0, Number(preview.hookCaptures) || 0),
+    plannedScriptFixtureCapturePoints: Math.max(0, Number(preview.scriptFixtureCaptures) || 0),
     sourceTransformPreviewReasons: reasons
   };
 }
@@ -297,6 +314,8 @@ function detectScenarioReportAdapterContracts(head) {
   const javascript = sourceAt(head, 'quality/testing/diagnostics.cjs');
   const python = sourceAt(head, 'quality/testing/unittest_diagnostics.py');
   const runner = sourceAt(head, 'quality/testing/runner.mjs');
+  const bunPreload = sourceAt(head, 'quality/testing/bun-preload.mjs');
+  const bunLoader = sourceAt(head, 'quality/testing/bun-plugin-loader.mjs');
   const javascriptTerminalReport = javascript.includes('function buildScenarioReport(') &&
     javascript.includes("appendRecord('TEST_SCENARIO_REPORT'") &&
     javascript.includes("event==='RUN_FINISH'");
@@ -313,13 +332,22 @@ function detectScenarioReportAdapterContracts(head) {
     python.includes('report_test_context(');
   const standaloneExplicitContext = runner.includes('d.reportTestContext(scenarioContext,{') &&
     runner.includes('"declarationMode":"ADAPTER_GENERATED_EXPLICIT"');
+  // The standalone route is considered fixture-capable only when its live
+  // loader performs lexical capture, the diagnostics adapter records it, and
+  // the parent runner merges those child-process values into RUN_FINISH.
+  const standaloneFixtureCapture = bunPreload.includes("standaloneScript: process.env.DA_TEST_RUNNER === 'bun:script'") &&
+    bunLoader.includes('scriptFixtureCapturePoints') &&
+    javascript.includes("phase==='SCRIPT_FIXTURE_DECLARATION'") &&
+    runner.includes("record.phase==='SCRIPT_FIXTURE_DECLARATION'") &&
+    runner.includes('RUN_FIXTURE_CAPTURE_FAIL');
   return {
     javascript: javascriptTerminalReport,
     python: pythonTerminalReport,
     standalone: standaloneTerminalReport,
     javascriptExplicitContext,
     pythonExplicitContext,
-    standaloneExplicitContext
+    standaloneExplicitContext,
+    standaloneFixtureCapture
   };
 }
 
@@ -497,7 +525,7 @@ function auditFile(head, path, changed, adapterContracts) {
 
   const blocks = extractJsTestBlocks(source);
   const initialClassification = classifyJavaScript(path, source, blocks);
-  const sourceTransformPreview = assessSourceTransformPreview(path, source, blocks.length, initialClassification);
+  const sourceTransformPreview = assessSourceTransformPreview(path, source, blocks.length, initialClassification, adapterContracts);
   const classification = {
     ...initialClassification,
     ...(initialClassification.grade === 'FULL_AUTO' && !['PREVIEW_COMPLETE', 'NOT_APPLICABLE'].includes(sourceTransformPreview.sourceTransformPreviewStatus)
@@ -626,9 +654,9 @@ function auditFile(head, path, changed, adapterContracts) {
   // at every callback entry and after every supported setup hook. Count only
   // registrations whose exact callback transform has been proven complete;
   // source declarations alone are not runtime fixture-capture evidence.
-  const runtimeFixtureCaptureReadyCases = scriptScenarioSupported
-    ? (classification.grade === 'FULL_AUTO' && adapterContracts.standalone ? 1 : 0)
-    : sourceTransformPreview.sourceTransformPreviewCoveredCases;
+  const runtimeFixtureCaptureReadyCases = sourceTransformPreview.sourceTransformPreviewStatus === 'PREVIEW_COMPLETE'
+    ? sourceTransformPreview.sourceTransformPreviewCoveredCases
+    : 0;
   const runtimeFixtureCaptureUnresolvedCases = Math.max(0, registrations - runtimeFixtureCaptureReadyCases);
   return {
     path, changedInPr: changed, ...classification,

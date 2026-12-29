@@ -520,7 +520,7 @@ function localDeclarations(masked, body) {
     }
     const uniqueNames = [...new Set(names)]
       .filter(name => /^[A-Za-z_$][\w$]*$/.test(name) && !name.startsWith('__daScenario'));
-    if (uniqueNames.length) output.push({ end, names: uniqueNames });
+    if (uniqueNames.length) output.push({ start, end, names: uniqueNames });
     pattern.lastIndex = end;
   }
   return output;

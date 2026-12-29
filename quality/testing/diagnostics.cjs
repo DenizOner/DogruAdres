@@ -1524,8 +1524,8 @@ function appendRecord(event,fields={},options={}){
   const declared=context.declaredContext||{},automatic=context.automaticContext||{};
   const declaredGates=Array.isArray(declared.intermediateGateResults)?declared.intermediateGateResults:[];
   const terminalGates=Array.isArray(fields.intermediateGateResults)?fields.intermediateGateResults:(context.gateResults||[]);
-  const initialState=context.fixtureStateDeclared?declared.initialState:(automatic.initialState??fields.initialState??runtimeSnapshot());
-  const inputData=context.inputDataDeclared?declared.inputData:(automatic.inputData??fields.inputData??{});
+  const initialState=context.fixtureStateDeclared?declared.initialState:(fields.initialState??automatic.initialState??runtimeSnapshot());
+  const inputData=context.inputDataDeclared?declared.inputData:(fields.inputData??automatic.inputData??{});
   fields={...declared,...automatic,...fields,
    testId:context.id,
    testName:fields.testName||context.name,
@@ -2120,6 +2120,32 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
    };
   }
   context.fixtureStateRuntimeCaptured=Object.keys(capturedBindings).length>0||totalHookFixtureCaptures>0;
+ }else if(phase==='SCRIPT_FIXTURE_DECLARATION'){
+  // A standalone acceptance script has no framework callback. Preserve the
+  // actual module-scope values captured after each declaration in its one
+  // command-level scenario, while keeping a bounded chronological trail.
+  const fixtures=initial.fixtureBindings||(initial.fixtureBindings={});
+  Object.assign(fixtures,capturedBindings);
+  context.scriptFixtureCaptureCount=(context.scriptFixtureCaptureCount||0)+1;
+  const capturedBindingCount=Object.keys(fixtures).length;
+  initial.fixtureStateCapture={
+   ...(initial.fixtureStateCapture||context.sourceContext?.fixtureStateCapture||{}),
+   status:capturedBindingCount?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_ATTEMPTED',
+   runtimeValuesCaptured:capturedBindingCount>0,
+   capturedBindingCount,
+   scriptFixtureCapturePoints:context.scriptFixtureCaptureCount,
+   captureSource:'standalone-script-runtime-fixture',
+   lastCaptureSourceLine:metadata.sourceLine
+  };
+  input.fixtureBindings=fixtures;
+  input.scriptFixtureCapturePoints=context.scriptFixtureCaptureCount;
+  context.fixtureStateRuntimeCaptured=capturedBindingCount>0;
+  const checkpoints=initial.fixtureBindingCheckpoints||(initial.fixtureBindingCheckpoints=[]);
+  if(checkpoints.length<100)checkpoints.push({phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,bindings:capturedBindings,unavailableBindings});
+  else initial.fixtureBindingCheckpointsOmitted=(initial.fixtureBindingCheckpointsOmitted||0)+1;
+  const inputCheckpoints=input.fixtureBindingCheckpoints||(input.fixtureBindingCheckpoints=[]);
+  if(inputCheckpoints.length<100)inputCheckpoints.push({phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,bindings:capturedBindings,unavailableBindings});
+  else input.fixtureBindingCheckpointsOmitted=(input.fixtureBindingCheckpointsOmitted||0)+1;
  }else{
   const checkpoints=initial.fixtureBindingCheckpoints||(initial.fixtureBindingCheckpoints=[]);
   if(checkpoints.length<25)checkpoints.push({phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,bindings:capturedBindings,unavailableBindings});

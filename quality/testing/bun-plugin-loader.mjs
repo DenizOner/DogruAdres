@@ -38,7 +38,8 @@ export function createBunTestOnLoadHandler({ readFile, transform, onInstrumented
     onInstrumented?.({
       testFile: sourcePath,
       callbacks: transformed.callbacks,
-      localBindingCheckpoints: transformed.localCaptures
+      localBindingCheckpoints: transformed.localCaptures,
+      scriptFixtureCapturePoints: transformed.scriptFixtureCaptures || 0
     });
     return { contents: transformed.code, loader };
   };
