@@ -81,10 +81,37 @@ const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' &&
   c.user?.type === 'Bot' && c.user?.id === CODEX_REVIEW_BOT_ID
 // Only this exact Codex App identity may author structured audit receipts.
 export const trustedAuditAuthor = c => trusted(c) || bot(c)
-// Codecov's mutable PR summary is a rendering of the required codecov/patch
-// check, not independent human feedback. Its check-run identity and publisher
-// remain bound by ciEvidenceFingerprint; the comment is only presentation.
-const codecovStatusComment = c => c?.user?.type === 'Bot' && c?.user?.login === 'codecov[bot]'
+// Only an actual Codecov patch report creates a conditional coverage
+// obligation. Quota, credits, missing-upload and service-status comments
+// without a measured PR patch result are presentation-only.
+export function parseCodecovPatchReport(comment) {
+  if (comment?.user?.type !== 'Bot' || comment?.user?.login !== 'codecov[bot]') return null
+  const body = String(comment.body ?? '')
+  if (!/##\s*\[?Codecov\]? Report/i.test(body)) return null
+  const match = body.match(/Patch coverage is\s+(?:\x60)?([0-9]+(?:\.[0-9]+)?)%(?:\x60)?\s+with\s+(?:\x60)?([0-9,]+)\s+lines?(?:\x60)?\s+in your changes missing coverage/i)
+  if (!match) return null
+  const patchPercent = Number(match[1])
+  const missingLines = Number(match[2].replace(/,/g, ''))
+  if (!Number.isFinite(patchPercent) || patchPercent < 0 || patchPercent > 100 ||
+      !Number.isSafeInteger(missingLines) || missingLines < 0) return null
+  return { patchPercent, missingLines, meetsTarget: patchPercent >= 100 && missingLines === 0 }
+}
+const codecovStatusComment = c => c?.user?.type === 'Bot' &&
+  c?.user?.login === 'codecov[bot]' && !parseCodecovPatchReport(c)
+export function codecovPatchCoverage(s) {
+  const reports = (s.comments ?? []).map(comment => ({
+    comment, report: parseCodecovPatchReport(comment)
+  })).filter(item => item.report)
+    .sort((a, b) => Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))
+  if (!reports.length) return { present:false, required:false, passed:true, reportCount:0, report:null }
+  const latest = reports[0]
+  return {
+    present:true, required:true, passed:latest.report.meetsTarget,
+    reportCount:reports.length, commentId:latest.comment.id,
+    updatedAt:timestamp(latest.comment), patchPercent:latest.report.patchPercent,
+    missingLines:latest.report.missingLines
+  }
+}
 // Codex quota notices are delivery status only; they contain no review finding.
 // Match the known connector-generated message exactly so all substantive Codex
 // comments and review receipts remain part of the feedback/evidence inventory.
@@ -183,12 +210,15 @@ export function feedbackSourceInventory(s) {
       // Only receipts tied to a genuine published task are excluded from the
       // source digest. Historical legacy receipts that predate this protocol
       // remain source feedback and get an ordinary versioned disposition.
+      const codecovReport = parseCodecovPatchReport(c)
       if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
           taskBoundReceipt || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
-      add(kind, c.id, c, c.state ?? 'COMMENT')
+      add(kind, c.id, c, codecovReport
+        ? (codecovReport.meetsTarget ? 'CODECOV_PATCH_COVERAGE_MET' : 'CODECOV_PATCH_COVERAGE_INCOMPLETE')
+        : (c.state ?? 'COMMENT'))
     }
   }
   for (const [index, t] of s.threads.entries()) {
@@ -1980,6 +2010,8 @@ export function feedbackInventory(s, options = {}) {
       ...(automaticDisposition ? { automaticDisposition } : {}) })
   }
   function isAdverse(c) {
+    const codecovReport = parseCodecovPatchReport(c)
+    if (codecovReport) return !codecovReport.meetsTarget
     // Codex is an optional advisory source, never a required quality actor.
     if (bot(c) && marked(c, CODEX)) return false
     if (c.state === 'CHANGES_REQUESTED') return true
