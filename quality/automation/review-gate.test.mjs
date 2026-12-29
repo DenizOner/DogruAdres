@@ -352,6 +352,38 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     'Review reconciliation must not consume GAP history')
   assert.equal(priorAuditReceiptVersions(s, 'gap').includes(version(firstReview)), false,
     'GAP reconciliation must not consume Review history')
+
+  // Both task instructions point to their own stable report comment ID.
+  const reviewEditTask = buildQualityRequestComment(s, 'review', finalStatus)
+  const gapEditTask = buildQualityRequestComment(s, 'gap', finalStatus)
+  assert.ok(reviewEditTask.includes('PATCHing PR conversation comment #901'))
+  assert.ok(gapEditTask.includes('PATCHing PR conversation comment #902'))
+  assert.equal(gapEditTask.startsWith('@codex'), false,
+    'refreshing the already-published GAP task does not repeat its agent handoff')
+
+  // The one orchestration status comment is only a durable machine-readable
+  // carrier; it stores the two independent report identities and histories.
+  const statusIndex = s.comments.findIndex(comment => comment.id === 900)
+  const priorStatus = s.comments[statusIndex]
+  const priorState = parseQualityStatusComment(priorStatus)
+  const statusUpdatedAt = new Date(Date.now() + 1000).toISOString()
+  const statusWithLedger = {
+    ...priorStatus,
+    body:buildQualityStatusComment({
+      ...priorState, phase:'CI_BLOCKED', updatedAt:statusUpdatedAt
+    }, 'CI is still pending.\\n' + buildQualityLedgerMarker(finalStatus)),
+    updated_at:statusUpdatedAt
+  }
+  s.comments[statusIndex] = statusWithLedger
+  assert.equal(parseQualityStatusComment(statusWithLedger).phase, 'CI_BLOCKED')
+  const persisted = parseQualityRequestComment(statusWithLedger)
+  assert.equal(persisted.activeReceipts.review.commentId, 901)
+  assert.equal(persisted.activeReceipts.gap.commentId, 902)
+  assert.equal(persisted.auditReceipts.length, 2)
+  assert.ok(persisted.auditReceipts.some(receipt =>
+    receipt.stage === 'review' && receipt.version === version(firstReview)))
+  assert.ok(persisted.auditReceipts.some(receipt =>
+    receipt.stage === 'gap' && receipt.version === version(firstGap)))
 })
 
 function sourceSnapshot() {
