@@ -350,6 +350,10 @@ function declarationBindingNames(masked, body, includeAll = false) {
   const pattern = /\b(?:const|let|var)\b/g;
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
     const start = match.index;
+    // Do not insert executable statements into a for-loop declaration header.
+    if (forHeaders.some(([headerStart, headerEnd]) => start >= headerStart && start < headerEnd)) {
+      continue;
+    }
     if (start <= body.start || start >= body.end) continue;
     const patternStart = start + match[0].length;
     const declarationEnd = statementEnd(masked, start, body.end);
@@ -385,8 +389,11 @@ function statementEnd(masked, start, limit) {
       let nextIndex = i + 1;
       while (nextIndex < limit && /\s/.test(masked[nextIndex])) nextIndex++;
       const nextToken = masked.slice(nextIndex, Math.min(limit, nextIndex + 16));
-      // Preserve JavaScript line continuations such as a leading-dot method chain.
+      // Preserve multiline initializers, ternary branches, and arrow expressions.
+      const currentExpression = masked.slice(start, i).trimEnd();
       const nextContinuesExpression =
+        nextToken.startsWith(':') ||
+        currentExpression.endsWith('=>') ||
         nextToken.startsWith('?.') ||
         ['&&', '||', '??', '**'].some(operator => nextToken.startsWith(operator)) ||
         '.([+-*/%&|?,'.includes(nextToken[0]) ||
@@ -485,7 +492,19 @@ function findTopLevelAssignment(masked, start, end) {
   return -1;
 }
 
+function forLoopHeaderRanges(masked) {
+  const ranges = [];
+  const pattern = /\bfor\s*(?:await\s*)?\(/g;
+  for (const match of masked.matchAll(pattern)) {
+    const open = masked.indexOf('(', match.index);
+    const close = findMatching(masked, open, '(', ')');
+    if (close > open) ranges.push([open + 1, close]);
+  }
+  return ranges;
+}
+
 function localDeclarations(masked, body) {
+  const forHeaders = forLoopHeaderRanges(masked);
   const output = [];
   const pattern = /\b(?:const|let|var)\b/g;
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
@@ -646,7 +665,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
     }
     if (/^before(?:Each|All)$/.test(String(hook.name).split('.').at(-1))) {
       insertions.push({
-        offset: hook.body.end - 1,
+        offset: hook.body.end,
         code: captureCall([...new Set([...outer, ...metadata.callbackParameterNames, ...localNames])], metadata, 'HOOK_EXIT', locals.length)
       });
       hookCaptures++;

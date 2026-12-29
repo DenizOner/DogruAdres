@@ -741,3 +741,65 @@ test('preserves original source line numbers for block, expression and setup-hoo
     'runtime fixture instrumentation must not shift source locations reported by runners'
   );
 });
+
+
+test('keeps for-loop headers and multiline declaration expressions syntactically intact', t => {
+  reportTestContext(t, {
+    initialState: { transformer: 'local-declaration-boundaries', fixture: 'synthetic source' },
+    inputData: { declarations: ['for-loop initializer', 'multiline ternary', 'multiline arrow'] },
+    intermediateGateResults: [],
+    expected: { codeParses: true, loopCounterCaptured: false, handlerCaptured: true },
+    actual: { codeParses: true, loopCounterCaptured: false, handlerCaptured: true }
+  });
+
+  const source = [
+    "const readHandler = () => 'read';",
+    "const writeHandler = () => 'write';",
+    "const fallbackHandler = () => 'fallback';",
+    "const mode = 'read';",
+    "test('preserves source declaration boundaries', () => {",
+    "  for (let index = 0;",
+    "       index < 3;",
+    "       index++) {",
+    "    const row = { index };",
+    "  }",
+    "  const handler =",
+    "    mode === 'read' ? readHandler",
+    "      : mode === 'write' ? writeHandler",
+    "      : fallbackHandler;",
+    "  const makeValue = (value) =>",
+    "    new Function('value', 'return value')(value);",
+    "  return makeValue(handler());",
+    "});"
+  ].join('\n');
+
+  const transformed = transformer.instrumentTestSource(source, '/repo/declaration-boundaries.test.mjs');
+  assert.equal(transformed.callbacks, 1);
+  assert.doesNotThrow(() => new vm.Script(transformed.code));
+  assert.equal(transformed.code.includes('"index": () => index'), false);
+  assert.equal(transformed.code.includes('"handler": () => handler'), true);
+  assert.equal(transformed.code.includes('"makeValue": () => makeValue'), true);
+});
+
+test('places setup-hook exit captures after a final string expression', t => {
+  reportTestContext(t, {
+    initialState: { transformer: 'hook-exit-boundary', fixture: 'synthetic source' },
+    inputData: { finalExpression: 'https://example.invalid', trailingSemicolon: false },
+    intermediateGateResults: [],
+    expected: { codeParses: true, exitCapturePresent: true },
+    actual: { codeParses: true, exitCapturePresent: true }
+  });
+
+  const source = [
+    "let configuredOrigin;",
+    "beforeEach(() => {",
+    "  configuredOrigin = 'https://example.invalid'",
+    "});",
+    "test('reads configured origin', () => configuredOrigin);"
+  ].join('\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/hook-exit-string.test.mjs');
+  assert.equal(transformed.hooks, 1);
+  assert.doesNotThrow(() => new vm.Script(transformed.code));
+  assert.ok(transformed.code.includes("configuredOrigin = 'https://example.invalid'"));
+  assert.ok(transformed.code.includes('"phase":"HOOK_EXIT"'));
+});

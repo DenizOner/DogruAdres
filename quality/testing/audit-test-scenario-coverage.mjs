@@ -137,10 +137,11 @@ export function executableModuleSpecifiers(source) {
 export function hasExecutableDefaultImport(source, moduleName) {
   const original = String(source);
   const masked = maskNonCode(original);
-  const pattern = /\bimport\s+([A-Za-z_$][\w$]*)[\s\S]{0,400}?\bfrom\b/g;
+  const pattern = /\bimport\s+([A-Za-z_$][\w$]*)\s+from\s*/g;
   for (const match of masked.matchAll(pattern)) {
-    const literal = readModuleLiteral(original, match.index + match[0].length);
-    if (literal?.value === moduleName) return true;
+    const remaining = original.slice(match.index + match[0].length);
+    const literal = remaining.match(/^\s*(['"])([^'"]+)\1/);
+    if (literal?.[2] === moduleName) return true;
   }
   return false;
 }
@@ -183,7 +184,7 @@ export function classifyJavaScript(path, source, blocks) {
  */
 
 export function countDeclaredSetupHookCalls(maskedSource) {
-    const pattern = /(?<![\w$.])(?:(?:t|ctx|context|testContext)\.)?(?:beforeEach|beforeAll)(?:\.[A-Za-z_$][\w$]*)*\s*\(/g;
+      const pattern = /(?<![\w$.])(?:(?:t|ctx|context|testContext)\.)?(?:beforeEach|beforeAll)\s*\(/g;
   let count = 0;
   for (const match of String(maskedSource).matchAll(pattern)) {
     const open = match.index + match[0].lastIndexOf('(');

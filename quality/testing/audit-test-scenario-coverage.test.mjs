@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, reportTestContext } from './node-test.mjs';
-import { summarize, assessSourceTransformPreview, executableModuleSpecifiers, classifyJavaScript, hasExecutableDefaultImport } from './audit-test-scenario-coverage.mjs';
+import { summarize, assessSourceTransformPreview, executableModuleSpecifiers, classifyJavaScript, hasExecutableDefaultImport, countDeclaredSetupHookCalls } from './audit-test-scenario-coverage.mjs';
 
 test('repository audit summary reports source-only missing explicit scenario contexts', t => {
   reportTestContext(t, {
@@ -238,4 +238,28 @@ test('default node:test import keeps its dedicated preload classification', t =>
   assert.equal(hasExecutableDefaultImport(source, 'node:test'), true);
   assert.equal(classifyJavaScript('quality/default-import.test.mjs', source, [{title:'case'}]).adapter,
     'node-preload-default-import-rewrite-and-assertion-adapter');
+});
+
+
+test('setup-hook audit count ignores non-hook members named callback', t => {
+  const source = [
+    "beforeEach(() => { fixture = true; });",
+    "beforeAll.callback();",
+    "beforeEach.callback();",
+    "const sandbox = { beforeEach(callback) { hooks.push(callback); } };"
+  ].join('\n');
+  const count = countDeclaredSetupHookCalls(source);
+  reportTestContext(t, {
+    initialState: { audit: 'setup-hook-registration-count', fixture: 'synthetic source' },
+    inputData: { realHookRegistrations: 1, unrelatedMemberCalls: 2, mockMethods: 1 },
+    intermediateGateResults: [{
+      gate: 'hook-registration-count',
+      expected: 1,
+      actual: count,
+      status: count === 1 ? 'PASS' : 'FAIL'
+    }],
+    expected: { setupHookRegistrations: 1 },
+    actual: { setupHookRegistrations: count }
+  });
+  assert.equal(count, 1);
 });
