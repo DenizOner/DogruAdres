@@ -708,6 +708,51 @@ test('orchestration request and single status receipts are authenticated and exa
     'the actual production hand-off comment cannot self-invalidate the feedback digest')
 })
 
+test('direct REVIEW PASS to GAP handoff preserves the live Review receipt without an intermediate status edit', t => {
+  reportTestContext(t, {
+    initialState:{ stage:'WAITING_FOR_REVIEW', reviewLedger:{ review:null, gap:null } },
+    inputData:{ event:'Codex posts its first Review PASS; same orchestrator run writes learning and publishes GAP task' },
+    intermediateGateResults:['Review report parses for exact request','learning checkpoint is generated'],
+    expected:{ activeReviewReceipt:'preserved', gapRequest:'published', secondStatusEditNotRequired:true },
+    actual:{ status:'RUNNING' }
+  })
+  const s = sourceSnapshot()
+  const now = new Date().toISOString()
+  const state = { schema:'DA-PR-QUALITY-STATE-v1', pr:1, head, base,
+    phase:'WAITING_FOR_REVIEW', updatedAt:now }
+  const reviewTask = buildQualityRequestComment(s, 'review')
+  const reviewStatus = {
+    id:950, body:buildQualityStatusComment(state, reviewTask),
+    created_at:now, updated_at:now,
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
+    author_association:'NONE'
+  }
+  s.comments.push(reviewStatus)
+  const reviewRequest = parseQualityRequestComment(reviewStatus)
+  assert.ok(reviewRequest)
+  assert.equal(reviewRequest.activeReceipts.review, null)
+  const report = review({}, 951, afterRequest(s, 'review', reviewRequest.requestKey))
+  s.comments.push(report)
+  // This is the actual fast path: do not call buildQualityRequestComment for
+  // Review again after its report arrives; the same run immediately requests GAP.
+  const gapTask = buildQualityRequestComment(s, 'gap', reviewRequest)
+  assert.ok(gapTask.startsWith('@codex\\n'))
+  const gapState = { ...state, phase:'WAITING_FOR_GAP', updatedAt:afterRequest(s, 'gap', qualityRequestKey(s, 'gap')) }
+  const gapStatus = { ...reviewStatus, body:buildQualityStatusComment(gapState, gapTask),
+    updated_at:gapState.updatedAt }
+  s.comments[s.comments.findIndex(comment => comment.id === reviewStatus.id)] = gapStatus
+
+  const gapRequest = parseQualityRequestComment(gapStatus)
+  assert.ok(gapRequest)
+  assert.equal(gapRequest.stage, 'gap')
+  assert.equal(gapRequest.activeReceipts.review?.commentId, report.id)
+  assert.equal(gapRequest.activeReceipts.review?.version, version(report))
+  assert.equal(activeQualityRequest(s, 'review')?.requestKey, reviewRequest.requestKey,
+    'Review stays verifiable after the one status comment advances directly to GAP')
+  assert.equal(activeQualityRequest(s, 'gap')?.requestKey, gapRequest.requestKey)
+  assert.equal(auditLedgerForSnapshot(s).activeReceipts.review?.commentId, report.id)
+})
+
 test('request retries are bounded; audit receipts do not mutate feedback, but provider findings do', (t) => {
   reportTestContext(t, {
     initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
