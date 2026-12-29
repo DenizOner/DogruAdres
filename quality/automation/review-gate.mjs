@@ -732,7 +732,7 @@ export function activeQualityRequest(s, stage) {
       report.feedbackVersion === sourceVersion &&
       (stage !== 'review' || report.reviewFingerprint === reviewDiffFingerprint(s)) &&
       (stage !== 'gap' || (report.ciEvidenceFingerprint === ciEvidenceFingerprint(s.ci) &&
-        report.learning_checkpoint_version === (currentFinalLearningCheckpoint(s)?.version ?? 'NONE'))) {
+        report.learning_checkpoint_version === (currentFinalLearningCheckpoint(s)?.version ?? 'NONE')))) {
     return {
       schema:QUALITY_REQUEST_SCHEMA, stage, pr:s.pr, head:s.head, base:s.base,
       requestKey:active.requestKey, reportCommentId:active.commentId,
