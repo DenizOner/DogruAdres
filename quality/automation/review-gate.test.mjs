@@ -201,6 +201,15 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
   })
   assert.equal(feedbackSourceInventory(superseded).items.some(x => x.key === 'conversation:502'), false,
     'a stale Codecov report no longer appears as current source feedback after a newer quota status')
+  const olderHeadReport = { ...deficient, created_at:early, updated_at:early }
+  const newerHeadWithoutCodecov = {
+    ...base, head:'c'.repeat(40), headCommittedAt:done, comments:[olderHeadReport]
+  }
+  assert.deepEqual(codecovPatchCoverage(newerHeadWithoutCodecov), {
+    present:false, required:false, passed:true, reportCount:1, report:null, staleReportCount:1
+  })
+  assert.equal(feedbackSourceInventory(newerHeadWithoutCodecov).items.some(x => x.key === 'conversation:502'), false,
+    'a measured report older than the exact current HEAD cannot block the new commit')
   const deficientSnapshot = { ...base, comments:[deficient] }
   const item = feedbackSourceInventory(deficientSnapshot).items.find(x => x.key === 'conversation:502')
   assert.equal(item.state, 'CODECOV_PATCH_COVERAGE_INCOMPLETE')
@@ -317,7 +326,7 @@ test('one status comment carries edited report history without creating duplicat
 })
 
 function sourceSnapshot() {
-  return { pr:1, head, base, main:base, baseRef:'main', behind:0, state:'OPEN', reviewDecision:'', draft:false,
+  return { pr:1, head, base, main:base, headCommittedAt:early, baseRef:'main', behind:0, state:'OPEN', reviewDecision:'', draft:false,
     mergeable:'MERGEABLE', reviews:[], threads:[], inline:[], submitted:[], comments:[], timeline:[],
     reactions:[], ci:ciFixture(), createdAt:early, author:user.login, body:'Scope', prFiles:[] }
 }
