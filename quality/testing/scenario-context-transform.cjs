@@ -535,17 +535,18 @@ function captureCall(names, metadata, phase, index) {
   return ';globalThis.__DA_TEST_DIAGNOSTICS__?.captureScenarioBindings(' + details + ',{' + getters + '});';
 }
 
-function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
+function instrumentTestSource(sourceText, testFile = 'unknown.test.js', options = {}) {
   const source = String(sourceText);
   if (!/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(testFile)) {
-    return { code: source, changed: false, callbacks: 0, hooks: 0, localCaptures: 0, hookCaptures: 0 };
+    return { code: source, changed: false, callbacks: 0, hooks: 0, localCaptures: 0, hookCaptures: 0, scriptFixtureCaptures: 0 };
   }
   const masked = maskNonCode(source);
   const calls = findTestCalls(masked, source);
   const suites = findSuiteCalls(masked, source);
   const hooks = findHookCalls(masked, source);
+  const standaloneScript = options?.standaloneScript === true && calls.length === 0 && hooks.length === 0;
   const insertions = [];
-  let localCaptures = 0, hookCaptures = 0;
+  let localCaptures = 0, hookCaptures = 0, scriptFixtureCaptures = 0;
 
   const moduleBindings = declarationBindingNames(masked, { start: -1, end: masked.length }, true);
   const scopeNames = (offset) => {
@@ -672,14 +673,37 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
     }
   }
 
+  if (standaloneScript) {
+    // Standalone acceptance scripts have no test() callback to instrument.
+    // Capture each initialized fixture binding from its active lexical scope.
+    const declarations = localDeclarations(masked, { start: -1, end: masked.length });
+    for (let index = 0; index < declarations.length; index++) {
+      const declaration = declarations[index];
+      const metadata = {
+        testFile: path.resolve(testFile),
+        sourceLine: masked.slice(0, declaration.start).split(String.fromCharCode(10)).length,
+        registrationOffset: declaration.start,
+        suiteScopeIds: ['__standalone_script__'],
+        callbackParameterNames: [],
+        scriptDeclarationIndex: index,
+        captureSource: 'standalone-script-runtime-fixture'
+      };
+      insertions.push({
+        offset: declaration.end,
+        code: captureCall(declaration.names, metadata, 'SCRIPT_FIXTURE_DECLARATION', index)
+      });
+      scriptFixtureCaptures++;
+    }
+  }
+
   if (!insertions.length) {
-    return { code: source, changed: false, callbacks: calls.length, hooks: hooks.length, localCaptures, hookCaptures };
+    return { code: source, changed: false, callbacks: calls.length, hooks: hooks.length, localCaptures, hookCaptures, scriptFixtureCaptures };
   }
   let code = source;
   for (const item of insertions.sort((a, b) => b.offset - a.offset)) {
     code = code.slice(0, item.offset) + item.code + code.slice(item.offset);
   }
-  return { code, changed: true, callbacks: calls.length, hooks: hooks.length, localCaptures, hookCaptures };
+  return { code, changed: true, callbacks: calls.length, hooks: hooks.length, localCaptures, hookCaptures, scriptFixtureCaptures };
 }
 
 module.exports = { instrumentTestSource, maskNonCode, findMatching, findTestCalls, findHookCalls, findSuiteCalls };
