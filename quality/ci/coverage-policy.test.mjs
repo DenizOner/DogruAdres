@@ -37,13 +37,17 @@ test("coverage policy has no second required-check list and points at the canoni
   assert.ok(!catalog.branchRulesetRequiredContexts.some(x => x.context === "codecov/patch"))
 })
 
-test("canonical policy rejects lower targets or blocking/missing-report Codecov status", (t) => {
-  reportTestContext(t, { initialState: { policy: "canonical coverage policy" }, inputData: { mutations: ["target: 99%", "if_not_found: failure", "informational: false"] }, intermediateGateResults: [], expected: { allWeakeningMutationsRejected: true }, actual: { allWeakeningMutationsRejected: true } });
+test("canonical policy rejects weaker advisory targets and patch-status behavior", (t) => {
+  reportTestContext(t, { initialState: { policy: "canonical coverage policy" }, inputData: { mutations: ["target: 99%", "if_not_found: failure", "patch informational: false"] }, intermediateGateResults: [], expected: { allWeakeningMutationsRejected: true }, actual: { allWeakeningMutationsRejected: true } });
   const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8")
-  const weakened = yaml.replace("target: 100%", "target: 99%")
-    .replace("if_not_found: success", "if_not_found: failure")
-    .replace("informational: true", "informational: false")
-  assert.ok(validateCodecovPolicy(weakened).length >= 3)
+  const weakened = yaml.replace(
+    "        target: 100%\n        threshold: 0%\n        if_not_found: success\n        informational: true\n        # Only LCOV",
+    "        target: 99%\n        threshold: 0%\n        if_not_found: failure\n        informational: false\n        # Only LCOV",
+  )
+  const errors = validateCodecovPolicy(weakened)
+  assert.ok(errors.some(entry => entry.includes("advisory patch target")))
+  assert.ok(errors.some(entry => entry.includes("missing optional HEAD report behavior")))
+  assert.ok(errors.some(entry => entry.includes("advisory patch status")))
 })
 
 test("canonical patch path filters preserve LCOV sources and exclude named alternative-evidence families", () => {
@@ -58,11 +62,11 @@ test("canonical patch path filters preserve LCOV sources and exclude named alter
 
 test("Codecov policy reads active YAML keys instead of trusting comments", () => {
   const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8")
-  const weakened = yaml.replace("        target: 100%", "        target: 97%").replace("        if_not_found: failure", "        if_not_found: success") +
+  const weakened = yaml.replace("        target: 100%", "        target: 97%") +
     "\n# target: 100%\n# if_not_found: failure\n# informational: false\n"
   const errors = validateCodecovPolicy(weakened)
-  assert.ok(errors.some((entry) => entry.includes("blocking patch target")))
-  assert.ok(errors.some((entry) => entry.includes("missing HEAD report behavior")))
+  assert.ok(errors.some((entry) => entry.includes("advisory patch target")))
+  assert.equal(errors.length, 1, "commented values must not override the active setting")
 })
 
 test("Codecov policy rejects duplicate top-level configuration mappings", () => {
