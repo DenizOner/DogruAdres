@@ -16,7 +16,7 @@ const request = (stage, requestKey, pr = 955, requestHead = head) => ({
   stage, requestKey, pr, head: requestHead, base
 })
 const baseInput = () => ({
-  pr:955, head, base, closed:false, draft:true, ciSettled:true, ciFailed:false,
+  pr:955, head, base, closed:false, draft:false, ciSettled:true, ciFailed:false,
   ciFailures:[], prerequisiteFailures:[], finalFailures:[], requests:[],
   reviewPass:false, reviewRequestKey:reviewKey, reviewReport:null,
   learningValid:false, gapPass:false, gapRequestKey:gapKey, gapReport:null
@@ -142,6 +142,33 @@ test('GAP findings or invalid receipts pause until code/feedback changes', (t) =
   assert.equal(deriveQualityPlan(input).phase, 'GAP_REPORT_INVALID')
 })
 
+test('a draft PR becomes Ready immediately after source prerequisites and exact-HEAD CI pass', (t) => {
+  reportTestContext(t, {
+    initialState:{ suite:'pr-quality-orchestrator', evaluator:'pure deterministic state machine' },
+    inputData:{ scenario:'Ready is set before independent Review and does not enable auto-merge' },
+    intermediateGateResults:[],
+    expected:{ firstAction:'MARK_READY_FOR_REVIEW', nextAction:'REQUEST_REVIEW', autoMerge:'NOT_ENABLED' },
+    actual:{ status:'RUNNING' }
+  })
+  const input = baseInput()
+  input.draft = true
+  const ready = deriveQualityPlan(input)
+  assert.equal(ready.action, 'MARK_READY_FOR_REVIEW')
+  assert.equal(ready.phase, 'READY_FOR_REVIEW')
+  assert.match(ready.detail, /independent PR Review/)
+  input.draft = false
+  const review = deriveQualityPlan(input)
+  assert.equal(review.action, 'REQUEST_REVIEW')
+  assert.equal(review.phase, 'REVIEW_REQUESTED')
+  assert.equal(review.requestKey, reviewKey)
+  input.requests.push(request('review', reviewKey))
+  assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_REVIEW')
+  input.reviewPass = true
+  input.learningValid = true
+  input.gapPass = false
+  assert.equal(deriveQualityPlan(input).action, 'REQUEST_GAP')
+})
+
 test('GAP PASS advances only after all final gates pass', (t) => {
   reportTestContext(t, {
     initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
@@ -155,8 +182,6 @@ test('GAP PASS advances only after all final gates pass', (t) => {
   input.reviewPass = true
   input.learningValid = true
   input.gapPass = true
-  assert.equal(deriveQualityPlan(input).action, 'MARK_READY')
-  input.draft = false
   assert.equal(deriveQualityPlan(input).action, 'COMPLETE')
 })
 
@@ -190,7 +215,10 @@ test('draft status is operational; it does not prevent Review or GAP from starti
   })
 
   const input = baseInput()
+  input.draft = true
   assert.equal(input.draft, true)
+  assert.equal(deriveQualityPlan(input).action, 'MARK_READY_FOR_REVIEW')
+  input.draft = false
   assert.equal(deriveQualityPlan(input).action, 'REQUEST_REVIEW')
   input.reviewPass = true
   input.learningValid = true
