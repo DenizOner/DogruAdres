@@ -649,6 +649,10 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   assert.equal(reviewStateDiagnostics(malformedReview).valid, true,
     'a later valid report may reconcile a malformed task-bound receipt by exact version: ' +
       JSON.stringify(reviewStateDiagnostics(malformedReview)))
+  assert.equal(feedbackInventory(malformedReview).items.find(item =>
+    item.key === 'conversation:1003')?.automaticDisposition?.status, 'not-a-defect',
+    'a verified exact receipt_version disposition removes the duplicate manual assessment');
+
 
   // A genuine task response may arrive after the branch has advanced. It
   // stays in receipt history and cannot mutate the new HEAD's feedback digest.
@@ -697,6 +701,10 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   malformedGap.comments.push(correctedGap)
   assert.equal(gapStateDiagnostics(malformedGap).valid, true,
     'a later valid GAP report may reconcile a malformed task-bound receipt by exact version')
+  assert.equal(feedbackInventory(malformedGap).items.find(item =>
+    item.key === 'conversation:1005')?.automaticDisposition?.status, 'not-a-defect',
+    'a verified exact GAP receipt_version disposition removes the duplicate manual assessment')
+
 })
 
 test('a pre-task audit comment edited afterward cannot answer a new Review task', () => {
@@ -1883,6 +1891,13 @@ test('legacy or native adverse reports must be reconciled instead of ignored', (
   const activeReviewKey = ensureRequest(s, 'review', 800)
   s.comments.push(reviewFor(s, {}, 8, afterRequest(s, 'review', activeReviewKey)))
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  const legacyReceipt = feedbackInventory(s).items.find(item => item.key === 'conversation:7')
+  assert.equal(legacyReceipt?.automaticDisposition?.status, 'not-a-defect',
+    'a historical v1 receipt predating task markers is source feedback and is automatically adjudicated by the independent v3 report')
+  assert.ok(!evaluateStage(s, 'pre-review', {
+    ...assessmentFor(s), mode:'normal'
+  }).failures.includes('PR-FEEDBACK-COVERAGE'),
+  'the legacy report does not create a separate manual-disposition gate after its versioned source disposition')
   const native = good()
   native.submitted.push({...review({verdict:'BLOCKED'},9,late),submitted_at:late})
   blocked(native,'PR-READY-03')
