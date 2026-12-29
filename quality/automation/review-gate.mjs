@@ -1589,7 +1589,7 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
     // Emit a real Codex mention once per exact request identity. Later status
     // updates retain the task instructions but not the trigger token, avoiding
     // repeated Codex invocations when check_run/reconciliation events arrive.
-    agentHandoffSent: sameRequest ? previousRequest.agentHandoffSent === true : true,
+    agentHandoffSent:true,
     issuedAt: sameRequest ? previousRequest.issuedAt : new Date().toISOString()
   }
   const reviewTask = stage === 'review'
