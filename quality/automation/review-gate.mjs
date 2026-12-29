@@ -575,7 +575,7 @@ export function activeQualityRequest(s, stage) {
       metaItemsMatch && metaBindingsMatch) return {
     ...meta,
     requestCommentId:ledger.requestComment?.id ?? null,
-    requestPublishedAt:meta.issuedAt
+    requestPublishedAt:timestamp(ledger.requestComment) ?? meta.issuedAt
   }
   // After the status comment advances to GAP, retain the independently passed
   // Review identity through its active receipt. A later status edit must not
@@ -594,7 +594,7 @@ export function activeQualityRequest(s, stage) {
     requestKey:active.requestKey, reportCommentId:active.commentId,
     feedbackVersion:report.feedbackVersion, issuedAt:active.updatedAt,
     requestCommentId:ledger.requestComment?.id ?? null,
-    requestPublishedAt:active.updatedAt,
+    requestPublishedAt:timestamp(ledger.requestComment) ?? active.updatedAt,
     activeReceipt:true
   }
 }
