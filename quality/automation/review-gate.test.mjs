@@ -783,6 +783,34 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
   gapSnapshot.comments.push(correctedGap)
   assert.equal(gapStateDiagnostics(gapSnapshot).valid, true,
     'the corrected GAP PASS reconciles the wrong-key receipt by exact comment version')
+
+  const missingKeySnapshot = sourceSnapshot()
+  const missingKeyRequest = ensureRequest(missingKeySnapshot, 'review', 1907)
+  const missingKeyReply = comment([
+    'REVIEW-PROVENANCE-v3', 'target: DenizOner/DogruAdres PR #1',
+    'HEAD_SHA: ' + head, 'base_SHA: ' + base, 'verdict: PASS'
+  ].join('\n'), 1908, afterRequest(missingKeySnapshot, 'review', missingKeyRequest))
+  const missingKeyFeedbackVersion = feedbackSourceInventory(missingKeySnapshot).feedbackVersion
+  missingKeySnapshot.comments.push(missingKeyReply)
+  assert.equal(feedbackSourceInventory(missingKeySnapshot).feedbackVersion, missingKeyFeedbackVersion,
+    'a schema-incomplete task reply remains an audit receipt and does not invalidate the request')
+  assert.equal(currentReviewReport(missingKeySnapshot)?.verdict, 'INVALID',
+    'a post-task report without request_key is visible as INVALID rather than silently ignored')
+  const repairedMissingKey = reviewFor(missingKeySnapshot, {}, 1909,
+    afterRequest(missingKeySnapshot, 'review', missingKeyRequest))
+  const repairedData = parseReviewV3(repairedMissingKey)
+  const repairedDispositions = [
+    ...repairedData.feedbackDispositions,
+    { key:'conversation:1908', receipt_version:version(missingKeyReply),
+      status:'not-a-defect', evidence:'The exact schema-incomplete task receipt was inspected and replaced by this complete v3 report.' }
+  ]
+  repairedMissingKey.body = repairedMissingKey.body.split('\n')
+    .map(line => line.startsWith('feedback_dispositions:')
+      ? 'feedback_dispositions: ' + JSON.stringify(repairedDispositions) : line)
+    .join('\n')
+  missingKeySnapshot.comments.push(repairedMissingKey)
+  assert.equal(reviewStateDiagnostics(missingKeySnapshot).valid, true,
+    'a later valid Review PASS reconciles the schema-incomplete receipt by exact comment version')
 })
 
 test('Codex inline findings remain actionable feedback while status summaries stay out of the source digest', (t) => {

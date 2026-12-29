@@ -130,15 +130,14 @@ const gap4Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v4(?:\r?\n|
 function taskBoundAuditReply(c, s, expectedStage = null) {
   if (!trustedAuditAuthor(c) || !Number.isSafeInteger(c?.id) ||
       !time(timestamp(c)) || !(reportLike(c) || gapLike(c))) return false
-  const lines = String(c.body ?? '').split(/\r?\n/)
-  const keys = lines.filter(line => /^request_key: [a-f0-9]{64}$/.test(line))
-  if (keys.length !== 1) return false
   const stage = reportLike(c) ? 'review' : 'gap'
   if (expectedStage && stage !== expectedStage) return false
-  // A newly created, trusted report-shaped reply after a genuine task is audit
-  // traffic even when its request_key is wrong. The report selector independently
-  // rejects that key as INVALID; excluding it here prevents feedback self-
-  // invalidation. Its exact immutable comment version is reconciled separately.
+  // Any newly created, trusted report-shaped reply after a genuine task is
+  // audit traffic, even when request_key is missing or wrong. The report
+  // selector validates schema and exact request identity independently and
+  // exposes the response as INVALID; this classifier only prevents it from
+  // changing the feedback digest that authenticates that same task. Its exact
+  // immutable comment version is reconciled separately.
   const responseAt = Date.parse(createdTimestamp(c))
   return (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
