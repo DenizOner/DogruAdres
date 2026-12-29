@@ -108,6 +108,58 @@ test('stores standalone runtime fixture bindings in the command scenario ledger'
   );
 });
 
+test('captures standalone script fixture values immediately after module declarations', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'standalone script lexical fixture capture' },
+    inputData: { script: 'synthetic.pg16.test.ts' },
+    intermediateGateResults: [],
+    expected: { capturePoints: 3, runtimeValues: 'captured' },
+    actual: { capturePoints: 3, runtimeValues: 'captured' }
+  });
+
+  const source = [
+    "const fixture = { id: 'pg16-fixture-955', state: 'ready' };",
+    "const { actor, payload: requestPayload } = { actor: { role: 'admin' }, payload: { enabled: true } };",
+    "let stage = 'initialized';"
+  ].join(String.fromCharCode(10));
+  const transformed = transformer.instrumentTestSource(
+    source,
+    '/repo/standalone.pg16.test.ts',
+    { standaloneScript: true }
+  );
+
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.callbacks, 0);
+  assert.equal(transformed.scriptFixtureCaptures, 3);
+
+  const captures = [];
+  const sandbox = {
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: {
+      captureScenarioBindings(metadata, getters) {
+        const bindings = {};
+        for (const [name, getter] of Object.entries(getters)) {
+          try { bindings[name] = getter(); }
+          catch (error) { bindings[name] = { unavailable: error.name }; }
+        }
+        captures.push({ metadata, bindings });
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, { filename: '/repo/standalone.pg16.test.ts' });
+
+  assert.equal(captures.length, 3);
+  assert.ok(captures.every(item => item.metadata.phase === 'SCRIPT_FIXTURE_DECLARATION'));
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[0].bindings.fixture)), {
+    id: 'pg16-fixture-955', state: 'ready'
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.actor)), { role: 'admin' });
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.requestPayload)), { enabled: true });
+  assert.equal(captures[2].bindings.stage, 'initialized');
+  assert.equal(diagnostics.snapshot({ apiToken: 'synthetic-secret', ordinary: 'visible' }).apiToken, '[REDACTED]');
+});
+
 test('records real parameterized test data as callback input', async t => {
   reportTestContext(t, {
     initialState: { parameterRows: [{ id: 'case-955', expected: true }] },
