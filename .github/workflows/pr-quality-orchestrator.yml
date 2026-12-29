@@ -28,7 +28,7 @@ permissions:
   actions: read
 
 # One repository-wide serialization lane prevents task creation/check-run races
-# across issue_comment, status and check_run events. GitHub can retain only one
+# across issue_comment, review and check_run events. GitHub can retain only one
 # pending run per concurrency group; the 15-minute reconciliation sweep recovers
 # coalesced events by re-reading every open main-target PR. Requests/check updates
 # are idempotent, so recovery never creates a second task for the same identity.
