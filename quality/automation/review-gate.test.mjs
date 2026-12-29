@@ -407,14 +407,14 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
   const tampered = {
     ...persisted,
     auditReceipts:persisted.auditReceipts.map((receipt,index) =>
-      index === 0 ? { ...receipt, body:receipt.body + '\\nTampered' } : receipt)
+      index === 0 ? { ...receipt, body:receipt.body + '\nTampered' } : receipt)
   }
   const tamperedStatus = {
     ...statusWithLedger,
     body:buildQualityStatusComment({
       ...parseQualityStatusComment(statusWithLedger),
       updatedAt:new Date(Date.now()+2000).toISOString()
-    }, 'CI is still pending.\\n' + buildQualityLedgerMarker(tampered))
+    }, 'CI is still pending.\n' + buildQualityLedgerMarker(tampered))
   }
   assert.equal(parseQualityRequestComment(tamperedStatus), null,
     'a report body that no longer matches its archived immutable version must be rejected')
