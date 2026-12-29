@@ -180,11 +180,13 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
       event.comment?.user?.login === 'github-actions[bot]' &&
       event.comment?.user?.id === GITHUB_ACTIONS_BOT_ID
     if (hasControlMarker && isAuthenticControlComment) {
-      // Create/edit events from the real automation App are our own status/task
-      // updates and are ignored. A deleted control comment is a recovery signal:
-      // re-evaluate and recreate the missing status/task exactly once.
-      if (event.action !== 'deleted') return []
-      return event.issue?.pull_request ? unique([event.issue.number]) : []
+      // A deleted request/status comment is a recovery signal. An edited task
+      // request is also re-read so a corrupted marker cannot strand the state
+      // machine. Status-comment edits remain presentation-only and are ignored.
+      const isTaskRequest = body.split('\n').some(line => line.startsWith('<!-- da-pr-quality-request:v2 '))
+      if (event.action === 'deleted' || (event.action === 'edited' && isTaskRequest))
+        return event.issue?.pull_request ? unique([event.issue.number]) : []
+      return []
     }
     // Every comment on a PR is a wake-up signal, not an authority grant.
     // The runner re-reads all live feedback and report authorship is verified

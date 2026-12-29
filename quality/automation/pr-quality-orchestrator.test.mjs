@@ -271,6 +271,14 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
     user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',
     body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [955],
     'deleting a genuine control comment triggers one recovery evaluation')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { action:'edited', issue:{number:955,pull_request:{}}, comment:{
+    user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',
+    body:'task\n<!-- da-pr-quality-request:v2 {"x":1} -->' } }, prs), [955],
+    'editing a genuine task request triggers one validation/recovery evaluation')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { action:'edited', issue:{number:955,pull_request:{}}, comment:{
+    user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',
+    body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [],
+    'status-comment edits are presentation-only and do not create self-trigger loops')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
     ...owner,body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [955],
     'a human cannot suppress their own feedback by copying an orchestration marker')
