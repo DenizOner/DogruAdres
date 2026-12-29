@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { test as diagnosticTest, reportTestContext } from '../testing/node-test.mjs'
 import { DeliveryStore } from './delivery-store.mjs'
 import { createAppJwt, createGitHubAppClient } from './github-app-client.mjs'
 import { FINAL_GATE_APP_ID, FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, REPOSITORY,
@@ -81,37 +82,6 @@ test('webhook routing invalidates comments, reviews, threads and PR state change
 test('webhook routing ignores non-PR comments and only exact publisher self-generated gate checks', () => {
   const base = { repository: repoPayload, installation }
   assert.equal(routeWebhook({ event: 'issue_comment', payload: { ...base, action: 'created', issue: { number: 4 } }, appId }).ignored, true)
-
-  const statusControl = routeWebhook({ event:'issue_comment', payload:{
-    ...base, action:'created', issue:{number:17,pull_request:{}},
-    comment:{user:{login:GITHUB_ACTIONS_BOT_LOGIN,type:'Bot',id:GITHUB_ACTIONS_BOT_ID},
-      body:QUALITY_STATUS_MARKER + '\\n<!-- da-pr-quality-state:v1 {} -->'}
-  }, appId })
-  assert.equal(statusControl.ignored,true,'the exact Actions status comment is not feedback')
-
-  const requestMeta = { schema:QUALITY_REQUEST_SCHEMA, stage:'review', pr:17,
-    head:'a'.repeat(40), base:'b'.repeat(40), requestKey:'c'.repeat(64),
-    attempt:1, issuedAt:'2026-12-29T12:00:00.000Z' }
-  const taskControl = routeWebhook({ event:'issue_comment', payload:{
-    ...base, action:'created', issue:{number:17,pull_request:{}},
-    comment:{user:{login:GITHUB_ACTIONS_BOT_LOGIN,type:'Bot',id:GITHUB_ACTIONS_BOT_ID},
-      body:'@codex review\\n' + QUALITY_REQUEST_MARKER + JSON.stringify(requestMeta) + ' -->'}
-  }, appId })
-  assert.equal(taskControl.ignored,true,'the exact task request comment is not feedback')
-
-  const humanMarkerCopy = routeWebhook({ event:'issue_comment', payload:{
-    ...base, action:'created', issue:{number:17,pull_request:{}},
-    comment:{user:{login:'deniz',type:'User',id:1},body:QUALITY_STATUS_MARKER}
-  }, appId })
-  assert.equal(humanMarkerCopy.ignored,false,'a human cannot suppress feedback by copying a marker')
-  assert.deepEqual(humanMarkerCopy.prNumbers,[17])
-
-  const otherBotMarkerCopy = routeWebhook({ event:'issue_comment', payload:{
-    ...base, action:'created', issue:{number:17,pull_request:{}},
-    comment:{user:{login:'other-app[bot]',type:'Bot',id:1234},
-      body:QUALITY_REQUEST_MARKER + JSON.stringify(requestMeta) + ' -->'}
-  }, appId })
-  assert.equal(otherBotMarkerCopy.ignored,false,'another App cannot impersonate the Actions control writer')
 
   const ownFreshness = routeWebhook({ event: 'check_run', payload: {
     ...base, action: 'created', check_run: { name: FRESHNESS_CONTEXT, app: { id: appId }, head_sha: shaA }
@@ -1418,4 +1388,42 @@ test('HTTP webhook endpoint rejects invalid signatures and durably enqueues befo
   assert.equal(serviceCalls, 1, 'the durable delivery must reach the invalidation service; errors: ' + JSON.stringify(serviceErrors))
   assert.equal(invalidated, true, 'the pending invalidation must finish before HTTP 202 is returned')
   assert.equal((await good.json()).invalidated, true)
+})
+
+diagnosticTest('PR Gate App ignores only genuine orchestrator status/task comments', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-gate-app', evaluator:'webhook routing control-comment trust boundary', externalServices:false },
+    inputData: { scenario:'exact GitHub Actions control comments must not invalidate freshness; copied markers from humans or other bots remain feedback' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS' },
+    actual: { status:'RUNNING' }
+  })
+  const base = { repository:repoPayload, installation }
+  const requestMeta = { schema:QUALITY_REQUEST_SCHEMA, stage:'review', pr:17,
+    head:'a'.repeat(40), base:'b'.repeat(40), requestKey:'c'.repeat(64),
+    attempt:1, issuedAt:'2026-12-29T12:00:00.000Z' }
+  const genuineUser = { login:GITHUB_ACTIONS_BOT_LOGIN, type:'Bot', id:GITHUB_ACTIONS_BOT_ID }
+  const statusControl = routeWebhook({ event:'issue_comment', payload:{
+    ...base, action:'created', issue:{number:17,pull_request:{}},
+    comment:{user:genuineUser,body:QUALITY_STATUS_MARKER + '\n<!-- da-pr-quality-state:v1 {} -->'}
+  }, appId })
+  assert.equal(statusControl.ignored,true)
+  const taskControl = routeWebhook({ event:'issue_comment', payload:{
+    ...base, action:'created', issue:{number:17,pull_request:{}},
+    comment:{user:genuineUser,body:'@codex review\n' + QUALITY_REQUEST_MARKER + JSON.stringify(requestMeta) + ' -->'}
+  }, appId })
+  assert.equal(taskControl.ignored,true)
+  const humanCopy = routeWebhook({ event:'issue_comment', payload:{
+    ...base, action:'created', issue:{number:17,pull_request:{}},
+    comment:{user:{login:'deniz',type:'User',id:1},body:QUALITY_STATUS_MARKER}
+  }, appId })
+  assert.equal(humanCopy.ignored,false)
+  assert.deepEqual(humanCopy.prNumbers,[17])
+  const foreignBotCopy = routeWebhook({ event:'issue_comment', payload:{
+    ...base, action:'created', issue:{number:17,pull_request:{}},
+    comment:{user:{login:'other-app[bot]',type:'Bot',id:1234},
+      body:QUALITY_REQUEST_MARKER + JSON.stringify(requestMeta) + ' -->'}
+  }, appId })
+  assert.equal(foreignBotCopy.ignored,false)
+  assert.deepEqual(foreignBotCopy.prNumbers,[17])
 })
