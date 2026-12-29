@@ -6,7 +6,8 @@ import {
   currentFinalLearningCheckpoint, qualityAssessmentFromAuditReports,
   reviewStateDiagnostics, gapStateDiagnostics, feedbackInventory,
   evaluate, evaluateStage, ciSettled, analysisContext,
-  PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID, PR_QUALITY_ORCHESTRATOR_CONTEXT
+  PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID, PR_QUALITY_ORCHESTRATOR_CONTEXT,
+  codecovPatchCoverage
 } from './review-gate.mjs'
 import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext, reconcilePullRequests,
@@ -82,6 +83,10 @@ function derive(snapshot) {
   })
   const failures = currentCiFailures(snapshot.ci, snapshot.head)
   const settled = ciSettled(snapshot.ci)
+  const codecov = codecovPatchCoverage(snapshot)
+  const prerequisiteFailures = [...preflight.failures]
+  if (codecov.present && !codecov.passed)
+    prerequisiteFailures.push('CODECOV_PATCH_COVERAGE_INCOMPLETE')
   let finalFailures = []
   if (reviewDiagnostics.valid && gapDiagnostics.valid && checkpoint) {
     const assessment = qualityAssessmentFromAuditReports(snapshot)
@@ -97,7 +102,8 @@ function derive(snapshot) {
       ciSettled: settled,
       ciFailed: failures.length > 0,
       ciFailures: failures,
-      prerequisiteFailures: preflight.failures,
+      prerequisiteFailures: [...new Set(prerequisiteFailures)],
+      codecov,
       finalFailures,
       reviewPass: reviewDiagnostics.valid,
       reviewRequestKey: qualityRequestKey(snapshot, 'review'),
@@ -230,6 +236,11 @@ function statusDetail(snapshot, plan, derived) {
       (plan.blockers?.length ? 'BLOCKED' : 'PENDING')]
   ]
   const rows = timeline.map(([name, result]) => '- ' + name + ': **' + result + '**')
+  const codecovLine = derived.input.codecov?.present
+    ? '- Actual Codecov patch report: **' + (derived.input.codecov.passed ? 'PASS' : 'BLOCKED') +
+      '** — ' + derived.input.codecov.patchPercent + '%; ' + derived.input.codecov.missingLines +
+      ' missing changed lines (report #' + derived.input.codecov.commentId + ').'
+    : '- Codecov patch report: **NOT PRESENT / ADVISORY** — no measured PR report; provider status, quota or credits messages do not block.'
   return [
     '## PR Quality Process',
     '',
@@ -239,6 +250,7 @@ function statusDetail(snapshot, plan, derived) {
     '',
     '### Timeline',
     ...rows,
+    codecovLine,
     '',
     '### Next action',
     plan.detail ?? 'No further action is currently required.',
