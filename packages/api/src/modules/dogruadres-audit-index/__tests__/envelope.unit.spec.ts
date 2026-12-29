@@ -16,6 +16,12 @@ export const source = () => ({
   occurred_at: new Date("2026-10-18T00:00:00.000Z"), deleted_at: null,
 })
 
+type DiagnosticScenarioDetails = Record<string, unknown>;
+const reportTestContext = (details: DiagnosticScenarioDetails): void => {
+  const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+};
 describe("Audit Index version 1 validation and redaction", () => {
   it("preserves canonical source identity and normalizes a Date timestamp", () => {
     const e = projectFoundationAuditEvent(source())
@@ -47,7 +53,23 @@ describe("Audit Index version 1 validation and redaction", () => {
     expect(() => validateAuditIndexEnvelope({ ...e, occurred_at: "2026-10-18T02:00:00+02:00" })).toThrow()
   })
   it("does not reveal rejected input in validation errors", () => {
-    expect(() => validateAuditIndexEnvelope({ token: "do-not-echo-this" })).toThrow(/^INVALID_AUDIT_INDEX_ENVELOPE$/)
+    const diagnosticInputLabel = "synthetic-rejected-envelope"
+    const rejectedEnvelope = { token: "do-not-echo-this" }
+    let observedErrorMessage: string | null = null
+    try { validateAuditIndexEnvelope(rejectedEnvelope) }
+    catch (error) { observedErrorMessage = error instanceof Error ? error.message : String(error) }
+    reportTestContext({
+      scenario: { name: "Audit envelope validation does not disclose rejected input", contract: "privacy-safe validation error" },
+      initialState: { validationMustFailClosed: true, rejectedInputMustNotBeEchoed: true },
+      inputData: { diagnosticInputLabel, rejectedEnvelopeKind: "object-with-token-field", rejectedFieldCount: 1 },
+      intermediateGateResults: [
+        { gate: "canonical-validation-error", expected: "INVALID_AUDIT_INDEX_ENVELOPE", actual: observedErrorMessage, status: observedErrorMessage === "INVALID_AUDIT_INDEX_ENVELOPE" ? "PASS" : "FAIL" },
+        { gate: "input-redaction", expected: false, actual: observedErrorMessage?.includes("do-not-echo-this") ?? false, status: !observedErrorMessage?.includes("do-not-echo-this") ? "PASS" : "FAIL" },
+      ],
+      expected: { errorMessage: "INVALID_AUDIT_INDEX_ENVELOPE", rejectedInputEchoed: false },
+      actual: { errorMessage: observedErrorMessage, rejectedInputEchoed: observedErrorMessage?.includes("do-not-echo-this") ?? false },
+    })
+    expect(() => validateAuditIndexEnvelope(rejectedEnvelope)).toThrow(/^INVALID_AUDIT_INDEX_ENVELOPE$/)
   })
   it("fingerprints equal envelopes independently of input key insertion order", () => {
     const e = projectFoundationAuditEvent(source())
