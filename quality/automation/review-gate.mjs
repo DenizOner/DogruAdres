@@ -367,11 +367,11 @@ function compactAuditReceipt(comment, stage) {
 function encodeAuditLedger(receipts, activeReceipts) {
   const payload = JSON.stringify({ receipts, activeReceipts })
   const encoded = deflateRawSync(Buffer.from(payload, 'utf8')).toString('base64')
-  if (encoded.length > 48000) throw Error('PR audit history exceeds the safe status-comment limit; do not overwrite report history')
+  if (encoded.length > 24000) throw Error('PR audit history exceeds the safe status-comment limit; do not overwrite report history')
   return encoded
 }
 function decodeAuditLedger(encoded) {
-  if (typeof encoded !== 'string' || encoded.length > 48000 ||
+  if (typeof encoded !== 'string' || encoded.length > 24000 ||
       !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null
   try {
     const value = JSON.parse(inflateRawSync(Buffer.from(encoded, 'base64')).toString('utf8'))
@@ -391,7 +391,15 @@ export function parseQualityRequestComment(comment) {
     line.startsWith(QUALITY_REQUEST_MARKER) && line.endsWith(' -->'))
   if (markerLines.length !== 1) return null
   try {
-    const meta = JSON.parse(markerLines[0].slice(QUALITY_REQUEST_MARKER.length, -4))
+    const encoded = markerLines[0].slice(QUALITY_REQUEST_MARKER.length, -4)
+    let meta
+    try {
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length > 46000) throw Error('invalid compressed request metadata')
+      meta = JSON.parse(inflateRawSync(Buffer.from(encoded, 'base64')).toString('utf8'))
+    } catch {
+      // Transitional support for existing raw-JSON request markers.
+      meta = JSON.parse(encoded)
+    }
     if (meta?.schema !== QUALITY_REQUEST_SCHEMA || !['review','gap'].includes(meta.stage) ||
         !Number.isSafeInteger(meta.pr) || meta.pr < 1 || !sha(meta.head) || !sha(meta.base) ||
         !/^[a-f0-9]{64}$/.test(meta.requestKey) ||
@@ -1594,12 +1602,11 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
     '',
     'The report must bind this exact request key, PR HEAD/base and feedback version. Include a complete `feedback_dispositions` list for every item in the request inventory, with matching `key` and `version`. Preserve all required finding-registry and evidence fields from the skill.',
     '',
-    '**Feedback inventory for this request:**',
-    '```json', JSON.stringify(meta.feedbackItems, null, 2), '```',
+    '**Feedback inventory:** ' + meta.feedbackItems.length + ' source records are bound to this request key. Fetch all conversation comments, inline review comments and review threads from this PR, then disposition every current record by exact key/version in the report. The complete machine-readable inventory is carried in the compressed request marker above.',
     '',
     'The report is the only reviewer/auditor action required at this stage. Do not dispatch workflows, alter check-runs, edit the status comment, or perform code changes.',
     '',
-    QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->'
+    QUALITY_REQUEST_MARKER + deflateRawSync(Buffer.from(JSON.stringify(meta), 'utf8')).toString('base64') + ' -->'
   ].join('\n')
 }
 
