@@ -28,9 +28,16 @@ export function isTrustedOrchestratorContext({
   if (actions !== 'true' || repository !== 'DenizOner/DogruAdres' ||
       workflowRef !== expectedWorkflowRef) return false
 
-  // PR lifecycle, issue-comment, check-run, workflow-run and scheduled reconciliation
-  // events execute from protected main. No PR-ref workflow code is executed.
-  if (['pull_request_target', 'issue_comment', 'check_run', 'workflow_run', 'schedule'].includes(eventName))
+  // Privileged lifecycle/comment/check/workflow/schedule handlers execute
+  // only from protected main. Issue-comment events must identify an actual PR;
+  // the runner then re-reads its live baseRef and rejects non-main PRs.
+  if (eventName === 'pull_request_target')
+    return ref === 'refs/heads/main' && Number.isSafeInteger(pullRequestNumber) &&
+      pullRequestNumber > 0 && baseRef === 'main'
+  if (eventName === 'issue_comment')
+    return ref === 'refs/heads/main' && Number.isSafeInteger(pullRequestNumber) &&
+      pullRequestNumber > 0
+  if (['check_run', 'workflow_run', 'schedule'].includes(eventName))
     return ref === 'refs/heads/main'
 
   // GitHub native review events use refs/pull/<number>/merge while the workflow
@@ -43,6 +50,26 @@ export function isTrustedOrchestratorContext({
   // Manual dispatch, fork events and unknown event types are denied.
   // Scheduled reconciliation is explicitly admitted above only from protected main.
   return false
+}
+
+// Reconcile every PR independently. A malformed snapshot, transient API
+// failure or one PR's auto-merge issue must not abort a scheduled sweep for
+// other PRs. The caller reports the failures after all candidates were tried.
+export function reconcilePullRequests(prNumbers, reconcile) {
+  if (!Array.isArray(prNumbers) || typeof reconcile !== 'function')
+    throw Error('Invalid PR reconciliation inputs')
+  const numbers = [...new Set(prNumbers.filter(n => Number.isSafeInteger(n) && n > 0))]
+    .sort((a, b) => a - b)
+  const completed = []
+  const failures = []
+  for (const pr of numbers) {
+    try {
+      completed.push({ pr, result: reconcile(pr) })
+    } catch (error) {
+      failures.push({ pr, error })
+    }
+  }
+  return { completed, failures }
 }
 
 function hasRequest(requests, stage, requestKey) {
