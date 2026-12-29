@@ -371,7 +371,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     ...priorStatus,
     body:buildQualityStatusComment({
       ...priorState, phase:'CI_BLOCKED', updatedAt:statusUpdatedAt
-    }, 'CI is still pending.\\n' + buildQualityLedgerMarker(finalStatus)),
+    }, 'CI is still pending.\n' + buildQualityLedgerMarker(finalStatus)),
     updated_at:statusUpdatedAt
   }
   s.comments[statusIndex] = statusWithLedger
