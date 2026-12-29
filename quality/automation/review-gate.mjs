@@ -99,18 +99,32 @@ export function parseCodecovPatchReport(comment) {
 }
 const codecovStatusComment = c => c?.user?.type === 'Bot' &&
   c?.user?.login === 'codecov[bot]' && !parseCodecovPatchReport(c)
+function latestCodecovEvent(comments = []) {
+  return comments.filter(comment =>
+    comment?.user?.type === 'Bot' && comment?.user?.login === 'codecov[bot]' &&
+    time(timestamp(comment)))
+    .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
+}
 export function codecovPatchCoverage(s) {
-  const reports = (s.comments ?? []).map(comment => ({
-    comment, report: parseCodecovPatchReport(comment)
-  })).filter(item => item.report)
-    .sort((a, b) => Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))
-  if (!reports.length) return { present:false, required:false, passed:true, reportCount:0, report:null }
-  const latest = reports[0]
+  const codecovComments = (s.comments ?? []).filter(comment =>
+    comment?.user?.type === 'Bot' && comment?.user?.login === 'codecov[bot]')
+  const latestComment = latestCodecovEvent(codecovComments)
+  const latestReport = latestComment ? parseCodecovPatchReport(latestComment) : null
+  const reportCount = codecovComments.filter(comment => parseCodecovPatchReport(comment)).length
+  // A later quota, missing-upload or service-status comment supersedes an older
+  // measured result. The old report remains visible but is not a current PR
+  // coverage result when Codecov has subsequently reported that no measurement
+  // could be produced.
+  if (!latestReport) return {
+    present:false, required:false, passed:true, reportCount, report:null,
+    latestStatusCommentId:latestComment?.id ?? null,
+    latestStatusUpdatedAt:latestComment ? timestamp(latestComment) : null
+  }
   return {
-    present:true, required:true, passed:latest.report.meetsTarget,
-    reportCount:reports.length, commentId:latest.comment.id,
-    updatedAt:timestamp(latest.comment), patchPercent:latest.report.patchPercent,
-    missingLines:latest.report.missingLines, parseable:latest.report.parseable === true
+    present:true, required:true, passed:latestReport.meetsTarget,
+    reportCount, commentId:latestComment.id,
+    updatedAt:timestamp(latestComment), patchPercent:latestReport.patchPercent,
+    missingLines:latestReport.missingLines, parseable:latestReport.parseable === true
   }
 }
 // Codex quota notices are delivery status only; they contain no review finding.
@@ -212,8 +226,10 @@ export function feedbackSourceInventory(s) {
       // source digest. Historical legacy receipts that predate this protocol
       // remain source feedback and get an ordinary versioned disposition.
       const codecovReport = parseCodecovPatchReport(c)
+      const currentCodecovReport = codecovReport &&
+        latestCodecovEvent(s.comments ?? [])?.id === c.id
       if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
-          taskBoundReceipt || commandOnly) continue
+          taskBoundReceipt || commandOnly || (codecovReport && !currentCodecovReport)) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
