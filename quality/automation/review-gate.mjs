@@ -182,7 +182,7 @@ export function feedbackSourceInventory(s) {
       // Malformed replies bound to a genuine task are excluded from both
       // feedback ledgers and reconciled separately by exact receipt_version.
       const malformedTaskReply = !trustedReceipt && taskBoundAuditReply(c, s)
-      if (bot(c) || presentationOnlyStatusComment(c) || qualityControlComment(c) ||
+      if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
           trustedReceipt || malformedTaskReply || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
@@ -1295,15 +1295,15 @@ export function currentReviewReport(s) {
     .filter(meta => meta?.stage === 'review' && meta.requestKey === requestKey)
     .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
-  const matchingRows = rows.filter(({ c, r }) => {
+  const matchingRows = rows.filter(({ c }) => {
     const lines = String(c.body ?? '').split(/\r?\n/)
-    // Prefer the exact request marker even when the parser rejects the
-    // response. This is how malformed replies become INVALID, not invisible.
+    // Exact request binding wins even for a malformed report. Any report-shaped
+    // comment posted after this task is surfaced too: a valid-looking response
+    // with a stale/wrong request_key must not silently wedge the state machine.
     if (lines.includes('request_key: ' + requestKey)) return true
-    if (r?.schema === 'REVIEW-PROVENANCE-v3') return false
-    if (r) return false
-    return report3Like(c) && requestIssuedAt !== null &&
-      Date.parse(timestamp(c)) >= requestIssuedAt
+    const postedAfterCurrentTask = requestIssuedAt !== null &&
+      Number.isFinite(Date.parse(timestamp(c))) && Date.parse(timestamp(c)) >= requestIssuedAt
+    return postedAfterCurrentTask
   })
   if (!matchingRows.length) return null
   const { c, r } = matchingRows[0]
@@ -1312,6 +1312,9 @@ export function currentReviewReport(s) {
   if (r.target !== target || r.HEAD_SHA !== s.head || r.base_SHA !== s.base)
     return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
       reason: 'The report answered the current Review request but its target, HEAD or base does not match the live PR revision.' }
+  if (r.request_key !== requestKey)
+    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
+      reason: 'The report request_key does not match the active Review task.' }
   if (r.verdict === 'PASS' && !reviewStateResult(s).diagnostics.valid)
     return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
       reason: 'The Review PASS does not currently satisfy all report, feedback, finding-ledger and exact-revision checks.' }
@@ -1334,13 +1337,12 @@ export function currentGapReport(s) {
     .filter(meta => meta?.stage === 'gap' && meta.requestKey === requestKey)
     .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
-  const matchingRows = rows.filter(({ c, r }) => {
+  const matchingRows = rows.filter(({ c }) => {
     const lines = String(c.body ?? '').split(/\r?\n/)
     if (lines.includes('request_key: ' + requestKey)) return true
-    if (r?.schema === 'TASK-GAP-AUDIT-v4') return false
-    if (r) return false
-    return gap4Like(c) && requestIssuedAt !== null &&
-      Date.parse(timestamp(c)) >= requestIssuedAt
+    const postedAfterCurrentTask = requestIssuedAt !== null &&
+      Number.isFinite(Date.parse(timestamp(c))) && Date.parse(timestamp(c)) >= requestIssuedAt
+    return postedAfterCurrentTask
   })
   if (!matchingRows.length) return null
   const { c, r } = matchingRows[0]
@@ -1349,6 +1351,9 @@ export function currentGapReport(s) {
   if (r.target !== target || r.HEAD_SHA !== s.head || r.base_SHA !== s.base)
     return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
       reason: 'The report answered the current GAP request but its target, HEAD or base does not match the live PR revision.' }
+  if (r.request_key !== requestKey)
+    return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
+      reason: 'The report request_key does not match the active GAP task.' }
   if (r.verdict === 'GAP PASS' && !gapStateResult(s).diagnostics.valid)
     return { verdict: 'INVALID', commentId: c.id, updatedAt: timestamp(c), validSchema: true,
       reason: 'The GAP PASS does not currently satisfy all report, feedback, learning, CI, finding-ledger and exact-revision checks.' }
@@ -2032,9 +2037,12 @@ export function feedbackInventory(s, options = {}) {
         }
         continue
       }
-      const category = bot(c) ? 'INFORMATIONAL' : 'ACTIONABLE'
+      // Only the well-known Codex review-state summary is informational.
+      // Codex inline findings, CodeQL comments and other provider feedback
+      // remain actionable and must be covered by the independent audit.
+      const category = bot(c) && codexReviewStatusComment(c) ? 'INFORMATIONAL' : 'ACTIONABLE'
       const automatic = category === 'INFORMATIONAL'
-        ? { status: 'informational', evidence: 'Optional provider feedback is advisory only and never blocks the independent human audit gate.' }
+        ? { status: 'informational', evidence: 'Codex review-state summary is delivery metadata; substantive findings are recorded separately.' }
         : null
       add(kind, c.id, c, c.state ?? 'COMMENT', adverse, false, category, automatic)
     }

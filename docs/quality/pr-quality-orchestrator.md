@@ -48,65 +48,21 @@ Normal sıra:
 
 Tek bir kalıcı kalite durum yorumu yerinde güncellenir. Durum yorumunda current HEAD/base, CI → Review → Learning → GAP → readiness çizgisi, blocker listesi ve sıradaki aktör yer alır. Bu yorum yalnız görünüm/koordinasyon kaydıdır; bağımsız rapor veya CI kanıtı değildir.
 
-## 5. İlk PR için bootstrap istisnası
+## 5. İlk kurulum sınırı ve PR #955
 
-`pull_request_target` workflow'u GitHub tarafından güvenilir biçimde çalıştırılabilmek için protected default branch üzerinde bulunmalıdır. Bu nedenle PR #955, kendi eklediği orkestratörü kendi üzerinde merge öncesi kullanamaz. Bu yalnız ilk dağıtım PR'si için geçici bootstrap kuralıdır; sonraki PR'larda otomatik orkestrasyon çalışır.
+Normal çalışma biçiminde **hiçbir `workflow_dispatch` veya manuel gate komutu yoktur**. Workflow etkinleştirildikten sonra PR açılması/yeni commit, gerekli CI'ın tamamlanması ve Review/GAP raporlarının PR conversation comment olarak gönderilmesi süreci kendiliğinden ilerletir.
 
-PR #955 için:
+Bununla birlikte GitHub'ın önemli bir platform kuralı vardır: ayrıcalıklı `pull_request_target` workflow tanımını PR'ın head dalından değil, base/default branch'ten yükler. `.github/workflows/pr-quality-orchestrator.yml` şu anda yalnızca bu PR'ın branch'inde bulunduğundan, PR #955 henüz kendi yeni orchestrator workflow'unu çalıştıramaz. Main'deki mevcut `PR Feedback Preflight` ise yalnızca `workflow_dispatch` dinler; main'de aynı görevi yapan mevcut bir issue-comment/review event workflow'u yoktur.
 
-1. Main'de mevcut olan `PR Feedback Preflight` workflow'unu repository owner olarak korunan `main` üzerinden kullan. Önce `snapshot` ile exact PR snapshot/feedback inventory al; sonra ilgili aşamaya uygun `pre-review` değerlendirmesini ve mevcut required CI/security kontrolünü doğrula. Workflow, `github.workflow_sha` ile trusted main kodunu checkout eder ve PR-head kodunu çalıştırmaz.
-2. Görev yorumu ancak canlı exact HEAD/base/feedback kimliği hâlâ değişmediyse, source readiness hatası yoksa ve native CI settle olduysa yayımlanır.
-3. Aşağıdaki bootstrap komutu branch'in güncel kaynak kodunu kullanan yerel checkout'ta, Node 24 ve yetkili `gh` oturumuyla çalıştırılır. Bu komut sadece exact Review task comment yayımlar; kodu, raporu veya gate durumunu değiştirmez. Zaten aynı kimliğe ait görev varsa ikinci görev oluşturmaz.
+Bu nedenle PR #955 için, yeni workflow'un main'e kurulmasından önce **tam otomatik self-bootstrap teknik olarak mümkün değildir**. Bunu aşmak için PR-head kodunu write token ile çalıştırmak, branch protection check'ini taklit etmek, main'e doğrudan push yapmak veya manuel dispatch'i gizlice kullanmak güvenli/uygun değildir. Bu runbook böyle bir workaround önermemektedir.
 
-```bash
-node --input-type=module <<'NODE'
-import {
-  REPO, client, createGhRunner, buildQualityRequestComment,
-  qualityRequestKey, parseQualityRequestComment, evaluate, ciSettled
-} from './quality/automation/review-gate.mjs'
+Yeni workflow main'e yerleştirildikten sonraki PR'larda:
+- PR lifecycle/CI/feedback/review olayları otomatik orchestrator'ı çalıştırır.
+- Tam ve exact request'e bağlı Review raporu otomatik learning checkpoint yazımını ve GAP görevini başlatır.
+- Tam ve exact request'e bağlı GAP PASS tüm kalite koşullarını doğrular ve PR'ı Ready yapar.
+- GitHub'ın önceden etkinleştirilmiş auto-merge ayarı, branch protection/required checks ve review koşulları tamamlandığında merge işlemini yürütür. Orchestrator kendisi merge etmez.
 
-const pr = 955
-const gh = createGhRunner()
-const gates = client(gh)
-const s = gates.load(pr, { includeCi: true })
-
-// Draft-only PR-READY-04 is operational; other source blockers remain blockers.
-const blockers = evaluate(s, {
-  requireReview: false,
-  requireLearning: false,
-  requireGap: false
-}).failures.filter(id => id !== 'PR-READY-04')
-
-if (blockers.length) throw new Error('Review handoff blocked: ' + blockers.join(', '))
-if (!ciSettled(s.ci)) throw new Error('Review handoff blocked: exact-HEAD native CI is not settled')
-
-const requestKey = qualityRequestKey(s, 'review')
-const existing = s.comments
-  .map(parseQualityRequestComment)
-  .find(x => x?.stage === 'review' && x.pr === pr && x.head === s.head &&
-    x.base === s.base && x.requestKey === requestKey)
-
-if (existing) {
-  process.stdout.write(JSON.stringify({ result: 'EXISTS', requestKey, head: s.head, base: s.base }) + '\n')
-} else {
-  const body = buildQualityRequestComment(s, 'review')
-  const created = gh(
-    ['api', `repos/${REPO}/issues/${pr}/comments`, '--method', 'POST', '--input', '-'],
-    JSON.stringify({ body })
-  )
-  process.stdout.write(JSON.stringify({
-    result: 'PUBLISHED',
-    commentUrl: created.html_url,
-    commentId: created.id,
-    requestKey,
-    head: s.head,
-    base: s.base
-  }) + '\n')
-}
-NODE
-```
-
-The comment produced by `buildQualityRequestComment` contains the exact schema, request key, feedback version and complete item inventory. Do not handwrite or invent a request key. After the independent reviewer posts the v3 report, the current branch's gate can validate it. The orchestrator itself becomes active for subsequent PRs only after #955 reaches protected main.
+PR #955, bu otomasyonun ilk kurulum değişikliğidir. Bu yüzden PR #955'in kendi yeni workflow'u merge öncesinde kendi başına Review/GAP yorumlarına tepki veremez; bu, kod eksikliği değil GitHub'ın base-branch workflow yükleme kuralıdır. PR #955'i manuel dispatch olmadan bu ilk dağıtım sınırını aşmış gibi göstermek mümkün değildir. Sonraki PR'larda manuel dispatch gerekliliği bulunmayacaktır.
 
 ## 6. Trigger, security boundary and idempotency
 

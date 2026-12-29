@@ -5,7 +5,7 @@ on:
   # Intentional privileged flow: execute only github.workflow_sha from protected
   # main; never check out or execute code from a PR head.
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited, closed]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited, closed]
   # zizmor: ignore[dangerous-triggers]
   # Comment payload is parsed as data by trusted main-branch JavaScript; no
   # untrusted comment content is interpolated into shell commands.

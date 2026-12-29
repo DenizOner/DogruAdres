@@ -9,7 +9,8 @@ import {
   PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID, PR_QUALITY_ORCHESTRATOR_CONTEXT
 } from './review-gate.mjs'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext
+  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
+  planQualityCheckRun
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { buildOrchestratorCheckRunPayload } from './publish-pr-feedback-check.mjs'
@@ -164,28 +165,29 @@ function createTaskRequest(snapshot, stage) {
   return true
 }
 function publishQualityCheck(snapshot, phase, runId, runAttempt, summary) {
-  if (phase === 'CLOSED') return null
-  const complete = phase === 'COMPLETE'
   const latest = (snapshot.ci?.checks ?? [])
     .filter(check => check.name === PR_FEEDBACK_GATE_CONTEXT &&
       check.app === PR_FEEDBACK_GATE_APP_ID && check.headSha === snapshot.head)
     .sort((a, b) => Date.parse(b.started ?? 0) - Date.parse(a.started ?? 0))[0] ?? null
-  if (complete && latest?.status === 'completed' && latest.conclusion === 'success')
-    return latest.id
-  if (!complete && latest?.status === 'in_progress')
-    return latest.id
+  const operation = planQualityCheckRun(phase, latest)
+  if (operation.action === 'skip') return null
+  if (operation.action === 'reuse') return operation.checkRunId
   const payload = buildOrchestratorCheckRunPayload({
     repo: REPO, pr: snapshot.pr, head: snapshot.head,
-    status: complete ? 'completed' : 'in_progress',
+    status: operation.status,
     runId, runAttempt, phase, summary
   })
-  const created = api('repos/' + REPO + '/check-runs', 'POST', payload)
-  if (created?.name !== PR_FEEDBACK_GATE_CONTEXT || created.head_sha !== snapshot.head ||
-      created.app?.id !== PR_FEEDBACK_GATE_APP_ID ||
-      (complete && (created.status !== 'completed' || created.conclusion !== 'success')) ||
-      (!complete && created.status !== 'in_progress'))
+  const path = operation.action === 'update'
+    ? 'repos/' + REPO + '/check-runs/' + operation.checkRunId
+    : 'repos/' + REPO + '/check-runs'
+  const result = api(path, operation.action === 'update' ? 'PATCH' : 'POST', payload)
+  if (result?.name !== PR_FEEDBACK_GATE_CONTEXT || result.head_sha !== snapshot.head ||
+      result.app?.id !== PR_FEEDBACK_GATE_APP_ID ||
+      (operation.action === 'update' && result.id !== operation.checkRunId) ||
+      (operation.status === 'completed' && (result.status !== 'completed' || result.conclusion !== 'success')) ||
+      (operation.status === 'in_progress' && result.status !== 'in_progress'))
     throw Error('GitHub did not confirm the exact-head PR quality gate check run')
-  return created.id
+  return result.id
 }
 
 function statusDetail(snapshot, plan, derived) {

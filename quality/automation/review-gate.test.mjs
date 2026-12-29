@@ -669,6 +669,45 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'a later valid GAP report may reconcile a malformed task-bound receipt by exact version')
 })
 
+test('Codex inline findings remain actionable feedback while its status summary is excluded from the source digest', () => {
+  const s = sourceSnapshot()
+  const status = comment('<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)
+  status.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
+  status.author_association = 'NONE'
+  s.comments.push(status)
+  const inline = comment('Potential authorization bypass: this path skips the membership check.', 1802, late)
+  inline.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
+  inline.author_association = 'NONE'
+  s.inline.push(inline)
+  const source = feedbackSourceInventory(s)
+  assert.ok(!source.items.some(item => item.key === 'conversation:1801'),
+    'the Codex delivery/status summary is not source feedback')
+  assert.ok(source.items.some(item => item.key === 'inline:1802'),
+    'a substantive Codex inline finding must be included in the source feedback fingerprint')
+  const item = feedbackInventory(s).items.find(x => x.key === 'inline:1802')
+  assert.equal(item.category, 'ACTIONABLE')
+  assert.equal(item.automaticDisposition, undefined)
+})
+
+test('valid-schema Review and GAP reports with a wrong request key after the active task become INVALID', () => {
+  const reviewSnapshot = sourceSnapshot()
+  const activeReviewKey = ensureRequest(reviewSnapshot, 'review', 1901)
+  const wrongReview = review({ request_key:'f'.repeat(64) }, 1902, late)
+  reviewSnapshot.comments.push(wrongReview)
+  const reviewResult = currentReviewReport(reviewSnapshot)
+  assert.equal(reviewResult?.verdict, 'INVALID')
+  assert.match(reviewResult.reason, /request_key/)
+
+  const gapSnapshot = good()
+  const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1903)
+  assert.equal(hasQualityRequest(gapSnapshot, 'gap', activeGapKey), true)
+  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904, late)
+  gapSnapshot.comments.push(wrongGap)
+  const gapResult = currentGapReport(gapSnapshot)
+  assert.equal(gapResult?.verdict, 'INVALID')
+  assert.match(gapResult.reason, /request_key/)
+})
+
 test('canonical snapshot exposes the same feedbackVersion as its paired feedback inventory', () => {
   const s = snapshot()
   const payload = snapshotPayload(s)

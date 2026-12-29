@@ -1,7 +1,8 @@
 import { test, reportTestContext } from '../testing/node-test.mjs'
 import assert from 'node:assert/strict'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext, CODEX_REVIEW_BOT_ID
+  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
+  planQualityCheckRun, CODEX_REVIEW_BOT_ID
 } from './pr-quality-orchestrator.mjs'
 
 const head = 'a'.repeat(40)
@@ -252,7 +253,7 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('issue_comment', {
     issue:{number:955,pull_request:{}},
     comment:{...codex,user:{...codex.user,id:1},body:'REVIEW-PROVENANCE-v3\ntarget: ...'}
-  }, prs), [], 'a different bot ID cannot advance the state machine')
+  }, prs), [955], 'any PR bot comment wakes live-state evaluation; its identity cannot author a trusted report')
   assert.deepEqual(selectPullRequestNumbers('pull_request_review', {
     pull_request:{number:955}, review:{...codex,state:'COMMENTED'}
   }, prs), [955], 'Codex submitted review events refresh feedback')
@@ -277,13 +278,17 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
     ...owner,body:'task\n<!-- da-pr-quality-request:v2 {"x":1} -->' } }, prs), [955])
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
     user:{login:'github-actions[bot]',type:'Bot',id:1},author_association:'NONE',
-    body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [],
-    'a marker with a different bot ID is not trusted')
-  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{user:{type:'User'},author_association:'NONE',body:'spam'} }, prs), [])
+    body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [955],
+    'a marker with a different bot ID is ordinary feedback and cannot suppress reevaluation')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{user:{type:'User'},author_association:'NONE',body:'spam'} }, prs), [955],
+    'outside collaborators and other commenters wake the evaluator; trust is checked from live data')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:3} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('pull_request_review', { pull_request:{number:955}, review:owner }, prs), [955])
-  assert.deepEqual(selectPullRequestNumbers('pull_request_review', { pull_request:{number:955}, review:{...owner,author_association:'NONE'} }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('pull_request_review', { pull_request:{number:955}, review:{...owner,author_association:'NONE'} }, prs), [955])
   assert.deepEqual(selectPullRequestNumbers('pull_request_review_comment', { pull_request:{number:955}, comment:owner }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('pull_request_review_comment', {
+    pull_request:{number:955}, comment:{user:{login:'github-advanced-security[bot]',type:'Bot',id:57789},body:'Security finding'}
+  }, prs), [955], 'security-provider review comments must also wake the gate')
   assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{
     name:'PR Feedback Preflight — exact HEAD review, GAP & learning', head_sha:head
   } }, prs), [])
@@ -296,6 +301,28 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{head_sha:head} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('schedule', {}, prs), [])
   assert.deepEqual(selectPullRequestNumbers('workflow_dispatch', {}, prs), [])
+})
+
+test('quality check-run lifecycle updates the existing pending check instead of orphaning it', () => {
+  assert.deepEqual(planQualityCheckRun('CLOSED', null), { action:'skip' })
+  assert.deepEqual(planQualityCheckRun('WAITING_FOR_REVIEW', null),
+    { action:'create', status:'in_progress' })
+  assert.deepEqual(planQualityCheckRun('WAITING_FOR_REVIEW',
+    { id:41, status:'in_progress', conclusion:null }),
+    { action:'update', checkRunId:41, status:'in_progress' })
+  assert.deepEqual(planQualityCheckRun('COMPLETE',
+    { id:41, status:'in_progress', conclusion:null }),
+    { action:'update', checkRunId:41, status:'completed' })
+  assert.deepEqual(planQualityCheckRun('COMPLETE',
+    { id:41, status:'completed', conclusion:'success' }),
+    { action:'reuse', checkRunId:41 })
+  assert.deepEqual(planQualityCheckRun('WAITING_FOR_CI',
+    { id:41, status:'completed', conclusion:'success' }),
+    { action:'create', status:'in_progress' },
+    'a previously successful gate is not reused after the quality state regresses')
+  assert.deepEqual(planQualityCheckRun('COMPLETE',
+    { id:41, status:'completed', conclusion:'failure' }),
+    { action:'create', status:'completed' })
 })
 
 test('trusted workflow context admits exact main-target review events and rejects ref spoofing', (t) => {

@@ -45,6 +45,23 @@ function hasRequest(requests, stage, requestKey) {
     request.pr > 0 && request.head && request.base)
 }
 
+export function planQualityCheckRun(phase, latest) {
+  if (phase === 'CLOSED') return { action: 'skip' }
+  const complete = phase === 'COMPLETE'
+  if (complete && latest?.status === 'completed' && latest.conclusion === 'success' &&
+      Number.isSafeInteger(latest.id)) {
+    return { action: 'reuse', checkRunId: latest.id }
+  }
+  if (latest?.status === 'in_progress' && Number.isSafeInteger(latest.id)) {
+    return {
+      action: 'update',
+      checkRunId: latest.id,
+      status: complete ? 'completed' : 'in_progress'
+    }
+  }
+  return { action: 'create', status: complete ? 'completed' : 'in_progress' }
+}
+
 /**
  * The status graph is intentionally monotonic for one exact PR/HEAD/feedback
  * identity: CI -> Review -> learning -> GAP -> Ready. A report with findings
@@ -172,25 +189,19 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
       if (event.action !== 'deleted') return []
       return event.issue?.pull_request ? unique([event.issue.number]) : []
     }
-    // Codex App comments are external feedback/receipt events, not our own
-    // control comments. Re-read the PR to consume a structured receipt or
-    // incorporate new feedback into a refreshed task identity.
-    if (isCodexAppComment && event.issue?.pull_request) return unique([event.issue.number])
-    // A maintainer can paste a marker into ordinary feedback. Only the actual
-    // GitHub Actions App identity is allowed to suppress an issue_comment event.
-    const trustedActor = event.comment?.user?.type === 'User' &&
-      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(event.comment?.author_association)
-    return trustedActor && event.issue?.pull_request ? unique([event.issue.number]) : []
+    // Every comment on a PR is a wake-up signal, not an authority grant.
+    // The runner re-reads all live feedback and report authorship is verified
+    // independently by review-gate.mjs. This includes outside collaborators,
+    // CodeQL/security bots and local agents using a GitHub identity other than
+    // the optional Codex App. Only genuine Actions control comments are ignored.
+    return event.issue?.pull_request ? unique([event.issue.number]) : []
   }
 
   if (eventName === 'pull_request_review' || eventName === 'pull_request_review_comment') {
-    const record = event.review ?? event.comment
-    const trustedActor = record?.user?.type === 'User' &&
-      ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(record?.author_association)
-    const codexActor = record?.user?.type === 'Bot' &&
-      record?.user?.login === 'chatgpt-codex-connector[bot]' &&
-      record?.user?.id === CODEX_REVIEW_BOT_ID
-    return (trustedActor || codexActor) && event.pull_request ? unique([event.pull_request.number]) : []
+    // Reviews and inline review comments may be authored by humans, security
+    // scanners or other providers. They only wake the orchestrator; the live
+    // report/feedback trust boundary is enforced after the PR snapshot reload.
+    return event.pull_request ? unique([event.pull_request.number]) : []
   }
 
   if (eventName === 'check_run') {
