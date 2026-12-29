@@ -161,15 +161,13 @@ function publishStatus(snapshot, phase, plan, detail, checkRunId = null) {
 }
 
 function createTaskRequest(snapshot, stage) {
+  // Task instructions and request metadata are included in the single
+  // persistent PR Quality status comment. Never POST one comment per retry.
   const requestKey = qualityRequestKey(snapshot, stage)
-  const duplicate = taskRequests(snapshot).some(request =>
+  return !taskRequests(snapshot).some(request =>
     request.stage === stage && request.requestKey === requestKey)
-  if (duplicate) return false
-  api('repos/' + REPO + '/issues/' + snapshot.pr + '/comments', 'POST', {
-    body: buildQualityRequestComment(snapshot, stage)
-  })
-  return true
 }
+
 function enableGitHubAutoMerge(snapshot, phase) {
   const details = api('repos/' + REPO + '/pulls/' + snapshot.pr)
   const operation = planGitHubAutoMerge(phase, details,
@@ -226,16 +224,22 @@ function publishQualityCheck(snapshot, phase, runId, runAttempt, summary) {
 
 function statusDetail(snapshot, plan, derived) {
   const timeline = [
-    ['CI', derived.input.ciSettled ? 'PASS' : (derived.input.ciFailed ? 'FAILED' : 'WAITING')],
+    ['Source prerequisites', derived.input.prerequisiteFailures.length ? 'BLOCKED' : 'PASS'],
+    ['Exact-HEAD CI', derived.input.ciSettled ? 'PASS' : (derived.input.ciFailed ? 'FAILED' : 'WAITING')],
+    ['GitHub PR status', snapshot.draft ? 'DRAFT' : 'READY FOR REVIEW'],
     ['Independent PR Review', derived.input.reviewPass ? 'PASS' :
       (plan.phase.startsWith('REVIEW_') || plan.phase === 'WAITING_FOR_REVIEW' ? plan.phase : 'PENDING')],
     ['Learning checkpoint', derived.input.learningValid ? 'PASS' : 'PENDING'],
     ['Independent GAP Audit', derived.input.gapPass ? 'PASS' :
       (plan.phase.startsWith('GAP_') || plan.phase === 'WAITING_FOR_GAP' ? plan.phase : 'PENDING')],
-    ['Final readiness', plan.phase === 'READY' || plan.phase === 'COMPLETE' ? 'PASS' :
-      (plan.blockers?.length ? 'BLOCKED' : 'PENDING')]
+    ['Auto-merge', plan.phase === 'COMPLETE' ? 'ENABLED / WAITING FOR PROTECTION' : 'NOT ENABLED'],
   ]
   const rows = timeline.map(([name, result]) => '- ' + name + ': **' + result + '**')
+  const stage = plan.phase === 'WAITING_FOR_REVIEW' ? 'review' :
+    plan.phase === 'WAITING_FOR_GAP' ? 'gap' : null
+  const previousRequest = stage ? snapshot.comments.map(parseQualityRequestComment)
+    .find(meta => meta?.stage === stage && meta.requestKey === plan.requestKey) ?? null : null
+  const taskDetail = stage ? buildQualityRequestComment(snapshot, stage, previousRequest) : null
   const codecovLine = derived.input.codecov?.present
     ? '- Actual Codecov patch report: **' + (derived.input.codecov.passed ? 'PASS' : 'BLOCKED') +
       '** — ' + derived.input.codecov.patchPercent + '%; ' + derived.input.codecov.missingLines +
@@ -256,7 +260,8 @@ function statusDetail(snapshot, plan, derived) {
     plan.detail ?? 'No further action is currently required.',
     ...(plan.blockers?.length ? ['', '### Blockers', ...plan.blockers.map(x => '- `' + x + '`')] : []),
     '',
-    '_This status is updated in place. Codex is optional. Review and GAP are performed by the user or their chosen local/browser agent; posting the requested report automatically advances the process. No workflow dispatch is required._'
+    '_This one status comment is updated in place. Independent Review and GAP each use one report comment, edited on later runs. A report event automatically wakes the orchestrator. No workflow dispatch is required._',
+    ...(taskDetail ? ['', taskDetail] : [])
   ].join('\n')
 }
 
@@ -289,10 +294,20 @@ function runForPullRequest(pr) {
 
   // The only multi-step transition is REVIEW PASS -> validated learning write
   // -> GAP request. Every state-changing action is followed by a new live read.
+  if (plan.action === 'MARK_READY_FOR_REVIEW') {
+    const details = api('repos/' + REPO + '/pulls/' + pr)
+    if (!details?.node_id) throw Error('GitHub did not return a pull-request node ID for Ready-for-review transition')
+    gh(['api', 'graphql', '-f',
+      'query=mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{id isDraft}}}',
+      '-f', 'pullRequestId=' + details.node_id])
+    snapshot = gates.load(pr, { includeCi:true })
+    derived = derive(snapshot)
+    plan = deriveQualityPlan(derived.input)
+  }
   if (plan.action === 'REQUEST_REVIEW') {
     createTaskRequest(snapshot, 'review')
     plan = { ...plan, phase: 'WAITING_FOR_REVIEW',
-      detail: 'The independent PR Review task was posted once. Waiting for its new structured report comment.' }
+      detail: 'The independent PR Review task is now in the persistent status comment. Waiting for the existing reviewer report comment to be created/edited.' }
   } else if (plan.action === 'WRITE_LEARNING') {
     const report = derived.input.reviewReport
     if (!report?.learningRecord) throw Error('Current Review PASS has no validated learning_record')
@@ -304,12 +319,12 @@ function runForPullRequest(pr) {
     if (plan.action === 'REQUEST_GAP') {
       createTaskRequest(snapshot, 'gap')
       plan = { ...plan, phase: 'WAITING_FOR_GAP',
-        detail: 'The final learning checkpoint was written automatically. The independent GAP task was posted once; waiting for its report comment.' }
+        detail: 'The final learning checkpoint was written automatically. The independent GAP task is now in the persistent status comment.' }
     }
   } else if (plan.action === 'REQUEST_GAP') {
     createTaskRequest(snapshot, 'gap')
     plan = { ...plan, phase: 'WAITING_FOR_GAP',
-      detail: 'The independent GAP task was posted once. Waiting for its new structured audit report comment.' }
+      detail: 'The independent GAP task is now in the persistent status comment. Waiting for the existing GAP report comment to be created/edited.' }
   } else if (plan.action === 'MARK_READY') {
     const details = api('repos/' + REPO + '/pulls/' + pr)
     if (!details?.node_id) throw Error('GitHub did not return a pull-request node ID for Ready transition')
