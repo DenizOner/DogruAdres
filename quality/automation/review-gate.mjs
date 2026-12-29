@@ -1631,6 +1631,20 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
   ].join('\n')
 }
 
+
+export function buildQualityLedgerMarker(previousRequest) {
+  if (!previousRequest || !['review','gap'].includes(previousRequest.stage)) return ''
+  const { auditReceipts = [], activeReceipts = { review:null, gap:null } } = previousRequest
+  const meta = {
+    ...previousRequest,
+    auditLedger:encodeAuditLedger(auditReceipts, activeReceipts)
+  }
+  delete meta.auditReceipts
+  delete meta.activeReceipts
+  return QUALITY_REQUEST_MARKER +
+    deflateRawSync(Buffer.from(JSON.stringify(meta), 'utf8')).toString('base64') + ' -->'
+}
+
 export function evidenceVersion(s) {
   // Audit receipts and orchestration comments are validated by their own
   // immutable ledgers. Excluding them avoids a self-referential learning hash.
