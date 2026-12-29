@@ -669,7 +669,7 @@ test('orchestration request and single status receipts are authenticated and exa
   assert.equal(qualityControlComment(builtRequest), true)
   assert.equal(builtBody.split(/\r?\n/)[0], '@codex review',
     'the first exact Review task explicitly wakes Codex through its supported PR mention')
-  assert.match(builtBody, /Independently inspect|independent reviewer|read-only reviewer/i,
+  assert.match(builtBody, /Independent PR Review/ ,
     'the task is an independent read-only review, not a coding request')
   const withBuiltRequest = { ...source, comments:[builtRequest] }
   const priorRequest = parseQualityRequestComment(builtRequest)
