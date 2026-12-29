@@ -545,10 +545,10 @@ test('suite inventory resolves TypeScript, destructured, loop and deferred setup
     "    expect(allowed).toBe(user)",
     "  })",
     "})"
-  ].join('\\n');
+  ].join('\n');
   writeFileSync(file, source, 'utf8');
   try {
-    const lines = source.split('\\n');
+    const lines = source.split('\n');
     const firstLine = lines.findIndex(line => line.includes("test('first scenario")) + 1;
     const matrixLine = lines.findIndex(line => line.includes("test.each(matrix)")) + 1;
     const first = diagnostics.sourceScenarioContext(file, 'first scenario exists before shared fixture declarations', firstLine);
@@ -589,7 +589,7 @@ test('a mapped test with no local variables receives an explicit empty fixture i
     "test('inline literal decision has no named fixture', () => {",
     "  expect(resolvePolicy({ mode: 'required', enabled: true })).toEqual({ required: true })",
     "})"
-  ].join('\\n');
+  ].join('\n');
   writeFileSync(file, source, 'utf8');
   try {
     const context = diagnostics.sourceScenarioContext(file, 'inline literal decision has no named fixture', 1);
@@ -692,7 +692,11 @@ test('safe literal input extraction includes nested fixtures, setup calls and pa
     assert.ok(!values.includes('must-not-appear'));
     assert.ok(!values.includes('must-not-appear-either'));
     assert.ok(!values.includes('never-capture-token'));
-    assert.equal(context.parameterizedInputEvidence.length, 1);
+    const parameterizedValues = context.parameterizedInputEvidence.map(item => item.value);
+    assert.ok(parameterizedValues.includes('draft-1'));
+    assert.ok(parameterizedValues.includes('draft'));
+    assert.ok(parameterizedValues.includes(3));
+    assert.ok(parameterizedValues.includes('accepted'));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -907,7 +911,7 @@ test('safe literal inventory captures empty values, undefined, NaN, escaped stri
   const file = join(directory, 'literal-edge-inputs.test.mjs');
   const fixtureSource = [
     "test('records deterministic inputs without decoding guesses', () => {",
-    "  acceptPayload({}, [], undefined, NaN, 'first,second\\\\nthird', 'o'.repeat(4));",
+    "  acceptPayload({}, [], undefined, NaN, 'first,second\\nthird', 'o'.repeat(4));",
     "  openVerificationUrl('https://example.test/verify?token=do-not-record-this-token&mode=check');",
     "});"
   ].join('\n');

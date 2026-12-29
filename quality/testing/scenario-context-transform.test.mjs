@@ -719,3 +719,25 @@ test('object methods named beforeEach are not treated as lifecycle registrations
   assert.equal(result.hooks, 0);
   assert.equal(result.changed, true);
 });
+
+test('preserves original source line numbers for block, expression and setup-hook captures', t => {
+  const source = [
+    "const outerFixture = { id: 'line-preservation-955' };",
+    "test('block callback', () => {",
+    "  const localFixture = { ready: true };",
+    "  return localFixture.ready;",
+    "});",
+    "test('expression callback', () => outerFixture.id);",
+    "beforeEach(() => prepareFixture(outerFixture));"
+  ].join('\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/line-preservation.test.mjs');
+
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.callbacks, 2);
+  assert.equal(transformed.hooks, 1);
+  assert.equal(
+    transformed.code.split(/\r?\n/).length,
+    source.split(/\r?\n/).length,
+    'runtime fixture instrumentation must not shift source locations reported by runners'
+  );
+});

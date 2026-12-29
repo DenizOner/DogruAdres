@@ -513,7 +513,7 @@ function captureCall(names, metadata, phase, index) {
     .update(metadata.testFile + ':' + metadata.sourceLine + ':' + phase + ':' + index)
     .digest('hex').slice(0, 10);
   const details = JSON.stringify({ ...metadata, phase, captureId });
-  return '\n;globalThis.__DA_TEST_DIAGNOSTICS__?.captureScenarioBindings(' + details + ',{' + getters + '});\n';
+  return ';globalThis.__DA_TEST_DIAGNOSTICS__?.captureScenarioBindings(' + details + ',{' + getters + '});';
 }
 
 function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
@@ -575,11 +575,11 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
       // callback entry observable before its original expression executes.
       insertions.push({
         offset: call.body.start,
-        code: '{\n' + captureCall([...new Set([...outer, ...callbackParameters])], metadata, 'CALLBACK_ENTRY', i) + 'return ('
+        code: '{' + captureCall([...new Set([...outer, ...callbackParameters])], metadata, 'CALLBACK_ENTRY', i) + 'return ('
       });
       insertions.push({
         offset: call.body.end,
-        code: ');\n}'
+        code: ');}'
       });
       continue;
     }
@@ -624,9 +624,9 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js') {
       });
       insertions.push({
         offset: hook.expressionEnd,
-        code: ');\nif (' + resultName + ' && typeof ' + resultName + '.then === "function") {\n  return ' +
-          resultName + '.then(' + valueName + ' => {' + exitCapture + 'return ' + valueName + ';});\n}\n' +
-          exitCapture + 'return ' + resultName + ';\n}'
+        code: ');if (' + resultName + ' && typeof ' + resultName + '.then === "function") {' +
+          'return ' + resultName + '.then(' + valueName + ' => {' + exitCapture + 'return ' + valueName + ';});}' +
+          exitCapture + 'return ' + resultName + ';}'
       });
       hookCaptures += 2;
       continue;

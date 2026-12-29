@@ -542,7 +542,9 @@ function contextSafeLiteralEvidence(source,masked,start,end,basePath='',depth=0)
   if(value!==undefined)append(redactString(value),inputPath,'string-literal');
   return results;
  }
- const literal=contextDescribeLiteral(raw,inputPath.split(/[.[]/).at(-1));
+ const literalKey=inputPath.split(/[.[]/).at(-1);
+ const emptySecretLiteral=SECRET_KEY.test(literalKey)&&/^(?:''|""|null|undefined)$/.test(raw);
+ const literal=contextDescribeLiteral(raw,emptySecretLiteral?'':literalKey);
  if(literal!==undefined){
   const kind=literal==='[undefined]'?'undefined-literal':
    ['NaN','Infinity','-Infinity'].includes(literal)?'special-number-literal':
@@ -1456,6 +1458,10 @@ function appendRecord(event,fields={},options={}){
    ...(context.gateResults||[])
   ];
   const gateSummary=summarizeGateResults(terminalGates,context.gateResultsOmitted||0);
+  const assertionGateSummary=summarizeGateResults(
+   terminalGates.filter(gate=>String(gate?.gate||'').startsWith('assertion:')),
+   context.gateResultsOmitted||0
+  );
   const expected=fields.expected??(
    context.expectedDeclared&&declared.expected!=null
     ? declared.expected
@@ -1495,14 +1501,14 @@ function appendRecord(event,fields={},options={}){
     domainFixtureValues:context.fixtureStateDeclared?'DECLARED':(context.fixtureStateRuntimeCaptured?'RUNTIME_CAPTURED':'NOT_CAPTURED_BY_JAVASCRIPT_RUNNER')
    },
    diagnosticSummary:{
-    assertionCount:gateSummary.total,
-    recordedAssertionCount:gateSummary.recorded,
-    omittedGateResults:gateSummary.omitted,
-    passedAssertions:gateSummary.passed,
-    failedAssertions:gateSummary.failed,
-    skippedAssertions:gateSummary.skipped,
-    unclassifiedAssertions:gateSummary.unclassified,
-    gateOutcome:gateSummary.outcome
+    assertionCount:assertionGateSummary.total,
+    recordedAssertionCount:assertionGateSummary.recorded,
+    omittedGateResults:assertionGateSummary.omitted,
+    passedAssertions:assertionGateSummary.passed,
+    failedAssertions:assertionGateSummary.failed,
+    skippedAssertions:assertionGateSummary.skipped,
+    unclassifiedAssertions:assertionGateSummary.unclassified,
+    gateOutcome:assertionGateSummary.outcome
    }
   };
  }
@@ -2172,6 +2178,7 @@ function reportAutomaticTestContext(scenarioName,details={}){
   expected:details.expected??null,
   actual:details.actual??null,
   context:{
+   ...(details.context&&typeof details.context==='object'&&!Array.isArray(details.context)?details.context:{}),
    captureSource:details.captureSource||'test-callback-runtime-bindings',
    fixtureBindingNames:Object.keys(allFixtures),
    callbackParameterNames:Object.keys(callbackParameters),
