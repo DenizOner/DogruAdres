@@ -20,6 +20,14 @@ from unittest_diagnostics import (
 )
 
 class TestUnittestDiagnostics(unittest.TestCase):
+    def setUp(self):
+        # unittest runs setUp before the test method. The diagnostic adapter's
+        # entry snapshot must therefore contain this fixture before test code.
+        self.organization = {
+            "id": "synthetic-test-org",
+            "password": "synthetic-test-password",
+        }
+
     def test_snapshot_redacts_sensitive_values_and_bounds_nested_data(self):
         report_test_context(
             self,
@@ -54,16 +62,20 @@ class TestUnittestDiagnostics(unittest.TestCase):
             expected={"fixtureSnapshot": True},
             actual={"fixtureSnapshot": True},
         )
-        # unittest setUp has completed before the test method begins, so the
-        # instance fixture exists before the first assertion triggers capture.
-        self.organization = {
-            "id": "synthetic-test-org",
-            "password": "synthetic-test-password",
-        }
+        # The instance fixture was created by setUp(), before the test body
+        # starts. _ensure_test_context must retain that entry snapshot.
         declared = _ensure_test_context(self)
         self.assertEqual(declared["inputData"]["scenario"], "test fixture fields captured")
         self.assertEqual(declared["inputData"]["testFixture"]["organization"]["id"], "synthetic-test-org")
         self.assertEqual(declared["inputData"]["testFixture"]["organization"]["password"], "[REDACTED]")
+        self.assertEqual(
+            declared["inputData"]["testFixtureAtTestEntry"]["organization"]["id"],
+            "synthetic-test-org",
+        )
+        self.assertEqual(
+            declared["inputData"]["testFixtureAtTestEntry"]["organization"]["password"],
+            "[REDACTED]",
+        )
 
         class FixtureCase:
             def __init__(self):
