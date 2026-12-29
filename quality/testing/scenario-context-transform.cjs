@@ -581,11 +581,14 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js', options 
     const outer = scopeNames(hook.index);
     const localNames = [];
     const entryNames = [...new Set([...outer, ...metadata.callbackParameterNames])];
+    const capturesHookCompletion = /^before(?:Each|All)$/.test(String(hook.name).split('.').at(-1));
     if (hook.expressionBody) {
       const resultName = '__daScenarioHookResult_' + i;
       const valueName = '__daScenarioHookValue_' + i;
       const entryCapture = captureCall(entryNames, metadata, 'HOOK_ENTRY', i);
-      const exitCapture = captureCall(entryNames, metadata, 'HOOK_EXIT', i);
+      const exitCapture = capturesHookCompletion
+        ? captureCall(entryNames, metadata, 'HOOK_EXIT', i)
+        : '';
       insertions.push({
         offset: hook.expressionStart,
         code: '{' + entryCapture + 'const ' + resultName + ' = ('
@@ -596,7 +599,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js', options 
           'return ' + resultName + '.then(' + valueName + ' => {' + exitCapture + 'return ' + valueName + ';});}' +
           exitCapture + 'return ' + resultName + ';}'
       });
-      hookCaptures += 2;
+      hookCaptures += capturesHookCompletion ? 2 : 1;
       continue;
     }
     insertions.push({
@@ -612,7 +615,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js', options 
       });
       hookCaptures++;
     }
-    if (/^before(?:Each|All)$/.test(String(hook.name).split('.').at(-1))) {
+    if (capturesHookCompletion) {
       insertions.push({
         offset: hook.body.end,
         code: captureCall([...new Set([...outer, ...metadata.callbackParameterNames, ...localNames])], metadata, 'HOOK_EXIT', locals.length)
