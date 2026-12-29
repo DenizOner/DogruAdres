@@ -725,7 +725,8 @@ test('Codex inline findings remain actionable feedback while its status summary 
 test('valid-schema Review and GAP reports with a wrong request key after the active task become INVALID', () => {
   const reviewSnapshot = sourceSnapshot()
   const activeReviewKey = ensureRequest(reviewSnapshot, 'review', 1901)
-  const wrongReview = review({ request_key:'f'.repeat(64) }, 1902,\n    afterRequest(reviewSnapshot, 'review', activeReviewKey))
+  const wrongReview = review({ request_key:'f'.repeat(64) }, 1902,
+    afterRequest(reviewSnapshot, 'review', activeReviewKey))
   reviewSnapshot.comments.push(wrongReview)
   const reviewResult = currentReviewReport(reviewSnapshot)
   assert.equal(reviewResult?.verdict, 'INVALID')
@@ -734,7 +735,8 @@ test('valid-schema Review and GAP reports with a wrong request key after the act
   const gapSnapshot = good()
   const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1903)
   assert.equal(hasQualityRequest(gapSnapshot, 'gap', activeGapKey), true)
-  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904,\n    afterRequest(gapSnapshot, 'gap', activeGapKey))
+  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904,
+    afterRequest(gapSnapshot, 'gap', activeGapKey))
   gapSnapshot.comments.push(wrongGap)
   const gapResult = currentGapReport(gapSnapshot)
   assert.equal(gapResult?.verdict, 'INVALID')
