@@ -77,3 +77,40 @@ For task-wide GAP acceptance, use [task-completion-audit](../task-completion-aud
 ## Stable finding lifecycle
 
 A review report is both an immutable audit receipt and a container for individually tracked findings. Do not treat posting a later PASS as sufficient by itself: enumerate each prior open finding in `finding_registry` with the same stable ID and fingerprint, close it with evidence or a Product Owner-approved acceptance reference, and include the exact earlier report version in `resolves`. A PASS with no findings uses `finding_registry: []`. Report-level and finding-level reconciliation are both mandatory.
+
+## Current v3 machine receipt contract
+
+## Current v3 machine receipt contract
+
+The parser accepts a new merge-authorizing review receipt only as `REVIEW-PROVENANCE-v3`. The first physical line must be exactly that schema name; do not add a Markdown heading before it. Use one occurrence of each required field, each on its own line:
+
+```text
+REVIEW-PROVENANCE-v3
+target: DenizOner/DogruAdres PR #<number>
+HEAD_SHA: <exact 40-hex PR head>
+base_SHA: <exact 40-hex base commit>
+transport: <how the independent read-only reviewer inspected the PR>
+inspected: <exact files, diff and relevant evidence inspected>
+coverage: <requirements and changed behavior traced>
+evidence: <CI, source references, tests and security evidence>
+findings: none | <summary of open findings>
+required_proof: VERIFIED | INCOMPLETE
+resolves: none | <comma-separated immutable prior report receipt versions>
+verdict: PASS | CHANGES REQUIRED | BLOCKED
+reviewFingerprint: <exact current review diff fingerprint>
+feedbackVersion: <64-hex source-feedback version>
+feedback_dispositions: <one-line JSON array>
+learning_record: <one-line JSON object, or none when verdict is not PASS>
+request_key: <64-hex key copied from the active Review task request>
+finding_registry: <one-line JSON array>
+```
+
+**Feedback disposition coverage is mandatory.** Obtain the exact source-feedback inventory from the live PR (conversation comments, inline comments, submitted review opinions and review threads). Emit exactly one `feedback_dispositions` object per source item, no missing or duplicate keys. Each object is `{"key":"<kind>:<id>","version":"<64-hex item version>","status":"informational|fixed|not-a-defect|tracked-out-of-scope|awaiting-independent-confirmation","evidence":"<8-1200 chars>" }`. For `tracked-out-of-scope`, also include a positive `issue` number and a non-empty `owner`; do not include those properties for other statuses. Do not invent IDs or versions. A PASS cannot leave any item awaiting independent confirmation, and an adverse finding cannot be labelled informational. A later report may not silently change a previously adjudicated disposition; conflicting independent dispositions remain unresolved.
+
+**Learning record is part of the Review receipt.** A PASS must include `learning_record` as a one-line JSON object conforming to `da-learning-checkpoint-v2`, with the required `schema`, `outcome`, `dedupChecked`, `disposition`, `summary`, `rationale` and `search` fields. Record either a supported reusable lesson/proposal or an evidenced `no-material-learning` conclusion. The orchestrator will write the validated record to the reserved PR-body learning slot; do not edit that slot manually.
+
+**Exact request binding is mandatory.** Copy `request_key` from the current machine-authored Review task marker. It binds PR number, HEAD, base, source-feedback version and review fingerprint. A report with an old, guessed or mismatching key is INVALID even if its other fields look correct. The orchestration comment itself is not a feedback item and must not be dispositioned.
+
+Stable `REV-...` finding IDs and deterministic fingerprints remain immutable across reports. Carry every previous registry item forward with the same ID/fingerprint. An OPEN finding may become RESOLVED only with at least two evidence references (change/source and regression/acceptance), NOT_A_FINDING only with adjudication evidence, or ACCEPTED only with a real tracking Issue, owner, Product Owner authorization reference and acceptance evidence. The exact prior receipt version must also appear in `resolves`. The gate checks structure/continuity; the independent reviewer must verify semantic evidence and authorization.
+
+Only the independent reviewer authors this report as a new PR conversation comment. Do not submit a review approval in place of the structured receipt. Standard Codex review summaries and CodeQL/Codecov delivery comments do not satisfy this schema.
