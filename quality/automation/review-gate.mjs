@@ -1590,7 +1590,7 @@ export function currentReviewReport(s) {
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
   const requestTime = Date.parse(request.requestPublishedAt ?? request.issuedAt ?? 0)
   const matching = rows.filter(c => {
-    const keyLine = String(c.body ?? '').split(/\\r?\\n/).find(x => x.startsWith('request_key:'))
+    const keyLine = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
     const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
     const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId
     const isAfterHandoff = Number.isFinite(requestTime) &&
@@ -1603,7 +1603,7 @@ export function currentReviewReport(s) {
     validSchema:false, reason:'More than one Review report comment answered the current handoff. Keep one report comment and edit it in place.'
   }
   const c = matching[0]
-  const keyLine = String(c.body ?? '').split(/\\r?\\n/).find(x => x.startsWith('request_key:'))
+  const keyLine = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
   const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
   if (answerKey !== request.requestKey) return {
     verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
@@ -1640,7 +1640,7 @@ export function currentGapReport(s) {
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
   const requestTime = Date.parse(request.requestPublishedAt ?? request.issuedAt ?? 0)
   const matching = rows.filter(c => {
-    const keyLine = String(c.body ?? '').split(/\\r?\\n/).find(x => x.startsWith('request_key:'))
+    const keyLine = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
     const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
     const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId
     const isAfterHandoff = Number.isFinite(requestTime) &&
@@ -1653,7 +1653,7 @@ export function currentGapReport(s) {
     validSchema:false, reason:'More than one GAP report comment answered the current handoff. Keep one report comment and edit it in place.'
   }
   const c = matching[0]
-  const keyLine = String(c.body ?? '').split(/\\r?\\n/).find(x => x.startsWith('request_key:'))
+  const keyLine = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
   const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
   if (answerKey !== request.requestKey) return {
     verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
