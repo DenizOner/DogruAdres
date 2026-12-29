@@ -2,8 +2,76 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { expect, test, it, reportTestContext } from "./bun-test.mjs";
 import { test as nativeTest, expect as nativeExpect } from "bun:test";
+import { createBunTestOnLoadHandler } from "./bun-plugin-loader.mjs";
 
 const firstTestName = "Bun shared adapter records a real testcase identity and matcher gates";
+
+test("Bun runtime onLoad always returns a module for excluded, unchanged and transformed files", async (t) => {
+  reportTestContext(t, {
+    initialState: { fixture: "synthetic Bun onLoad modules", runtime: "Bun runtime plugin" },
+    inputData: {
+      excludedPath: "/repo/node_modules/legacy.test.ts",
+      unchangedPath: "/repo/fixtures/unchanged.spec.ts",
+      transformedPath: "/repo/quality/testing/diagnostics.extra.test.tsx"
+    },
+    intermediateGateResults: [],
+    expected: { everyMatchingOnLoadReturnsObject: true },
+    actual: { status: "RUNNING" }
+  });
+
+  const reads = [];
+  const transforms = [];
+  const instrumented = [];
+  const handler = createBunTestOnLoadHandler({
+    readFile: async (path) => {
+      reads.push(path);
+      if (path.includes("node_modules")) return "export const dependency = true;";
+      if (path.includes("unchanged")) return "export const unchanged = 1;";
+      return "test('fixture', () => {});";
+    },
+    transform: (source, path) => {
+      transforms.push(path);
+      if (path.includes("unchanged")) return { changed: false, code: source };
+      return {
+        changed: true,
+        code: source + String.fromCharCode(10) + "// instrumented",
+        callbacks: 1,
+        localCaptures: 2
+      };
+    },
+    onInstrumented: (record) => instrumented.push(record)
+  });
+
+  const excluded = await handler({ path: "/repo/node_modules/legacy.test.ts" });
+  expect(excluded).toEqual({
+    contents: "export const dependency = true;",
+    loader: "ts"
+  });
+  expect(transforms).toHaveLength(0);
+
+  const unchanged = await handler({ path: "/repo/fixtures/unchanged.spec.ts" });
+  expect(unchanged).toEqual({
+    contents: "export const unchanged = 1;",
+    loader: "ts"
+  });
+
+  const transformed = await handler({ path: "/repo/quality/testing/diagnostics.extra.test.tsx" });
+  expect(transformed).toEqual({
+    contents: "test('fixture', () => {});" + String.fromCharCode(10) + "// instrumented",
+    loader: "tsx"
+  });
+  expect(instrumented).toEqual([{
+    testFile: "/repo/quality/testing/diagnostics.extra.test.tsx",
+    callbacks: 1,
+    localBindingCheckpoints: 2
+  }]);
+  expect(reads).toHaveLength(3);
+  expect(transforms).toEqual([
+    "/repo/fixtures/unchanged.spec.ts",
+    "/repo/quality/testing/diagnostics.extra.test.tsx"
+  ]);
+});
+
 
 test("Bun shared adapter records a real testcase identity and matcher gates", (t) => {
   reportTestContext(t, {
