@@ -137,7 +137,7 @@ export function executableModuleSpecifiers(source) {
 export function hasExecutableDefaultImport(source, moduleName) {
   const original = String(source);
   const masked = maskNonCode(original);
-  const pattern = /\bimport\s+([A-Za-z_$][\w$]*)\s+from\s*/g;
+  const pattern = /\bimport\s+([A-Za-z_$][\w$]*)\s+from\b/g;
   for (const match of masked.matchAll(pattern)) {
     const remaining = original.slice(match.index + match[0].length);
     const literal = remaining.match(/^\s*(['"])([^'"]+)\1/);
