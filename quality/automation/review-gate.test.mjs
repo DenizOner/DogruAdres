@@ -288,7 +288,6 @@ test('one status comment carries edited report history without creating duplicat
   assert.equal(request3.auditReceipts.length, 1)
   assert.equal(request3.auditReceipts[0].version, version(firstReport))
   assert.equal(request3.activeReceipts.review.version, version(editedReport))
-  assert.equal(auditLedgerForSnapshot(s).receipts.length, 1)
   assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? ''))).length, 1,
     'the reporter must edit comment #901; no second report comment is added')
   assert.ok(parseQualityStatusComment(status3))
@@ -321,7 +320,9 @@ test('one status comment carries edited report history without creating duplicat
   updated_at:new Date(Date.now()+5000).toISOString() }
   s.comments[s.comments.findIndex(c => c.id === status4.id)] = status5
   assert.equal(parseQualityStatusComment(status5).phase, 'CI_BLOCKED')
-  assert.equal(auditLedgerForSnapshot(s).receipts.length, 1)
+  const persistedRequest = parseQualityRequestComment(status5)
+  assert.equal(persistedRequest.auditReceipts.length, 1)
+  assert.equal(persistedRequest.auditReceipts[0].version, version(firstReport))
   assert.equal(parseQualityRequestComment(status5).activeReceipts.review.commentId, 901)
 })
 
