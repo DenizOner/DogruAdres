@@ -261,7 +261,8 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('pull_request_review_comment', {
     pull_request:{number:955}, comment:{...codex,body:'Codex finding'}
   }, prs), [955], 'Codex inline review comments refresh the feedback inventory')
-  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'<!-- da-pr-quality-status:v1 -->'} }, prs), [])
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'<!-- da-pr-quality-status:v1 -->'} }, prs), [955],
+    'a human cannot suppress feedback by copying the control marker')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
     user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',
     body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [])
@@ -349,7 +350,7 @@ test('GitHub per-PR auto-merge is activated only after both independent audits a
     expected: { assertionOutcome:'PASS' },
     actual: { status:'RUNNING' }
   })
-  const current = { head:{sha}, base:{sha:base}, state:'open', draft:false, auto_merge:null }
+  const current = { head:{sha:head}, base:{sha:base}, state:'open', draft:false, auto_merge:null }
   assert.deepEqual(planGitHubAutoMerge('WAITING_FOR_REVIEW', current, {head,base}), { action:'skip' })
   assert.deepEqual(planGitHubAutoMerge('READY', current, {head,base}), { action:'skip' })
   assert.deepEqual(planGitHubAutoMerge('COMPLETE',
@@ -464,4 +465,79 @@ test('orchestration does not automatically dispatch or invoke any agent service'
   const plan = deriveQualityPlan(input)
   assert.equal(plan.action, 'REQUEST_REVIEW')
   assert.equal(plan.attempt, 1)
+})
+
+
+test('full event lifecycle simulation is idempotent and has no autonomous retry loop', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'deterministic lifecycle simulation', externalServices:false },
+    inputData: { scenario:'CI wake-up -> one Review task -> Review receipt -> learning -> one GAP task -> GAP receipt -> Ready/Complete; duplicates and stale revisions never create task storms' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS', duplicateTaskCount:0, autonomousAgentRetries:0 },
+    actual: { status:'RUNNING' }
+  })
+
+  const input = baseInput()
+  input.ciSettled = false
+  assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
+  input.ciSettled = true
+  let plan = deriveQualityPlan(input)
+  assert.equal(plan.action, 'REQUEST_REVIEW')
+  assert.equal(plan.attempt, 1)
+  const firstReviewKey = plan.requestKey
+  input.requests.push(request('review', firstReviewKey))
+
+  // Duplicate webhooks and scheduled reconciliation must not republish a task.
+  for (let i = 0; i < 30; i++) {
+    plan = deriveQualityPlan(input)
+    assert.equal(plan.action, 'WAIT')
+    assert.equal(plan.phase, 'WAITING_FOR_REVIEW')
+    assert.equal(plan.requestKey, firstReviewKey)
+  }
+
+  input.reviewPass = true
+  input.reviewReport = { verdict:'PASS', commentId:701 }
+  assert.equal(deriveQualityPlan(input).action, 'WRITE_LEARNING')
+  input.learningValid = true
+  plan = deriveQualityPlan(input)
+  assert.equal(plan.action, 'REQUEST_GAP')
+  const firstGapKey = plan.requestKey
+  input.requests.push(request('gap', firstGapKey))
+  for (let i = 0; i < 30; i++) {
+    plan = deriveQualityPlan(input)
+    assert.equal(plan.action, 'WAIT')
+    assert.equal(plan.phase, 'WAITING_FOR_GAP')
+    assert.equal(plan.requestKey, firstGapKey)
+  }
+
+  input.gapPass = true
+  assert.equal(deriveQualityPlan(input).action, 'MARK_READY')
+  input.draft = false
+  assert.equal(deriveQualityPlan(input).action, 'COMPLETE')
+
+  // A new commit invalidates old receipts and starts one new identity cycle.
+  input.head = 'e'.repeat(40)
+  input.reviewPass = false
+  input.reviewReport = null
+  input.learningValid = false
+  input.gapPass = false
+  input.gapReport = null
+  input.reviewRequestKey = 'f'.repeat(64)
+  input.gapRequestKey = '9'.repeat(64)
+  plan = deriveQualityPlan(input)
+  assert.equal(plan.action, 'REQUEST_REVIEW')
+  assert.equal(plan.requestKey, input.reviewRequestKey)
+  input.requests.push(request('review', input.reviewRequestKey, input.pr, input.head))
+  for (let i = 0; i < 10; i++) {
+    plan = deriveQualityPlan(input)
+    assert.equal(plan.action, 'WAIT')
+    assert.equal(plan.phase, 'WAITING_FOR_REVIEW')
+  }
+
+  // Invalid reports wait for correction or a new commit; no agent retry is run.
+  input.reviewReport = { verdict:'INVALID', commentId:702, reason:'wrong request_key' }
+  assert.equal(deriveQualityPlan(input).phase, 'REVIEW_REPORT_INVALID')
+  assert.equal(deriveQualityPlan(input).action, 'WAIT')
+  input.closed = true
+  assert.equal(deriveQualityPlan(input).action, 'CLOSED')
 })

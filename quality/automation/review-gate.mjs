@@ -130,19 +130,22 @@ function taskBoundAuditReply(c, s, expectedStage = null) {
   if (!trustedAuditAuthor(c) || !Number.isSafeInteger(c?.id) ||
       !time(timestamp(c)) || !(reportLike(c) || gapLike(c))) return false
   const lines = String(c.body ?? '').split(/\r?\n/)
-  const keys = lines.filter(line => /^request_key: [a-f0-9]{64}$/.test(line))
-  if (keys.length !== 1) return false
-  const requestKey = keys[0].slice('request_key: '.length)
+  const requestLines = lines.filter(line => /^request_key:\s*/.test(line))
+  // A response with a malformed or incorrect request key is still an audit
+  // receipt when it arrives after a genuine task of the same stage. Keeping it
+  // out of the source-feedback digest prevents the response from invalidating
+  // its own request; the active report selector records it as INVALID instead.
+  if (requestLines.length !== 1) return false
   const stage = reportLike(c) ? 'review' : 'gap'
   if (expectedStage && stage !== expectedStage) return false
   const responseAt = Date.parse(timestamp(c))
   return (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
-    // The request's own PR/HEAD/base identity is immutable history.
-    // Do not require it to equal today's HEAD/base: a late answer to an older
-    // task remains audit history, not newly-created human feedback.
-    return meta?.stage === stage && meta.requestKey === requestKey &&
-      meta.pr === s.pr && sha(meta.head) && sha(meta.base) &&
+    // The prior request's PR/HEAD/base identity is immutable history. Its
+    // request key is validated by the report selector, not this classifier.
+    // Late replies stay audit history; they cannot become source feedback.
+    return meta?.stage === stage && meta.pr === s.pr &&
+      sha(meta.head) && sha(meta.base) &&
       Date.parse(meta.issuedAt) <= responseAt
   })
 }

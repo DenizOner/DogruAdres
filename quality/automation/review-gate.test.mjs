@@ -54,10 +54,9 @@ const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, u
 // its own ledger. Tests should model GitHub's immutable chronology, not create
 // ambiguous equal-timestamp versions.
 function nextReceiptTimestamp(s, kind, requested = late) {
-  const isTarget = kind === 'review'
-    ? c => /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(String(c.body ?? ''))
-    : c => /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? ''))
-  const prior = s.comments.filter(isTarget).map(c => Date.parse(c.updated_at ?? c.created_at ?? 0))
+  if (!['review', 'gap'].includes(kind)) throw Error('Unknown audit receipt kind')
+  // Keep receipts later than every prior event, including the task request.
+  const prior = s.comments.map(c => Date.parse(c.updated_at ?? c.created_at ?? 0))
     .filter(Number.isFinite)
   return new Date(Math.max(Date.parse(requested), ...prior.map(value => value + 1000))).toISOString()
 }
@@ -136,6 +135,9 @@ function planFixture(decisions = {}) {
 function requestComment(s, stage, id) {
   const source = feedbackSourceInventory(s)
   const requestKey = qualityRequestKey(s, stage)
+  const priorTimes = s.comments.map(c => Date.parse(c.updated_at ?? c.created_at ?? 0))
+    .filter(Number.isFinite)
+  const issuedAt = new Date(Math.max(Date.parse(early), ...priorTimes.map(value => value + 1000))).toISOString()
   const meta = {
     schema:'DA-PR-QUALITY-REQUEST-v2', stage, pr:s.pr, head:s.head, base:s.base,
     requestKey, feedbackVersion:source.feedbackVersion,
@@ -144,11 +146,11 @@ function requestComment(s, stage, id) {
       ciEvidenceFingerprint:ciEvidenceFingerprint(s.ci),
       learningCheckpointVersion:currentFinalLearningCheckpoint(s)?.version ?? 'NONE'
     }),
-    attempt:1, issuedAt:early
+    attempt:1, issuedAt
   }
   return { id, body: QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->\n\n' +
       'Complete the requested read-only ' + stage + ' audit and post the exact structured receipt as a new PR comment.',
-    created_at:early, updated_at:early,
+    created_at:issuedAt, updated_at:issuedAt,
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID }, author_association:'NONE' }
 }
 function sourceSnapshot() {
@@ -160,6 +162,12 @@ function ensureRequest(s, stage, id = stage === 'review' ? 201 : 202) {
   const key = qualityRequestKey(s, stage)
   if (!hasQualityRequest(s, stage, key)) s.comments.push(requestComment(s, stage, id))
   return key
+}
+function afterRequest(s, stage, requestKey) {
+  const task = s.comments.map(parseQualityRequestComment)
+    .find(meta => meta?.stage === stage && meta.requestKey === requestKey)
+  if (!task) throw Error('Expected task request fixture is missing')
+  return new Date(Date.parse(task.issuedAt) + 1000).toISOString()
 }
 function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   const requestKey = ensureRequest(s, 'review', id + 1000)
@@ -514,7 +522,7 @@ test('orchestration request and single status receipts are authenticated and exa
     'the actual production hand-off comment cannot self-invalidate the feedback digest')
 })
 
-test('request retries are bounded per cycle and agent outputs do not mutate feedback identity', (t) => {
+test('request retries are bounded; audit receipts do not mutate feedback, but provider findings do', (t) => {
   reportTestContext(t, {
     initialState: { suite: 'review-gate', fixture: 'synthetic repository and GitHub API fixtures' },
     inputData: { scenario: "request retries are bounded per cycle and agent outputs do not mutate feedback identity", repositoryMutations: 'test-local synthetic fixtures only' },
@@ -524,13 +532,22 @@ test('request retries are bounded per cycle and agent outputs do not mutate feed
   });
   const s = sourceSnapshot()
   const before = feedbackSourceInventory(s).feedbackVersion
+  ensureRequest(s, 'review', 500)
+  const receipt = reviewFor(s, {}, 501, late)
+  receipt.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
+  receipt.author_association = 'NONE'
+  s.comments.push(receipt)
+  assert.equal(feedbackSourceInventory(s).feedbackVersion, before,
+    'a genuine structured audit receipt does not mutate the source-feedback digest')
+  const afterReceipt = feedbackSourceInventory(s).feedbackVersion
   s.inline.push({
-    id:501, body:'Codex finding output should be reconciled through its audit receipt, not self-invalidate its request.',
+    id:502, body:'Potential authorization bypass: this path skips the membership check.',
     created_at:late, updated_at:late,
     user:{ login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID },
     author_association:'NONE'
   })
-  assert.equal(feedbackSourceInventory(s).feedbackVersion, before)
+  assert.notEqual(feedbackSourceInventory(s).feedbackVersion, afterReceipt,
+    'a substantive provider inline finding is actionable feedback and changes the digest')
   const request = requestComment(sourceSnapshot(), 'review', 90)
   assert.equal(parseQualityRequestComment(request).attempt, 1)
   const maxed = { ...request, body:request.body.replace('"attempt":1','"attempt":4') }
@@ -645,7 +662,7 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'TASK-GAP-AUDIT-v4', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + gapRequestKey, 'verdict: GAP PASS'
-  ].join('\n'), 1005, late)
+  ].join('\n'), 1005, afterRequest(malformedGap, 'gap', gapRequestKey))
   const gapFeedbackBeforeReply = feedbackSourceInventory(malformedGap).feedbackVersion
   malformedGap.comments.push(malformedGapReply)
   assert.equal(feedbackSourceInventory(malformedGap).feedbackVersion, gapFeedbackBeforeReply,
@@ -671,7 +688,7 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
 
 test('Codex inline findings remain actionable feedback while its status summary is excluded from the source digest', () => {
   const s = sourceSnapshot()
-  const status = comment('<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)
+  const status = comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)
   status.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
   status.author_association = 'NONE'
   s.comments.push(status)
@@ -692,7 +709,7 @@ test('Codex inline findings remain actionable feedback while its status summary 
 test('valid-schema Review and GAP reports with a wrong request key after the active task become INVALID', () => {
   const reviewSnapshot = sourceSnapshot()
   const activeReviewKey = ensureRequest(reviewSnapshot, 'review', 1901)
-  const wrongReview = review({ request_key:'f'.repeat(64) }, 1902, late)
+  const wrongReview = review({ request_key:'f'.repeat(64) }, 1902,\n    afterRequest(reviewSnapshot, 'review', activeReviewKey))
   reviewSnapshot.comments.push(wrongReview)
   const reviewResult = currentReviewReport(reviewSnapshot)
   assert.equal(reviewResult?.verdict, 'INVALID')
@@ -701,7 +718,7 @@ test('valid-schema Review and GAP reports with a wrong request key after the act
   const gapSnapshot = good()
   const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1903)
   assert.equal(hasQualityRequest(gapSnapshot, 'gap', activeGapKey), true)
-  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904, late)
+  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904,\n    afterRequest(gapSnapshot, 'gap', activeGapKey))
   gapSnapshot.comments.push(wrongGap)
   const gapResult = currentGapReport(gapSnapshot)
   assert.equal(gapResult?.verdict, 'INVALID')
@@ -717,7 +734,7 @@ test('Codex inline findings remain actionable feedback while status summaries st
     actual: { status:'RUNNING' }
   })
   const s = sourceSnapshot()
-  const status = comment('<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)
+  const status = comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)
   status.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
   status.author_association = 'NONE'
   s.comments.push(status)
@@ -1900,7 +1917,7 @@ test('trusted CI classification and validation precede PR-authored review code',
     'Classify files with protected-base-only script',
     'Run trusted classifier contract tests on real Actions Node',
     'Verify Markdown diff (document-only)',
-    'Review and learning record unit contracts',
+    'Review, learning and PR orchestration unit contracts',
     'Live read-only review metadata contract'
   ]
   let previous = -1
