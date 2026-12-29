@@ -48,6 +48,15 @@ function hasRequest(requests, stage, requestKey) {
     request.pr > 0 && request.head && request.base)
 }
 
+export function planGitHubAutoMerge(phase, pullRequest) {
+  if (phase !== 'COMPLETE') return { action: 'skip' }
+  if (!pullRequest || pullRequest.state !== 'open' || pullRequest.draft === true)
+    return { action: 'blocked', reason: 'PULL_REQUEST_NOT_READY' }
+  if (pullRequest.auto_merge)
+    return { action: 'already-enabled', method: 'squash' }
+  return { action: 'enable', method: 'squash' }
+}
+
 export function planQualityCheckRun(phase, latest) {
   if (phase === 'CLOSED') return { action: 'skip' }
   const complete = phase === 'COMPLETE'

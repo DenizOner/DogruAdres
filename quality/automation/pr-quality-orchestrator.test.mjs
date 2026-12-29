@@ -2,7 +2,7 @@ import { test, reportTestContext } from '../testing/node-test.mjs'
 import assert from 'node:assert/strict'
 import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
-  planQualityCheckRun, CODEX_REVIEW_BOT_ID, PR_GATE_FRESHNESS_CONTEXT
+  planQualityCheckRun, planGitHubAutoMerge, CODEX_REVIEW_BOT_ID, PR_GATE_FRESHNESS_CONTEXT
 } from './pr-quality-orchestrator.mjs'
 
 const head = 'a'.repeat(40)
@@ -347,6 +347,32 @@ test('check-run lifecycle updates the existing pending run and avoids duplicate 
   assert.deepEqual(planQualityCheckRun('COMPLETE',
     { id:41, status:'completed', conclusion:'failure' }),
     { action:'create', status:'completed' })
+})
+
+test('GitHub per-PR auto-merge is activated only after both independent audits and all gates pass', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'pure GitHub auto-merge activation policy', externalServices:false },
+    inputData: { scenario:'the orchestrator may enable per-PR auto-merge only for a final, non-draft, open PR; GitHub still enforces branch protection' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS' },
+    actual: { status:'RUNNING' }
+  })
+  assert.deepEqual(planGitHubAutoMerge('WAITING_FOR_REVIEW',
+    { state:'open', draft:false, auto_merge:null }), { action:'skip' })
+  assert.deepEqual(planGitHubAutoMerge('READY',
+    { state:'open', draft:false, auto_merge:null }), { action:'skip' })
+  assert.deepEqual(planGitHubAutoMerge('COMPLETE',
+    { state:'open', draft:true, auto_merge:null }),
+    { action:'blocked', reason:'PULL_REQUEST_NOT_READY' })
+  assert.deepEqual(planGitHubAutoMerge('COMPLETE',
+    { state:'closed', draft:false, auto_merge:null }),
+    { action:'blocked', reason:'PULL_REQUEST_NOT_READY' })
+  assert.deepEqual(planGitHubAutoMerge('COMPLETE',
+    { state:'open', draft:false, auto_merge:null }),
+    { action:'enable', method:'squash' })
+  assert.deepEqual(planGitHubAutoMerge('COMPLETE',
+    { state:'open', draft:false, auto_merge:{enabled_by:{login:'maintainer'},merge_method:'squash'} }),
+    { action:'already-enabled', method:'squash' })
 })
 
 test('trusted workflow context admits exact main-target review events and rejects ref spoofing', (t) => {

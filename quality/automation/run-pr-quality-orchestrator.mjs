@@ -10,7 +10,7 @@ import {
 } from './review-gate.mjs'
 import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
-  planQualityCheckRun
+  planQualityCheckRun, planGitHubAutoMerge
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { buildOrchestratorCheckRunPayload } from './publish-pr-feedback-check.mjs'
@@ -164,6 +164,33 @@ function createTaskRequest(snapshot, stage) {
   })
   return true
 }
+function enableGitHubAutoMerge(snapshot, phase) {
+  const details = api('repos/' + REPO + '/pulls/' + snapshot.pr)
+  const operation = planGitHubAutoMerge(phase, details)
+  if (operation.action === 'skip') return { enabled:false, skipped:true }
+  if (operation.action === 'blocked')
+    throw Error('GitHub auto-merge can only be activated for an open, non-draft PR after all quality gates pass')
+  if (operation.action === 'already-enabled') return { enabled:true, alreadyEnabled:true }
+  if (!details.node_id) throw Error('GitHub did not return a pull-request node ID for auto-merge')
+  try {
+    const response = gh(['api', 'graphql', '-f',
+      'query=mutation($pullRequestId:ID!){enablePullRequestAutoMerge(input:{pullRequestId:$pullRequestId,mergeMethod:SQUASH}){pullRequest{id autoMergeRequest{enabledAt mergeMethod}}}}',
+      '-f', 'pullRequestId=' + details.node_id])
+    const autoMerge = response?.data?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest
+    if (autoMerge?.enabledAt && autoMerge.mergeMethod === 'SQUASH')
+      return { enabled:true, alreadyEnabled:false }
+  } catch (error) {
+    // A concurrent event may have enabled auto-merge between the read and
+    // mutation. Confirm live state before reporting a failure.
+    const latest = api('repos/' + REPO + '/pulls/' + snapshot.pr)
+    if (latest?.auto_merge || latest?.merged) return { enabled:true, alreadyEnabled:true }
+    throw error
+  }
+  const latest = api('repos/' + REPO + '/pulls/' + snapshot.pr)
+  if (latest?.auto_merge || latest?.merged) return { enabled:true, alreadyEnabled:true }
+  throw Error('GitHub did not confirm per-PR squash auto-merge activation')
+}
+
 function publishQualityCheck(snapshot, phase, runId, runAttempt, summary) {
   const latest = (snapshot.ci?.checks ?? [])
     .filter(check => check.name === PR_FEEDBACK_GATE_CONTEXT &&
@@ -269,6 +296,23 @@ function runForPullRequest(pr) {
     snapshot = gates.load(pr, { includeCi: true })
     derived = derive(snapshot)
     plan = deriveQualityPlan(derived.input)
+  }
+
+  if (plan.action === 'COMPLETE') {
+    try {
+      const autoMerge = enableGitHubAutoMerge(snapshot, plan.phase)
+      if (autoMerge.enabled) {
+        plan = { ...plan, detail: (plan.detail ?? '') +
+          ' GitHub squash auto-merge is enabled; GitHub will complete the merge only after every required branch-protection condition is satisfied.' }
+      }
+    } catch (error) {
+      // Keep the required check pending when GitHub could not activate
+      // per-PR auto-merge. The 15-minute reconciliation can safely retry.
+      plan = { ...plan, action:'BLOCKED', phase:'BLOCKED',
+        blockers:[...(plan.blockers ?? []), 'GITHUB_AUTO_MERGE_NOT_ENABLED'],
+        detail:'Independent Review, learning, GAP and native CI passed, but GitHub did not confirm per-PR squash auto-merge activation. The final quality check remains pending; the orchestrator will retry safely. Cause: ' +
+          String(error?.message ?? error).slice(0, 500) }
+    }
   }
 
   const phase = phaseToStatus(plan)
