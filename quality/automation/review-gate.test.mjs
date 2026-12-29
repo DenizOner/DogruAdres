@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, qualityRequestKey as rawQualityRequestKey, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -153,6 +153,49 @@ function requestComment(s, stage, id) {
     created_at:issuedAt, updated_at:issuedAt,
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID }, author_association:'NONE' }
 }
+test('Codecov quota and missing reports are advisory, but a real deficient patch report is actionable', t => {
+  reportTestContext(t, {
+    initialState:{ purpose:'conditional Codecov report policy' },
+    inputData:{ scenarios:['no report','quota-only status','real deficient report','clean report'] },
+    intermediateGateResults:[],
+    expected:{ quotaBlocks:false, missingReportBlocks:false, realDeficitBlocks:true, cleanReportBlocks:false },
+    actual:{ status:'RUNNING' }
+  })
+  const base = sourceSnapshot()
+  const quota = {
+    ...comment('Codecov upload skipped: account has reached its monthly credit limit.', 501, done),
+    user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
+  }
+  assert.equal(parseCodecovPatchReport(quota), null)
+  assert.deepEqual(codecovPatchCoverage({ ...base, comments:[quota] }), {
+    present:false, required:false, passed:true, reportCount:0, report:null
+  })
+  assert.equal(feedbackSourceInventory({ ...base, comments:[quota] }).items.some(x => x.key === 'conversation:501'), false,
+    'quota-only provider status is not source feedback')
+
+  const deficient = {
+    ...comment('## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/955) Report\\n:x: Patch coverage is `85.78947%` with `81 lines` in your changes missing coverage.', 502, done),
+    user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
+  }
+  assert.deepEqual(parseCodecovPatchReport(deficient), {
+    patchPercent:85.78947, missingLines:81, meetsTarget:false
+  })
+  assert.deepEqual(
+    (({ present, required, passed, patchPercent, missingLines }) =>
+      ({ present, required, passed, patchPercent, missingLines }))(codecovPatchCoverage({ ...base, comments:[deficient] })),
+    { present:true, required:true, passed:false, patchPercent:85.78947, missingLines:81 }
+  )
+  const item = feedbackSourceInventory({ ...base, comments:[deficient] }).items.find(x => x.key === 'conversation:502')
+  assert.equal(item.state, 'CODECOV_PATCH_COVERAGE_INCOMPLETE')
+
+  const clean = {
+    ...comment('## [Codecov] Report\\n:white_check_mark: Patch coverage is `100%` with `0 lines` in your changes missing coverage.', 503, done),
+    user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
+  }
+  assert.equal(parseCodecovPatchReport(clean).meetsTarget, true)
+  assert.equal(codecovPatchCoverage({ ...base, comments:[clean] }).passed, true)
+})
+
 function sourceSnapshot() {
   return { pr:1, head, base, main:base, baseRef:'main', behind:0, state:'OPEN', reviewDecision:'', draft:false,
     mergeable:'MERGEABLE', reviews:[], threads:[], inline:[], submitted:[], comments:[], timeline:[],
