@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
   planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
-  CODEX_REVIEW_BOT_ID, PR_GATE_FRESHNESS_CONTEXT
+  CODEX_REVIEW_BOT_ID
 } from './pr-quality-orchestrator.mjs'
 
 const head = 'a'.repeat(40)
@@ -307,15 +307,6 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'Foundation static checks',head_sha:head} }, prs), [955])
   assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'Unknown external check',head_sha:head} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('check_run', { check_run:{name:'codecov/patch',head_sha:head} }, prs), [])
-  assert.deepEqual(selectPullRequestNumbers('status', {
-    context:PR_GATE_FRESHNESS_CONTEXT, sha:head, state:'pending'
-  }, prs), [955], 'the PR Gate App freshness status closes the asynchronous event race')
-  assert.deepEqual(selectPullRequestNumbers('status', {
-    context:'unrelated-status', sha:head
-  }, prs), [], 'unrelated commit statuses do not wake the PR quality orchestrator')
-  assert.deepEqual(selectPullRequestNumbers('status', {
-    context:PR_GATE_FRESHNESS_CONTEXT, sha:'e'.repeat(40)
-  }, prs), [], 'freshness status must correlate to an exact current PR HEAD')
   assert.deepEqual(selectPullRequestNumbers('workflow_run', { workflow_run:{head_sha:head} }, prs), [])
   assert.deepEqual(selectPullRequestNumbers('schedule', {}, prs), [955,956],
     'scheduled reconciliation re-reads all open main-target PRs and relies on idempotent task keys')
@@ -412,7 +403,7 @@ test('trusted workflow context admits exact main-target review events and reject
   const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
   const common = { actions:'true', repository:'DenizOner/DogruAdres', workflowRef }
 
-  for (const eventName of ['pull_request_target', 'issue_comment', 'check_run', 'status', 'schedule']) {
+  for (const eventName of ['pull_request_target', 'issue_comment', 'check_run', 'schedule']) {
     assert.equal(isTrustedOrchestratorContext({
       ...common, eventName, ref:'refs/heads/main'
     }), true)
@@ -440,9 +431,6 @@ test('trusted workflow context admits exact main-target review events and reject
     }), false, 'review event must use the exact PR merge ref')
   }
 
-  assert.equal(isTrustedOrchestratorContext({
-    ...common, eventName:'status', ref:'refs/pull/955/merge'
-  }), false, 'status events must execute trusted default-branch workflow code')
   assert.equal(isTrustedOrchestratorContext({
     ...common, eventName:'schedule', ref:'refs/pull/955/merge'
   }), false, 'scheduled reconciliation must execute only from protected main')

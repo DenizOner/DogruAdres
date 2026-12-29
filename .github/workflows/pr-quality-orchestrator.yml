@@ -17,7 +17,6 @@ on:
     types: [created, edited, deleted]
   check_run:
     types: [completed]
-  status: {}
   schedule:
     - cron: '*/15 * * * *'
 permissions:

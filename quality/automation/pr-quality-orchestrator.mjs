@@ -1,5 +1,5 @@
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
-import { CODEX_REVIEW_BOT_ID, PR_GATE_FRESHNESS_CONTEXT } from './review-gate.mjs'
+import { CODEX_REVIEW_BOT_ID } from './review-gate.mjs'
 
 export { CODEX_REVIEW_BOT_ID }
 
@@ -24,10 +24,9 @@ export function isTrustedOrchestratorContext({
   if (actions !== 'true' || repository !== 'DenizOner/DogruAdres' ||
       workflowRef !== expectedWorkflowRef) return false
 
-  // PR lifecycle, issue-comment, check-run, status and scheduled reconciliation
-  // events execute from protected main. GitHub status/schedule workflows are
-  // default-branch events; no PR-ref execution is allowed.
-  if (['pull_request_target', 'issue_comment', 'check_run', 'status', 'schedule'].includes(eventName))
+  // PR lifecycle, issue-comment, check-run and scheduled reconciliation
+  // events execute from protected main. No PR-ref workflow code is executed.
+  if (['pull_request_target', 'issue_comment', 'check_run', 'schedule'].includes(eventName))
     return ref === 'refs/heads/main'
 
   // GitHub native review events use refs/pull/<number>/merge while the workflow
@@ -231,14 +230,6 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
     // scanners or other providers. They only wake the orchestrator; the live
     // report/feedback trust boundary is enforced after the PR snapshot reload.
     return event.pull_request ? unique([event.pull_request.number]) : []
-  }
-
-  if (eventName === 'status') {
-    // PR Gate App emits a freshness status asynchronously after feedback
-    // events. Only its exact context wakes orchestration; arbitrary statuses
-    // cannot fan out. Correlate by immutable commit SHA against live open PRs.
-    if (event.context !== PR_GATE_FRESHNESS_CONTEXT || !sha40(event.sha)) return []
-    return unique(openPullRequests.filter(pr => pr.head?.sha === event.sha).map(pr => pr.number))
   }
 
   if (eventName === 'schedule') {
