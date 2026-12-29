@@ -34,12 +34,12 @@ export const test = diagnostics.createDiagnosticTest(bunTest, {
 });
 export const it = diagnostics.createDiagnosticTest(bunIt, {
   runner: 'bun:test',
-  resolveContext: () => ({ testFile: resolveTestFile() })
+  resolveContext: resolveTestLocation
 });
 export { describe, mock, beforeAll, afterAll, beforeEach, afterEach };
 export const expect = diagnostics.createDiagnosticExpect(nativeExpect, {
   runner: 'bun:test',
-  resolveContext: () => ({ testFile: resolveTestFile() })
+  resolveContext: resolveTestLocation
 });
 // Vitest-style shorthand used by a small existing Admin suite; Bun's mock factory has the same fn() role.
 export const vi = Object.freeze({ fn: mock });

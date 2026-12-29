@@ -24,7 +24,7 @@ export const test = diagnostics.createDiagnosticTest(vitestTest, {
 });
 export const it = diagnostics.createDiagnosticTest(vitestIt, {
   runner: 'vitest',
-  resolveContext: () => ({ testFile: resolveTestFile() })
+  resolveContext: resolveTestLocation
 });
 export { describe, vi, beforeAll, afterAll, beforeEach, afterEach };
 export const expect = diagnostics.createDiagnosticExpect(nativeExpect, { runner: 'vitest', resolveContext: resolveTestLocation });

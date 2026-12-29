@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { expect, test, reportTestContext } from "./bun-test.mjs";
+import { expect, test, it, reportTestContext } from "./bun-test.mjs";
 import { test as nativeTest, expect as nativeExpect } from "bun:test";
 
 const firstTestName = "Bun shared adapter records a real testcase identity and matcher gates";
@@ -105,4 +105,36 @@ nativeTest("legacy direct bun:test imports use shared testcase diagnostics", (t)
   nativeExpect(gate?.testId).toBe(start?.testId);
   nativeExpect(gate?.expected).toEqual({ status: "ready" });
   nativeExpect(gate?.actual).toEqual({ status: "ready" });
+});
+
+
+it("Bun shared adapter supports the it alias and matcher context", (t) => {
+  const name = "Bun shared adapter supports the it alias and matcher context";
+  reportTestContext(t, {
+    scenario: { name: "Bun it alias source and matcher identity", source: "bun-it-adapter-selftest" },
+    initialState: { fixture: "synthetic Bun it testcase" },
+    inputData: { expectedValue: 17, actualValue: 17 },
+    intermediateGateResults: [],
+    expected: { status: "PASS", value: 17 },
+    actual: { status: "RUNNING" }
+  });
+
+  expect(17).toBe(17);
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  const records = readFileSync(output, "utf8").split(/\r?\n/)
+    .filter(Boolean).map((line) => JSON.parse(line));
+  const start = records.findLast((record) =>
+    record.event === "TEST_CASE_START" && record.testName === name
+  );
+  const gate = records.findLast((record) =>
+    record.event === "GATE_RESULT" &&
+    record.gate === "assertion:toBe" &&
+    record.testName === name
+  );
+  expect(start).toBeDefined();
+  expect(start.testFile).toContain("diagnostics.bun.test.tsx");
+  expect(gate).toBeDefined();
+  expect(gate.testId).toBe(start.testId);
+  expect(gate.expected).toBe(17);
+  expect(gate.actual).toBe(17);
 });
