@@ -2,7 +2,7 @@ import { test, reportTestContext } from '../testing/node-test.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
+  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext, reconcilePullRequests,
   planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
   CODEX_REVIEW_BOT_ID, CI_WORKFLOW_RUN_NAMES
 } from './pr-quality-orchestrator.mjs'
@@ -420,7 +420,7 @@ test('trusted workflow context admits exact main-target review events and reject
   const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
   const common = { actions:'true', repository:'DenizOner/DogruAdres', workflowRef }
 
-  for (const eventName of ['pull_request_target', 'issue_comment', 'check_run', 'workflow_run', 'schedule']) {
+  for (const eventName of ['check_run', 'workflow_run', 'schedule']) {
     assert.equal(isTrustedOrchestratorContext({
       ...common, eventName, ref:'refs/heads/main'
     }), true)
@@ -428,6 +428,24 @@ test('trusted workflow context admits exact main-target review events and reject
       ...common, eventName, ref:'refs/pull/955/merge', pullRequestNumber:955, baseRef:'main'
     }), false)
   }
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'pull_request_target', ref:'refs/heads/main',
+    pullRequestNumber:955, baseRef:'main'
+  }), true)
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'pull_request_target', ref:'refs/heads/feature',
+    pullRequestNumber:955, baseRef:'feature'
+  }), false, 'privileged lifecycle events are admitted only for main-target PRs')
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'pull_request_target', ref:'refs/heads/main'
+  }), false, 'PR lifecycle event must contain a valid PR number')
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'issue_comment', ref:'refs/heads/main',
+    pullRequestNumber:955
+  }), true, 'PR issue-comment wake-ups are admitted only with an identifiable PR')
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'issue_comment', ref:'refs/heads/main'
+  }), false, 'issue comments without PR identity cannot wake the privileged orchestrator')
 
   for (const eventName of ['pull_request_review', 'pull_request_review_comment']) {
     assert.equal(isTrustedOrchestratorContext({
@@ -463,6 +481,32 @@ test('trusted workflow context admits exact main-target review events and reject
     ...common, eventName:'pull_request_review', ref:'refs/pull/955/merge',
     pullRequestNumber:955, baseRef:'main', actions:'false'
   }), false)
+})
+
+test('one PR reconciliation failure cannot strand the remaining open-PR sweep', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'per-PR failure isolation', externalServices:false },
+    inputData: { scenario:'a malformed or transiently unavailable PR must not stop reconciliation of subsequent open PRs' },
+    intermediateGateResults: [],
+    expected: { processedPrs:[955,956,957], failedPrs:[956], allCandidatesAttempted:true },
+    actual: { status:'RUNNING' }
+  })
+  const attempted = []
+  const result = reconcilePullRequests([957,955,956,955,0,-1], pr => {
+    attempted.push(pr)
+    if (pr === 956) throw new Error('simulated transient GitHub API failure')
+    return 'reconciled'
+  })
+  assert.deepEqual(attempted, [955,956,957], 'numbers are deduplicated and sorted')
+  assert.deepEqual(result.completed, [
+    { pr:955, result:'reconciled' },
+    { pr:957, result:'reconciled' }
+  ])
+  assert.equal(result.failures.length, 1)
+  assert.equal(result.failures[0].pr, 956)
+  assert.match(result.failures[0].error.message, /simulated transient/)
+  assert.throws(() => reconcilePullRequests('955', () => {}), /Invalid PR reconciliation/)
+  assert.throws(() => reconcilePullRequests([955], null), /Invalid PR reconciliation/)
 })
 
 test('orchestration does not automatically dispatch or invoke any agent service', (t) => {
