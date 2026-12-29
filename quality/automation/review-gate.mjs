@@ -141,9 +141,13 @@ function taskBoundAuditReply(c, s, expectedStage = null) {
   const responseAt = Date.parse(createdTimestamp(c))
   return (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
+    // GitHub server timestamps are the authoritative ordering signal. The
+    // runner clock inside issuedAt is informational only; comparing it to
+    // comment.created_at could reject a valid reply under small clock skew.
+    const publishedAt = Date.parse(createdTimestamp(request))
     return meta?.stage === stage && meta.pr === s.pr &&
-      sha(meta.head) && sha(meta.base) &&
-      Date.parse(meta.issuedAt) <= responseAt
+      sha(meta.head) && sha(meta.base) && Number.isFinite(publishedAt) &&
+      Number.isFinite(responseAt) && publishedAt <= responseAt
   })
 }
 const gap3Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v3(?:\r?\n|$)/.test(c.body)
@@ -1289,15 +1293,19 @@ export function currentReviewReport(s) {
   // match the exact PR/HEAD/base or it is explicitly INVALID.
   const requestKey = qualityRequestKey(s, 'review')
   if (!hasQualityRequest(s, 'review', requestKey)) return null
-  const requestIssuedAt = (s.comments ?? []).map(parseQualityRequestComment)
-    .filter(meta => meta?.stage === 'review' && meta.requestKey === requestKey)
-    .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
+  const requestPublishedAt = (s.comments ?? [])
+    .filter(comment => {
+      const meta = parseQualityRequestComment(comment)
+      return meta?.stage === 'review' && meta.requestKey === requestKey
+    })
+    .map(comment => Date.parse(createdTimestamp(comment))).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c }) => {
-    // A report must be a newly created comment after the task was issued.
-    // Its request_key is validated below; a wrong key is visible as INVALID.
+    // Use GitHub's server-assigned chronology for both comments. The task
+    // marker's issuedAt is retained as provenance but is not a cross-clock
+    // ordering primitive.
     const postedAt = Date.parse(createdTimestamp(c))
-    return requestIssuedAt !== null && Number.isFinite(postedAt) && postedAt >= requestIssuedAt
+    return requestPublishedAt !== null && Number.isFinite(postedAt) && postedAt >= requestPublishedAt
   })
   if (!matchingRows.length) return null
   const { c, r } = matchingRows[0]
@@ -1327,14 +1335,18 @@ export function currentGapReport(s) {
   // the exact PR/HEAD/base or be reported as INVALID (not silently ignored).
   const requestKey = qualityRequestKey(s, 'gap')
   if (!hasQualityRequest(s, 'gap', requestKey)) return null
-  const requestIssuedAt = (s.comments ?? []).map(parseQualityRequestComment)
-    .filter(meta => meta?.stage === 'gap' && meta.requestKey === requestKey)
-    .map(meta => Date.parse(meta.issuedAt)).filter(Number.isFinite)
+  const requestPublishedAt = (s.comments ?? [])
+    .filter(comment => {
+      const meta = parseQualityRequestComment(comment)
+      return meta?.stage === 'gap' && meta.requestKey === requestKey
+    })
+    .map(comment => Date.parse(createdTimestamp(comment))).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c }) => {
     // Editing a report created before the active task does not answer it.
+    // Compare GitHub server timestamps, not the runner clock embedded in meta.
     const postedAt = Date.parse(createdTimestamp(c))
-    return requestIssuedAt !== null && Number.isFinite(postedAt) && postedAt >= requestIssuedAt
+    return requestPublishedAt !== null && Number.isFinite(postedAt) && postedAt >= requestPublishedAt
   })
   if (!matchingRows.length) return null
   const { c, r } = matchingRows[0]
