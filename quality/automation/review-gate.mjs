@@ -1586,6 +1586,10 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
       learningCheckpointVersion: currentFinalLearningCheckpoint(s)?.version ?? 'NONE' }),
     attempt: sameRequest ? previousRequest.attempt : 1,
+    // Emit a real Codex mention once per exact request identity. Later status
+    // updates retain the task instructions but not the trigger token, avoiding
+    // repeated Codex invocations when check_run/reconciliation events arrive.
+    agentHandoffSent: sameRequest ? previousRequest.agentHandoffSent === true : true,
     issuedAt: sameRequest ? previousRequest.issuedAt : new Date().toISOString()
   }
   const reviewTask = stage === 'review'
@@ -1601,7 +1605,12 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
       (reportAuthor ? ' (current author: ' + reportAuthor + ')' : '') +
       '. The same GitHub identity that authored it must edit it. Preserve the same comment ID; replace its complete body with the new exact-request report. Do not create another report comment. If you cannot edit it, stop and report the permission/identity blocker; never create a duplicate.'
     : 'No prior report comment exists for this stage. Create exactly one PR conversation report comment. Every later run must edit that same comment rather than creating another.'
+  const invocation = meta.agentHandoffSent && previousRequest?.stage === stage &&
+    previousRequest?.requestKey === requestKey
+    ? null
+    : (reviewTask ? '@codex review' : '@codex')
   return [
+    ...(invocation ? [invocation, ''] : []),
     '## Automated quality handoff — ' + title,
     '',
     'This task is carried by the single persistent PR Quality status comment. It is not a separate request comment and does not invoke an agent API.',
