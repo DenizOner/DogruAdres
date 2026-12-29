@@ -82,7 +82,6 @@ test('stores standalone runtime fixture bindings in the command scenario ledger'
     file: '/repo/synthetic.pg16.test.ts',
     runner: 'bun:script'
   });
-  let observed;
   diagnostics.withTestContext(context, () => {
     const result = diagnostics.captureScenarioBindings({
       testFile: '/repo/synthetic.pg16.test.ts',
@@ -93,17 +92,19 @@ test('stores standalone runtime fixture bindings in the command scenario ledger'
       organization: () => ({ id: 'synthetic-org-955', status: 'ready' })
     });
     assert.equal(result.captured, 1);
-    observed = diagnostics.currentTestContext();
   });
 
-  assert.equal(observed.automaticContext.initialState.fixtureStateCapture.status, 'RUNTIME_CAPTURED');
-  assert.equal(observed.automaticContext.initialState.fixtureStateCapture.runtimeValuesCaptured, true);
+  // Inspect the ledger object directly: currentTestContext() intentionally
+  // applies a bounded diagnostic snapshot, which truncates deeply nested test
+  // fixtures and is not the persistence path under test here.
+  assert.equal(context.automaticContext.initialState.fixtureStateCapture.status, 'RUNTIME_CAPTURED');
+  assert.equal(context.automaticContext.initialState.fixtureStateCapture.runtimeValuesCaptured, true);
   assert.equal(
-    observed.automaticContext.initialState.fixtureBindings.organization.value.id,
+    context.automaticContext.initialState.fixtureBindings.organization.value.id,
     'synthetic-org-955'
   );
   assert.equal(
-    observed.automaticContext.inputData.fixtureBindings.organization.value.status,
+    context.automaticContext.inputData.fixtureBindings.organization.value.status,
     'ready'
   );
 });
