@@ -303,6 +303,8 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
 
   assert.equal(editedReview.id, firstReview.id)
   assert.notEqual(editedReview.updated_at, firstReview.updated_at)
+  assert.ok(editedReview.body.includes('resolves: ' + version(firstReview)),
+    'a Review edit explicitly resolves its own previous immutable receipt')
   assert.equal(afterReviewEdit.activeReceipts.review.commentId, 901)
   assert.equal(afterReviewEdit.activeReceipts.review.version, version(editedReview))
   assert.ok(afterReviewEdit.auditReceipts.some(receipt =>
@@ -323,6 +325,8 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
 
   assert.equal(editedGap.id, firstGap.id)
   assert.notEqual(editedGap.updated_at, firstGap.updated_at)
+  assert.ok(editedGap.body.includes('resolves: ' + version(firstGap)),
+    'a GAP edit explicitly resolves its own previous immutable receipt')
   assert.equal(finalStatus.reportCommentId, 902)
   assert.equal(finalStatus.activeReceipts.gap.commentId, 902)
   assert.equal(finalStatus.activeReceipts.gap.version, version(editedGap))
@@ -376,7 +380,7 @@ function priorAuditReceiptVersions(s, stage) {
   const status = [...(s.comments ?? [])]
     .map(comment => ({ comment, meta:parseQualityRequestComment(comment) }))
     .filter(item => item.meta)
-    .sort((a, b) => Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))
+    .sort((a, b) => Date.parse(timestamp(a.comment)) - Date.parse(timestamp(b.comment)))
     .at(-1)?.meta ?? null
   const live = stage === 'review' ? latestReviewComment(s) : latestGapComment(s)
   const versions = [
