@@ -174,7 +174,8 @@ jobs:
         run: |
           test -n "$EVENTS_REDIS_URL"
           set +e
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run test:integration:modules -- --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
+          TEST_TYPE=integration:modules NODE_OPTIONS=--experimental-vm-modules \
+    node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --silent=false --runInBand --forceExit --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
           test_status=$?
           set -e
           if [ "$test_status" -ne 0 ]; then

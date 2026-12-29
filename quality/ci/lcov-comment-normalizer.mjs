@@ -6,8 +6,8 @@ import { createRequire } from "node:module"
 import { basename, isAbsolute, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
-const require = createRequire(import.meta.url)
-const ts = require("typescript")
+const loadFromPackage = createRequire(import.meta.url)
+const ts = loadFromPackage("typescript")
 const REPO_ROOT = process.cwd()
 
 const SHARED_TEST_HELPER_PATHS = new Set([
