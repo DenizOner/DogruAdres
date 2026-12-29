@@ -167,7 +167,12 @@ function afterRequest(s, stage, requestKey) {
   const task = s.comments.map(parseQualityRequestComment)
     .find(meta => meta?.stage === stage && meta.requestKey === requestKey)
   if (!task) throw Error('Expected task request fixture is missing')
-  return new Date(Date.parse(task.issuedAt) + 1000).toISOString()
+  // A reply is newer than the task and every prior comment, matching GitHub's
+  // immutable comment chronology. This also keeps corrected receipts ordered
+  // after a wrong-key response to the same task.
+  const priorTimes = s.comments.map(c => Date.parse(c.created_at ?? c.submitted_at ?? c.updated_at ?? 0))
+    .filter(Number.isFinite)
+  return new Date(Math.max(Date.parse(task.issuedAt) + 1000, ...priorTimes.map(value => value + 1000))).toISOString()
 }
 function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   const requestKey = ensureRequest(s, 'review', id + 1000)
