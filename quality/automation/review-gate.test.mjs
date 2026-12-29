@@ -1102,6 +1102,11 @@ test('direct REVIEW PASS to GAP handoff preserves the live Review receipt withou
   assert.equal(gapRequest.stage, 'gap')
   assert.equal(gapRequest.activeReceipts.review?.commentId, report.id)
   assert.equal(gapRequest.activeReceipts.review?.version, version(report))
+  // The shared status comment is PATCHed in place to the GAP task.
+  const statusIndex = s.comments.findIndex(comment => comment.id === reviewStatus.id)
+  assert.ok(statusIndex >= 0)
+  s.comments[statusIndex] = gapStatus
+  assert.equal(s.comments.filter(comment => comment.id === reviewStatus.id).length, 1)
   assert.equal(activeQualityRequest(s, 'review')?.requestKey, reviewRequest.requestKey,
     'Review stays verifiable after the one status comment advances directly to GAP')
   assert.equal(activeQualityRequest(s, 'gap')?.requestKey, gapRequest.requestKey)
@@ -1357,19 +1362,29 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
   assert.equal(reviewResult?.verdict, 'INVALID')
   assert.match(reviewResult.reason, /request_key/)
 
-  const correctedReview = reviewFor(reviewSnapshot, {}, 1905,
-    afterRequest(reviewSnapshot, 'review', activeReviewKey))
+  // Persist the bad first body in the status ledger, then correct the same ID.
+  let reviewStatusIndex = reviewSnapshot.comments.findIndex(comment => parseQualityStatusComment(comment))
+  let reviewTaskState = parseQualityRequestComment(reviewSnapshot.comments[reviewStatusIndex])
+  refreshQualityStatusRequest(reviewSnapshot, 'review', reviewTaskState)
+  const correctedReview = reviewFor(reviewSnapshot, {}, wrongReview.id,
+    nextReceiptTimestamp(reviewSnapshot, 'review'))
   const correctedReviewData = parseReviewV3(correctedReview)
   const correctedReviewDispositions = [
     ...correctedReviewData.feedbackDispositions,
     { key:'conversation:1902', receipt_version:version(wrongReview),
-      status:'not-a-defect', evidence:'The exact wrong-key task receipt was inspected and replaced by this complete v3 report.' }
+      status:'not-a-defect', evidence:'The exact wrong-key task receipt was archived and corrected in place under the same comment ID.' }
   ]
   correctedReview.body = correctedReview.body.split('\n')
     .map(line => line.startsWith('feedback_dispositions:')
       ? 'feedback_dispositions: ' + JSON.stringify(correctedReviewDispositions) : line)
     .join('\n')
-  reviewSnapshot.comments.push(correctedReview)
+  const wrongReviewIndex = reviewSnapshot.comments.findIndex(comment => comment.id === wrongReview.id)
+  reviewSnapshot.comments[wrongReviewIndex] = correctedReview
+  reviewTaskState = parseQualityRequestComment(reviewSnapshot.comments[reviewStatusIndex])
+  refreshQualityStatusRequest(reviewSnapshot, 'review', reviewTaskState)
+  assert.equal(reviewSnapshot.comments.filter(comment =>
+    /^REVIEW-PROVENANCE-v3\\b/.test(String(comment.body ?? ''))).length, 1)
+  assert.equal(correctedReview.id, wrongReview.id)
   assert.equal(reviewStateDiagnostics(reviewSnapshot).valid, true,
     'the corrected Review PASS reconciles the wrong-key receipt by exact comment version')
 
@@ -1385,19 +1400,28 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
   assert.equal(gapResult?.verdict, 'INVALID')
   assert.match(gapResult.reason, /request_key/)
 
-  const correctedGap = gapFor(gapSnapshot, {}, 1906,
-    afterRequest(gapSnapshot, 'gap', activeGapKey))
+  let gapStatusIndex = gapSnapshot.comments.findIndex(comment => parseQualityStatusComment(comment))
+  let gapTaskState = parseQualityRequestComment(gapSnapshot.comments[gapStatusIndex])
+  refreshQualityStatusRequest(gapSnapshot, 'gap', gapTaskState)
+  const correctedGap = gapFor(gapSnapshot, {}, wrongGap.id,
+    nextReceiptTimestamp(gapSnapshot, 'gap'))
   const correctedGapData = parseGapReportV4(correctedGap)
   const correctedGapDispositions = [
     ...correctedGapData.feedbackDispositions,
     { key:'conversation:1904', receipt_version:version(wrongGap),
-      status:'not-a-defect', evidence:'The exact wrong-key task receipt was inspected and replaced by this complete v4 report.' }
+      status:'not-a-defect', evidence:'The exact wrong-key task receipt was archived and corrected in place under the same comment ID.' }
   ]
   correctedGap.body = correctedGap.body.split('\n')
     .map(line => line.startsWith('feedback_dispositions:')
       ? 'feedback_dispositions: ' + JSON.stringify(correctedGapDispositions) : line)
     .join('\n')
-  gapSnapshot.comments.push(correctedGap)
+  const wrongGapIndex = gapSnapshot.comments.findIndex(comment => comment.id === wrongGap.id)
+  gapSnapshot.comments[wrongGapIndex] = correctedGap
+  gapTaskState = parseQualityRequestComment(gapSnapshot.comments[gapStatusIndex])
+  refreshQualityStatusRequest(gapSnapshot, 'gap', gapTaskState)
+  assert.equal(gapSnapshot.comments.filter(comment =>
+    /^TASK-GAP-AUDIT-v4\\b/.test(String(comment.body ?? ''))).length, 1)
+  assert.equal(correctedGap.id, wrongGap.id)
   assert.equal(gapStateDiagnostics(gapSnapshot).valid, true,
     'the corrected GAP PASS reconciles the wrong-key receipt by exact comment version')
 
@@ -1413,19 +1437,28 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
     'a schema-incomplete task reply remains an audit receipt and does not invalidate the request')
   assert.equal(currentReviewReport(missingKeySnapshot)?.verdict, 'INVALID',
     'a post-task report without request_key is visible as INVALID rather than silently ignored')
-  const repairedMissingKey = reviewFor(missingKeySnapshot, {}, 1909,
-    afterRequest(missingKeySnapshot, 'review', missingKeyRequest))
+  let missingStatusIndex = missingKeySnapshot.comments.findIndex(comment => parseQualityStatusComment(comment))
+  let missingTaskState = parseQualityRequestComment(missingKeySnapshot.comments[missingStatusIndex])
+  refreshQualityStatusRequest(missingKeySnapshot, 'review', missingTaskState)
+  const repairedMissingKey = reviewFor(missingKeySnapshot, {}, missingKeyReply.id,
+    nextReceiptTimestamp(missingKeySnapshot, 'review'))
   const repairedData = parseReviewV3(repairedMissingKey)
   const repairedDispositions = [
     ...repairedData.feedbackDispositions,
     { key:'conversation:1908', receipt_version:version(missingKeyReply),
-      status:'not-a-defect', evidence:'The exact schema-incomplete task receipt was inspected and replaced by this complete v3 report.' }
+      status:'not-a-defect', evidence:'The exact schema-incomplete task receipt was archived and repaired in place under the same comment ID.' }
   ]
   repairedMissingKey.body = repairedMissingKey.body.split('\n')
     .map(line => line.startsWith('feedback_dispositions:')
       ? 'feedback_dispositions: ' + JSON.stringify(repairedDispositions) : line)
     .join('\n')
-  missingKeySnapshot.comments.push(repairedMissingKey)
+  const missingKeyIndex = missingKeySnapshot.comments.findIndex(comment => comment.id === missingKeyReply.id)
+  missingKeySnapshot.comments[missingKeyIndex] = repairedMissingKey
+  missingTaskState = parseQualityRequestComment(missingKeySnapshot.comments[missingStatusIndex])
+  refreshQualityStatusRequest(missingKeySnapshot, 'review', missingTaskState)
+  assert.equal(missingKeySnapshot.comments.filter(comment =>
+    /^REVIEW-PROVENANCE-v3\\b/.test(String(comment.body ?? ''))).length, 1)
+  assert.equal(repairedMissingKey.id, missingKeyReply.id)
   assert.equal(reviewStateDiagnostics(missingKeySnapshot).valid, true,
     'a later valid Review PASS reconciles the schema-incomplete receipt by exact comment version')
 })

@@ -411,10 +411,23 @@ export function feedbackDispositionCoverage(s, report) {
     ...(s.inline ?? []).map(c => ({ key:'inline:' + c.id, c })),
     ...(s.submitted ?? []).map(c => ({ key:'submitted:' + c.id, c:{ ...c, updated_at:timestamp(c) } }))
   ]
+  // A later in-place PATCH replaces the live body at the same comment ID.
+  // Its prior body/version is then absent from s.comments and exists only in
+  // the stage-specific immutable receipt ledger.
+  const archivedReceipts = stage
+    ? auditLedgerForSnapshot(s).receipts.filter(receipt => receipt.stage === stage)
+    : []
   return [...received.values()].filter(item => !sourceKeys.has(item.key)).every(item => {
     const record = records.find(x => x.key === item.key)
-    return !!stage && !!record && version(record.c) === item.receipt_version &&
-      taskBoundAuditReply(record.c, s, stage)
+    if (record && version(record.c) === item.receipt_version &&
+        taskBoundAuditReply(record.c, s, stage)) return true
+    if (stage && item.key.startsWith('conversation:')) {
+      const commentId = Number(item.key.slice('conversation:'.length))
+      return archivedReceipts.some(receipt =>
+        receipt.commentId === commentId && receipt.version === item.receipt_version &&
+        typeof receipt.body === 'string' && receipt.body.length > 0)
+    }
+    return false
   })
 }
 export function qualityRequestKey(s, stage) {
@@ -671,6 +684,14 @@ function archivedReceiptBlocks(receipt) {
   const report = receipt.r
   return !report || !['PASS','GAP PASS'].includes(report.verdict) ||
     report.findings !== 'none' || report.findingRegistry?.some(f => f.status === 'OPEN')
+}
+function archivedReceiptCoveredBy(pass, prior) {
+  if (prior.r) return findingRegistryCovers(prior.r, pass.r)
+  const key = 'conversation:' + prior.c.id
+  const receiptVersion = receiptVersionOf(prior)
+  return pass.r.feedbackDispositions?.some(item =>
+    item.key === key && item.receipt_version === receiptVersion &&
+    item.status !== 'awaiting-independent-confirmation') === true
 }
 
 export function activeQualityRequest(s, stage) {
@@ -1065,7 +1086,7 @@ function resolvedFindingLedgersAreContinuous(passes, reports) {
     return reports.filter(prior => time(timestamp(prior.c)) &&
       Date.parse(timestamp(pass.c)) > Date.parse(timestamp(prior.c)) &&
       resolvedVersions.has(receiptVersionOf(prior)))
-      .every(prior => findingRegistryCovers(prior.r, pass.r))
+      .every(prior => archivedReceiptCoveredBy(pass, prior))
   })
 }
 export function parseReviewV3(c) {
@@ -1257,7 +1278,7 @@ function reviewStateResult(s) {
     !passes.some(pass => time(timestamp(pass.c)) &&
       Date.parse(timestamp(pass.c)) > Date.parse(timestamp(prior.c)) &&
       resolveVersions(pass.r.resolves).includes(receiptVersionOf(prior)) &&
-      findingRegistryCovers(prior.r, pass.r) &&
+      archivedReceiptCoveredBy(pass, prior) &&
       priorReceiptResolutionsAreComplete(pass, parsed, s)))
   const valid = taskReply.valid && passes.length > 0 && unresolved.length === 0 &&
     archivedUnresolved.length === 0 && ledgerContinuous
@@ -1492,7 +1513,7 @@ function gapStateResult(s) {
     !passes.some(pass => time(timestamp(pass.c)) &&
       Date.parse(timestamp(pass.c)) > Date.parse(timestamp(prior.c)) &&
       resolveVersions(pass.r.resolves).includes(receiptVersionOf(prior)) &&
-      findingRegistryCovers(prior.r, pass.r) &&
+      archivedReceiptCoveredBy(pass, prior) &&
       priorReceiptResolutionsAreComplete(pass, parsed, s)))
   const valid = taskReply.valid && passes.length > 0 && unresolved.length === 0 &&
     archivedUnresolved.length === 0 && ledgerContinuous
