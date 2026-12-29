@@ -180,13 +180,12 @@ export function feedbackSourceInventory(s) {
       // even when malformed. Its parser result remains INVALID; it must not
       // mutate the source-feedback digest and invalidate its own request.
       const trustedReceipt = trustedStructuredAuditReceipt(c)
-      // Valid structured receipts belong to the aggregate AUDIT_RECORD ledger,
-      // not to the source-feedback digest that authenticates their own task.
-      // Malformed replies bound to a genuine task are excluded from both
-      // feedback ledgers and reconciled separately by exact receipt_version.
-      const malformedTaskReply = !trustedReceipt && taskBoundAuditReply(c, s)
+      const taskBoundReceipt = taskBoundAuditReply(c, s)
+      // Only receipts tied to a genuine published task are excluded from the
+      // source digest. Historical legacy receipts that predate this protocol
+      // remain source feedback and get an ordinary versioned disposition.
       if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
-          trustedReceipt || malformedTaskReply || commandOnly) continue
+          taskBoundReceipt || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
