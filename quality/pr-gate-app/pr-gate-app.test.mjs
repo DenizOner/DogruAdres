@@ -7,7 +7,9 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { DeliveryStore } from './delivery-store.mjs'
 import { createAppJwt, createGitHubAppClient } from './github-app-client.mjs'
-import { FINAL_GATE_APP_ID, FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, REPOSITORY } from './constants.mjs'
+import { FINAL_GATE_APP_ID, FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, REPOSITORY,
+  GITHUB_ACTIONS_BOT_LOGIN, GITHUB_ACTIONS_BOT_ID, QUALITY_STATUS_MARKER,
+  QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA } from './constants.mjs'
 import { routeWebhook, validateWebhookInstallation, shouldInvalidatePullRequest, minimizeWebhookPayload } from './webhook-routing.mjs'
 import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookServer } from './server.mjs'
@@ -79,6 +81,37 @@ test('webhook routing invalidates comments, reviews, threads and PR state change
 test('webhook routing ignores non-PR comments and only exact publisher self-generated gate checks', () => {
   const base = { repository: repoPayload, installation }
   assert.equal(routeWebhook({ event: 'issue_comment', payload: { ...base, action: 'created', issue: { number: 4 } }, appId }).ignored, true)
+
+  const statusControl = routeWebhook({ event:'issue_comment', payload:{
+    ...base, action:'created', issue:{number:17,pull_request:{}},
+    comment:{user:{login:GITHUB_ACTIONS_BOT_LOGIN,type:'Bot',id:GITHUB_ACTIONS_BOT_ID},
+      body:QUALITY_STATUS_MARKER + '\\n<!-- da-pr-quality-state:v1 {} -->'}
+  }, appId })
+  assert.equal(statusControl.ignored,true,'the exact Actions status comment is not feedback')
+
+  const requestMeta = { schema:QUALITY_REQUEST_SCHEMA, stage:'review', pr:17,
+    head:'a'.repeat(40), base:'b'.repeat(40), requestKey:'c'.repeat(64),
+    attempt:1, issuedAt:'2026-12-29T12:00:00.000Z' }
+  const taskControl = routeWebhook({ event:'issue_comment', payload:{
+    ...base, action:'created', issue:{number:17,pull_request:{}},
+    comment:{user:{login:GITHUB_ACTIONS_BOT_LOGIN,type:'Bot',id:GITHUB_ACTIONS_BOT_ID},
+      body:'@codex review\\n' + QUALITY_REQUEST_MARKER + JSON.stringify(requestMeta) + ' -->'}
+  }, appId })
+  assert.equal(taskControl.ignored,true,'the exact task request comment is not feedback')
+
+  const humanMarkerCopy = routeWebhook({ event:'issue_comment', payload:{
+    ...base, action:'created', issue:{number:17,pull_request:{}},
+    comment:{user:{login:'deniz',type:'User',id:1},body:QUALITY_STATUS_MARKER}
+  }, appId })
+  assert.equal(humanMarkerCopy.ignored,false,'a human cannot suppress feedback by copying a marker')
+  assert.deepEqual(humanMarkerCopy.prNumbers,[17])
+
+  const otherBotMarkerCopy = routeWebhook({ event:'issue_comment', payload:{
+    ...base, action:'created', issue:{number:17,pull_request:{}},
+    comment:{user:{login:'other-app[bot]',type:'Bot',id:1234},
+      body:QUALITY_REQUEST_MARKER + JSON.stringify(requestMeta) + ' -->'}
+  }, appId })
+  assert.equal(otherBotMarkerCopy.ignored,false,'another App cannot impersonate the Actions control writer')
 
   const ownFreshness = routeWebhook({ event: 'check_run', payload: {
     ...base, action: 'created', check_run: { name: FRESHNESS_CONTEXT, app: { id: appId }, head_sha: shaA }

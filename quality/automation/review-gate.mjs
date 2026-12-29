@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
+import { GITHUB_ACTIONS_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA } from '../pr-gate-app/constants.mjs'
+export { GITHUB_ACTIONS_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA }
 
 export const REPO = 'DenizOner/DogruAdres'
 export const PR_GATE_FRESHNESS_CONTEXT = 'PR Feedback Gate — Live Freshness'
@@ -15,7 +17,6 @@ export const PR_FEEDBACK_GATE_APP_ID = 15368
 export const PR_QUALITY_ORCHESTRATOR_CONTEXT = 'PR Quality Orchestrator'
 // Pinned identity observed on this repository's Codex review summaries.
 export const CODEX_REVIEW_BOT_ID = 199175422
-export const GITHUB_ACTIONS_BOT_ID = 41898282
 export function isTrustedLearningOrchestratorContext({
   orchestrated, actions, repository, ref, workflowRef, eventName,
   pullRequestNumber, baseRef, head, event
@@ -58,8 +59,6 @@ export function isTrustedLearningOrchestratorContext({
   return false
 }
 
-export const QUALITY_STATUS_MARKER = '<!-- da-pr-quality-status:v1 -->'
-export const QUALITY_REQUEST_MARKER = '<!-- da-pr-quality-request:v2 '
 const QUALITY_STATUS_STATE_MARKER = '<!-- da-pr-quality-state:v1 '
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
 const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE', GAP = 'TASK-GAP-AUDIT'
@@ -289,7 +288,6 @@ export function feedbackDispositionCoverage(s, report) {
       taskBoundAuditReply(record.c, s, stage)
   })
 }
-export const QUALITY_REQUEST_SCHEMA = 'DA-PR-QUALITY-REQUEST-v2'
 export function qualityRequestKey(s, stage) {
   if (!['review', 'gap'].includes(stage)) throw Error('Unknown quality request stage')
   const identity = {
