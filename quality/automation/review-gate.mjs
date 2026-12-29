@@ -239,8 +239,9 @@ export function feedbackSourceInventory(s) {
       // source digest. Historical legacy receipts that predate this protocol
       // remain source feedback and get an ordinary versioned disposition.
       const codecovReport = parseCodecovPatchReport(c)
-      const currentCodecovReport = codecovReport &&
-        latestCodecovEvent(s.comments ?? [])?.id === c.id
+      const currentCoverage = codecovPatchCoverage(s)
+      const currentCodecovReport = codecovReport && currentCoverage.present &&
+        currentCoverage.commentId === c.id
       if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
           taskBoundReceipt || commandOnly || (codecovReport && !currentCodecovReport)) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
