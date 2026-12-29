@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { basename, resolve } from "node:path"
-import { getCoveragePolicy, getRequiredCoverageChecks } from "./coverage-policy.mjs"
+import { getCoveragePolicy, getCoverageEvidenceCheckContexts } from "./coverage-policy.mjs"
 
 const MATRIX = JSON.parse(readFileSync(new URL("./coverage-source-matrix.json", import.meta.url), "utf8"))
 const POLICY = getCoveragePolicy()
-const REQUIRED_CHECKS = new Set(getRequiredCoverageChecks())
+const REQUIRED_CHECKS = new Set(getCoverageEvidenceCheckContexts())
 
 function normalizePath(value) {
   return String(value).replace(/\\/g, "/").replace(/^\.\//, "")
