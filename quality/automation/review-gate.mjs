@@ -165,13 +165,13 @@ function taskBoundAuditReply(c, s, expectedStage = null) {
   // exposes the response as INVALID; this classifier only prevents it from
   // changing the feedback digest that authenticates that same task. Its exact
   // immutable comment version is reconciled separately.
-  const responseAt = Date.parse(createdTimestamp(c))
+  const responseAt = Date.parse(timestamp(c))
   return (s.comments ?? []).some(request => {
     const meta = parseQualityRequestComment(request)
     // GitHub server timestamps are the authoritative ordering signal. The
     // runner clock inside issuedAt is informational only; comparing it to
     // comment.created_at could reject a valid reply under small clock skew.
-    const publishedAt = Date.parse(createdTimestamp(request))
+    const publishedAt = Date.parse(timestamp(request))
     return meta?.stage === stage && meta.pr === s.pr &&
       sha(meta.head) && sha(meta.base) && Number.isFinite(publishedAt) &&
       Number.isFinite(responseAt) && publishedAt <= responseAt
@@ -1338,7 +1338,7 @@ export function currentReviewReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && reportLike(c))
     .map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
-    .sort((a, b) => Date.parse(createdTimestamp(b.c)) - Date.parse(createdTimestamp(a.c)))
+    .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
 
   // A different request key is historical evidence. It cannot freeze a new
   // feedback/HEAD cycle. A report carrying the active key must, however,
@@ -1350,13 +1350,13 @@ export function currentReviewReport(s) {
       const meta = parseQualityRequestComment(comment)
       return meta?.stage === 'review' && meta.requestKey === requestKey
     })
-    .map(comment => Date.parse(createdTimestamp(comment))).filter(Number.isFinite)
+    .map(comment => Date.parse(timestamp(comment))).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c }) => {
     // Use GitHub's server-assigned chronology for both comments. The task
     // marker's issuedAt is retained as provenance but is not a cross-clock
     // ordering primitive.
-    const postedAt = Date.parse(createdTimestamp(c))
+    const postedAt = Date.parse(timestamp(c))
     return requestPublishedAt !== null && Number.isFinite(postedAt) && postedAt >= requestPublishedAt
   })
   if (!matchingRows.length) return null
@@ -1380,7 +1380,7 @@ export function currentGapReport(s) {
     .filter(c => trustedAuditAuthor(c) && gapLike(c))
     .map(c => ({ c, r: gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
       gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c) }))
-    .sort((a, b) => Date.parse(createdTimestamp(b.c)) - Date.parse(createdTimestamp(a.c)))
+    .sort((a, b) => Date.parse(timestamp(b.c)) - Date.parse(timestamp(a.c)))
 
   // A new CI/checkpoint or feedback identity gets a new request. Old receipts
   // remain immutable history, while an answer to the active request must match
@@ -1392,12 +1392,12 @@ export function currentGapReport(s) {
       const meta = parseQualityRequestComment(comment)
       return meta?.stage === 'gap' && meta.requestKey === requestKey
     })
-    .map(comment => Date.parse(createdTimestamp(comment))).filter(Number.isFinite)
+    .map(comment => Date.parse(timestamp(comment))).filter(Number.isFinite)
     .sort((a, b) => b - a)[0] ?? null
   const matchingRows = rows.filter(({ c }) => {
     // Editing a report created before the active task does not answer it.
     // Compare GitHub server timestamps, not the runner clock embedded in meta.
-    const postedAt = Date.parse(createdTimestamp(c))
+    const postedAt = Date.parse(timestamp(c))
     return requestPublishedAt !== null && Number.isFinite(postedAt) && postedAt >= requestPublishedAt
   })
   if (!matchingRows.length) return null
@@ -1446,17 +1446,28 @@ export function qualityAssessmentFromAuditReports(s) {
   return { pr: inventory.pr, head: inventory.head, base: inventory.base, main: inventory.main,
     feedbackVersion: inventory.feedbackVersion, mode: 'normal', dispositions }
 }
-export function buildQualityRequestComment(s, stage) {
+export function buildQualityRequestComment(s, stage, previousRequest = null) {
   if (!['review', 'gap'].includes(stage)) throw Error('Unknown quality request stage')
   const source = feedbackSourceInventory(s)
   const requestKey = qualityRequestKey(s, stage)
-  const meta = { schema: QUALITY_REQUEST_SCHEMA, stage, pr: s.pr, head: s.head, base: s.base,
+  const sameRequest = previousRequest?.stage === stage && previousRequest?.requestKey === requestKey
+  const existingReport = (s.comments ?? [])
+    .filter(c => trustedAuditAuthor(c) && (stage === 'review' ? reportLike(c) : gapLike(c)))
+    .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
+  const reportCommentId = sameRequest && Number.isSafeInteger(previousRequest.reportCommentId)
+    ? previousRequest.reportCommentId
+    : (existingReport?.id ?? null)
+  const meta = {
+    schema: QUALITY_REQUEST_SCHEMA, stage, pr: s.pr, head: s.head, base: s.base,
     requestKey, feedbackVersion: source.feedbackVersion,
     feedbackItems: source.items.map(({ key, version }) => ({ key, version })),
+    reportCommentId,
     ...(stage === 'review' ? { reviewFingerprint: reviewDiffFingerprint(s) } : {
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
       learningCheckpointVersion: currentFinalLearningCheckpoint(s)?.version ?? 'NONE' }),
-    attempt: 1, issuedAt: new Date().toISOString() }
+    attempt: sameRequest ? previousRequest.attempt : 1,
+    issuedAt: sameRequest ? previousRequest.issuedAt : new Date().toISOString()
+  }
   const reviewTask = stage === 'review'
   const title = reviewTask ? 'Independent PR Review' : 'Independent GAP Audit'
   const skill = reviewTask ? '.agents/skills/independent-pr-review/SKILL.md' : '.agents/skills/task-completion-audit/SKILL.md'
@@ -1464,11 +1475,15 @@ export function buildQualityRequestComment(s, stage) {
   const instructions = reviewTask
     ? 'Inspect the exact PR diff, relevant consumers, tests, security boundaries and all feedback records.'
     : 'Independently verify that the work and every applicable requirement are actually complete.'
+  const reportInstruction = reportCommentId
+    ? 'Update your previous report in place by PATCHing PR conversation comment #' + reportCommentId +
+      '. Keep the same comment ID; replace its complete body with the new exact-request report. Do not create another report comment.'
+    : 'No prior report comment exists for this stage. Create exactly one PR conversation report comment. Every later run must edit that same comment rather than creating another.'
   return [
     '## Automated quality handoff — ' + title,
     '',
-    'This is the current task request for the exact PR revision below. It is not an audit report.',
-    'No workflow dispatch or manual gate command is required. After the report is posted as a new PR comment, GitHub will automatically evaluate it and advance the process.',
+    'This task is carried by the single persistent PR Quality status comment. It is not a separate request comment and does not invoke an agent API.',
+    'No workflow dispatch or manual gate command is required. When the report comment is created/edited, GitHub events automatically re-evaluate the exact live PR and move the state machine forward.',
     '',
     '**Read the required skill:** `' + skill + '`',
     '**Required report schema:** `' + schema + '`',
@@ -1480,15 +1495,16 @@ export function buildQualityRequestComment(s, stage) {
       '**CI evidence fingerprint:** `' + meta.ciEvidenceFingerprint + '`',
       '**Learning checkpoint version:** `' + meta.learningCheckpointVersion + '`' ]),
     '**Request key (copy exactly into `request_key`):** `' + requestKey + '`',
+    '**Existing report comment:** ' + (reportCommentId ? '#' + reportCommentId : 'none — create the first report comment'),
     '', instructions,
+    '', reportInstruction,
     '',
     'The report must bind this exact request key, PR HEAD/base and feedback version. Include a complete `feedback_dispositions` list for every item in the request inventory, with matching `key` and `version`. Preserve all required finding-registry and evidence fields from the skill.',
     '',
     '**Feedback inventory for this request:**',
     '```json', JSON.stringify(meta.feedbackItems, null, 2), '```',
     '',
-    'Post the structured report as a **new PR conversation comment**. Do not edit this request comment.',
-    'This request does not invoke an agent service or use a user token. A separate read-only reviewer must perform the task and publish the required structured report as a new PR conversation comment. Optional provider summaries never substitute for the exact receipt.',
+    'The report is the only reviewer/auditor action required at this stage. Do not dispatch workflows, alter check-runs, edit the status comment, or perform code changes.',
     '',
     QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->'
   ].join('\n')
