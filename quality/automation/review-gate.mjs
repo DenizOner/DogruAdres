@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { inflateRawSync } from 'node:zlib'
+import { inflateRawSync, deflateRawSync } from 'node:zlib'
 import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { GITHUB_ACTIONS_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA } from '../pr-gate-app/constants.mjs'
@@ -333,17 +333,75 @@ export function qualityRequestKey(s, stage) {
   }
   return digest(identity)
 }
+function compactAuditReceipt(comment, stage) {
+  const parsed = stage === 'review'
+    ? (report3Like(comment) ? parseReviewV3(comment) :
+      report2Like(comment) ? parseReviewV2(comment) : parseReview(comment))
+    : (gap4Like(comment) ? parseGapReportV4(comment) :
+      gap3Like(comment) ? parseGapReportV3(comment) :
+      gap2Like(comment) ? parseGapReportV2(comment) : parseGapReport(comment))
+  const requestLine = String(comment.body ?? '').split(/\r?\n/)
+    .find(line => line.startsWith('request_key:'))
+  const fields = parsed ? {
+    schema:parsed.schema, target:parsed.target, HEAD_SHA:parsed.HEAD_SHA, base_SHA:parsed.base_SHA,
+    verdict:parsed.verdict, findings:parsed.findings, required_proof:parsed.required_proof,
+    resolves:parsed.resolves, feedbackVersion:parsed.feedbackVersion ?? null,
+    ciEvidenceFingerprint:parsed.ciEvidenceFingerprint ?? null,
+    reviewFingerprint:parsed.reviewFingerprint ?? null,
+    request_key:parsed.request_key ?? null,
+    learning_checkpoint:parsed.learning_checkpoint ?? null,
+    learning_checkpoint_version:parsed.learning_checkpoint_version ?? null,
+    independence:parsed.independence ?? null, read_only:parsed.read_only ?? null,
+    findingRegistry:(parsed.findingRegistry ?? []).map(item => ({
+      id:item.id, fingerprint:item.fingerprint, status:item.status,
+      severity:item.severity, summary:item.summary
+    }))
+  } : null
+  return {
+    stage, commentId:comment.id, version:version(comment), updatedAt:timestamp(comment),
+    requestKey:parsed?.request_key ?? (requestLine ? requestLine.slice('request_key:'.length).trim() : null),
+    verdict:parsed?.verdict ?? 'INVALID', report:fields
+  }
+}
+function encodeAuditLedger(receipts, activeReceipts) {
+  const payload = JSON.stringify({ receipts, activeReceipts })
+  const encoded = deflateRawSync(Buffer.from(payload, 'utf8')).toString('base64')
+  if (encoded.length > 48000) throw Error('PR audit history exceeds the safe status-comment limit; do not overwrite report history')
+  return encoded
+}
+function decodeAuditLedger(encoded) {
+  if (typeof encoded !== 'string' || encoded.length > 48000 ||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null
+  try {
+    const value = JSON.parse(inflateRawSync(Buffer.from(encoded, 'base64')).toString('utf8'))
+    if (!value || !Array.isArray(value.receipts) || value.receipts.length > 512 ||
+        !value.activeReceipts || typeof value.activeReceipts !== 'object' ||
+        Array.isArray(value.activeReceipts)) return null
+    const validReceipt = receipt => receipt && ['review','gap'].includes(receipt.stage) &&
+      Number.isSafeInteger(receipt.commentId) && receipt.commentId > 0 &&
+      typeof receipt.version === 'string' &&
+      new RegExp('^' + receipt.commentId + ':[a-f0-9]{64}$').test(receipt.version) &&
+      time(receipt.updatedAt) && ['PASS','GAP PASS','CHANGES REQUIRED','BLOCKED',
+        'GAP FINDINGS','GAP BLOCKED','INVALID'].includes(receipt.verdict) &&
+      (receipt.report === null || (receipt.report && typeof receipt.report === 'object' &&
+        sha(receipt.report.HEAD_SHA) && sha(receipt.report.base_SHA) &&
+        Array.isArray(receipt.report.findingRegistry)))
+    if (!value.receipts.every(validReceipt) ||
+        !Object.values(value.activeReceipts).every(receipt => receipt === null || validReceipt(receipt)))
+      return null
+    return value
+  } catch { return null }
+}
 export function parseQualityRequestComment(comment) {
   if (comment?.user?.type !== 'Bot' || comment?.user?.login !== 'github-actions[bot]' ||
       comment?.user?.id !== GITHUB_ACTIONS_BOT_ID ||
       !Number.isSafeInteger(comment.id) || !time(timestamp(comment)) ||
       typeof comment.body !== 'string') return null
-  const markerLines = comment.body.split('\n').filter(line =>
+  const markerLines = comment.body.split(/\r?\n/).filter(line =>
     line.startsWith(QUALITY_REQUEST_MARKER) && line.endsWith(' -->'))
   if (markerLines.length !== 1) return null
-  const markerLine = markerLines[0]
   try {
-    const meta = JSON.parse(markerLine.slice(QUALITY_REQUEST_MARKER.length, -4))
+    const meta = JSON.parse(markerLines[0].slice(QUALITY_REQUEST_MARKER.length, -4))
     if (meta?.schema !== QUALITY_REQUEST_SCHEMA || !['review','gap'].includes(meta.stage) ||
         !Number.isSafeInteger(meta.pr) || meta.pr < 1 || !sha(meta.head) || !sha(meta.base) ||
         !/^[a-f0-9]{64}$/.test(meta.requestKey) ||
@@ -361,6 +419,10 @@ export function parseQualityRequestComment(comment) {
     if (meta.stage === 'gap' && (!/^[a-f0-9]{64}$/.test(meta.ciEvidenceFingerprint) ||
         !(meta.learningCheckpointVersion === 'NONE' || /^[a-f0-9]{64}$/.test(meta.learningCheckpointVersion))))
       return null
+    const ledger = decodeAuditLedger(meta.auditLedger ?? encodeAuditLedger([], { review:null, gap:null }))
+    if (!ledger) return null
+    meta.auditReceipts = ledger.receipts
+    meta.activeReceipts = ledger.activeReceipts
     return meta
   } catch { return null }
 }
