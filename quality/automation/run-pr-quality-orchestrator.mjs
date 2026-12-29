@@ -359,9 +359,9 @@ function main() {
   const results = reconcilePullRequests(prs, runForPullRequest)
   for (const failure of results.failures) {
     const message = String(failure.error?.message ?? failure.error)
-      .replace(/\\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\\b/g, '[REDACTED]')
+      .replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')
       .slice(0, 500)
-    process.stderr.write('PR #' + failure.pr + ' reconciliation failed: ' + message + '\\n')
+    process.stderr.write('PR #' + failure.pr + ' reconciliation failed: ' + message + '\n')
   }
   if (results.failures.length) {
     // The workflow fails visibly, but every other PR in the batch has already
