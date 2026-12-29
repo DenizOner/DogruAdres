@@ -386,6 +386,61 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     receipt.stage === 'gap' && receipt.version === version(firstGap)))
 })
 
+
+test('final Review gate rejects duplicate report comments even when both answer the active task', t => {
+  reportTestContext(t, {
+    initialState:{ reportStage:'review', activeReportComment:'first' },
+    inputData:{ duplicate:{ sameRequestKey:true, differentCommentId:true } },
+    intermediateGateResults:[
+      { gate:'active-task-reply-count', expected:1, actual:2, status:'FAIL' }
+    ],
+    expected:{ reviewPass:false, reasonCode:'REVIEW_REPORT_DUPLICATE_COMMENTS' },
+    actual:{ status:'RUNNING' }
+  })
+  const s = good()
+  const first = latestReviewComment(s)
+  assert.ok(first)
+  const id = Math.max(...s.comments.map(comment => comment.id).filter(Number.isSafeInteger)) + 1
+  const updatedAt = new Date(Date.parse(first.updated_at ?? first.created_at) + 1000).toISOString()
+  s.comments.push({
+    ...first, id, created_at:updatedAt, updated_at:updatedAt
+  })
+
+  const diagnostics = reviewStateDiagnostics(s)
+  assert.equal(diagnostics.taskReply.valid, false)
+  assert.ok(diagnostics.reasonCodes.includes('REVIEW_REPORT_DUPLICATE_COMMENTS'))
+  assert.equal(currentReviewReport(s).verdict, 'INVALID')
+  assert.ok(evaluate(s).failures.includes('PR-READY-03'),
+    'the final Review gate cannot pass on a duplicate comment')
+})
+
+test('final GAP gate rejects duplicate report comments even when both answer the active task', t => {
+  reportTestContext(t, {
+    initialState:{ reportStage:'gap', activeReportComment:'first' },
+    inputData:{ duplicate:{ sameRequestKey:true, differentCommentId:true } },
+    intermediateGateResults:[
+      { gate:'active-task-reply-count', expected:1, actual:2, status:'FAIL' }
+    ],
+    expected:{ gapPass:false, reasonCode:'GAP_REPORT_DUPLICATE_COMMENTS' },
+    actual:{ status:'RUNNING' }
+  })
+  const s = good()
+  const first = latestGapComment(s)
+  assert.ok(first)
+  const id = Math.max(...s.comments.map(comment => comment.id).filter(Number.isSafeInteger)) + 1
+  const updatedAt = new Date(Date.parse(first.updated_at ?? first.created_at) + 1000).toISOString()
+  s.comments.push({
+    ...first, id, created_at:updatedAt, updated_at:updatedAt
+  })
+
+  const diagnostics = gapStateDiagnostics(s)
+  assert.equal(diagnostics.taskReply.valid, false)
+  assert.ok(diagnostics.reasonCodes.includes('GAP_REPORT_DUPLICATE_COMMENTS'))
+  assert.equal(currentGapReport(s).verdict, 'INVALID')
+  assert.ok(evaluate(s).failures.includes('PR-GAP-01'),
+    'the final GAP gate cannot pass on a duplicate comment')
+})
+
 function sourceSnapshot() {
   return { pr:1, head, base, main:base, headCommittedAt:early, baseRef:'main', behind:0, state:'OPEN', reviewDecision:'', draft:false,
     mergeable:'MERGEABLE', reviews:[], threads:[], inline:[], submitted:[], comments:[], timeline:[],
