@@ -198,7 +198,7 @@ test("normalizer fails closed when the source file is missing or unsupported", (
       "end_of_record",
     ].join("\n")
     const helperResult = normalizeLcovContent(helperLcov, { repoRoot: dir })
-    assert.ok(helperResult.content.includes("SF:src/example.ts"))
+    assert.ok(helperResult.content.includes("SF:packages/api/src/example.ts"))
     assert.ok(!helperResult.content.includes("diagnostics.cjs"))
     assert.deepEqual(helperResult.ignoredTestInfrastructureSources, [
       "../../quality/testing/diagnostics.cjs",
