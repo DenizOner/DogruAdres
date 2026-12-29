@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import {
   REPO, client, createGhRunner, withRecordLock,
-  buildQualityRequestComment, parseQualityRequestComment, parseQualityStatusComment,
+  buildQualityRequestComment, buildQualityLedgerMarker, parseQualityRequestComment, parseQualityStatusComment,
   buildQualityStatusComment, qualityRequestKey, currentReviewReport, currentGapReport,
   currentFinalLearningCheckpoint, qualityAssessmentFromAuditReports,
   reviewStateDiagnostics, gapStateDiagnostics, feedbackInventory,
@@ -247,6 +247,9 @@ function statusDetail(snapshot, plan, derived) {
       .sort((a,b) => Date.parse(b.comment.updated_at ?? b.comment.created_at) -
         Date.parse(a.comment.updated_at ?? a.comment.created_at))[0]?.meta ?? null
   const taskDetail = stage ? buildQualityRequestComment(snapshot, stage, previousRequest) : null
+  // When CI is blocked or the PR is closed, hide the stale task instructions
+  // but retain the compressed receipt ledger in the same single status comment.
+  const ledgerMarker = !taskDetail ? buildQualityLedgerMarker(previousRequest) : ''
   const codecovLine = derived.input.codecov?.present
     ? '- Actual Codecov patch report: **' + (derived.input.codecov.passed ? 'PASS' : 'BLOCKED') +
       '** — ' + derived.input.codecov.patchPercent + '%; ' + derived.input.codecov.missingLines +
@@ -268,7 +271,7 @@ function statusDetail(snapshot, plan, derived) {
     ...(plan.blockers?.length ? ['', '### Blockers', ...plan.blockers.map(x => '- `' + x + '`')] : []),
     '',
     '_This one status comment is updated in place. Independent Review and GAP each use one report comment, edited on later runs. A report event automatically wakes the orchestrator. No workflow dispatch is required._',
-    ...(taskDetail ? ['', taskDetail] : [])
+    ...(taskDetail ? ['', taskDetail] : (ledgerMarker ? ['', ledgerMarker] : []))
   ].join('\n')
 }
 
