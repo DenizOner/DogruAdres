@@ -483,6 +483,11 @@ export function parseQualityRequestComment(comment) {
     return meta
   } catch { return null }
 }
+// Live receipts derive their identity from the current immutable comment version;
+// archived ledger entries retain that exact identity after the live comment is edited.
+const receiptVersionOf = entry => entry?.receiptVersion ??
+  (entry?.c ? version(entry.c) : entry?.version ?? null)
+
 // Rebuild the durable report history from the one persistent quality-status
 // comment. The status comment carries both the active request and the archived
 // immutable receipts, so there is no second comment stream or external store.
