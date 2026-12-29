@@ -357,21 +357,22 @@ test('GitHub per-PR auto-merge is activated only after both independent audits a
     expected: { assertionOutcome:'PASS' },
     actual: { status:'RUNNING' }
   })
-  assert.deepEqual(planGitHubAutoMerge('WAITING_FOR_REVIEW',
-    { state:'open', draft:false, auto_merge:null }), { action:'skip' })
-  assert.deepEqual(planGitHubAutoMerge('READY',
-    { state:'open', draft:false, auto_merge:null }), { action:'skip' })
+  const current = { head:{sha}, base:{sha:base}, state:'open', draft:false, auto_merge:null }
+  assert.deepEqual(planGitHubAutoMerge('WAITING_FOR_REVIEW', current, {head,base}), { action:'skip' })
+  assert.deepEqual(planGitHubAutoMerge('READY', current, {head,base}), { action:'skip' })
   assert.deepEqual(planGitHubAutoMerge('COMPLETE',
-    { state:'open', draft:true, auto_merge:null }),
+    { ...current, draft:true }, {head,base}),
     { action:'blocked', reason:'PULL_REQUEST_NOT_READY' })
   assert.deepEqual(planGitHubAutoMerge('COMPLETE',
-    { state:'closed', draft:false, auto_merge:null }),
+    { ...current, state:'closed' }, {head,base}),
     { action:'blocked', reason:'PULL_REQUEST_NOT_READY' })
   assert.deepEqual(planGitHubAutoMerge('COMPLETE',
-    { state:'open', draft:false, auto_merge:null }),
-    { action:'enable', method:'squash' })
+    { ...current, head:{sha:'e'.repeat(40)} }, {head,base}),
+    { action:'blocked', reason:'PULL_REQUEST_REVISION_CHANGED' })
+  assert.deepEqual(planGitHubAutoMerge('COMPLETE', current, {head,base}),
+    { action:'enable', method:'squash', expectedHead:head })
   assert.deepEqual(planGitHubAutoMerge('COMPLETE',
-    { state:'open', draft:false, auto_merge:{enabled_by:{login:'maintainer'},merge_method:'squash'} }),
+    { ...current, auto_merge:{enabled_by:{login:'maintainer'},merge_method:'squash'} }, {head,base}),
     { action:'already-enabled', method:'squash' })
 })
 

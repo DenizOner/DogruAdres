@@ -166,7 +166,8 @@ function createTaskRequest(snapshot, stage) {
 }
 function enableGitHubAutoMerge(snapshot, phase) {
   const details = api('repos/' + REPO + '/pulls/' + snapshot.pr)
-  const operation = planGitHubAutoMerge(phase, details)
+  const operation = planGitHubAutoMerge(phase, details,
+    { head:snapshot.head, base:snapshot.base })
   if (operation.action === 'skip') return { enabled:false, skipped:true }
   if (operation.action === 'blocked')
     throw Error('GitHub auto-merge can only be activated for an open, non-draft PR after all quality gates pass')
@@ -174,8 +175,9 @@ function enableGitHubAutoMerge(snapshot, phase) {
   if (!details.node_id) throw Error('GitHub did not return a pull-request node ID for auto-merge')
   try {
     const response = gh(['api', 'graphql', '-f',
-      'query=mutation($pullRequestId:ID!){enablePullRequestAutoMerge(input:{pullRequestId:$pullRequestId,mergeMethod:SQUASH}){pullRequest{id autoMergeRequest{enabledAt mergeMethod}}}}',
-      '-f', 'pullRequestId=' + details.node_id])
+      'query=mutation($pullRequestId:ID!,$expectedHeadOid:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$pullRequestId,mergeMethod:SQUASH,expectedHeadOid:$expectedHeadOid}){pullRequest{id autoMergeRequest{enabledAt mergeMethod}}}}',
+      '-f', 'pullRequestId=' + details.node_id,
+      '-f', 'expectedHeadOid=' + snapshot.head])
     const autoMerge = response?.data?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest
     if (autoMerge?.enabledAt && autoMerge.mergeMethod === 'SQUASH')
       return { enabled:true, alreadyEnabled:false }

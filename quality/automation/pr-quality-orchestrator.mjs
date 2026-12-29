@@ -48,13 +48,16 @@ function hasRequest(requests, stage, requestKey) {
     request.pr > 0 && request.head && request.base)
 }
 
-export function planGitHubAutoMerge(phase, pullRequest) {
+export function planGitHubAutoMerge(phase, pullRequest, expected = {}) {
   if (phase !== 'COMPLETE') return { action: 'skip' }
   if (!pullRequest || pullRequest.state !== 'open' || pullRequest.draft === true)
     return { action: 'blocked', reason: 'PULL_REQUEST_NOT_READY' }
+  if (!sha40(expected.head) || !sha40(expected.base) ||
+      pullRequest.head?.sha !== expected.head || pullRequest.base?.sha !== expected.base)
+    return { action: 'blocked', reason: 'PULL_REQUEST_REVISION_CHANGED' }
   if (pullRequest.auto_merge)
     return { action: 'already-enabled', method: 'squash' }
-  return { action: 'enable', method: 'squash' }
+  return { action: 'enable', method: 'squash', expectedHead: expected.head }
 }
 
 export function planQualityCheckRun(phase, latest) {
