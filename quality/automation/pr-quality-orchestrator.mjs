@@ -49,7 +49,7 @@ function hasRequest(requests, stage, requestKey) {
 }
 
 export function buildEnableAutoMergeGraphqlArgs(nodeId, expectedHead) {
-  if (!nonempty(nodeId) || !sha40(expectedHead))
+  if (typeof nodeId !== 'string' || !nodeId.trim() || !sha40(expectedHead))
     throw Error('Invalid pull-request ID or expected head for auto-merge activation')
   return [
     'api', 'graphql', '-f',
