@@ -1546,7 +1546,7 @@ function appendRecord(event,fields={},options={}){
  for(const section of ['initialState','inputData','metadata']){
   const sourceSection=fields[section],targetSection=safeFields[section];
   if(!sourceSection||typeof sourceSection!=='object'||!targetSection||typeof targetSection!=='object')continue;
-  for(const key of ['hookFixtureBindings','fixtureBindingCheckpoints','callbackParameterNames','outerBindingNames','suiteScopeIds','parameterNames','reportMissingSections']){
+  for(const key of ['hookFixtureBindings','fixtureBindingCheckpoints','callbackParameterNames','callbackArguments','outerBindingNames','suiteScopeIds','parameterNames','reportMissingSections']){
    preserveArray(targetSection,sourceSection,key,100);
   }
   if(sourceSection.callbackArgumentCapture&&targetSection.callbackArgumentCapture){
