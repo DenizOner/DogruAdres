@@ -512,11 +512,11 @@ function auditLedgerForSnapshot(s) {
     comment, status:parseQualityStatusComment(comment), meta:parseQualityRequestComment(comment)
   })).filter(item => item.meta?.pr === s.pr)
     .sort((a, b) => Number(!!b.status) - Number(!!a.status) ||
-      Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))
-    .map(item => item.meta)[0] ?? null
-  const receipts = latestRequest?.auditReceipts ?? []
-  const activeReceipts = latestRequest?.activeReceipts ?? { review:null, gap:null }
-  return { request:latestRequest, receipts, activeReceipts }
+      Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))[0] ?? null
+  const request = latestRequest?.meta ?? null
+  const receipts = request?.auditReceipts ?? []
+  const activeReceipts = request?.activeReceipts ?? { review:null, gap:null }
+  return { request, requestComment:latestRequest?.comment ?? null, receipts, activeReceipts }
 }
 function archivedAuditReceipts(s, stage) {
   const ledger = auditLedgerForSnapshot(s)
@@ -572,7 +572,11 @@ export function activeQualityRequest(s, stage) {
   if (meta?.stage === stage && meta.pr === s.pr &&
       meta.head === s.head && meta.base === s.base &&
       meta.requestKey === requestKey && meta.feedbackVersion === sourceVersion &&
-      metaItemsMatch && metaBindingsMatch) return meta
+      metaItemsMatch && metaBindingsMatch) return {
+    ...meta,
+    requestCommentId:ledger.requestComment?.id ?? null,
+    requestPublishedAt:meta.issuedAt
+  }
   // After the status comment advances to GAP, retain the independently passed
   // Review identity through its active receipt. A later status edit must not
   // invalidate the earlier Review just because the single comment was updated.
@@ -589,6 +593,8 @@ export function activeQualityRequest(s, stage) {
     schema:QUALITY_REQUEST_SCHEMA, stage, pr:s.pr, head:s.head, base:s.base,
     requestKey:active.requestKey, reportCommentId:active.commentId,
     feedbackVersion:report.feedbackVersion, issuedAt:active.updatedAt,
+    requestCommentId:ledger.requestComment?.id ?? null,
+    requestPublishedAt:active.updatedAt,
     activeReceipt:true
   }
 }
@@ -1582,16 +1588,27 @@ export function currentReviewReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && reportLike(c))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
+  const requestTime = Date.parse(request.requestPublishedAt ?? request.issuedAt ?? 0)
   const matching = rows.filter(c => {
-    const line = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
-    return line?.slice('request_key:'.length).trim() === request.requestKey
+    const keyLine = String(c.body ?? '').split(/\\r?\\n/).find(x => x.startsWith('request_key:'))
+    const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
+    const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId
+    const isAfterHandoff = Number.isFinite(requestTime) &&
+      Date.parse(timestamp(c)) >= requestTime
+    return answerKey === request.requestKey || isExistingReport || isAfterHandoff
   })
   if (!matching.length) return null
   if (matching.length > 1) return {
     verdict:'INVALID', commentId:matching[0].id, updatedAt:timestamp(matching[0]),
-    validSchema:false, reason:'More than one Review report comment answered the same request. Keep one report comment and edit it in place.'
+    validSchema:false, reason:'More than one Review report comment answered the current handoff. Keep one report comment and edit it in place.'
   }
   const c = matching[0]
+  const keyLine = String(c.body ?? '').split(/\\r?\\n/).find(x => x.startsWith('request_key:'))
+  const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
+  if (answerKey !== request.requestKey) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
+    reason:'The existing/new Review report comment does not contain the exact active request_key. Correct this same comment; do not create another.'
+  }
   if (request.reportCommentId != null && c.id !== request.reportCommentId) return {
     verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
     reason:'The Review report must edit the existing report comment #' + request.reportCommentId + '; duplicate report comments are not accepted.'
@@ -1621,22 +1638,32 @@ export function currentGapReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && gapLike(c))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
+  const requestTime = Date.parse(request.requestPublishedAt ?? request.issuedAt ?? 0)
   const matching = rows.filter(c => {
-    const line = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
-    return line?.slice('request_key:'.length).trim() === request.requestKey
+    const keyLine = String(c.body ?? '').split(/\\r?\\n/).find(x => x.startsWith('request_key:'))
+    const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
+    const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId
+    const isAfterHandoff = Number.isFinite(requestTime) &&
+      Date.parse(timestamp(c)) >= requestTime
+    return answerKey === request.requestKey || isExistingReport || isAfterHandoff
   })
   if (!matching.length) return null
   if (matching.length > 1) return {
     verdict:'INVALID', commentId:matching[0].id, updatedAt:timestamp(matching[0]),
-    validSchema:false, reason:'More than one GAP report comment answered the same request. Keep one report comment and edit it in place.'
+    validSchema:false, reason:'More than one GAP report comment answered the current handoff. Keep one report comment and edit it in place.'
   }
   const c = matching[0]
+  const keyLine = String(c.body ?? '').split(/\\r?\\n/).find(x => x.startsWith('request_key:'))
+  const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
+  if (answerKey !== request.requestKey) return {
+    verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
+    reason:'The existing/new GAP report comment does not contain the exact active request_key. Correct this same comment; do not create another.'
+  }
   if (request.reportCommentId != null && c.id !== request.reportCommentId) return {
     verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
     reason:'The GAP report must edit the existing report comment #' + request.reportCommentId + '; duplicate report comments are not accepted.'
   }
-  const r = gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
-    gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
+  const r = gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) : gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
   if (!r) return { verdict:'INVALID', commentId:c.id, updatedAt:timestamp(c), validSchema:false,
     reason:'A report for the current GAP request exists but does not satisfy the required schema.' }
   if (r.target !== target || r.HEAD_SHA !== s.head || r.base_SHA !== s.base) return {
