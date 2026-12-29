@@ -1835,7 +1835,9 @@ test('Codex activity alone never blocks the gate; only evidence gaps do', () => 
 })
 test('legacy or native adverse reports must be reconciled instead of ignored', () => {
   const s = good()
-  const legacy = comment('# REVIEW-PROVENANCE-v1\nverdict: BLOCKED',7,early)
+  // Use a complete, parseable v1 receipt here: malformed report-shaped
+  // comments are covered by separate tests and follow the source-feedback path.
+  const legacy = reviewV1({verdict:'BLOCKED'},7,early)
   s.comments.push(legacy)
   blocked(s,'PR-READY-03')
   // Adding the legacy report changes the feedback identity and therefore
