@@ -1066,6 +1066,46 @@ function classifyTagsLocal(filename) {
   if (filename.startsWith('quality/security/')) add('auth-sec')
   return tags
 }
+// Verify the one live report comment belonging to one exact audit task.
+// Review and GAP have separate requests, comment IDs and immutable histories.
+// This helper intentionally does not combine their report sets.
+function auditTaskReply(stage, request, stageReports) {
+  const prefix = stage === 'review' ? 'REVIEW' : 'GAP'
+  if (!request || request.stage !== stage || !/^[a-f0-9]{64}$/.test(request.requestKey ?? ''))
+    return { valid:false, reasonCode:prefix + '_TASK_REQUEST_MISSING', commentId:null }
+
+  const requestTimes = [request.requestPublishedAt, request.issuedAt]
+    .map(value => Date.parse(value ?? ''))
+    .filter(Number.isFinite)
+  const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
+  const matching = (stageReports ?? []).filter(comment => {
+    const keyLine = String(comment.body ?? '').split(/\r?\n/).find(line => line.startsWith('request_key:'))
+    const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
+    const publishedAt = Date.parse(timestamp(comment))
+    const isExistingReport = request.reportCommentId != null &&
+      comment.id === request.reportCommentId && Number.isFinite(requestTime) &&
+      Number.isFinite(publishedAt) && publishedAt > requestTime
+    const isAfterHandoff = Number.isFinite(requestTime) &&
+      Number.isFinite(publishedAt) && publishedAt > requestTime
+    return answerKey === request.requestKey || isExistingReport || isAfterHandoff
+  })
+
+  if (matching.length === 0)
+    return { valid:false, reasonCode:prefix + '_TASK_REPLY_MISSING', commentId:null }
+  if (matching.length > 1)
+    return { valid:false, reasonCode:prefix + '_REPORT_DUPLICATE_COMMENTS', commentId:null }
+
+  const comment = matching[0]
+  const keyLine = String(comment.body ?? '').split(/\r?\n/).find(line => line.startsWith('request_key:'))
+  const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
+  if (answerKey !== request.requestKey)
+    return { valid:false, reasonCode:prefix + '_REPORT_REQUEST_KEY_MISMATCH', commentId:comment.id }
+  if (request.reportCommentId != null && comment.id !== request.reportCommentId)
+    return { valid:false, reasonCode:prefix + '_REPORT_COMMENT_ID_MISMATCH', commentId:comment.id }
+
+  return { valid:true, reasonCode:null, commentId:comment.id }
+}
+
 function reviewStateResult(s) {
   const source = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
   const reportShaped = source.filter(reportLike)
@@ -1073,7 +1113,9 @@ function reviewStateResult(s) {
   const target = REPO + ' PR #' + s.pr
   const liveParsed = reports.map(c => ({ c, r: report3Like(c) ? parseReviewV3(c) : report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
   const parsed = mergeAuditReceipts(liveParsed, archivedAuditReceipts(s, 'review'))
+  const activeRequest = activeQualityRequest(s, 'review')
   const activeRequestKey = qualityRequestKey(s, 'review')
+  const taskReply = auditTaskReply('review', activeRequest, reports)
   // Preserve the exact-request reply even when it falsely reports another
   // HEAD/base. Otherwise a wrong-revision answer would be discarded as stale
   // while an older PASS remained active and the orchestrator could advance.
@@ -1090,6 +1132,7 @@ function reviewStateResult(s) {
       r.findingRegistry?.every(f => f.status !== 'OPEN') &&
       r.feedbackVersion === expectedFeedbackVersion && feedbackDispositionCoverage(s, r) &&
       r.request_key === qualityRequestKey(s, 'review') && hasQualityRequest(s, 'review', r.request_key) &&
+      taskReply.valid && candidate.c.id === taskReply.commentId &&
       r.learningRecord && r.reviewFingerprint === expectedFingerprint && r.independence !== 'NOT_INDEPENDENT' &&
       priorReceiptResolutionsAreComplete(candidate, parsed, s)
   }
@@ -1104,12 +1147,13 @@ function reviewStateResult(s) {
       resolveVersions(pass.r.resolves).includes(receiptVersionOf(prior)) &&
       findingRegistryCovers(prior.r, pass.r) &&
       priorReceiptResolutionsAreComplete(pass, parsed, s)))
-  const valid = passes.length > 0 && unresolved.length === 0 &&
+  const valid = taskReply.valid && passes.length > 0 && unresolved.length === 0 &&
     archivedUnresolved.length === 0 && ledgerContinuous
   const exactTarget = parsed.filter(({ r }) => r?.target === target)
   const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
   const reasonCodes = new Set()
   if (!valid) {
+    if (!taskReply.valid && taskReply.reasonCode) reasonCodes.add(taskReply.reasonCode)
     if (reportShaped.length === 0) reasonCodes.add('REVIEW_REPORT_MISSING')
     else if (reports.length === 0) reasonCodes.add('REVIEW_REPORT_UNTRUSTED_AUTHOR')
     if (reports.length > 0 && exactSource.length === 0) {
@@ -1159,7 +1203,9 @@ function reviewStateResult(s) {
   })
   const diagnostics = { valid, reasonCodes: [...reasonCodes], target, head: s.head, base: s.base,
     expectedFingerprint, expectedFeedbackVersion, reportCount: reportShaped.length,
-    trustedReportCount: reports.length, reports: diagnosticReports }
+    trustedReportCount: reports.length,
+    taskReply:{ valid:taskReply.valid, reasonCode:taskReply.reasonCode, commentId:taskReply.commentId },
+    reports: diagnosticReports }
   return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics, parsed, passes }
 }
 
@@ -1290,6 +1336,8 @@ function gapStateResult(s) {
   const expectedCi = ciEvidenceFingerprint(s.ci)
   const mapReport = c => gap4Like(c) ? parseGapReportV4(c) : gap3Like(c) ? parseGapReportV3(c) :
     gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
+  const activeRequest = activeQualityRequest(s, 'gap')
+  const taskReply = auditTaskReply('gap', activeRequest, liveReports)
   const parsed = mergeAuditReceipts(
     liveReports.map(c => ({ c, r:mapReport(c) })),
     archivedAuditReceipts(s, 'gap')
@@ -1318,6 +1366,7 @@ function gapStateResult(s) {
       r.feedbackDispositions?.every(x => x.status !== 'awaiting-independent-confirmation') &&
       feedbackDispositionCoverage(s, r) &&
       r.request_key === qualityRequestKey(s, 'gap') && hasQualityRequest(s, 'gap', r.request_key) &&
+      taskReply.valid && candidate.c.id === taskReply.commentId &&
       r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciIsSettled &&
       r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi &&
       priorReceiptResolutionsAreComplete(candidate, parsed, s)
@@ -1333,12 +1382,13 @@ function gapStateResult(s) {
       resolveVersions(pass.r.resolves).includes(receiptVersionOf(prior)) &&
       findingRegistryCovers(prior.r, pass.r) &&
       priorReceiptResolutionsAreComplete(pass, parsed, s)))
-  const valid = passes.length > 0 && unresolved.length === 0 &&
+  const valid = taskReply.valid && passes.length > 0 && unresolved.length === 0 &&
     archivedUnresolved.length === 0 && ledgerContinuous
   const exactTarget = parsed.filter(({ r }) => r?.target === target)
   const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
   const reasonCodes = new Set()
   if (!valid) {
+    if (!taskReply.valid && taskReply.reasonCode) reasonCodes.add(taskReply.reasonCode)
     if (!reports.some(trusted)) reasonCodes.add('GAP_REPORT_UNTRUSTED_AUTHOR')
     if (reports.length > 0 && exactSource.length === 0) {
       if (exactTarget.length > 0) reasonCodes.add('GAP_REPORT_STALE_HEAD_BASE')
@@ -1437,7 +1487,9 @@ function gapStateResult(s) {
     expectedFeedbackVersion: expectedFeedback, expectedCiEvidenceFingerprint: expectedCi,
     expectedRequestKey, requestCandidates,
     learningCheckpointVersion: validLearningVersion, ciSettled: ciIsSettled,
-    reportCount: reports.length, reports: diagnosticReports }
+    reportCount: reports.length,
+    taskReply:{ valid:taskReply.valid, reasonCode:taskReply.reasonCode, commentId:taskReply.commentId },
+    reports: diagnosticReports }
   return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics, parsed, passes }
 }
 function gapState(s) { return gapStateResult(s).versions }
