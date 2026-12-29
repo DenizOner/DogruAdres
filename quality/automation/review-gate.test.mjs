@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, auditLedgerForSnapshot, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -208,6 +208,72 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
   }
   assert.equal(parseCodecovPatchReport(clean).meetsTarget, true)
   assert.equal(codecovPatchCoverage({ ...base, comments:[clean] }).passed, true)
+})
+
+test('one status comment carries edited report history without creating duplicate audit comments', t => {
+  reportTestContext(t, {
+    initialState:{ purpose:'single persistent status and one report comment per audit stage' },
+    inputData:{ scenarios:['first report','same-ID edited report','audit history archive','stage transition'] },
+    intermediateGateResults:[],
+    expected:{ reportCommentCount:1, statusCommentCount:1, archivedReceiptCount:1 },
+    actual:{ status:'RUNNING' }
+  })
+  const s = sourceSnapshot()
+  const now = new Date().toISOString()
+  const state = { schema:'DA-PR-QUALITY-STATE-v1', pr:1, head, base,
+    phase:'WAITING_FOR_REVIEW', updatedAt:now }
+  const firstDetail = buildQualityRequestComment(s, 'review')
+  const status1 = {
+    id:900, body:buildQualityStatusComment(state, firstDetail),
+    created_at:now, updated_at:now,
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
+    author_association:'NONE'
+  }
+  s.comments.push(status1)
+  const request = parseQualityRequestComment(status1)
+  assert.ok(request)
+  const firstReport = reviewFor(s, { verdict:'CHANGES REQUIRED', findings:'Initial review finding.' }, 901,
+    afterRequest(s, 'review', request.requestKey))
+  s.comments.push(firstReport)
+
+  const secondDetail = buildQualityRequestComment(s, 'review', request)
+  const status2 = { ...status1, body:buildQualityStatusComment({ ...state, updatedAt:new Date(Date.now()+1000).toISOString() }, secondDetail),
+    updated_at:new Date(Date.now()+1000).toISOString() }
+  s.comments[s.comments.findIndex(c => c.id === status1.id)] = status2
+  const request2 = parseQualityRequestComment(status2)
+  assert.equal(request2.reportCommentId, 901)
+  assert.equal(request2.activeReceipts.review.version, version(firstReport))
+  assert.equal(request2.auditReceipts.length, 0)
+
+  const editedReport = reviewFor(s, {
+    verdict:'CHANGES REQUIRED', findings:'Updated review finding after source inspection.'
+  }, 901, new Date(Date.now()+2000).toISOString())
+  s.comments[s.comments.findIndex(c => c.id === firstReport.id)] = editedReport
+  const thirdDetail = buildQualityRequestComment(s, 'review', request2)
+  const status3 = { ...status2, body:buildQualityStatusComment({ ...state, updatedAt:new Date(Date.now()+3000).toISOString() }, thirdDetail),
+    updated_at:new Date(Date.now()+3000).toISOString() }
+  s.comments[s.comments.findIndex(c => c.id === status2.id)] = status3
+  const request3 = parseQualityRequestComment(status3)
+  assert.ok(request3)
+  assert.equal(request3.reportCommentId, 901)
+  assert.equal(request3.auditReceipts.length, 1)
+  assert.equal(request3.auditReceipts[0].version, version(firstReport))
+  assert.equal(request3.activeReceipts.review.version, version(editedReport))
+  assert.equal(auditLedgerForSnapshot(s).receipts.length, 1)
+  assert.equal(s.comments.filter(c => reportLike(c)).length, 1,
+    'the reporter must edit comment #901; no second report comment is added')
+  assert.ok(parseQualityStatusComment(status3))
+
+  // Move the one task marker to GAP. Review remains verifiable from its
+  // archived active receipt even though the visible request stage changes.
+  const gapDetail = buildQualityRequestComment(s, 'gap', request3)
+  const status4 = { ...status3, body:buildQualityStatusComment({
+    ...state, phase:'WAITING_FOR_GAP', updatedAt:new Date(Date.now()+4000).toISOString()
+  }, gapDetail), updated_at:new Date(Date.now()+4000).toISOString() }
+  s.comments[s.comments.findIndex(c => c.id === status3.id)] = status4
+  const reviewRequest = activeQualityRequest(s, 'review')
+  assert.equal(reviewRequest?.requestKey, request3.requestKey)
+  assert.equal(activeQualityRequest(s, 'gap')?.stage, 'gap')
 })
 
 function sourceSnapshot() {
