@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { expect, test, it, reportTestContext } from "./bun-test.mjs";
+import { expect, test, it, reportTestContext, resolveTestLocation } from "./bun-test.mjs";
 import { test as nativeTest, expect as nativeExpect } from "bun:test";
-import { createBunTestOnLoadHandler } from "./bun-plugin-loader.mjs";
+import { bunLoaderForPath, createBunTestOnLoadHandler } from "./bun-plugin-loader.mjs";
 
 const firstTestName = "Bun shared adapter records a real testcase identity and matcher gates";
 
@@ -206,4 +206,160 @@ it("Bun shared adapter supports the it alias and matcher context", (t) => {
   expect(gate.testId).toBe(start.testId);
   expect(gate.expected).toBe(17);
   expect(gate.actual).toBe(17);
+});
+
+
+test("Bun onLoad validates source and transform contracts and resolves all loader types", async (t) => {
+  reportTestContext(t, {
+    initialState: { fixture: "synthetic Bun onLoad contract inputs" },
+    inputData: {
+      extensions: [".js", ".jsx", ".ts", ".tsx", ".mjs", "extensionless"],
+      invalidCases: ["missing readFile", "non-text source", "missing changed flag", "missing transformed code"]
+    },
+    intermediateGateResults: [],
+    expected: { loaderMapping: "PASS", invalidContracts: "TypeError", optionalInstrumentationCallback: "supported" },
+    actual: { status: "RUNNING" }
+  });
+
+  expect(bunLoaderForPath("/repo/file.js")).toBe("js");
+  expect(bunLoaderForPath("/repo/file.jsx")).toBe("jsx");
+  expect(bunLoaderForPath("/repo/file.ts")).toBe("ts");
+  expect(bunLoaderForPath("/repo/file.tsx")).toBe("tsx");
+  expect(bunLoaderForPath("/repo/file.mjs")).toBe("js");
+  expect(bunLoaderForPath("/repo/no-extension")).toBe("ts");
+
+  assert.throws(
+    () => createBunTestOnLoadHandler({ readFile: "not a function", transform: () => ({ changed: false }) }),
+    TypeError
+  );
+
+  const nonTextSource = createBunTestOnLoadHandler({
+    readFile: async () => new Uint8Array([1, 2, 3]),
+    transform: () => ({ changed: false })
+  });
+  await assert.rejects(nonTextSource({ path: "/repo/non-text.test.ts" }), TypeError);
+
+  const missingChangedFlag = createBunTestOnLoadHandler({
+    readFile: async () => "test('synthetic', () => {});",
+    transform: () => ({ code: "unchanged" })
+  });
+  await assert.rejects(missingChangedFlag({ path: "/repo/missing-changed.test.ts" }), /boolean changed flag/);
+
+  const missingChangedCode = createBunTestOnLoadHandler({
+    readFile: async () => "test('synthetic', () => {});",
+    transform: () => ({ changed: true })
+  });
+  await assert.rejects(missingChangedCode({ path: "/repo/missing-code.test.ts" }), /include transformed code/);
+
+  const noInstrumentationCallback = createBunTestOnLoadHandler({
+    readFile: async () => "test('synthetic', () => {});",
+    transform: (source) => ({ changed: true, code: source + "// transformed" })
+  });
+  const result = await noInstrumentationCallback({ path: "/repo/no-callback.test.js?cache=1" });
+  expect(result.loader).toBe("js");
+  expect(result.contents).toContain("// transformed");
+});
+
+
+test("Bun onLoad excludes both internal adapters and Windows node_modules paths", async (t) => {
+  reportTestContext(t, {
+    initialState: { fixture: "synthetic excluded module paths" },
+    inputData: {
+      paths: [
+        "/repo/quality/testing/bun-test.mjs",
+        "/repo/quality/testing/scenario-context-transform.cjs",
+        "C:\\\\repo\\\\node_modules\\\\dependency\\\\example.test.ts"
+      ]
+    },
+    intermediateGateResults: [],
+    expected: { transforms: 0, modulesReturned: 3 },
+    actual: { status: "RUNNING" }
+  });
+
+  const reads = [];
+  let transformCalls = 0;
+  const handler = createBunTestOnLoadHandler({
+    readFile: async (path) => {
+      reads.push(path);
+      return "export const excluded = true;";
+    },
+    transform: () => {
+      transformCalls += 1;
+      return { changed: true, code: "unexpected" };
+    }
+  });
+
+  const paths = [
+    "/repo/quality/testing/bun-test.mjs",
+    "/repo/quality/testing/scenario-context-transform.cjs",
+    "C:\\\\repo\\\\node_modules\\\\dependency\\\\example.test.ts"
+  ];
+  for (const path of paths) {
+    const result = await handler({ path });
+    expect(result.contents).toBe("export const excluded = true;");
+  }
+  expect(transformCalls).toBe(0);
+  expect(reads).toEqual(paths);
+});
+
+
+test("Bun adapter resolves importer, file URL, stack, environment and fallback locations", (t) => {
+  reportTestContext(t, {
+    initialState: { fixture: "synthetic Bun module and stack metadata" },
+    inputData: {
+      sources: ["da_test_file query", "file URL", "stack URL", "plain stack path", "DA_TEST_FILE", "invalid URI"]
+    },
+    intermediateGateResults: [],
+    expected: { everyResolutionIsDeterministic: true, lineFallback: null },
+    actual: { everyResolutionIsDeterministic: true, lineFallback: null }
+  });
+
+  const fromImporterPath = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs?da_test_file=%2Frepo%2Ffrom-import.test.ts",
+    env: {},
+    stack: "Error\\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
+  });
+  expect(fromImporterPath).toEqual({ testFile: "/repo/from-import.test.ts", line: null });
+
+  const fromImporterFileUrl = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs?da_test_file=file%3A%2F%2F%2Frepo%2Ffrom-file-url.test.ts",
+    env: {},
+    stack: "Error"
+  });
+  expect(fromImporterFileUrl).toEqual({ testFile: "/repo/from-file-url.test.ts", line: null });
+
+  const fromStackUrl = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
+    env: {},
+    stack: "Error\\n at register (file:///repo/tests/from-stack.test.ts:42:9)"
+  });
+  expect(fromStackUrl).toEqual({ testFile: "/repo/tests/from-stack.test.ts", line: 42 });
+
+  const fromPlainStack = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
+    env: {},
+    stack: "Error\\n at register (/repo/tests/from-plain-stack.test.ts:54:7)"
+  });
+  expect(fromPlainStack).toEqual({ testFile: "/repo/tests/from-plain-stack.test.ts", line: 54 });
+
+  const fromEnvironment = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
+    env: { DA_TEST_FILE: "/repo/tests/from-env.test.ts" },
+    stack: "Error\\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
+  });
+  expect(fromEnvironment).toEqual({ testFile: "/repo/tests/from-env.test.ts", line: null });
+
+  const invalidImporterUri = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs?da_test_file=file%3A%25ZZ",
+    env: {},
+    stack: "Error\\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)"
+  });
+  expect(invalidImporterUri).toEqual({ testFile: null, line: null });
+
+  const noLocation = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
+    env: {},
+    stack: "Error\\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)\\n at diagnostics (file:///repo/quality/testing/diagnostics.cjs:2:2)"
+  });
+  expect(noLocation).toEqual({ testFile: null, line: null });
 });
