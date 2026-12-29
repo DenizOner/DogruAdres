@@ -43,10 +43,19 @@ test('JUnit fallback writes legacy Bun test identity and result into the shared 
   assert.equal(result.expected.status,'PASS');
   assert.match(result.error,/Expected: 410/);
 
-  const parentRecords=readFileSync(parentDiagnosticsFile,'utf8').trim().split(/\r?\n/).map(line=>JSON.parse(line));
-  assert.ok(!parentRecords.some(record =>
-    record.event==='TEST_CASE_FAIL' && record.testName==='rejects expired invitation'
-  ),'the synthetic fixture failure must not leak into the parent test-run ledger');
+  // The parent JSONL ledger is shared by concurrently running test workers.
+  // Reading and JSON-parsing it mid-run can observe another worker's partially
+  // appended line. This assertion only needs to prove that this synthetic
+  // fixture did not write its testcase identity into the parent sink; the
+  // final repository-wide diagnostics validator checks JSONL integrity after
+  // all workers have exited.
+  const parentDiagnostics=readFileSync(parentDiagnosticsFile,'utf8');
+  const leakedParentRecord=parentDiagnostics.split(/\r?\n/).some(line =>
+    line.includes('"event":"TEST_CASE_FAIL"') &&
+    line.includes('"testName":"rejects expired invitation"')
+  );
+  assert.equal(leakedParentRecord,false,
+    'the synthetic fixture failure must not leak into the parent test-run ledger');
  } finally {
   // Restore the parent runner's sink even if one of the fixture assertions fails.
   if(previousDiagnosticsFile===undefined) delete process.env.DA_TEST_DIAGNOSTICS_FILE;
