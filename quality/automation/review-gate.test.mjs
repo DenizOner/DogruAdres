@@ -605,6 +605,40 @@ test('final GAP gate rejects duplicate report comments even when both answer the
   assert.ok(evaluate(s).failures.includes('PR-GAP-01'))
 })
 
+
+function refreshQualityStatusRequest(s, stage, previousRequest = null) {
+  if (!['review','gap'].includes(stage)) throw Error('Unknown quality request stage')
+  const statusIndex = s.comments.findIndex(comment => parseQualityStatusComment(comment))
+  if (statusIndex < 0) throw Error('Fixture is missing the single PR Quality status comment')
+
+  // Model the production behavior: update one status comment in place. The
+  // compressed request marker carries both stage-local report IDs and histories.
+  const current = s.comments[statusIndex]
+  const previous = previousRequest ?? parseQualityRequestComment(current)
+  const detail = buildQualityRequestComment(s, stage, previous)
+  const state = parseQualityStatusComment(current)
+  const priorTimes = s.comments.map(comment =>
+    Date.parse(comment.updated_at ?? comment.created_at ?? comment.submitted_at ?? 0))
+    .filter(Number.isFinite)
+  const updatedAt = new Date(Math.max(Date.now(), ...priorTimes.map(value => value + 1000))).toISOString()
+  const nextState = {
+    ...state,
+    schema:'DA-PR-QUALITY-STATE-v1',
+    pr:s.pr, head:s.head, base:s.base,
+    phase:stage === 'review' ? 'WAITING_FOR_REVIEW' : 'WAITING_FOR_GAP',
+    updatedAt
+  }
+  const replacement = {
+    ...current,
+    body:buildQualityStatusComment(nextState, detail),
+    updated_at:updatedAt
+  }
+  s.comments[statusIndex] = replacement
+  const parsed = parseQualityRequestComment(replacement)
+  if (!parsed) throw Error('Updated status comment did not retain a valid stage request and audit ledger')
+  return parsed
+}
+
 function sourceSnapshot() {
   return { pr:1, head, base, main:base, headCommittedAt:early, baseRef:'main', behind:0, state:'OPEN', reviewDecision:'', draft:false,
     mergeable:'MERGEABLE', reviews:[], threads:[], inline:[], submitted:[], comments:[], timeline:[],
@@ -4577,7 +4611,7 @@ test('prevalidation helpers remain optional for the documented GitHub-only opera
   assert.match(reviewSkill, /not be blocked for lacking a local shell/)
   assert.match(gapSkill, /not required to create a local temporary file/)
   assert.match(handoffSkill, /Do not make a local shell.*prerequisite/)
-  assert.match(handoffSkill, /trusted live gate performs the authoritative evaluation/)
+  assert.match(handoffSkill, /trusted event-driven orchestrator performs the authoritative live evaluation/)
 })
 test('review validator accepts current adverse findings but never treats them as merge clearance', () => {
   const s = snapshot()
