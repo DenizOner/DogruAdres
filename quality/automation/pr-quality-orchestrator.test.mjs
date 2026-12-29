@@ -575,7 +575,6 @@ test('full event lifecycle simulation is idempotent and has no autonomous retry 
   })
 
   const input = baseInput()
-  input.draft = true
   input.ciSettled = false
   assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
   input.ciSettled = true
@@ -608,6 +607,7 @@ test('full event lifecycle simulation is idempotent and has no autonomous retry 
     assert.equal(plan.requestKey, firstGapKey)
   }
 
+  input.draft = true
   input.gapPass = true
   assert.equal(deriveQualityPlan(input).action, 'MARK_READY')
   input.draft = false
