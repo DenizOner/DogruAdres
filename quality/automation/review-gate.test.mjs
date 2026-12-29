@@ -375,12 +375,20 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   }, id, stamp)
 }
 function appendReview(s, overrides = {}, stamp = late, detail = '') {
-  const id = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
+  const status = s.comments.find(c => parseQualityStatusComment(c))
+  const previousRequest = status ? parseQualityRequestComment(status) : null
+  const request = refreshQualityStatusRequest(s, 'review', previousRequest)
+  const existing = latestReviewComment(s)
+  const id = existing?.id ?? Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
   const receipt = reviewFor(s, overrides, id, nextReceiptTimestamp(s, 'review', stamp))
   if (detail) receipt.body += '\n  ' + detail
-  s.comments.push(receipt)
+  const existingIndex = s.comments.findIndex(c => c.id === id)
+  if (existingIndex >= 0) s.comments[existingIndex] = receipt
+  else s.comments.push(receipt)
+  refreshQualityStatusRequest(s, 'review', request)
   return receipt
 }
+
 function latestReviewComment(s) {
   return [...s.comments]
     .filter(c => trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(String(c.body ?? '')))
@@ -426,20 +434,21 @@ function latestGapComment(s) {
 function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
   const current = latestGapComment(s)
   if (!current) throw new Error('Fixture has no GAP receipt to update')
+  const status = s.comments.find(c => parseQualityStatusComment(c))
+  const previousRequest = status ? parseQualityRequestComment(status) : null
+  const request = refreshQualityStatusRequest(s, 'gap', previousRequest)
   const updatedAt = nextReceiptTimestamp(s, 'gap',
     stamp ?? new Date(Date.parse(current.updated_at ?? current.created_at) + 1000).toISOString())
   const reports = s.comments.filter(c =>
     trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
   const resolves = reports.map(version).join(',')
-  const latestId = Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
-  // New reports are appended; they never overwrite their historical receipt.
-  const replacement = gapFor(s, {
-    resolves,
-    ...overrides
-  }, latestId + 1, updatedAt)
-  s.comments.push(replacement)
+  const replacement = gapFor(s, { resolves, ...overrides }, current.id, updatedAt)
+  const currentIndex = s.comments.findIndex(c => c.id === current.id)
+  s.comments[currentIndex] = replacement
+  refreshQualityStatusRequest(s, 'gap', request)
   return replacement
 }
+
 function ciFixture() {
   const contexts = [...RULESET_REQUIRED_CONTEXTS]
   const checkNames = [...new Set([
@@ -471,24 +480,36 @@ const snapshot = () => {
     reviewDecision: '', draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
     comments: [], timeline: [], ci:ci(), prFiles: [], createdAt: early, author: user.login, body: 'Scope' }
 
-  // Build task requests from this exact snapshot first, then bind each immutable
-  // receipt to those requests. This models the real event-driven task handoff
-  // rather than transplanting a receipt created against an empty sourceSnapshot.
-  const reviewRequest = requestComment(s, 'review', 101)
-  s.comments.push(reviewRequest)
-  const reviewReceipt = reviewFor(s, {}, 1, early)
+  // The first task is published inside the one authenticated status comment.
+  const reviewDetail = buildQualityRequestComment(s, 'review')
+  const statusTime = new Date(Date.now() + 1000).toISOString()
+  const statusState = {
+    schema:'DA-PR-QUALITY-STATE-v1', pr:s.pr, head:s.head, base:s.base,
+    phase:'WAITING_FOR_REVIEW', updatedAt:statusTime
+  }
+  const status = {
+    id:101, body:buildQualityStatusComment(statusState, reviewDetail),
+    created_at:statusTime, updated_at:statusTime,
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
+    author_association:'NONE'
+  }
+  s.comments.push(status)
+  const reviewRequest = parseQualityRequestComment(status)
+  if (!reviewRequest) throw Error('Initial Review task fixture did not parse')
+  const reviewReceipt = reviewFor(s, {}, 1, afterRequest(s, 'review', reviewRequest.requestKey))
   s.comments.push(reviewReceipt)
 
-  const gapRequest = requestComment(s, 'gap', 102)
-  s.comments.push(gapRequest)
+  // The GAP handoff advances the same status comment and carries the Review receipt.
+  const gapRequest = refreshQualityStatusRequest(s, 'gap', reviewRequest)
   const initialGapReceipt = gapFor(s, {
     learning_checkpoint: 'INCOMPLETE',
     learning_checkpoint_version: 'NONE'
-  }, 2, done)
+  }, 2, afterRequest(s, 'gap', gapRequest.requestKey))
+  s.comments.push(initialGapReceipt)
+  refreshQualityStatusRequest(s, 'gap', gapRequest)
 
-  // Preserve the legacy fixture indexes used by parser tests while keeping the
-  // reports and their task requests bound to the same exact source snapshot.
-  s.comments = [reviewReceipt, initialGapReceipt, reviewRequest, gapRequest]
+  // Keep the historical indexes used by tests; both task markers live in one comment.
+  s.comments = [reviewReceipt, initialGapReceipt, s.comments.find(c => parseQualityStatusComment(c))]
   return s
 }
 const analyzed = s => ({ ...input, ...analysisContext(s) })
@@ -500,24 +521,20 @@ const restampGap = s => {
     catch { /* unsettled or blocked evidence cannot receive a verified learning attestation */ }
   }
   const checkpointVersion = refreshed ? learningCheckpointVersion(s.body) : null
-  const previousReports = s.comments
-    .filter(c => /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
-    .sort((a, b) => Date.parse(a.updated_at ?? 0) - Date.parse(b.updated_at ?? 0))
-  const previous = previousReports.at(-1) ?? null
-  const previousRegistry = previous?.body.split('\n')
+  const previous = latestGapComment(s)
+  if (!previous) throw Error('Full-gate fixture is missing its original GAP report comment')
+  const status = s.comments.find(c => parseQualityStatusComment(c))
+  const previousRequest = status ? parseQualityRequestComment(status) : null
+  // Learning changes the GAP request key. Refresh the same status comment first.
+  const request = refreshQualityStatusRequest(s, 'gap', previousRequest)
+  const previousRegistry = previous.body.split('\n')
     .find(line => line.startsWith('finding_registry:'))?.slice('finding_registry:'.length).trim() ?? '[]'
-  const resolves = previousReports.length ? previousReports.map(version).join(',') : 'none'
-  // Keep report receipts and status/request comments out of the source
-  // feedback ledger to avoid self-referential or extra disposition entries.
+  const resolves = version(previous)
   const feedback_dispositions = feedbackSourceInventory(s).items.map(item => ({
     key: item.key, version: item.version,
     status: item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
     evidence: 'Fixture: exact source feedback was independently inspected and adjudicated.'
   }))
-  const latestId = Math.max(100, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
-  const requestKey = qualityRequestKey(s, 'gap')
-  if (!hasQualityRequest(s, 'gap', requestKey))
-    s.comments.push(requestComment(s, 'gap', latestId + 1))
   const laterThanPrevious = nextReceiptTimestamp(s, 'gap', late)
   const gapReport = gapFor(s, {
     feedback_dispositions: JSON.stringify(feedback_dispositions),
@@ -525,11 +542,14 @@ const restampGap = s => {
     finding_registry: previousRegistry,
     learning_checkpoint: checkpointVersion ? 'VERIFIED' : 'INCOMPLETE',
     learning_checkpoint_version: checkpointVersion ?? 'NONE'
-  }, latestId + 2, laterThanPrevious)
-  // Historical receipts remain byte-for-byte intact; the new receipt is appended.
-  s.comments.push(gapReport)
+  }, previous.id, laterThanPrevious)
+  const reportIndex = s.comments.findIndex(c => c.id === previous.id)
+  s.comments[reportIndex] = gapReport
+  // Persist the edited report's exact immutable version; retain the prior version in the ledger.
+  refreshQualityStatusRequest(s, 'gap', request)
   return s
 }
+
 const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return restampGap(s) }
 function blocked(s, id) {
   const evaluation = evaluate(s)
@@ -737,12 +757,17 @@ test('direct REVIEW PASS to GAP handoff preserves the live Review receipt withou
   // This is the actual fast path: do not call buildQualityRequestComment for
   // Review again after its report arrives; the same run immediately requests GAP.
   const gapTask = buildQualityRequestComment(s, 'gap', reviewRequest)
-  assert.ok(gapTask.startsWith('@codex\n'))
-  const gapState = { ...state, phase:'WAITING_FOR_GAP', updatedAt:afterRequest(s, 'gap', qualityRequestKey(s, 'gap')) }
-  const gapStatus = { ...reviewStatus, body:buildQualityStatusComment(gapState, gapTask),
-    updated_at:gapState.updatedAt }
-  s.comments[s.comments.findIndex(comment => comment.id === reviewStatus.id)] = gapStatus
-
+  assert.ok(gapTask.startsWith('@codex\\n'))
+  const candidateTime = new Date(Date.now() + 1000).toISOString()
+  const candidateState = { ...state, phase:'WAITING_FOR_GAP', updatedAt:candidateTime }
+  const candidateStatus = { ...reviewStatus,
+    body:buildQualityStatusComment(candidateState, gapTask), updated_at:candidateTime }
+  const gapMeta = parseQualityRequestComment(candidateStatus)
+  assert.ok(gapMeta)
+  const gapState = { ...candidateState,
+    updatedAt:afterRequest({ ...s, comments:[...s.comments, candidateStatus] }, 'gap', gapMeta.requestKey) }
+  const gapStatus = { ...candidateStatus,
+    body:buildQualityStatusComment(gapState, gapTask), updated_at:gapState.updatedAt }
   const gapRequest = parseQualityRequestComment(gapStatus)
   assert.ok(gapRequest)
   assert.equal(gapRequest.stage, 'gap')
@@ -4225,8 +4250,9 @@ test('snapshot workflow publishes only a validated pair and never exposes raw mi
 
 test('review report validator rejects empty first-line fields and field aliases', () => {
   const s = snapshot()
-  const body = review({}, 99, late).body
-  const valid = validateReviewReportBody(s, body, late)
+  const validationAt = nextReceiptTimestamp(s, 'review', new Date().toISOString())
+  const body = reviewFor(s, {}, 99, validationAt).body
+  const valid = validateReviewReportBody(s, body, validationAt)
   assert.equal(valid.valid, true, JSON.stringify(valid.errors))
   assert.equal(valid.gateReady, true)
 
