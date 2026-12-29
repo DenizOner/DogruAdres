@@ -715,6 +715,35 @@ test('a pre-task audit comment edited afterward cannot answer a new Review task'
     'updated_at cannot make a historical report appear to be a newly posted response')
 })
 
+test('audit reply ordering uses GitHub server timestamps rather than runner issuedAt', () => {
+  const s = sourceSnapshot()
+  const requestKey = ensureRequest(s, 'review', 805)
+  const task = s.comments.map(parseQualityRequestComment)
+    .find(meta => meta?.stage === 'review' && meta.requestKey === requestKey)
+  assert.ok(task)
+  const requestCommentRecord = s.comments.find(comment =>
+    parseQualityRequestComment(comment)?.requestKey === requestKey)
+  const serverCreatedAt = requestCommentRecord.created_at
+  const skewedIssuedAt = new Date(Date.parse(serverCreatedAt) + 60 * 60 * 1000).toISOString()
+  requestCommentRecord.body = requestCommentRecord.body.replace(
+    /"issuedAt":"[^"]+"/,
+    '"issuedAt":"' + skewedIssuedAt + '"'
+  )
+  assert.equal(parseQualityRequestComment(requestCommentRecord).issuedAt, skewedIssuedAt)
+  const responseAt = new Date(Date.parse(serverCreatedAt) + 1000).toISOString()
+  const receipt = reviewFor(s, {
+    verdict:'CHANGES REQUIRED',
+    findings:'The independent review identified a blocker that must be addressed.'
+  }, 806, responseAt)
+  receipt.created_at = responseAt
+  receipt.updated_at = responseAt
+  s.comments.push(receipt)
+  assert.equal(Date.parse(receipt.created_at) < Date.parse(skewedIssuedAt), true,
+    'the synthetic runner clock is one hour ahead of the GitHub server comment clock')
+  assert.equal(currentReviewReport(s)?.verdict, 'CHANGES REQUIRED',
+    'a genuine reply posted after the server-published task is accepted despite runner clock skew')
+})
+
 test('Codex inline findings remain actionable feedback while its status summary is excluded from the source digest', () => {
   const s = sourceSnapshot()
   const status = comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)
