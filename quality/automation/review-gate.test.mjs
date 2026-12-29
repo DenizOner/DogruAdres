@@ -178,15 +178,29 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
     user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
   }
   assert.deepEqual(parseCodecovPatchReport(deficient), {
-    patchPercent:85.78947, missingLines:81, meetsTarget:false
+    patchPercent:85.78947, missingLines:81, meetsTarget:false, parseable:true
   })
   assert.deepEqual(
     (({ present, required, passed, patchPercent, missingLines }) =>
       ({ present, required, passed, patchPercent, missingLines }))(codecovPatchCoverage({ ...base, comments:[deficient] })),
     { present:true, required:true, passed:false, patchPercent:85.78947, missingLines:81 }
   )
-  const item = feedbackSourceInventory({ ...base, comments:[deficient] }).items.find(x => x.key === 'conversation:502')
+  const deficientSnapshot = { ...base, comments:[deficient] }
+  const item = feedbackSourceInventory(deficientSnapshot).items.find(x => x.key === 'conversation:502')
   assert.equal(item.state, 'CODECOV_PATCH_COVERAGE_INCOMPLETE')
+  const inventoryItem = rawFeedbackInventory(deficientSnapshot).items.find(x => x.key === 'conversation:502')
+  assert.equal(inventoryItem.category, 'ACTIONABLE')
+  assert.equal(inventoryItem.adverse, true, 'a measured patch deficit must be completed')
+
+  const malformed = {
+    ...comment('## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/955) Report\\nUpload completed, but no patch metrics were supplied.', 504, done),
+    user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
+  }
+  assert.deepEqual(parseCodecovPatchReport(malformed), {
+    patchPercent:null, missingLines:null, meetsTarget:false, parseable:false
+  })
+  assert.equal(codecovPatchCoverage({ ...base, comments:[malformed] }).passed, false,
+    'an actual but unparseable Codecov report fails closed')
 
   const clean = {
     ...comment('## [Codecov] Report\\n:white_check_mark: Patch coverage is `100%` with `0 lines` in your changes missing coverage.', 503, done),
