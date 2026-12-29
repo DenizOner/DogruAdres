@@ -7,6 +7,12 @@ import type { Context } from "@medusajs/framework/types"
 import type { FoundationAuditInput } from "../foundation-types"
 import { PlatformStaffOperations } from "../platform/staff-grants"
 
+type DiagnosticScenarioDetails = Record<string, unknown>;
+const reportTestContext = (details: DiagnosticScenarioDetails): void => {
+  const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+};
 describe("DogruAdres organization security rules", () => {
   it("constructs platform staff grant operations with the canonical typed audit writer", () => {
     const persistAudit = async (events: FoundationAuditInput[], context: Context): Promise<Array<{ id: string }>> => {
@@ -29,6 +35,15 @@ describe("DogruAdres organization security rules", () => {
   })
 
   it("uses the server-owned module identifier for audit events", () => {
+    reportTestContext({
+      scenario: { name: "DogruAdres Access audit module identity", contract: "server-owned audit source identifier" },
+      initialState: { auditModuleIdentifierMustBeServerOwned: true },
+      inputData: { expectedModuleIdentifier: "dogruadres-access", sourceExport: "DOGRUADRES_AUDIT_MODULE" },
+      intermediateGateResults: [{ gate: "audit-module-identifier", expected: "dogruadres-access", actual: DOGRUADRES_AUDIT_MODULE, status: DOGRUADRES_AUDIT_MODULE === "dogruadres-access" ? "PASS" : "FAIL" }],
+      expected: { moduleIdentifier: "dogruadres-access" },
+      actual: { moduleIdentifier: DOGRUADRES_AUDIT_MODULE },
+    });
+
     expect(DOGRUADRES_AUDIT_MODULE).toBe("dogruadres-access")
   })
 
