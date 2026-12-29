@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -420,6 +420,115 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     'a report body that no longer matches its archived immutable version must be rejected')
 })
 
+
+
+function bootstrapSnapshot() {
+  const s = sourceSnapshot()
+  return {
+    ...s,
+    pr:955,
+    author:'DenizOner',
+    baseRef:'main',
+    state:'OPEN',
+    createdAt:'2026-12-28T07:58:52Z',
+    body:'## Bootstrap handoff — PR #955\\n\\n**Bootstrap handoff — PR #955:** The first independent Review and GAP tasks are defined by this PR description for the exact live PR/HEAD/base.',
+    comments:[]
+  }
+}
+
+test('PR #955 bootstrap publishes exact live Review/GAP keys without a synthetic comment or manual dispatch', t => {
+  reportTestContext(t, {
+    initialState:{ pr:955, baseRef:'main', handoff:'explicit PR-body bootstrap' },
+    inputData:{ stages:['review','gap'], workflowDispatch:false, syntheticRequestComment:false },
+    intermediateGateResults:[
+      { gate:'bootstrap-identity', expected:'PR #955 / DenizOner / main / exact HEAD/base', actual:'matched', status:'PASS' },
+      { gate:'Review request publication', expected:'PR body timestamp', actual:'PR body timestamp', status:'PASS' }
+    ],
+    expected:{ reviewRequest:'available', gapBeforeReviewAndLearning:'blocked', reportKey:'exact-64-hex' },
+    actual:{ status:'RUNNING' }
+  })
+
+  const s = bootstrapSnapshot()
+  assert.equal(isPR955Bootstrap(s), true)
+  const reviewRequest = bootstrapQualityRequest(s, 'review')
+  assert.ok(reviewRequest)
+  assert.equal(reviewRequest.bootstrap, true)
+  assert.equal(reviewRequest.stage, 'review')
+  assert.equal(reviewRequest.pr, 955)
+  assert.equal(reviewRequest.head, s.head)
+  assert.equal(reviewRequest.base, s.base)
+  assert.equal(reviewRequest.requestKey, qualityRequestKey(s, 'review'))
+  assert.equal(reviewRequest.requestPublishedAt, s.createdAt)
+  assert.equal(reviewRequest.reportCommentId, null)
+  assert.equal(activeQualityRequest(s, 'review')?.requestKey, reviewRequest.requestKey)
+  assert.equal(hasQualityRequest(s, 'review', reviewRequest.requestKey), true)
+  assert.equal(s.comments.length, 0,
+    'bootstrap derives the request from the PR body and must not fabricate an Actions-authored request comment')
+  assert.equal(bootstrapQualityRequest(s, 'gap'), null,
+    'GAP is not available before a valid Review PASS, final learning checkpoint and settled CI')
+
+  const noMarker = { ...s, body:'ordinary PR description' }
+  assert.equal(isPR955Bootstrap(noMarker), false)
+  assert.equal(bootstrapQualityRequest(noMarker, 'review'), null)
+  assert.equal(bootstrapQualityRequest({ ...s, pr:956 }, 'review'), null)
+  assert.equal(bootstrapQualityRequest({ ...s, author:'another-user' }, 'review'), null)
+  assert.equal(bootstrapQualityRequest({ ...s, baseRef:'feature' }, 'review'), null)
+  assert.equal(bootstrapQualityRequest({ ...s, state:'CLOSED' }, 'review'), null)
+
+  // A first bootstrap Review response is a real independent report comment.
+  // Its exact task key keeps it out of the source-feedback digest.
+  const reviewAt = new Date(Date.parse(s.createdAt) + 60_000).toISOString()
+  const firstReview = reviewFor(s, {
+    target:'DenizOner/DogruAdres PR #955',
+    verdict:'PASS',
+    findings:'none'
+  }, 9551, reviewAt)
+  s.comments.push(firstReview)
+  assert.equal(feedbackSourceInventory(s).feedbackVersion, reviewRequest.feedbackVersion)
+  assert.equal(reviewStateDiagnostics(s).valid, true)
+  assert.equal(activeQualityRequest(s, 'review')?.reportCommentId, firstReview.id)
+
+  // GAP bootstrap depends on both the Review PASS and final learning.
+  assert.equal(bootstrapQualityRequest(s, 'gap'), null)
+  const finalLearning = makeRecord(s, analyzed(s), 'final')
+  s.body = writeSlot(s.body, finalLearning)
+  const gapRequest = bootstrapQualityRequest(s, 'gap')
+  assert.ok(gapRequest)
+  assert.equal(gapRequest.bootstrap, true)
+  assert.equal(gapRequest.stage, 'gap')
+  assert.equal(gapRequest.requestKey, qualityRequestKey(s, 'gap'))
+  assert.equal(gapRequest.learningCheckpointVersion, learningCheckpointVersion(s.body))
+  assert.equal(gapRequest.reportCommentId, null)
+
+  const firstGap = gapFor(s, {
+    target:'DenizOner/DogruAdres PR #955',
+    verdict:'GAP FINDINGS',
+    findings:'A separate completion finding remains open.'
+  }, 9552, new Date(Date.parse(s.createdAt) + 120_000).toISOString())
+  s.comments.push(firstGap)
+  assert.equal(feedbackSourceInventory(s).feedbackVersion, gapRequest.feedbackVersion)
+  assert.equal(activeQualityRequest(s, 'gap')?.requestKey, gapRequest.requestKey)
+  assert.equal(currentGapReport(s)?.commentId, firstGap.id)
+  assert.equal(s.comments.filter(comment => comment.id === firstReview.id).length, 1)
+  assert.equal(s.comments.filter(comment => comment.id === firstGap.id).length, 1)
+
+  // Once the trusted event-driven status is published, the bootstrap fallback
+  // must stop and the canonical status ledger owns future revisions.
+  const statusUpdatedAt = new Date(Date.parse(firstGap.updated_at)+1000).toISOString()
+  const statusComment = {
+    id:9553,
+    body:buildQualityStatusComment({
+      schema:'DA-PR-QUALITY-STATE-v1', pr:s.pr, head:s.head, base:s.base,
+      phase:'WAITING_FOR_GAP', updatedAt:statusUpdatedAt
+    }, buildQualityLedgerMarker(gapRequest)),
+    created_at:s.createdAt, updated_at:statusUpdatedAt,
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
+    author_association:'NONE'
+  }
+  s.comments.push(statusComment)
+  assert.equal(bootstrapQualityRequest(s, 'review'), null)
+  assert.equal(bootstrapQualityRequest(s, 'gap'), null)
+})
 
 test('final Review gate rejects duplicate report comments even when both answer the active task', t => {
   reportTestContext(t, {
