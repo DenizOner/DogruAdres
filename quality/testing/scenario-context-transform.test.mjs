@@ -916,7 +916,7 @@ test('masks comments, strings, templates and regular expressions without hiding 
   });
 
   const source = [
-    'const quoted = "test(\\'hidden quoted test\\', () => {})";',
+    "const quoted = \"test('hidden quoted test', () => {})\";",
     "const escaped = 'it(\\'hidden escaped test\\')';",
     "const template = `beforeEach(() => {}) test('hidden template test')`;",
     "const pattern = /[\\/]test\\(['\\"]masked['\\"]\\)/gi;",
@@ -925,7 +925,7 @@ test('masks comments, strings, templates and regular expressions without hiding 
     "// test('hidden line comment', () => {});",
     "/* it('hidden block comment', () => {}); */",
     "test('visible callback', () => true);"
-  ].join('\\n');
+  ].join('\n');
 
   const masked = transformer.maskNonCode(source);
   assert.equal(masked.length, source.length, 'masking must preserve source offsets');
@@ -957,7 +957,7 @@ test('recognizes modified, context-qualified and parameterized test registration
     "test.for(rows)('parameterized for', ({ input }) => input);",
     "ctx.test.skip('context-qualified test', (context) => context);",
     "test('registration without callback');"
-  ].join('\\n');
+  ].join('\n');
 
   const masked = transformer.maskNonCode(source);
   const calls = transformer.findTestCalls(masked, source);
@@ -1005,7 +1005,7 @@ test('finds function-based suites and setup hooks while excluding teardown exit 
     "    });",
     "  });",
     "});"
-  ].join('\\n');
+  ].join('\n');
 
   const masked = transformer.maskNonCode(source);
   const suites = transformer.findSuiteCalls(masked, source);
@@ -1052,7 +1052,7 @@ test('preserves for-await headers, optional chains and multiline initializers', 
     "    `-value`;",
     "  return { chained, label };",
     "});"
-  ].join('\\n');
+  ].join('\n');
 
   const transformed = transformer.instrumentTestSource(source, '/repo/continuations.test.mjs');
   assert.equal(transformed.callbacks, 1);
