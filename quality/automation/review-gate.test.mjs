@@ -380,7 +380,8 @@ function priorAuditReceiptVersions(s, stage) {
   const status = [...(s.comments ?? [])]
     .map(comment => ({ comment, meta:parseQualityRequestComment(comment) }))
     .filter(item => item.meta)
-    .sort((a, b) => Date.parse(timestamp(a.comment)) - Date.parse(timestamp(b.comment)))
+    .sort((a, b) => Date.parse(a.comment.updated_at ?? a.comment.created_at ?? a.comment.submitted_at ?? 0) -
+      Date.parse(b.comment.updated_at ?? b.comment.created_at ?? b.comment.submitted_at ?? 0))
     .at(-1)?.meta ?? null
   const live = stage === 'review' ? latestReviewComment(s) : latestGapComment(s)
   const versions = [
