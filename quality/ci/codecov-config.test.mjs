@@ -28,7 +28,7 @@ test("active Codecov YAML enforces the trusted branch, strict patch and project 
 test("comments cannot spoof weakened active Codecov settings", () => {
   const text = readConfig()
   const weakened = text.replace("        target: 100%", "        target: 97%") + "\n# target: 100%\n"
-  assert.ok(validateCodecovPolicy(weakened).some((entry) => entry.includes("blocking patch target")))
+  assert.ok(validateCodecovPolicy(weakened).some((entry) => entry.includes("advisory patch target")))
 })
 
 test("codecov.yml agrees with the canonical Foundation/Codecov policy", () => {
