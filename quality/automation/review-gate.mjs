@@ -1739,23 +1739,35 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
   const source = feedbackSourceInventory(s)
   const requestKey = qualityRequestKey(s, stage)
   const sameRequest = previousRequest?.stage === stage && previousRequest?.requestKey === requestKey
-  const existingReport = (s.comments ?? [])
-    .filter(c => trustedAuditAuthor(c) && (stage === 'review' ? reportLike(c) : gapLike(c)))
+
+  // Always refresh the two-stage receipt ledger, not merely the stage currently
+  // being requested. The Review PASS may be the event that advances directly
+  // to GAP in the same workflow execution; there may be no intermediate Review
+  // status-comment edit after the report arrives.
+  const latestReport = auditStage => (s.comments ?? [])
+    .filter(c => trustedAuditAuthor(c) && (auditStage === 'review' ? reportLike(c) : gapLike(c)))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
   const auditReceipts = [...(previousRequest?.auditReceipts ?? [])]
   const activeReceipts = {
     review:previousRequest?.activeReceipts?.review ?? null,
     gap:previousRequest?.activeReceipts?.gap ?? null
   }
-  const previousActive = activeReceipts[stage]
-  const currentActive = existingReport ? compactAuditReceipt(existingReport, stage) : null
-  if (previousActive && (!currentActive || previousActive.version !== currentActive.version)) {
-    if (!auditReceipts.some(receipt => receipt.version === previousActive.version))
-      auditReceipts.push(previousActive)
+  for (const auditStage of ['review', 'gap']) {
+    const existing = latestReport(auditStage)
+    const currentActive = existing ? compactAuditReceipt(existing, auditStage) : null
+    const previousActive = activeReceipts[auditStage]
+    if (previousActive && currentActive && previousActive.version !== currentActive.version) {
+      if (!auditReceipts.some(receipt => receipt.version === previousActive.version))
+        auditReceipts.push(previousActive)
+    }
+    // Keep an existing active receipt when the live comment is absent (for
+    // example, it was deleted after its immutable version was archived). A
+    // present edited comment always replaces the active version in place.
+    if (currentActive) activeReceipts[auditStage] = currentActive
   }
-  activeReceipts[stage] = currentActive
   const uniqueReceipts = [...new Map(auditReceipts.map(receipt => [receipt.version, receipt])).values()]
   if (uniqueReceipts.length > 512) throw Error('PR audit history reached the safe 512-receipt limit; preserving history and refusing to overwrite it')
+  const existingReport = latestReport(stage)
   const reportCommentId = existingReport?.id ?? null
   const auditLedger = encodeAuditLedger(uniqueReceipts, activeReceipts)
   const meta = {
@@ -1767,9 +1779,6 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
       learningCheckpointVersion: currentFinalLearningCheckpoint(s)?.version ?? 'NONE' }),
     attempt: sameRequest ? previousRequest.attempt : 1,
-    // Emit a real Codex mention once per exact request identity. Later status
-    // updates retain the task instructions but not the trigger token, avoiding
-    // repeated Codex invocations when check_run/reconciliation events arrive.
     agentHandoffSent:true,
     issuedAt: sameRequest ? previousRequest.issuedAt : new Date().toISOString()
   }
@@ -1786,10 +1795,7 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
       (reportAuthor ? ' (current author: ' + reportAuthor + ')' : '') +
       '. The same GitHub identity that authored it must edit it. Preserve the same comment ID; replace its complete body with the new exact-request report. Do not create another report comment. If you cannot edit it, stop and report the permission/identity blocker; never create a duplicate.'
     : 'No prior report comment exists for this stage. Create exactly one PR conversation report comment. Every later run must edit that same comment rather than creating another.'
-  const invocation = meta.agentHandoffSent && previousRequest?.stage === stage &&
-    previousRequest?.requestKey === requestKey
-    ? null
-    : (reviewTask ? '@codex review' : '@codex')
+  const invocation = sameRequest ? null : (reviewTask ? '@codex review' : '@codex')
   return [
     ...(invocation ? [invocation, ''] : []),
     '## Automated quality handoff — ' + title,
@@ -1820,7 +1826,6 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
     QUALITY_REQUEST_MARKER + deflateRawSync(Buffer.from(JSON.stringify(meta), 'utf8')).toString('base64') + ' -->'
   ].join('\n')
 }
-
 
 export function buildQualityLedgerMarker(previousRequest) {
   if (!previousRequest || !['review','gap'].includes(previousRequest.stage)) return ''
