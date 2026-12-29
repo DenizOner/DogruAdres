@@ -243,7 +243,7 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   const codex = { user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:CODEX_REVIEW_BOT_ID}, author_association:'NONE' }
   assert.deepEqual(selectPullRequestNumbers('issue_comment', {
     issue:{number:955,pull_request:{}},
-    comment:{...codex,body:'REVIEW-PROVENANCE-v3\\ntarget: ...'}
+    comment:{...codex,body:'REVIEW-PROVENANCE-v3\ntarget: ...'}
   }, prs), [955], 'a structured Codex receipt automatically advances the state machine')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', {
     issue:{number:955,pull_request:{}},
@@ -251,7 +251,7 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
   }, prs), [955], 'Codex delivery status wakes orchestration to publish a waiting state')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', {
     issue:{number:955,pull_request:{}},
-    comment:{...codex,user:{...codex.user,id:1},body:'REVIEW-PROVENANCE-v3\\ntarget: ...'}
+    comment:{...codex,user:{...codex.user,id:1},body:'REVIEW-PROVENANCE-v3\ntarget: ...'}
   }, prs), [], 'a different bot ID cannot advance the state machine')
   assert.deepEqual(selectPullRequestNumbers('pull_request_review', {
     pull_request:{number:955}, review:{...codex,state:'COMMENTED'}
