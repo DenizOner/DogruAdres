@@ -84,7 +84,7 @@ jobs:
             +sadd +srem +smembers +scard \
             +zadd +zrem +zcard +zpopmin +bzpopmin +zrange +zrangebyscore +zrevrange +zrevrangebyscore \
             +zremrangebyrank +zremrangebyscore +zscore \
-            +set +get +del +expire +pexpire +pttl +ttl +time +select +quit \
+            +set +get +del +unlink +expire +pexpire +pttl +ttl +time +select +quit \
             ~RedisEventBusService:events-queue:* ~staging:*
           user ci_observer on >$OBSERVER_PASSWORD resetkeys resetchannels +@all ~* &*
           EOF
@@ -174,7 +174,7 @@ jobs:
         run: |
           test -n "$EVENTS_REDIS_URL"
           set +e
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run test:integration:modules -- --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
           test_status=$?
           set -e
           if [ "$test_status" -ne 0 ]; then

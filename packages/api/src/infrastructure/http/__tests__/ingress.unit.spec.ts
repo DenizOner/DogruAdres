@@ -353,8 +353,9 @@ describe("personal ingress (unit contract only)",()=>{
 
   it("admits only dedicated Staff review GET/POST, rejecting unsafe methods and nested routes",async()=>{
     const path="/platform/store-closing-reviews"
-    for(const method of ["GET","POST"])
+    for(const method of ["GET","POST"]) {
       expect((await probe(path,method)).next).toHaveBeenCalledTimes(1)
+    }
     for(const [target,method] of [
       [path,"PUT"],[path,"PATCH"],[path,"DELETE"],[path,"OPTIONS"],
       [path+"/id","GET"],[path+"/id","POST"],

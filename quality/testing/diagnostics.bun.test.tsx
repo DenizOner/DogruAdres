@@ -63,7 +63,8 @@ test("Bun runtime onLoad always returns a module for excluded, unchanged and tra
   expect(instrumented).toEqual([{
     testFile: "/repo/quality/testing/diagnostics.extra.test.tsx",
     callbacks: 1,
-    localBindingCheckpoints: 2
+    localBindingCheckpoints: 2,
+    scriptFixtureCapturePoints: 0
   }]);
   expect(reads).toHaveLength(3);
   expect(transforms).toEqual([
