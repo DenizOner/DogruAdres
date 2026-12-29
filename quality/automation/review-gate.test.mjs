@@ -260,7 +260,7 @@ test('one status comment carries edited report history without creating duplicat
   assert.equal(request3.auditReceipts[0].version, version(firstReport))
   assert.equal(request3.activeReceipts.review.version, version(editedReport))
   assert.equal(auditLedgerForSnapshot(s).receipts.length, 1)
-  assert.equal(s.comments.filter(c => reportLike(c)).length, 1,
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? ''))).length, 1,
     'the reporter must edit comment #901; no second report comment is added')
   assert.ok(parseQualityStatusComment(status3))
 
