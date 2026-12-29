@@ -515,8 +515,9 @@ test("shared diagnostics runtime covers context, source inventory, traces and as
   isolatedAssert.throws(() => { throw new Error("expected assertion throw"); }, /expected assertion throw/);
   await isolatedAssert.rejects(Promise.reject(new Error("expected assertion rejection")), /expected assertion rejection/);
 
-  const records = readFileSync(output, "utf8").split(/\\r?\\n/)
-    .filter(Boolean).map(line => JSON.parse(line));
+  const diagnosticLines = readFileSync(output, "utf8").split(/\r?\n/).filter(Boolean);
+  expect(diagnosticLines.length).toBeGreaterThan(1);
+  const records = diagnosticLines.map(line => JSON.parse(line));
   const tracedEvents = records.filter(record =>
     ["GATE_CALL_RESULT", "GATE_CALL_THROW"].includes(record.event) &&
     String(record.gate || "").startsWith("synthetic-")
