@@ -37,7 +37,8 @@ export function isTrustedOrchestratorContext({
       baseRef === 'main' && ref === 'refs/pull/' + pullRequestNumber + '/merge'
   }
 
-  // Manual dispatch, schedules, fork events and unknown event types are denied.
+  // Manual dispatch, fork events and unknown event types are denied.
+  // Scheduled reconciliation is explicitly admitted above only from protected main.
   return false
 }
 
