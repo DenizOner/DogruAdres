@@ -13,7 +13,19 @@ export function resolveTestLocation({
 } = {}) {
   const importerFile = new URL(moduleUrl).searchParams.get('da_test_file');
   const importerPath = importerFile
-    ? (() => { try { return importerFile.startsWith('file:') ? resolve(fileURLToPath(importerFile)) : resolve(importerFile); } catch { return null; } })()
+    ? (() => {
+      try {
+        if (importerFile.startsWith('file:')) {
+          // Validate percent-encoding before fileURLToPath. Some Node/Bun
+          // combinations preserve malformed sequences (for example %ZZ) as
+          // literal path characters rather than rejecting the URI.
+          const parsed = new URL(importerFile);
+          decodeURIComponent(parsed.pathname);
+          return resolve(fileURLToPath(parsed));
+        }
+        return resolve(importerFile);
+      } catch { return null; }
+    })()
     : (env.DA_TEST_FILE ? resolve(env.DA_TEST_FILE) : null);
 
   // Prefer the real registration callsite. The adapter module's own frames
