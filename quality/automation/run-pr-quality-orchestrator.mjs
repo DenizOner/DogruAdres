@@ -10,7 +10,7 @@ import {
 } from './review-gate.mjs'
 import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
-  planQualityCheckRun, planGitHubAutoMerge
+  planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { buildOrchestratorCheckRunPayload } from './publish-pr-feedback-check.mjs'
@@ -174,10 +174,7 @@ function enableGitHubAutoMerge(snapshot, phase) {
   if (operation.action === 'already-enabled') return { enabled:true, alreadyEnabled:true }
   if (!details.node_id) throw Error('GitHub did not return a pull-request node ID for auto-merge')
   try {
-    const response = gh(['api', 'graphql', '-f',
-      'query=mutation($pullRequestId:ID!,$expectedHeadOid:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$pullRequestId,mergeMethod:SQUASH,expectedHeadOid:$expectedHeadOid}){pullRequest{id autoMergeRequest{enabledAt mergeMethod}}}}',
-      '-f', 'pullRequestId=' + details.node_id,
-      '-f', 'expectedHeadOid=' + snapshot.head])
+    const response = gh(buildEnableAutoMergeGraphqlArgs(details.node_id, snapshot.head))
     const autoMerge = response?.data?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest
     if (autoMerge?.enabledAt && autoMerge.mergeMethod === 'SQUASH')
       return { enabled:true, alreadyEnabled:false }
@@ -185,11 +182,13 @@ function enableGitHubAutoMerge(snapshot, phase) {
     // A concurrent event may have enabled auto-merge between the read and
     // mutation. Confirm live state before reporting a failure.
     const latest = api('repos/' + REPO + '/pulls/' + snapshot.pr)
-    if (latest?.auto_merge || latest?.merged) return { enabled:true, alreadyEnabled:true }
+    if (latest?.merged || String(latest?.auto_merge?.merge_method ?? '').toLowerCase() === 'squash')
+      return { enabled:true, alreadyEnabled:true }
     throw error
   }
   const latest = api('repos/' + REPO + '/pulls/' + snapshot.pr)
-  if (latest?.auto_merge || latest?.merged) return { enabled:true, alreadyEnabled:true }
+  if (latest?.merged || String(latest?.auto_merge?.merge_method ?? '').toLowerCase() === 'squash')
+    return { enabled:true, alreadyEnabled:true }
   throw Error('GitHub did not confirm per-PR squash auto-merge activation')
 }
 

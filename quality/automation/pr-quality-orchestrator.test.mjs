@@ -2,7 +2,8 @@ import { test, reportTestContext } from '../testing/node-test.mjs'
 import assert from 'node:assert/strict'
 import {
   deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext,
-  planQualityCheckRun, planGitHubAutoMerge, CODEX_REVIEW_BOT_ID, PR_GATE_FRESHNESS_CONTEXT
+  planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
+  CODEX_REVIEW_BOT_ID, PR_GATE_FRESHNESS_CONTEXT
 } from './pr-quality-orchestrator.mjs'
 
 const head = 'a'.repeat(40)
@@ -374,6 +375,29 @@ test('GitHub per-PR auto-merge is activated only after both independent audits a
   assert.deepEqual(planGitHubAutoMerge('COMPLETE',
     { ...current, auto_merge:{enabled_by:{login:'maintainer'},merge_method:'squash'} }, {head,base}),
     { action:'already-enabled', method:'squash' })
+  assert.deepEqual(planGitHubAutoMerge('COMPLETE',
+    { ...current, auto_merge:{enabled_by:{login:'maintainer'},merge_method:'merge'} }, {head,base}),
+    { action:'blocked', reason:'AUTO_MERGE_METHOD_MISMATCH', actualMethod:'merge' })
+  assert.deepEqual(planGitHubAutoMerge('COMPLETE',
+    { ...current, auto_merge:{enabled_by:{login:'maintainer'}} }, {head,base}),
+    { action:'blocked', reason:'AUTO_MERGE_METHOD_MISMATCH', actualMethod:'unknown' })
+})
+
+test('GitHub auto-merge GraphQL request is squash-only and pinned to the exact expected HEAD', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'pure auto-merge GraphQL request builder', externalServices:false },
+    inputData: { scenario:'auto-merge request must be conditional on the exact PR HEAD and must never invoke mergePullRequest directly' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS' },
+    actual: { status:'RUNNING' }
+  })
+  const args = buildEnableAutoMergeGraphqlArgs('PR_node_955', head)
+  assert.ok(args[0] === 'api' && args[1] === 'graphql')
+  assert.ok(args.some(value => value.includes('mergeMethod:SQUASH')))
+  assert.ok(args.some(value => value.includes('expectedHeadOid:$expectedHeadOid')))
+  assert.deepEqual(args.slice(-4), ['-f', 'pullRequestId=PR_node_955', '-f', 'expectedHeadOid='+head])
+  assert.throws(() => buildEnableAutoMergeGraphqlArgs('', head), /Invalid pull-request ID/)
+  assert.throws(() => buildEnableAutoMergeGraphqlArgs('PR_node_955', 'not-a-sha'), /Invalid pull-request ID/)
 })
 
 test('trusted workflow context admits exact main-target review events and rejects ref spoofing', (t) => {

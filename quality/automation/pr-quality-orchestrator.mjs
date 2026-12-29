@@ -48,6 +48,17 @@ function hasRequest(requests, stage, requestKey) {
     request.pr > 0 && request.head && request.base)
 }
 
+export function buildEnableAutoMergeGraphqlArgs(nodeId, expectedHead) {
+  if (!nonempty(nodeId) || !sha40(expectedHead))
+    throw Error('Invalid pull-request ID or expected head for auto-merge activation')
+  return [
+    'api', 'graphql', '-f',
+    'query=mutation($pullRequestId:ID!,$expectedHeadOid:GitObjectID!){enablePullRequestAutoMerge(input:{pullRequestId:$pullRequestId,mergeMethod:SQUASH,expectedHeadOid:$expectedHeadOid}){pullRequest{id autoMergeRequest{enabledAt mergeMethod}}}}',
+    '-f', 'pullRequestId=' + nodeId,
+    '-f', 'expectedHeadOid=' + expectedHead
+  ]
+}
+
 export function planGitHubAutoMerge(phase, pullRequest, expected = {}) {
   if (phase !== 'COMPLETE') return { action: 'skip' }
   if (!pullRequest || pullRequest.state !== 'open' || pullRequest.draft === true)
@@ -55,8 +66,12 @@ export function planGitHubAutoMerge(phase, pullRequest, expected = {}) {
   if (!sha40(expected.head) || !sha40(expected.base) ||
       pullRequest.head?.sha !== expected.head || pullRequest.base?.sha !== expected.base)
     return { action: 'blocked', reason: 'PULL_REQUEST_REVISION_CHANGED' }
-  if (pullRequest.auto_merge)
-    return { action: 'already-enabled', method: 'squash' }
+  if (pullRequest.auto_merge) {
+    const method = String(pullRequest.auto_merge.merge_method ?? '').toLowerCase()
+    return method === 'squash'
+      ? { action: 'already-enabled', method: 'squash' }
+      : { action: 'blocked', reason: 'AUTO_MERGE_METHOD_MISMATCH', actualMethod: method || 'unknown' }
+  }
   return { action: 'enable', method: 'squash', expectedHead: expected.head }
 }
 
