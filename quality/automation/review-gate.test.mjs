@@ -412,6 +412,13 @@ test('final Review gate rejects duplicate report comments even when both answer 
   assert.equal(currentReviewReport(s).verdict, 'INVALID')
   assert.ok(evaluate(s).failures.includes('PR-READY-03'),
     'the final Review gate cannot pass on a duplicate comment')
+
+  // Even if only the replacement remains, it cannot take over the first run's ID.
+  s.comments = s.comments.filter(comment => comment.id !== first.id)
+  const wrongId = reviewStateDiagnostics(s)
+  assert.ok(wrongId.reasonCodes.includes('REVIEW_REPORT_COMMENT_ID_MISMATCH'))
+  assert.equal(currentReviewReport(s).verdict, 'INVALID')
+  assert.ok(evaluate(s).failures.includes('PR-READY-03'))
 })
 
 test('final GAP gate rejects duplicate report comments even when both answer the active task', t => {
@@ -439,6 +446,13 @@ test('final GAP gate rejects duplicate report comments even when both answer the
   assert.equal(currentGapReport(s).verdict, 'INVALID')
   assert.ok(evaluate(s).failures.includes('PR-GAP-01'),
     'the final GAP gate cannot pass on a duplicate comment')
+
+  // A sole replacement comment still cannot take over the original GAP ID.
+  s.comments = s.comments.filter(comment => comment.id !== first.id)
+  const wrongId = gapStateDiagnostics(s)
+  assert.ok(wrongId.reasonCodes.includes('GAP_REPORT_COMMENT_ID_MISMATCH'))
+  assert.equal(currentGapReport(s).verdict, 'INVALID')
+  assert.ok(evaluate(s).failures.includes('PR-GAP-01'))
 })
 
 function sourceSnapshot() {
