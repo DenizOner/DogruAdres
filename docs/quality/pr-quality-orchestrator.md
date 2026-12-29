@@ -66,24 +66,20 @@ PR #955, bu otomasyonun ilk kurulum değişikliğidir. Bu yüzden PR #955'in ken
 
 ## 6. Trigger, security boundary and idempotency
 
-- Trigger sources: PR open/synchronize/reopen/ready/edit/close, trusted issue comments, PR reviews/review comments and recognized exact-HEAD check-run completions.
-- The workflow source must always be `pr-quality-orchestrator.yml@refs/heads/main` and the checked-out `github.workflow_sha` must match. PR lifecycle, issue-comment and check-run events run with `GITHUB_REF=refs/heads/main`. Native PR review/review-comment events use `refs/pull/<number>/merge`; they are accepted only when that ref matches the event PR number and the PR base is `main`. All other event/ref combinations are rejected by the pure trust policy before any mutation.
-- Same-PR events are serialized and `cancel-in-progress: false`; duplicate events cannot silently cancel a completed transition.
-- One task request per exact stage identity. Review key binds PR, HEAD, base, feedbackVersion and review fingerprint. GAP key additionally binds learning checkpoint and settled-CI fingerprint.
-- Duplicate webhook delivery, status edits and own task/status comments cannot create repeated tasks.
-- The first Review task comment for an exact HEAD may summon connected Codex Code Review once with `@codex review`. If later feedback changes the request without changing HEAD, Codex is not summoned again; a separate local/browser reviewer can consume the refreshed task.
-- Exact Codex App issue/review events wake the orchestrator. Only a schema-bound `REVIEW-PROVENANCE-v3` or `TASK-GAP-AUDIT-v4` receipt advances a stage; normal Codex summaries and inline findings refresh feedback and remain subject to independent assessment.
-- If no separate reviewer/agent is available, status WAITING olarak kalır. Otomatik agent dispatch, tekrar deneme döngüsü veya sahte PASS yoktur.
-- New HEAD/base or meaningful feedback starts a new cycle. CI-only changes refresh GAP binding without repeating Review when source/feedback identity is unchanged.
+Normal event triggers are `pull_request_target`, `issue_comment`, `pull_request_review`, `pull_request_review_comment`, relevant `check_run`, and the exact `PR Feedback Gate — Live Freshness` commit-status event from the existing PR Gate App. The status event closes a race: GitHub may deliver the comment event before the PR Gate App has published its pending freshness status; when that exact status arrives, the orchestrator re-reads the PR and can proceed without a manual action.
 
-Privileged trust boundary:
+A 15-minute scheduled reconciliation is a recovery backstop for missed, delayed, or coalesced webhook deliveries. It enumerates all open main-target PRs and re-evaluates their live state. It is not an agent retry and does not post a new Review/GAP task when a valid task with the same request key already exists. It also refreshes the one status comment and one exact-head check-run idempotently.
 
-- `pull_request_target` yalnız `github.workflow_sha` ile protected main kaynağını checkout eder ve checkout SHA'sını doğrular.
-- PR HEAD checkout edilmez, dependency kurulmaz, build/test/import/execute edilmez.
-- User-controlled comment/event content only parsed as data by trusted JS, never interpolated into shell.
-- Permissions are limited to repository contents read, PR/issues comments, read access to CI checks/statuses/actions, and checks write solely to publish/update the single exact-HEAD PR Quality check-run.
-- The two narrow `zizmor: ignore[dangerous-triggers]` suppressions apply only to reviewed `pull_request_target` and `issue_comment` triggers. There is no workflow-wide suppression. Unused `workflow_run` processing is intentionally absent.
+All orchestrator executions share one repository-wide concurrency lane. This deliberately serializes PR events to prevent duplicate task/comment/check-run creation across simultaneous status and comment events. GitHub retains one running and one pending run for a concurrency group; newer events may replace a pending run. The scheduled sweep recovers any dropped pending event by scanning all open main-target PRs. Every run reads live PR/CI/feedback data again, so it never acts on a stale event payload.
 
+Self-trigger prevention is identity-based:
+- Exact genuine GitHub Actions status/request comments are not feedback; ordinary humans cannot suppress their comments by copying markers.
+- The orchestrator listens only to the PR Gate App's exact freshness status context and ignores unrelated commit statuses.
+- Its own final check-run names are excluded from wake-up routing.
+- Status-comment edits do not trigger another run; task-comment edits/deletes do trigger a one-time repair evaluation.
+- Review/GAP task creation and check-run updates are keyed to exact HEAD/base/feedback/CI/checkpoint identities and are idempotent.
+
+The workflow always loads and executes only the protected-main workflow revision. It does not check out, install, execute, or source scripts/artifacts from a PR head. Event actors are wake-up signals only, never authorisation grants. The report parser and live REST snapshot enforce authorship, exact request identity and evidence independently.
 ## 7. Required checks versus optional provider services
 
 The canonical catalogue is `quality/ci/check-catalog.json`:

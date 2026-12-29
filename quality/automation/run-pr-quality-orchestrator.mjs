@@ -227,7 +227,8 @@ function listOpenPullRequests() {
 }
 
 function eventPullRequests(eventName, event) {
-  const open = eventName === 'check_run' ? listOpenPullRequests() : []
+  const open = ['check_run', 'status', 'schedule'].includes(eventName)
+    ? listOpenPullRequests() : []
   return selectPullRequestNumbers(eventName, event, open)
 }
 
