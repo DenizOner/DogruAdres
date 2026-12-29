@@ -431,7 +431,10 @@ function auditFile(head, path, changed, adapterContracts) {
     const explicitScenarioContexts = explicitContextAdapterAvailable ? methods.length : sourceExplicitScenarioContexts;
     const completeDeclaredContextCases = explicitContextAdapterAvailable ? methods.length : sourceDeclaredCompleteContextCases;
     const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? methods.length : 0;
-    const fixtureStateCaptureCases = classification.grade === 'FULL_AUTO' ? methods.length : declaredInitialStateCases;
+    // DiagnosticTextTestResult captures TestCase attributes after setUp and
+    // before the test method. A source AST fixture inventory is not itself the
+    // evidence; the shared runner's installed runtime hook is.
+    const fixtureStateCaptureCases = classification.grade === 'FULL_AUTO' && adapterContracts.python ? methods.length : declaredInitialStateCases;
     const sourceTestBodyEvidenceCases = sourceFixtureInventoryCases;
     const inventoryStatusCounts = {
       declarationsFound: contexts.filter(context => context?.fixtureDeclarationInventory?.status === 'DECLARATIONS_FOUND').length,
@@ -619,6 +622,14 @@ function auditFile(head, path, changed, adapterContracts) {
   const javascriptTestCaseRegistrations = blocks.length;
   const automaticStructuredContextCases = classification.grade === 'FULL_AUTO' ? registrations : 0;
   const declaredInitialStateCases = blocks.filter(block => block.hasInitialState).length;
+  // The shared Node/Bun/Jest source transformer inserts captureScenarioBindings()
+  // at every callback entry and after every supported setup hook. Count only
+  // registrations whose exact callback transform has been proven complete;
+  // source declarations alone are not runtime fixture-capture evidence.
+  const runtimeFixtureCaptureReadyCases = scriptScenarioSupported
+    ? (classification.grade === 'FULL_AUTO' && adapterContracts.standalone ? 1 : 0)
+    : sourceTransformPreview.sourceTransformPreviewCoveredCases;
+  const runtimeFixtureCaptureUnresolvedCases = Math.max(0, registrations - runtimeFixtureCaptureReadyCases);
   return {
     path, changedInPr: changed, ...classification,
     testCaseRegistrations: registrations,
@@ -629,7 +640,9 @@ function auditFile(head, path, changed, adapterContracts) {
     sourceDeclaredCompleteContextCases,
     adapterDeclaredContextCases,
     automaticStructuredContextCases,
-    fixtureStateCaptureCases: declaredInitialStateCases,
+    fixtureStateCaptureCases: runtimeFixtureCaptureReadyCases,
+    runtimeFixtureCaptureReadyCases,
+    runtimeFixtureCaptureUnresolvedCases,
     declaredInitialStateCases,
     missingDeclaredContexts: explicitContextAdapterAvailable ? [] : blocks.filter(block => !block.hasContext).map(block => ({
       name: block.title, line: block.line
@@ -792,9 +805,12 @@ export function summarize(files, baseCount, changedCount, adapterContracts) {
     setupHookTransformPreviewTargetPercent: 100,
     scenarioReportAdapterContracts: adapterContracts,
     fixtureStateCaptureCases,
+    runtimeFixtureCaptureReadyCases: fixtureStateCaptureCases,
+    runtimeFixtureCaptureUnresolvedCases: sourceOnlyFixtureStateCases,
     fixtureStateCaptureCoveragePercent: registrations
       ? Number((fixtureStateCaptureCases / registrations * 100).toFixed(1))
       : 100,
+    runtimeFixtureCaptureTargetPercent: 100,
     sourceOnlyFixtureStateCases,
     sourceContextSupportedCases,
     sourceContextMatchedCases,
@@ -888,7 +904,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         sourceTransformPreviewCoveragePercent: 100,
         sourceTransformPreviewUnresolvedCases: 0,
         setupHookTransformPreviewCoveragePercent: 100,
-        setupHookTransformPreviewUnresolvedCases: 0
+        setupHookTransformPreviewUnresolvedCases: 0,
+        fixtureStateCaptureCoveragePercent: 100,
+        sourceOnlyFixtureStateCases: 0
       },
       actual: {
         sourceReadFailures: summary.sourceReadFailures,
@@ -906,7 +924,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         sourceTransformPreviewCoveragePercent: summary.sourceTransformPreviewCoveragePercent,
         sourceTransformPreviewUnresolvedCases: summary.sourceTransformPreviewUnresolvedCases,
         setupHookTransformPreviewCoveragePercent: summary.setupHookTransformPreviewCoveragePercent,
-        setupHookTransformPreviewUnresolvedCases: summary.setupHookTransformPreviewUnresolvedCases
+        setupHookTransformPreviewUnresolvedCases: summary.setupHookTransformPreviewUnresolvedCases,
+        fixtureStateCaptureCoveragePercent: summary.fixtureStateCaptureCoveragePercent,
+        sourceOnlyFixtureStateCases: summary.sourceOnlyFixtureStateCases
       },
       status: summary.sourceReadFailures ||
         summary.sourceContextScenarioMatchCoveragePercent < 100 ||
@@ -921,7 +941,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         summary.sourceTransformPreviewCoveragePercent < 100 ||
         summary.sourceTransformPreviewUnresolvedCases > 0 ||
         summary.setupHookTransformPreviewCoveragePercent < 100 ||
-        summary.setupHookTransformPreviewUnresolvedCases > 0 ? 'FAIL' : 'PASS'
+        summary.setupHookTransformPreviewUnresolvedCases > 0 ||
+        summary.fixtureStateCaptureCoveragePercent < 100 ||
+        summary.sourceOnlyFixtureStateCases > 0 ? 'FAIL' : 'PASS'
     });
     process.stdout.write(JSON.stringify({
       schema: report.schema, baseSha, headSha, summary, reportPath,
@@ -947,7 +969,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         summary.sourceTransformPreviewCoveragePercent < 100 ||
         summary.sourceTransformPreviewUnresolvedCases > 0 ||
         summary.setupHookTransformPreviewCoveragePercent < 100 ||
-        summary.setupHookTransformPreviewUnresolvedCases > 0) process.exitCode = 1;
+        summary.setupHookTransformPreviewUnresolvedCases > 0 ||
+        summary.fixtureStateCaptureCoveragePercent < 100 ||
+        summary.sourceOnlyFixtureStateCases > 0) process.exitCode = 1;
   } catch (error) {
     appendRecord('TEST_DIAGNOSTIC_REPO_AUDIT_ERROR', {
       baseSha, headSha, status: 'ERROR',

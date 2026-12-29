@@ -79,6 +79,9 @@ test('repository audit summary reports source-only missing explicit scenario con
   assert.equal(result.sourceTransformPreviewUnresolvedCases, 0);
   assert.equal(result.setupHookTransformPreviewCoveragePercent, 100);
   assert.equal(result.setupHookTransformPreviewUnresolvedCases, 0);
+  assert.equal(result.fixtureStateCaptureCoveragePercent, 100);
+  assert.equal(result.runtimeFixtureCaptureUnresolvedCases, 0);
+  assert.equal(result.sourceOnlyFixtureStateCases, 0);
 });
 
 test('source transform preview covers direct test callbacks and inline setup hooks', t => {
@@ -315,4 +318,26 @@ test('setup-hook audit preview ignores callback-member invocations', t => {
   assert.equal(preview.setupHookTransformPreviewCapturedCases, 1);
   assert.equal(preview.setupHookTransformPreviewUnresolvedCases, 0);
   assert.equal(preview.sourceTransformPreviewStatus, 'PREVIEW_COMPLETE');
+});
+
+test('runtime fixture capture coverage is based on proven callback instrumentation, not source declarations', t => {
+  const result = summarize([{
+    path: 'quality/runtime-fixture.test.mjs', grade: 'FULL_AUTO', testCaseRegistrations: 4,
+    automaticStructuredContextCases: 4, fixtureStateCaptureCases: 4,
+    sourceTransformPreviewCases: 4, sourceTransformPreviewCoveredCases: 4,
+    sourceTransformPreviewUnresolvedCases: 0, setupHookTransformPreviewCases: 2,
+    setupHookTransformPreviewCapturedCases: 2, setupHookTransformPreviewUnresolvedCases: 0,
+    sourceContextSupportedCases: 4, sourceContextMatchedCases: 4,
+    completeScenarioReportCases: 4, sourceFixtureInventoryCases: 4
+  }], 1, 1, {});
+  reportTestContext(t, {
+    initialState: { audit: 'runtime-fixture-capture-coverage', fixture: 'synthetic' },
+    inputData: { registrations: 4, callbackCapturePoints: 4, unresolved: 0 },
+    intermediateGateResults: [{ gate: 'runtime-capture-coverage', expected: 100, actual: result.fixtureStateCaptureCoveragePercent, status: result.fixtureStateCaptureCoveragePercent === 100 ? 'PASS' : 'FAIL' }],
+    expected: { fixtureStateCaptureCoveragePercent: 100, sourceOnlyFixtureStateCases: 0 },
+    actual: { fixtureStateCaptureCoveragePercent: result.fixtureStateCaptureCoveragePercent, sourceOnlyFixtureStateCases: result.sourceOnlyFixtureStateCases }
+  });
+  assert.equal(result.fixtureStateCaptureCoveragePercent, 100);
+  assert.equal(result.sourceOnlyFixtureStateCases, 0);
+  assert.equal(result.runtimeFixtureCaptureUnresolvedCases, 0);
 });

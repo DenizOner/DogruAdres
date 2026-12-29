@@ -107,3 +107,8 @@ Execution evidence remains the per-run `TEST_SOURCE_TRANSFORM`,
 records. The current Vitest wrapper instruments testcase/matcher calls but does
 not install the lexical source transformer, so Vitest test files are not treated
 as having the same runtime fixture-capture guarantee.
+
+
+### Runtime fixture capture coverage
+
+The repository scenario audit counts a JavaScript/TypeScript testcase as runtime-fixture-capture-ready only when the exact shared source transform can instrument its callback entry; supported setup-hook registrations must also pass the transform preview. Python unittest cases count only when the shared diagnostic runner is available, which captures live TestCase fixture attributes after setUp and before the test method. Source AST declarations and literal fixture values remain separate inventory evidence and must never be substituted for runtime capture. The repository audit fails if `sourceOnlyFixtureStateCases` is non-zero or runtime fixture capture coverage is below 100%.
