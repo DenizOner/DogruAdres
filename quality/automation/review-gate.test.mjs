@@ -236,95 +236,118 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
   assert.equal(codecovPatchCoverage({ ...base, comments:[clean] }).passed, true)
 })
 
-test('one status comment carries edited report history without creating duplicate audit comments', t => {
+test('Independent Review and GAP keep separate report comments and stage-specific immutable histories', t => {
   reportTestContext(t, {
-    initialState:{ purpose:'single persistent status and one report comment per audit stage' },
-    inputData:{ scenarios:['first report','same-ID edited report','audit history archive','stage transition'] },
-    intermediateGateResults:[],
-    expected:{ reportCommentCount:1, statusCommentCount:1, archivedReceiptCount:1 },
+    initialState:{ reviewCommentId:901, gapCommentId:902, statusCommentId:900 },
+    inputData:{ stages:['Review first report','GAP first report','Review edit in place','GAP edit in place'] },
+    intermediateGateResults:[
+      { gate:'review-comment-identity', expected:901, actual:901, status:'PASS' },
+      { gate:'gap-comment-identity', expected:902, actual:902, status:'PASS' }
+    ],
+    expected:{ reportComments:2, statusComments:1, reviewHistory:2, gapHistory:2 },
     actual:{ status:'RUNNING' }
   })
+
   const s = sourceSnapshot()
   const now = new Date().toISOString()
-  const state = { schema:'DA-PR-QUALITY-STATE-v1', pr:1, head, base,
-    phase:'WAITING_FOR_REVIEW', updatedAt:now }
-  const firstDetail = buildQualityRequestComment(s, 'review')
-  assert.ok(firstDetail.startsWith('@codex review\\n'),
-    'the first Review task emits one Codex invocation')
-  const status1 = {
-    id:900, body:buildQualityStatusComment(state, firstDetail),
+  const initialState = {
+    schema:'DA-PR-QUALITY-STATE-v1', pr:s.pr, head, base,
+    phase:'WAITING_FOR_REVIEW', updatedAt:now
+  }
+  const statusComment = {
+    id:900, body:buildQualityStatusComment(initialState, buildQualityRequestComment(s, 'review')),
     created_at:now, updated_at:now,
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
     author_association:'NONE'
   }
-  s.comments.push(status1)
-  const request = parseQualityRequestComment(status1)
-  assert.ok(request)
-  const firstReport = reviewFor(s, { verdict:'CHANGES REQUIRED', findings:'Initial review finding.' }, 901,
-    afterRequest(s, 'review', request.requestKey))
-  s.comments.push(firstReport)
+  s.comments.push(statusComment)
+  const reviewTask = parseQualityRequestComment(statusComment)
+  assert.ok(reviewTask)
+  assert.equal(reviewTask.stage, 'review')
 
-  const secondDetail = buildQualityRequestComment(s, 'review', request)
-  assert.equal(secondDetail.startsWith('@codex review'), false,
-    'the same request never re-emits the Codex mention on status refresh')
-  const status2 = { ...status1, body:buildQualityStatusComment({ ...state, updatedAt:new Date(Date.now()+1000).toISOString() }, secondDetail),
-    updated_at:new Date(Date.now()+1000).toISOString() }
-  s.comments[s.comments.findIndex(c => c.id === status1.id)] = status2
-  const request2 = parseQualityRequestComment(status2)
-  assert.equal(request2.reportCommentId, 901)
-  assert.equal(request2.activeReceipts.review.version, version(firstReport))
-  assert.equal(request2.auditReceipts.length, 0)
+  // The Independent PR Reviewer creates exactly one report comment.
+  const firstReview = reviewFor(s, {
+    verdict:'CHANGES REQUIRED', findings:'Review finding requiring a tracked correction.'
+  }, 901, afterRequest(s, 'review', reviewTask.requestKey))
+  s.comments.push(firstReview)
+  const reviewStatus = refreshQualityStatusRequest(s, 'review', reviewTask)
+  assert.equal(reviewStatus.reportCommentId, 901)
+  assert.equal(reviewStatus.activeReceipts.review.commentId, 901)
 
-  const editedReport = reviewFor(s, {
-    verdict:'CHANGES REQUIRED', findings:'Updated review finding after source inspection.'
-  }, 901, new Date(Date.now()+2000).toISOString())
-  s.comments[s.comments.findIndex(c => c.id === firstReport.id)] = editedReport
-  const thirdDetail = buildQualityRequestComment(s, 'review', request2)
-  const status3 = { ...status2, body:buildQualityStatusComment({ ...state, updatedAt:new Date(Date.now()+3000).toISOString() }, thirdDetail),
-    updated_at:new Date(Date.now()+3000).toISOString() }
-  s.comments[s.comments.findIndex(c => c.id === status2.id)] = status3
-  const request3 = parseQualityRequestComment(status3)
-  assert.ok(request3)
-  assert.equal(request3.reportCommentId, 901)
-  assert.equal(request3.auditReceipts.length, 1)
-  assert.equal(request3.auditReceipts[0].version, version(firstReport))
-  assert.equal(request3.activeReceipts.review.version, version(editedReport))
-  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? ''))).length, 1,
-    'the reporter must edit comment #901; no second report comment is added')
-  assert.ok(parseQualityStatusComment(status3))
+  // The Independent GAP Auditor has a separate task and separate report comment.
+  const gapTask = refreshQualityStatusRequest(s, 'gap', reviewStatus)
+  const firstGap = gapFor(s, {
+    verdict:'GAP FINDINGS', findings:'A separate completion gap remains open.'
+  }, 902, afterRequest(s, 'gap', gapTask.requestKey))
+  s.comments.push(firstGap)
+  const gapStatus = refreshQualityStatusRequest(s, 'gap', gapTask)
 
-  // Move the one task marker to GAP. Review remains verifiable from its
-  // archived active receipt even though the visible request stage changes.
-  const gapDetail = buildQualityRequestComment(s, 'gap', request3)
-  assert.ok(gapDetail.startsWith('@codex\\n'),
-    'the first GAP task invokes the agent once when the stage changes')
-  const gapRefresh = buildQualityRequestComment(s, 'gap', parseQualityRequestComment({
-    ...status3, body:buildQualityStatusComment({ ...state, phase:'WAITING_FOR_GAP' }, gapDetail)
-  }))
-  assert.equal(gapRefresh.startsWith('@codex'), false,
-    'subsequent GAP status edits cannot re-trigger the agent')
-  const status4 = { ...status3, body:buildQualityStatusComment({
-    ...state, phase:'WAITING_FOR_GAP', updatedAt:new Date(Date.now()+4000).toISOString()
-  }, gapDetail), updated_at:new Date(Date.now()+4000).toISOString() }
-  s.comments[s.comments.findIndex(c => c.id === status3.id)] = status4
-  const reviewRequest = activeQualityRequest(s, 'review')
-  assert.equal(reviewRequest?.requestKey, request3.requestKey)
-  assert.equal(activeQualityRequest(s, 'gap')?.stage, 'gap')
+  assert.notEqual(firstReview.id, firstGap.id,
+    'Review and GAP must never share a report comment ID')
+  assert.equal(gapStatus.reportCommentId, 902)
+  assert.equal(gapStatus.activeReceipts.review.commentId, 901,
+    'the GAP handoff retains the independent Review report identity')
+  assert.equal(gapStatus.activeReceipts.gap.commentId, 902)
+  assert.equal(gapStatus.activeReceipts.review.version, version(firstReview))
+  assert.equal(gapStatus.activeReceipts.gap.version, version(firstGap))
 
-  // CI-blocked/no-task status updates still retain the same compressed
-  // history marker and never discard the report edit ledger.
-  const hiddenLedger = buildQualityLedgerMarker(request3)
-  assert.ok(hiddenLedger.startsWith(QUALITY_REQUEST_MARKER))
-  const status5 = { ...status4, body:buildQualityStatusComment({
-    ...state, phase:'CI_BLOCKED', updatedAt:new Date(Date.now()+5000).toISOString()
-  }, 'CI is still pending.\n' + hiddenLedger),
-  updated_at:new Date(Date.now()+5000).toISOString() }
-  s.comments[s.comments.findIndex(c => c.id === status4.id)] = status5
-  assert.equal(parseQualityStatusComment(status5).phase, 'CI_BLOCKED')
-  const persistedRequest = parseQualityRequestComment(status5)
-  assert.equal(persistedRequest.auditReceipts.length, 1)
-  assert.equal(persistedRequest.auditReceipts[0].version, version(firstReport))
-  assert.equal(parseQualityRequestComment(status5).activeReceipts.review.commentId, 901)
+  // Re-run Review: edit #901 only. GAP comment #902 must remain byte-for-byte unchanged.
+  const reviewRetry = refreshQualityStatusRequest(s, 'review', gapStatus)
+  const editedReview = reviewFor(s, {
+    verdict:'CHANGES REQUIRED', findings:'Review finding updated after the correction was inspected.'
+  }, 901, afterRequest(s, 'review', reviewRetry.requestKey))
+  const reviewIndex = s.comments.findIndex(comment => comment.id === 901)
+  assert.ok(reviewIndex >= 0)
+  s.comments[reviewIndex] = editedReview
+  const afterReviewEdit = refreshQualityStatusRequest(s, 'review', reviewRetry)
+
+  assert.equal(editedReview.id, firstReview.id)
+  assert.notEqual(editedReview.updated_at, firstReview.updated_at)
+  assert.equal(afterReviewEdit.activeReceipts.review.commentId, 901)
+  assert.equal(afterReviewEdit.activeReceipts.review.version, version(editedReview))
+  assert.ok(afterReviewEdit.auditReceipts.some(receipt =>
+    receipt.stage === 'review' && receipt.commentId === 901 && receipt.version === version(firstReview)))
+  assert.equal(afterReviewEdit.activeReceipts.gap.commentId, 902)
+  assert.equal(afterReviewEdit.activeReceipts.gap.version, version(firstGap),
+    'editing Review cannot edit, replace or discard GAP')
+
+  // Re-run GAP separately: edit #902 only. Its own history advances independently.
+  const gapRetry = refreshQualityStatusRequest(s, 'gap', afterReviewEdit)
+  const editedGap = gapFor(s, {
+    verdict:'GAP FINDINGS', findings:'The GAP finding was rechecked and its evidence updated.'
+  }, 902, afterRequest(s, 'gap', gapRetry.requestKey))
+  const gapIndex = s.comments.findIndex(comment => comment.id === 902)
+  assert.ok(gapIndex >= 0)
+  s.comments[gapIndex] = editedGap
+  const finalStatus = refreshQualityStatusRequest(s, 'gap', gapRetry)
+
+  assert.equal(editedGap.id, firstGap.id)
+  assert.notEqual(editedGap.updated_at, firstGap.updated_at)
+  assert.equal(finalStatus.reportCommentId, 902)
+  assert.equal(finalStatus.activeReceipts.gap.commentId, 902)
+  assert.equal(finalStatus.activeReceipts.gap.version, version(editedGap))
+  assert.ok(finalStatus.auditReceipts.some(receipt =>
+    receipt.stage === 'gap' && receipt.commentId === 902 && receipt.version === version(firstGap)))
+  assert.equal(finalStatus.activeReceipts.review.commentId, 901)
+  assert.equal(finalStatus.activeReceipts.review.version, version(editedReview))
+  assert.ok(finalStatus.auditReceipts.some(receipt =>
+    receipt.stage === 'review' && receipt.commentId === 901 && receipt.version === version(firstReview)))
+
+  const reviewReports = s.comments.filter(comment =>
+    /^REVIEW-PROVENANCE-v3\b/.test(String(comment.body ?? '')))
+  const gapReports = s.comments.filter(comment =>
+    /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? '')))
+  assert.deepEqual(reviewReports.map(comment => comment.id), [901])
+  assert.deepEqual(gapReports.map(comment => comment.id), [902])
+  assert.equal(s.comments.filter(comment => comment.id === 900).length, 1,
+    'the orchestration status comment is not either auditor report')
+
+  assert.equal(priorAuditReceiptVersions(s, 'review').includes(version(firstReview)), true)
+  assert.equal(priorAuditReceiptVersions(s, 'gap').includes(version(firstGap)), true)
+  assert.equal(priorAuditReceiptVersions(s, 'review').includes(version(firstGap)), false,
+    'Review reconciliation must not consume GAP history')
+  assert.equal(priorAuditReceiptVersions(s, 'gap').includes(version(firstReview)), false,
+    'GAP reconciliation must not consume Review history')
 })
 
 function sourceSnapshot() {
@@ -348,15 +371,29 @@ function afterRequest(s, stage, requestKey) {
     .filter(Number.isFinite)
   return new Date(Math.max(Date.parse(task.issuedAt) + 1000, ...priorTimes.map(value => value + 1000))).toISOString()
 }
+function priorAuditReceiptVersions(s, stage) {
+  if (!['review', 'gap'].includes(stage)) throw Error('Unknown audit receipt stage')
+  const status = [...(s.comments ?? [])]
+    .map(comment => ({ comment, meta:parseQualityRequestComment(comment) }))
+    .filter(item => item.meta)
+    .sort((a, b) => Date.parse(timestamp(b.comment)) - Date.parse(timestamp(a.comment)))
+    .at(-1)?.meta ?? null
+  const live = stage === 'review' ? latestReviewComment(s) : latestGapComment(s)
+  const versions = [
+    ...(status?.auditReceipts ?? []).filter(receipt => receipt.stage === stage).map(receipt => receipt.version),
+    status?.activeReceipts?.[stage]?.version,
+    live ? version(live) : null
+  ]
+  return [...new Set(versions.filter(value =>
+    typeof value === 'string' && /^\d+:[a-f0-9]{64}$/.test(value)))]
+}
 function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   const requestKey = ensureRequest(s, 'review', id + 1000)
   const inventory = feedbackSourceInventory(s)
-  const priorReports = s.comments.filter(c =>
-    trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(String(c.body ?? '')))
-  const resolves = priorReports.length ? priorReports.map(version).join(',') : 'none'
-  // Derive the disposition from the same authoritative feedback
-  // classifier used by the gate. In particular, malformed/legacy report-shaped
-  // comments remain actionable until this new receipt explicitly adjudicates them.
+  // The report is edited in place, so its previous immutable versions are
+  // carried by the status ledger rather than by duplicate live comments.
+  const priorVersions = priorAuditReceiptVersions(s, 'review')
+  const resolves = priorVersions.length ? priorVersions.join(',') : 'none'
   const classified = new Map(feedbackInventory(s).items.map(item => [item.key, item]))
   const feedbackDispositions = inventory.items.map(item => {
     const prior = classified.get(item.key)
@@ -375,6 +412,7 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
     ...overrides
   }, id, stamp)
 }
+
 function appendReview(s, overrides = {}, stamp = late, detail = '') {
   const status = s.comments.find(c => parseQualityStatusComment(c))
   const previousRequest = status ? parseQualityRequestComment(status) : null
@@ -400,11 +438,10 @@ function latestReviewComment(s) {
 function gapFor(s, overrides = {}, id = 2, stamp = done) {
   const requestKey = ensureRequest(s, 'gap', id + 1000)
   const checkpointVersion = learningCheckpointVersion(s.body)
-  const reports = s.comments.filter(c =>
-    trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
-  const resolves = reports.length ? reports.map(version).join(',') : 'none'
-  // Report receipts and orchestration comments are audit/control metadata.
-  // REVIEW/GAP dispositions cover only the canonical source-feedback ledger.
+  const priorVersions = priorAuditReceiptVersions(s, 'gap')
+  const resolves = priorVersions.length ? priorVersions.join(',') : 'none'
+  // Review and GAP reports remain two different live comments. Their versions
+  // are archived with an explicit stage tag in the persistent status ledger.
   const classified = new Map(feedbackInventory(s).items.map(item => [item.key, item]))
   const dispositions = feedbackSourceInventory(s).items.map(item => {
     const prior = classified.get(item.key)
@@ -425,6 +462,7 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
     ...overrides
   }, id, stamp)
 }
+
 function latestGapComment(s) {
   return [...(s.comments ?? [])]
     .filter(c => /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
