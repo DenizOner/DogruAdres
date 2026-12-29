@@ -360,12 +360,13 @@ test("Bun adapter resolves importer, file URL, stack, environment and fallback l
   });
   expect(fromEnvironment).toEqual({ testFile: "/repo/tests/from-env.test.ts", line: null });
 
-  const invalidImporterUri = resolveTestLocation({
-    moduleUrl: "file:///repo/quality/testing/bun-test.mjs?da_test_file=file%3A%25ZZ",
+  // A non-local file URL host is rejected by fileURLToPath on this runtime.
+  const invalidImporterFileUrl = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs?da_test_file=file%3A%2F%2Fserver%2Frepo%2Fbad.test.ts",
     env: {},
     stack: "Error\n at adapter (file:///repo/quality/testing/bun-test.mjs:1:1)"
   });
-  expect(invalidImporterUri).toEqual({ testFile: null, line: null });
+  expect(invalidImporterFileUrl).toEqual({ testFile: null, line: null });
 
   const noLocation = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
