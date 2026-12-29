@@ -736,7 +736,7 @@ test('direct REVIEW PASS to GAP handoff preserves the live Review receipt withou
   // This is the actual fast path: do not call buildQualityRequestComment for
   // Review again after its report arrives; the same run immediately requests GAP.
   const gapTask = buildQualityRequestComment(s, 'gap', reviewRequest)
-  assert.ok(gapTask.startsWith('@codex\\n'))
+  assert.ok(gapTask.startsWith('@codex\n'))
   const gapState = { ...state, phase:'WAITING_FOR_GAP', updatedAt:afterRequest(s, 'gap', qualityRequestKey(s, 'gap')) }
   const gapStatus = { ...reviewStatus, body:buildQualityStatusComment(gapState, gapTask),
     updated_at:gapState.updatedAt }
