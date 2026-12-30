@@ -2,32 +2,41 @@
 
 ## Required-check contract
 
-The existing GitHub ruleset requires the exact check context `Foundation static checks`. Keep the workflow job and its published check name unchanged. Sharding happens inside the job's test steps, and each step exits non-zero if any child shard fails. This avoids changing branch protection or creating duplicate required contexts.
+The live ruleset still requires the exact context **Foundation static checks**. The workflow preserves that context as a final aggregator job named static; it does not weaken branch protection or replace the required context with optional child checks.
 
-## Independent Node contract groups
+The former 25+ minute monolithic job has been split into independent GitHub Actions runners:
 
-The former Review/learning/orchestration step ran six independent Node test files serially in one invocation. It now launches three isolated diagnostic-runner processes:
+1. **static-plan — classification and repository-wide diagnostics.** Reads exact PR/base provenance, uses the protected-base classifier, inventories every tracked test file and scenario context, and runs Node/Python/Bun diagnostic-adapter contracts.
+2. **static-quality-contracts — Review and governance.** Runs Review/learning/orchestration tests in three isolated processes, then PR Gate App, trusted coverage-baseline, CI planner and live review-metadata contracts.
+3. **static-app-build — production builds.** Runs branch-specific Storefront acceptance when that exact branch is under test, plus Admin and Vendor production builds. It preserves the exact-SHA dashboard artifact.
+4. **static-test-shards — nine independent runners.** Admin, Vendor, Storefront core, focused Storefront, API Jest shard 1/2, API Jest shard 2/2, API security/privacy, API regression/governance and API TypeScript each have a dedicated runner. fail-fast is disabled so one failure does not hide the remaining results.
+5. **static-coverage — exact-SHA coverage aggregation.** Downloads only this run's artifacts for the exact merge SHA, requires all expected LCOV reports, normalizes source ownership and comment-only rows, verifies changed-source completeness and uploads the complete report to Codecov.
+6. **static — required-check aggregator.** The original Foundation static checks context succeeds only when planning, quality contracts and every applicable build/test/coverage lane succeeds. Docs-only changes may skip application lanes; a skipped test is never reported as passed.
 
-1. `review-gate.test.mjs`
-2. `pr-quality-orchestrator.test.mjs` and `task-completion-gate.test.mjs`
-3. `documentation-consistency.test.mjs`, `session-contract.test.mjs` and `repo-pulse.test.mjs`
+## Independent API and application shards
 
-Each runner owns a separate diagnostic JSONL file. The parent step waits for every PID and succeeds only when all groups exit zero. The final artifact upload still collects all diagnostic JSONL files.
+The full API Jest unit glob remains partitioned using Jest's supported --shard=1/2 and --shard=2/2 selectors. The two partitions now run on separate GitHub Actions runners, with independent caches, diagnostics and LCOV artifacts.
 
-## Complete API Jest unit coverage
+Admin, Vendor and Storefront suites also run on separate runners. Focused Storefront tests retain individual Bun processes to prevent module-mock leakage. API SMTP/privacy, security/authorization, company-launcher and production-secret suites remain separate diagnostic-runner invocations within their dedicated shard. The regression shard retains recovered governance/e2e, public-front-door, measured-observation, OrderGroup, native HTTP syntax and CDP/timing coverage tests.
 
-The `TEST_TYPE=unit` Jest `testMatch` is partitioned with Jest 29.7's `--shard=1/2` and `--shard=2/2` options. Both processes use independent Jest cache directories and LCOV output directories. They run concurrently, and the parent step fails if either process fails.
+Every test process uses quality/testing/runner.mjs. Each shard uploads machine-readable JSONL diagnostics and its coverage reports even on failure. Artifact upload does not turn a failed suite into success.
 
-Coverage is not reported from only one partition: both LCOV files are required inputs to normalization, Codecov upload and the changed-production-source completeness guard. The completeness checker merges line evidence across reports using its existing max-wins policy. The coverage-inventory guard recognizes the full API unit glob only when every shard index is present exactly once with a consistent denominator; a missing or duplicated shard cannot earn coverage credit.
+## Coverage provenance
 
-The step ID `api_unit_all` remains stable for downstream summary/evidence references. Its success means both shards passed; it does not mean coverage is complete unless the separate LCOV and AST completeness checks also pass.
+Every LCOV producer uploads an artifact whose name includes the exact github.sha. The coverage job downloads only the da-foundation-coverage-<sha>-* artifact family from its own workflow run. Both API Jest shard reports are mandatory to represent the full unit glob; coverage-inventory.mjs and coverage-completeness.mjs remain mandatory.
 
-## Chrome Core is intentionally not split yet
+Requirements preserved:
 
-The `CHROME_CORE_SHARD=q1|q2|q3|q4` selector represents cumulative checkpoints in one stateful B22 execution, not disjoint shards: q2 replays q1, q3 replays q1–q2, and q4 runs the whole path. Those later sections reuse live browser and domain state produced earlier. Making them independent CI jobs now would lose state or duplicate expensive infrastructure without proving equivalent complete acceptance coverage.
+- Missing or duplicated API shard evidence cannot earn coverage credit.
+- Every focused Bun report is required; only Storefront price coverage remains optional because its producer is branch-gated.
+- Source paths are normalized before upload, and every changed production file must be represented.
+- Any child failure remains a failure at the Foundation static checks required context.
+- Diagnostic artifacts are evidence for debugging, not a substitute for successful tests.
 
-Normal pull-request runs therefore continue to execute B22 with `all`. The optional `workflow_dispatch` selector is a diagnostic/reproduction control only and is not part of the automatic PR progression.
+## Chrome Core remains deliberately stateful
+
+CHROME_CORE_SHARD=q1|q2|q3|q4 represents cumulative checkpoints in one stateful B22 execution, not disjoint partitions: later checkpoints reuse browser/domain state created earlier. Splitting those stages into independent runners would lose required state or duplicate expensive infrastructure without proving equivalent acceptance coverage. The normal PR workflow therefore continues to execute the complete B22 path; the optional workflow_dispatch selector remains a diagnostic/reproduction control only.
 
 ## Failure and retry semantics
 
-A child failure is surfaced by the enclosing required step, never converted to a warning or skipped result. The workflow's normal PR events and CI evidence update wake the PR quality orchestrator; no manual workflow dispatch is needed for future PRs. Retries re-run the exact current HEAD, while stale-run cancellation and exact-SHA checks prevent prior shard results from satisfying a newer commit.
+All independent matrix shards finish even when one fails. The final Foundation static checks aggregator verifies every applicable child result and rejects any missing/failed lane. Every artifact is tied to the exact SHA and workflow run, so prior-run artifacts cannot satisfy a newer commit. Normal PR events trigger the fan-out automatically; no manual workflow dispatch is introduced.
