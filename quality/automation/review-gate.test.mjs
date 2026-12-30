@@ -1536,10 +1536,10 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     { key:'conversation:' + malformedGapReply.id, receipt_version:version(malformedGapReply),
       status:'not-a-defect', evidence:'The malformed task-bound receipt was inspected and replaced by this complete v4 report.' }
   ]
-  correctedGap.body = correctedGap.body.split('\\n')
+  correctedGap.body = correctedGap.body.split('\n')
     .map(line => line.startsWith('feedback_dispositions:')
       ? 'feedback_dispositions: ' + JSON.stringify(correctedGapDispositions) : line)
-    .join('\\n')
+    .join('\n')
   correctedGap.created_at = malformedGapReply.created_at
   correctedGap.user = malformedGapReply.user
   correctedGap.author_association = malformedGapReply.author_association
