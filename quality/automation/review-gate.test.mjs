@@ -139,6 +139,12 @@ const gapV3 = (overrides = {}, id = 2, stamp = done) => {
     .join('\n')
   return { ...current, body }
 }
+const B22_PRODUCER_CONTEXTS = Object.freeze([
+  'Chrome Core — Store, Buyer, Seller & Document Scanner',
+  'B22 Audit Lease & Native Worker Recovery — isolated PG16',
+  'B22 Chrome — Vehicle, Admin SMTP & Verification'
+])
+
 function planFixture(decisions = {}) {
   const jobs = {}
   for (const r of REQUIRED_CHECKS) jobs[r.key] = { context: r.context, decision: 'RUN', reason: 'relevant_impact', fingerprint: 'f'.repeat(64) }
@@ -958,9 +964,7 @@ function ciFixture() {
     ...RULESET_REQUIRED_CONTEXTS,
     ...ADVISORY_PROVIDER_CHECKS.map(r => r.context),
     // Producer checks are separate from the B22 aggregate required context.
-    'Chrome Core — Store, Buyer, Seller & Document Scanner',
-    'B22 Audit Lease & Native Worker Recovery — isolated PG16',
-    'B22 Chrome — Vehicle, Admin SMTP & Verification'
+    ...B22_PRODUCER_CONTEXTS
   ])]
   const checks = checkNames.map((name, i) => ({ id: 100 + i,
     app: name === 'codecov/patch' ? 254 : 15368,
@@ -2783,9 +2787,13 @@ function fixture(options = {}) {
     if (path.includes('/check-runs?')) {
       // The mock must mirror the full union of planner, live branch-ruleset and
       // coverage-evidence contexts, not just the planner producer list.
-      const expectedChecks = [...new Map(
-        [...REQUIRED_CHECKS, ...RULESET_REQUIRED_CHECKS].map(r => [r.context, r])
-      ).values()]
+      const expectedChecks = [...new Map([
+        ...REQUIRED_CHECKS,
+        ...RULESET_REQUIRED_CHECKS,
+        // CLI snapshots need individual post-Ready producer check-runs as well
+        // as the aggregate ruleset context. Keep their publisher explicit.
+        ...B22_PRODUCER_CONTEXTS.map(context => ({ context, integrationId:15368 }))
+      ].map(r => [r.context, r])).values()]
       return [{total_count:options.badTotal?expectedChecks.length+1:expectedChecks.length,
         check_runs:expectedChecks.map((r,i)=>({id:100+i,
           app:{id:r.context==='codecov/patch'?254:15368,slug:r.context==='codecov/patch'?'codecov':'github-actions'},
@@ -2897,6 +2905,14 @@ test('learning write source-only recheck does not re-fetch CI evidence', () => {
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
   const f = fixture(); f.restamp()
   const initial = f.c.load(1)
+  // The mock API must return each producer separately; the aggregate
+  // ruleset check is not a substitute for these exact-HEAD CI receipts.
+  for (const name of B22_PRODUCER_CONTEXTS) {
+    assert.ok(initial.ci.checks.some(check => check.name === name &&
+      check.app === 15368 && check.headSha === initial.head &&
+      check.status === 'completed' && check.conclusion === 'success'),
+    'the stable CLI snapshot must retain producer evidence: ' + name)
+  }
   const liveReports = initial.comments.filter(c =>
     /^(?:REVIEW-PROVENANCE|TASK-GAP-AUDIT)/.test(String(c.body ?? '')))
   assert.equal(liveReports.length, 2,
