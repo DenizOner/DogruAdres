@@ -1565,8 +1565,26 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
       !(entry.key === 'conversation:' + malformedGapReply.id &&
         entry.receipt_version === version(malformedGapReply)))
   }
-  assert.equal(feedbackDispositionCoverage(malformedGap, missingArchivedDisposition), false,
-    'omitting the archived receipt_version must fail even though the current comment version is covered')
+  // Disposition coverage validates entries that are present; the stage gate
+  // owns completeness for every archived receipt. Remove the receipt_version
+  // line from a fresh report body and verify the complete GAP state fails closed.
+  const reportWithoutArchivedDisposition = {
+    ...correctedGap,
+    body:correctedGap.body.split('\n')
+      .map(line => line.startsWith('feedback_dispositions:')
+        ? 'feedback_dispositions: ' + JSON.stringify(missingArchivedDisposition.feedbackDispositions) : line)
+      .join('\n')
+  }
+  const snapshotWithoutArchivedDisposition = {
+    ...malformedGap,
+    comments:malformedGap.comments.map(comment =>
+      comment.id === correctedGap.id ? reportWithoutArchivedDisposition : comment)
+  }
+  const missingReceiptDiagnostics = gapStateDiagnostics(snapshotWithoutArchivedDisposition)
+  assert.equal(missingReceiptDiagnostics.valid, false,
+    'the complete GAP gate must reject an omitted archived task receipt disposition')
+  assert.ok(missingReceiptDiagnostics.reasonCodes.includes('GAP_ARCHIVED_REPORT_UNRESOLVED'),
+    'the omitted immutable version must be reported as an unresolved archived receipt')
   assert.equal(malformedGap.comments.filter(comment =>
     /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? ''))).length, 1,
   'the malformed GAP receipt is repaired in the same persistent report comment')
