@@ -1210,7 +1210,8 @@ test('first quality handoff and id-less audit candidates fail closed with empty 
   // must not accidentally match the absent active receipt or be dereferenced.
   s.comments.push({
     body:'REVIEW-PROVENANCE-v3\nrequest_key: ' + 'f'.repeat(64),
-    created_at:early, updated_at:early,
+    created_at:new Date(Date.parse(statusTime) + 1000).toISOString(),
+    updated_at:new Date(Date.parse(statusTime) + 1000).toISOString(),
     user, author_association:'OWNER'
   })
   assert.equal(currentReviewReport(s), null,
