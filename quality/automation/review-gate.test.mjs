@@ -370,6 +370,44 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
   assert.equal(gapStatus.activeReceipts.review.version, version(firstReview))
   assert.equal(gapStatus.activeReceipts.gap.version, version(firstGap))
 
+  // A report's task binding must survive edits made while the OTHER stage owns
+  // the shared status comment. This is a production event-ordering case:
+  // report comments are independent, while only one status/task carrier exists.
+  const crossStageReviewEdit = structuredClone(s)
+  const crossStageReview = reviewFor(crossStageReviewEdit, {
+    verdict:'CHANGES REQUIRED',
+    findings:'Review was edited while the GAP task owned the shared status comment.'
+  }, 901, afterRequest(crossStageReviewEdit, 'review', reviewTask.requestKey))
+  const crossStageReviewIndex = crossStageReviewEdit.comments.findIndex(comment => comment.id === 901)
+  crossStageReviewEdit.comments[crossStageReviewIndex] = crossStageReview
+  const crossStageReviewStatus = refreshQualityStatusRequest(crossStageReviewEdit, 'gap', gapStatus)
+  assert.equal(crossStageReviewStatus.activeReceipts.review.taskRequestKey, reviewTask.requestKey,
+    'editing Review during a GAP status phase must preserve the original Review task binding')
+  assert.equal(taskBoundAuditReply(crossStageReview, crossStageReviewEdit, 'review'), true,
+    'the edited Review report remains bound to its original independent task')
+  assert.equal(feedbackSourceInventory(crossStageReviewEdit).items.some(item =>
+    item.key === 'conversation:901'), false,
+    'a cross-stage Review edit must not leak into source feedback or invalidate its request')
+
+  const crossStageGapEdit = structuredClone(s)
+  const crossStageReviewStatusBeforeGapEdit =
+    refreshQualityStatusRequest(crossStageGapEdit, 'review', gapStatus)
+  const crossStageGap = gapFor(crossStageGapEdit, {
+    verdict:'GAP FINDINGS',
+    findings:'GAP was edited while the Review task owned the shared status comment.'
+  }, 902, afterRequest(crossStageGapEdit, 'gap', gapTask.requestKey))
+  const crossStageGapIndex = crossStageGapEdit.comments.findIndex(comment => comment.id === 902)
+  crossStageGapEdit.comments[crossStageGapIndex] = crossStageGap
+  const crossStageGapStatus = refreshQualityStatusRequest(
+    crossStageGapEdit, 'review', crossStageReviewStatusBeforeGapEdit)
+  assert.equal(crossStageGapStatus.activeReceipts.gap.taskRequestKey, gapTask.requestKey,
+    'editing GAP during a Review status phase must preserve the original GAP task binding')
+  assert.equal(taskBoundAuditReply(crossStageGap, crossStageGapEdit, 'gap'), true,
+    'the edited GAP report remains bound to its original independent task')
+  assert.equal(feedbackSourceInventory(crossStageGapEdit).items.some(item =>
+    item.key === 'conversation:902'), false,
+    'a cross-stage GAP edit must not leak into source feedback or invalidate its request')
+
   // Re-run Review: edit #901 only. GAP comment #902 must remain byte-for-byte unchanged.
   const reviewRetry = refreshQualityStatusRequest(s, 'review', gapStatus)
   const editedReview = reviewFor(s, {
