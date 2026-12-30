@@ -1489,9 +1489,9 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'TASK-GAP-AUDIT-v4', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + gapRequestKey, 'verdict: GAP PASS'
-  ].join('\n'), originalGap.id, afterRequest(malformedGap, 'gap', gapRequestKey))
-  // GitHub PATCH preserves the one report comment identity and author. Only
-  // the body and updated_at change while the exact prior version is archived.
+  ].join('\\n'), originalGap.id, afterRequest(malformedGap, 'gap', gapRequestKey))
+  // GitHub PATCH preserves the report identity/author/creation time. Only its
+  // body and updated_at change as the auditor repairs the same comment.
   malformedGapReply.created_at = originalGap.created_at ?? malformedGapReply.created_at
   malformedGapReply.user = originalGap.user
   malformedGapReply.author_association = originalGap.author_association
@@ -1518,10 +1518,10 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     { key:'conversation:' + malformedGapReply.id, receipt_version:version(malformedGapReply),
       status:'not-a-defect', evidence:'The malformed task-bound receipt was inspected and replaced by this complete v4 report.' }
   ]
-  correctedGap.body = correctedGap.body.split('\n')
+  correctedGap.body = correctedGap.body.split('\\n')
     .map(line => line.startsWith('feedback_dispositions:')
       ? 'feedback_dispositions: ' + JSON.stringify(correctedGapDispositions) : line)
-    .join('\n')
+    .join('\\n')
   correctedGap.created_at = malformedGapReply.created_at
   correctedGap.user = malformedGapReply.user
   correctedGap.author_association = malformedGapReply.author_association
@@ -1532,8 +1532,8 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     malformedGap.comments[malformedGapStatusIndex])
   refreshQualityStatusRequest(malformedGap, 'gap', malformedGapTaskState)
   assert.equal(malformedGap.comments.filter(comment =>
-    /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? ''))).length, 1,
-  'the malformed GAP report is corrected in the same persistent comment')
+    /^TASK-GAP-AUDIT-v4\\b/.test(String(comment.body ?? ''))).length, 1,
+  'the malformed GAP receipt is repaired in the same persistent report comment')
   assert.equal(correctedGap.id, malformedGapReply.id)
   assert.equal(gapStateDiagnostics(malformedGap).valid, true,
     'a later valid GAP report may reconcile a malformed task-bound receipt by exact version: ' +
