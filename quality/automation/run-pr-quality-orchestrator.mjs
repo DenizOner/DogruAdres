@@ -150,14 +150,42 @@ function publishStatus(snapshot, phase, plan, detail, checkRunId = null) {
   const current = snapshot.comments
     .filter(comment => parseQualityStatusComment(comment))
     .sort((a, b) => Date.parse(b.updated_at ?? b.created_at) - Date.parse(a.updated_at ?? a.created_at))
-  if (sameStatus(current[0], state, detail)) return current[0].id
+  const previousRequest = current[0] ? parseQualityRequestComment(current[0]) : null
+  const needsPublicationStamp = Boolean(previousRequest && !previousRequest.requestPublishedAt)
+  if (sameStatus(current[0], state, detail) && !needsPublicationStamp) return current[0].id
+
   const body = buildQualityStatusComment(state, detail)
-  if (current[0]) {
-    api('repos/' + REPO + '/issues/comments/' + current[0].id, 'PATCH', { body })
-    return current[0].id
+  const published = current[0]
+    ? api('repos/' + REPO + '/issues/comments/' + current[0].id, 'PATCH', { body })
+    : api('repos/' + REPO + '/issues/' + snapshot.pr + '/comments', 'POST', { body })
+  if (!published?.id) throw Error('GitHub did not return the persistent PR Quality status comment')
+
+  const request = parseQualityRequestComment(published)
+  if (request && !request.requestPublishedAt) {
+    // The first write creates/edits the task. Persist the timestamp GitHub
+    // returns for that write with a second PATCH to this SAME comment ID.
+    // The first write already sent the one-shot @codex mention; this one does not.
+    const serverPublishedAt = published.updated_at ?? published.created_at
+    if (!serverPublishedAt || !Number.isFinite(Date.parse(serverPublishedAt)))
+      throw Error('GitHub did not return a server publication timestamp for the PR Quality task')
+
+    const handoffStart = detail.indexOf('## Automated quality handoff —')
+    if (handoffStart < 0)
+      throw Error('A PR Quality request marker was published without its task handoff')
+    const statusPrefix = detail.slice(0, handoffStart).trimEnd()
+    const stampedTask = buildQualityRequestComment(snapshot, request.stage, request, serverPublishedAt)
+    const stampedDetail = [statusPrefix, stampedTask].filter(Boolean).join('\n\n')
+    const confirmed = api(
+      'repos/' + REPO + '/issues/comments/' + published.id,
+      'PATCH',
+      { body:buildQualityStatusComment(state, stampedDetail) }
+    )
+    const confirmedRequest = parseQualityRequestComment(confirmed)
+    if (confirmed?.id !== published.id ||
+        confirmedRequest?.requestPublishedAt !== serverPublishedAt)
+      throw Error('GitHub did not confirm the immutable task timestamp on the existing status comment')
   }
-  const created = api('repos/' + REPO + '/issues/' + snapshot.pr + '/comments', 'POST', { body })
-  return created.id
+  return published.id
 }
 
 function createTaskRequest(snapshot, stage) {

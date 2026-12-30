@@ -147,13 +147,47 @@ function requestComment(s, stage, id) {
       ciEvidenceFingerprint:ciEvidenceFingerprint(s.ci),
       learningCheckpointVersion:currentFinalLearningCheckpoint(s)?.version ?? 'NONE'
     }),
-    attempt:1, issuedAt
+    attempt:1, issuedAt, requestPublishedAt:issuedAt
   }
   return { id, body: QUALITY_REQUEST_MARKER + JSON.stringify(meta) + ' -->\n\n' +
       'Complete the requested read-only ' + stage + ' audit and post the exact structured receipt as a new PR comment.',
     created_at:issuedAt, updated_at:issuedAt,
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID }, author_association:'NONE' }
 }
+test('quality task publication timestamp is validated and legacy shared-status timestamps fail closed', () => {
+  const s = sourceSnapshot()
+  const key = ensureRequest(s, 'review', 804)
+  const status = s.comments.find(candidate => parseQualityRequestComment(candidate)?.requestKey === key)
+  const metadata = parseQualityRequestComment(status)
+  assert.equal(metadata.requestPublishedAt, status.created_at)
+
+  const malformed = requestComment(s, 'review', 805)
+  malformed.body = malformed.body.replace(
+    /"requestPublishedAt":"[^"]+"/,
+    '"requestPublishedAt":"not-a-time"'
+  )
+  assert.equal(parseQualityRequestComment(malformed), null)
+
+  const legacy = requestComment(s, 'review', 806)
+  const legacyMarker = JSON.parse(legacy.body.slice(
+    QUALITY_REQUEST_MARKER.length, legacy.body.indexOf(' -->')
+  ))
+  delete legacyMarker.requestPublishedAt
+  legacy.body = QUALITY_REQUEST_MARKER + JSON.stringify(legacyMarker) + ' -->'
+  assert.ok(parseQualityRequestComment(legacy), 'legacy standalone request markers remain readable')
+
+  const legacyStatus = {
+    ...legacy,
+    body:buildQualityStatusComment({
+      schema:'DA-PR-QUALITY-STATE-v1', pr:s.pr, head:s.head, base:s.base,
+      phase:'WAITING_FOR_REVIEW', updatedAt:legacy.updated_at
+    }, legacy.body)
+  }
+  const reply = review({}, 807, new Date(Date.parse(legacy.created_at) + 1000).toISOString())
+  assert.equal(taskBoundAuditReply(reply, { ...s, comments:[legacyStatus] }, 'review'), false,
+    'a mutable legacy shared status comment cannot substitute updated_at for its first publication time')
+})
+
 test('Codecov quota and missing reports are advisory, but a real deficient patch report is actionable', t => {
   reportTestContext(t, {
     initialState:{ purpose:'conditional Codecov report policy' },
@@ -611,6 +645,7 @@ test('final GAP gate rejects duplicate report comments even when both answer the
 function refreshQualityStatusRequest(s, stage, previousRequest = null) {
   if (!['review','gap'].includes(stage)) throw Error('Unknown quality request stage')
   let statusIndex = s.comments.findIndex(comment => parseQualityStatusComment(comment))
+  let legacyPublicationAt = null
 
   // Older unit fixtures created a request marker directly. Promote that same
   // existing comment into the single status/timeline comment rather than
@@ -621,6 +656,10 @@ function refreshQualityStatusRequest(s, stage, previousRequest = null) {
       throw Error('Fixture is missing the single PR Quality status/task comment')
     const requestComment = s.comments[requestIndex]
     const requestMeta = previousRequest ?? parseQualityRequestComment(requestComment)
+    // Preserve immutable creation time when promoting a legacy standalone task
+    // comment into the shared status-comment carrier.
+    legacyPublicationAt = requestMeta?.requestPublishedAt ??
+      requestComment.created_at ?? requestComment.submitted_at ?? requestComment.updated_at
     const state = {
       schema:'DA-PR-QUALITY-STATE-v1',
       pr:s.pr, head:s.head, base:s.base,
@@ -639,12 +678,16 @@ function refreshQualityStatusRequest(s, stage, previousRequest = null) {
   // compressed request marker carries both stage-local report IDs and histories.
   const current = s.comments[statusIndex]
   const previous = previousRequest ?? parseQualityRequestComment(current)
-  const detail = buildQualityRequestComment(s, stage, previous)
   const state = parseQualityStatusComment(current)
   const priorTimes = s.comments.map(comment =>
     Date.parse(comment.updated_at ?? comment.created_at ?? comment.submitted_at ?? 0))
     .filter(Number.isFinite)
   const updatedAt = new Date(Math.max(Date.now(), ...priorTimes.map(value => value + 1000))).toISOString()
+  const sameRequest = previous?.stage === stage && previous?.requestKey === qualityRequestKey(s, stage)
+  const serverPublishedAt = sameRequest
+    ? (previous?.requestPublishedAt ?? legacyPublicationAt ?? updatedAt)
+    : updatedAt
+  const detail = buildQualityRequestComment(s, stage, previous, serverPublishedAt)
   const nextState = {
     ...state,
     schema:'DA-PR-QUALITY-STATE-v1',
@@ -707,7 +750,7 @@ function ensureRequest(s, stage, id = stage === 'review' ? 201 : 202) {
     phase:stage === 'review' ? 'WAITING_FOR_REVIEW' : 'WAITING_FOR_GAP',
     updatedAt
   }
-  const statusBody = buildQualityStatusComment(state, buildQualityRequestComment(s, stage))
+  const statusBody = buildQualityStatusComment(state, buildQualityRequestComment(s, stage, null, updatedAt))
   status = {
     id:commentId, body:statusBody,
     created_at:updatedAt, updated_at:updatedAt,
@@ -1403,7 +1446,9 @@ test('audit reply ordering uses GitHub server timestamps rather than runner issu
   assert.ok(task)
   const requestCommentRecord = s.comments.find(comment =>
     parseQualityRequestComment(comment)?.requestKey === requestKey)
-  const serverCreatedAt = requestCommentRecord.created_at
+  const originalTask = parseQualityRequestComment(requestCommentRecord)
+  const serverCreatedAt = originalTask.requestPublishedAt
+  assert.equal(serverCreatedAt, requestCommentRecord.created_at)
   const skewedIssuedAt = new Date(Date.parse(serverCreatedAt) + 60 * 60 * 1000).toISOString()
   requestCommentRecord.body = requestCommentRecord.body.replace(
     /"issuedAt":"[^"]+"/,
@@ -1420,8 +1465,18 @@ test('audit reply ordering uses GitHub server timestamps rather than runner issu
   s.comments.push(receipt)
   assert.equal(Date.parse(receipt.created_at) < Date.parse(skewedIssuedAt), true,
     'the synthetic runner clock is one hour ahead of the GitHub server comment clock')
+
+  // A routine status refresh edits the same comment after the report was posted.
+  // Its original GitHub publication timestamp must remain stable.
+  const refreshed = refreshQualityStatusRequest(s, 'review',
+    parseQualityRequestComment(requestCommentRecord))
+  const liveStatus = s.comments.find(candidate => parseQualityStatusComment(candidate))
+  assert.ok(Date.parse(liveStatus.updated_at) > Date.parse(receipt.updated_at))
+  assert.equal(refreshed.requestPublishedAt, serverCreatedAt)
+  assert.equal(parseQualityRequestComment(liveStatus).requestPublishedAt, serverCreatedAt)
+  assert.equal(taskBoundAuditReply(receipt, s, 'review'), true)
   assert.equal(currentReviewReport(s)?.verdict, 'CHANGES REQUIRED',
-    'a genuine reply posted after the server-published task is accepted despite runner clock skew')
+    'the original publication time survives later edits to the shared status comment')
 })
 
 test('Codex inline findings remain actionable feedback while its status summary is excluded from the source digest', () => {

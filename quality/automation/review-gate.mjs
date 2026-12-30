@@ -253,12 +253,10 @@ export function bootstrapQualityRequest(snapshot, stage) {
 }
 
 function requestPublicationTimestamp(request) {
-  // Prefer the server-stamped timestamp of the persistent task/status comment.
-  // issuedAt is retained for audit metadata only and is a fallback solely for
-  // transitional records that do not carry the server timestamp.
+  // issuedAt comes from the runner clock and the shared status comment's
+  // updated_at changes on every edit. Neither is a safe publication timestamp.
   const publishedAt = Date.parse(request?.requestPublishedAt ?? '')
-  if (Number.isFinite(publishedAt)) return publishedAt
-  return Date.parse(request?.issuedAt ?? '')
+  return Number.isFinite(publishedAt) ? publishedAt : NaN
 }
 
 function reportWasPublishedForTask(comment, request, requestTime) {
@@ -293,12 +291,18 @@ export function taskBoundAuditReply(c, s, expectedStage = null) {
     const meta = parseQualityRequestComment(requestComment)
     if (meta?.stage !== stage || meta.pr !== s.pr ||
         !sha(meta.head) || !sha(meta.base)) return false
-    // The GitHub comment timestamp is the authoritative publication time.
-    // issuedAt is a runner clock and may be skewed; it must never backdate a
-    // task and cause an older comment to be accepted as its response.
-    const requestTime = Date.parse(timestamp(requestComment) ?? '')
-    return Number.isFinite(requestTime) &&
-      reportWasPublishedForTask(c, meta, requestTime)
+    // Use the immutable server timestamp persisted in the task marker. The
+    // shared status comment is edited for every workflow phase, so its live
+    // updated_at cannot safely order a reviewer/auditor reply.
+    const requestTime = requestPublicationTimestamp(meta)
+    // Transitional request-only comments have their own immutable created_at.
+    // A legacy shared status comment without a persisted stamp fails closed.
+    const legacyRequestTime = parseQualityStatusComment(requestComment)
+      ? NaN
+      : Date.parse(createdTimestamp(requestComment))
+    const publishedAt = Number.isFinite(requestTime) ? requestTime : legacyRequestTime
+    return Number.isFinite(publishedAt) &&
+      reportWasPublishedForTask(c, meta, publishedAt)
   })
 
   return boundByActiveReceipt || hasPublishedTask || (isPR955Bootstrap(s) &&
@@ -643,7 +647,8 @@ export function parseQualityRequestComment(comment) {
         !Array.isArray(meta.feedbackItems) || meta.feedbackItems.length > 500 ||
         !Number.isSafeInteger(meta.attempt) || meta.attempt < 1 || meta.attempt > 3 ||
         (meta.reportCommentId != null && (!Number.isSafeInteger(meta.reportCommentId) || meta.reportCommentId < 1)) ||
-        !time(meta.issuedAt)) return null
+        !time(meta.issuedAt) ||
+        (meta.requestPublishedAt != null && !time(meta.requestPublishedAt))) return null
     const keys = new Set()
     for (const item of meta.feedbackItems) {
       if (!item || !nonempty(item.key) || !/^[a-f0-9]{64}$/.test(item.version) || keys.has(item.key)) return null
@@ -748,8 +753,7 @@ export function activeQualityRequest(s, stage) {
       meta.requestKey === requestKey && meta.feedbackVersion === sourceVersion &&
       metaItemsMatch && metaBindingsMatch) return {
     ...meta,
-    requestCommentId:ledger.requestComment?.id ?? null,
-    requestPublishedAt:timestamp(ledger.requestComment) ?? meta.issuedAt
+    requestCommentId:ledger.requestComment?.id ?? null
   }
   // After the status comment advances to GAP, retain the independently passed
   // Review identity through its active receipt. A later status edit must not
@@ -770,7 +774,6 @@ export function activeQualityRequest(s, stage) {
       requestKey:active.requestKey, reportCommentId:active.commentId,
       feedbackVersion:report.feedbackVersion, issuedAt:active.updatedAt,
       requestCommentId:ledger.requestComment?.id ?? null,
-      requestPublishedAt:timestamp(ledger.requestComment) ?? active.updatedAt,
       activeReceipt:true
     }
   }
@@ -1941,11 +1944,16 @@ export function qualityAssessmentFromAuditReports(s) {
   return { pr: inventory.pr, head: inventory.head, base: inventory.base, main: inventory.main,
     feedbackVersion: inventory.feedbackVersion, mode: 'normal', dispositions }
 }
-export function buildQualityRequestComment(s, stage, previousRequest = null) {
+export function buildQualityRequestComment(s, stage, previousRequest = null, serverPublishedAt = null) {
   if (!['review', 'gap'].includes(stage)) throw Error('Unknown quality request stage')
   const source = feedbackSourceInventory(s)
   const requestKey = qualityRequestKey(s, stage)
   const sameRequest = previousRequest?.stage === stage && previousRequest?.requestKey === requestKey
+  // A request keeps its first GitHub publication timestamp. A new stage
+  // receives the server timestamp captured after the stage's first status write.
+  const publicationTime = sameRequest && time(previousRequest?.requestPublishedAt)
+    ? previousRequest.requestPublishedAt
+    : (time(serverPublishedAt) ? serverPublishedAt : null)
 
   // Review and GAP are separate live report comments with separate stable IDs.
   // latestReport('review') must never select or replace the GAP report, and
@@ -2000,7 +2008,8 @@ export function buildQualityRequestComment(s, stage, previousRequest = null) {
       learningCheckpointVersion: currentFinalLearningCheckpoint(s)?.version ?? 'NONE' }),
     attempt: sameRequest ? previousRequest.attempt : 1,
     agentHandoffSent:true,
-    issuedAt: sameRequest ? previousRequest.issuedAt : new Date().toISOString()
+    issuedAt: sameRequest ? previousRequest.issuedAt : new Date().toISOString(),
+    ...(publicationTime ? { requestPublishedAt:publicationTime } : {})
   }
   const reviewTask = stage === 'review'
   const title = reviewTask ? 'Independent PR Review' : 'Independent GAP Audit'
