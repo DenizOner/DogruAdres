@@ -1483,34 +1483,63 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   assert.equal(hasQualityRequest(malformedGap, 'gap', gapRequestKey), true,
     'the active GAP request must satisfy the exact CI/checkpoint/feedback binding: ' +
       JSON.stringify(gapStateDiagnostics(malformedGap).requestCandidates))
+  const originalGap = latestGapComment(malformedGap)
+  assert.ok(originalGap, 'the GAP stage must retain its single persistent report comment')
   const malformedGapReply = comment([
     'TASK-GAP-AUDIT-v4', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + gapRequestKey, 'verdict: GAP PASS'
-  ].join('\n'), 1005, afterRequest(malformedGap, 'gap', gapRequestKey))
+  ].join('\n'), originalGap.id, afterRequest(malformedGap, 'gap', gapRequestKey))
+  // GitHub PATCH preserves the one report comment identity and author. Only
+  // the body and updated_at change while the exact prior version is archived.
+  malformedGapReply.created_at = originalGap.created_at ?? malformedGapReply.created_at
+  malformedGapReply.user = originalGap.user
+  malformedGapReply.author_association = originalGap.author_association
+  const originalGapIndex = malformedGap.comments.findIndex(comment => comment.id === originalGap.id)
+  malformedGap.comments[originalGapIndex] = malformedGapReply
+
   const gapFeedbackBeforeReply = feedbackSourceInventory(malformedGap).feedbackVersion
-  malformedGap.comments.push(malformedGapReply)
   assert.equal(feedbackSourceInventory(malformedGap).feedbackVersion, gapFeedbackBeforeReply,
     'a malformed response bound to an authentic GAP task must not self-invalidate its feedback key')
   assert.equal(currentGapReport(malformedGap)?.verdict, 'INVALID',
     'a malformed current-schema GAP reply after the active request cannot wedge the state machine')
 
-  const correctedGap = gapFor(malformedGap, {}, 1006, '2026-01-01T00:04:00Z')
+  let malformedGapStatusIndex = malformedGap.comments.findIndex(comment =>
+    parseQualityStatusComment(comment))
+  let malformedGapTaskState = parseQualityRequestComment(
+    malformedGap.comments[malformedGapStatusIndex])
+  refreshQualityStatusRequest(malformedGap, 'gap', malformedGapTaskState)
+
+  const correctedGap = gapFor(malformedGap, {}, malformedGapReply.id,
+    nextReceiptTimestamp(malformedGap, 'gap'))
   const correctedGapData = parseGapReportV4(correctedGap)
   const correctedGapDispositions = [
     ...correctedGapData.feedbackDispositions,
-    { key:'conversation:1005', receipt_version:version(malformedGapReply),
+    { key:'conversation:' + malformedGapReply.id, receipt_version:version(malformedGapReply),
       status:'not-a-defect', evidence:'The malformed task-bound receipt was inspected and replaced by this complete v4 report.' }
   ]
   correctedGap.body = correctedGap.body.split('\n')
     .map(line => line.startsWith('feedback_dispositions:')
       ? 'feedback_dispositions: ' + JSON.stringify(correctedGapDispositions) : line)
     .join('\n')
-  malformedGap.comments.push(correctedGap)
+  correctedGap.created_at = malformedGapReply.created_at
+  correctedGap.user = malformedGapReply.user
+  correctedGap.author_association = malformedGapReply.author_association
+  const malformedGapReplyIndex = malformedGap.comments.findIndex(comment =>
+    comment.id === malformedGapReply.id)
+  malformedGap.comments[malformedGapReplyIndex] = correctedGap
+  malformedGapTaskState = parseQualityRequestComment(
+    malformedGap.comments[malformedGapStatusIndex])
+  refreshQualityStatusRequest(malformedGap, 'gap', malformedGapTaskState)
+  assert.equal(malformedGap.comments.filter(comment =>
+    /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? ''))).length, 1,
+  'the malformed GAP report is corrected in the same persistent comment')
+  assert.equal(correctedGap.id, malformedGapReply.id)
   assert.equal(gapStateDiagnostics(malformedGap).valid, true,
-    'a later valid GAP report may reconcile a malformed task-bound receipt by exact version')
+    'a later valid GAP report may reconcile a malformed task-bound receipt by exact version: ' +
+      JSON.stringify(gapStateDiagnostics(malformedGap)))
   assert.equal(feedbackInventory(malformedGap).items.find(item =>
-    item.key === 'conversation:1005')?.automaticDisposition?.status, 'not-a-defect',
+    item.key === 'conversation:' + malformedGapReply.id)?.automaticDisposition?.status, 'not-a-defect',
     'a verified exact GAP receipt_version disposition removes the duplicate manual assessment')
 
 })
