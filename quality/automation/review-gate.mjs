@@ -317,8 +317,17 @@ function reportWasPublishedForTask(comment, request, requestTime) {
   if (!Number.isFinite(requestTime)) return false
   const createdAt = Date.parse(createdTimestamp(comment))
   const updatedAt = Date.parse(timestamp(comment))
+  const activeStageReceipt = request.activeReceipts?.[request.stage]
+  const receiptAuthor = activeStageReceipt?.commentId === comment.id
+    ? activeStageReceipt.author : null
+  const sameReceiptAuthor = !receiptAuthor || (
+    receiptAuthor.login === (comment.user?.login ?? null) &&
+    receiptAuthor.type === (comment.user?.type ?? null) &&
+    receiptAuthor.id === (Number.isSafeInteger(comment.user?.id) ? comment.user.id : null) &&
+    receiptAuthor.association === (comment.author_association ?? null)
+  )
   const editedExpectedComment = request.reportCommentId != null &&
-    comment.id === request.reportCommentId &&
+    comment.id === request.reportCommentId && sameReceiptAuthor &&
     Number.isFinite(updatedAt) && updatedAt > requestTime
   const newlyCreatedReply = Number.isFinite(createdAt) && createdAt > requestTime
   return editedExpectedComment || newlyCreatedReply
