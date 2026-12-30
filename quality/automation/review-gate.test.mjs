@@ -946,7 +946,11 @@ function ciFixture() {
   const checkNames = [...new Set([
     ...REQUIRED_CHECKS.map(r => r.context),
     ...RULESET_REQUIRED_CONTEXTS,
-    ...ADVISORY_PROVIDER_CHECKS.map(r => r.context)
+    ...ADVISORY_PROVIDER_CHECKS.map(r => r.context),
+    // Producer checks are separate from the B22 aggregate required context.
+    'Chrome Core — Store, Buyer, Seller & Document Scanner',
+    'B22 Audit Lease & Native Worker Recovery — isolated PG16',
+    'B22 Chrome — Vehicle, Admin SMTP & Verification'
   ])]
   const checks = checkNames.map((name, i) => ({ id: 100 + i,
     app: name === 'codecov/patch' ? 254 : 15368,
@@ -2041,6 +2045,43 @@ test('freshness App status is excluded from CI fingerprint but required from the
     if (previousSlug === undefined) delete process.env.PR_GATE_APP_SLUG
     else process.env.PR_GATE_APP_SLUG = previousSlug
   }
+})
+
+test('review gate requires exact-HEAD success from every B22 producer, not only the Draft aggregate', () => {
+  const complete = ciFixture()
+  assert.equal(ciSettled(complete), true)
+
+  const producerNames = [
+    'Chrome Core — Store, Buyer, Seller & Document Scanner',
+    'B22 Audit Lease & Native Worker Recovery — isolated PG16',
+    'B22 Chrome — Vehicle, Admin SMTP & Verification'
+  ]
+  const draftAggregateOnly = structuredClone(complete)
+  draftAggregateOnly.checks = draftAggregateOnly.checks.filter(x => !producerNames.includes(x.name))
+  assert.equal(ciSettled(draftAggregateOnly), false,
+    'the aggregate success cannot stand in for Draft-skipped browser/scanner producers')
+  assert.equal(ciSettled(draftAggregateOnly, { requireB22Producers:false }), true,
+    'only the pre-Ready transition may use the separately evaluated source-ready CI set')
+
+  const pendingProducer = structuredClone(complete)
+  pendingProducer.checks.find(x => x.name === producerNames[0]).status = 'in_progress'
+  assert.equal(ciSettled(pendingProducer), false, 'an active B22 producer is not settled evidence')
+
+  const failedProducer = structuredClone(complete)
+  failedProducer.checks.find(x => x.name === producerNames[1]).conclusion = 'failure'
+  assert.equal(ciSettled(failedProducer), false, 'a failed B22 producer blocks the independent-review handoff')
+
+  const staleProducer = structuredClone(complete)
+  staleProducer.checks.find(x => x.name === producerNames[2]).headSha = 'f'.repeat(40)
+  assert.equal(ciSettled(staleProducer), false, 'producer evidence from another HEAD cannot be reused')
+
+  const notApplicable = structuredClone(draftAggregateOnly)
+  notApplicable.plan.jobs.b22_browser.decision = 'NOT_APPLICABLE'
+  assert.equal(ciSettled(notApplicable), true, 'a trusted planner NOT_APPLICABLE result does not require B22 producers')
+
+  const reused = structuredClone(complete)
+  reused.plan.jobs.b22_browser.decision = 'REUSED'
+  assert.equal(ciSettled(reused), false, 'B22 aggregate success cannot be reused as producer proof')
 })
 
 test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner dispositions', () => {
