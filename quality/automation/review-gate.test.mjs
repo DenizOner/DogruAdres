@@ -2082,6 +2082,13 @@ test('review gate requires exact-HEAD success from every B22 producer, not only 
   const reused = structuredClone(complete)
   reused.plan.jobs.b22_browser.decision = 'REUSED'
   assert.equal(ciSettled(reused), false, 'B22 aggregate success cannot be reused as producer proof')
+  assert.equal(ciSettled(reused, { requireB22Producers:false }), false,
+    'the pre-Ready path must also reject the disabled B22 reuse disposition')
+
+  const unknownDecision = structuredClone(draftAggregateOnly)
+  unknownDecision.plan.jobs.b22_browser.decision = 'UNKNOWN'
+  assert.equal(ciSettled(unknownDecision, { requireB22Producers:false }), false,
+    'an unknown B22 planner disposition must not authorize the Ready transition')
 })
 
 test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner dispositions', () => {
