@@ -1549,8 +1549,24 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   malformedGapTaskState = parseQualityRequestComment(
     malformedGap.comments[malformedGapStatusIndex])
   refreshQualityStatusRequest(malformedGap, 'gap', malformedGapTaskState)
-  assert.equal(feedbackDispositionCoverage(malformedGap, correctedGapData), true,
+  // Re-parse after adding the archived receipt_version disposition. The
+  // pre-edit parsed object above intentionally does not contain that entry.
+  const correctedGapFinalData = parseGapReportV4(correctedGap)
+  assert.ok(correctedGapFinalData, 'the final in-place repaired GAP report remains parseable')
+  const archivedDisposition = correctedGapFinalData.feedbackDispositions.find(entry =>
+    entry.key === 'conversation:' + malformedGapReply.id &&
+    entry.receipt_version === version(malformedGapReply))
+  assert.equal(archivedDisposition?.status, 'not-a-defect')
+  assert.equal(feedbackDispositionCoverage(malformedGap, correctedGapFinalData), true,
     'the current source-feedback version and archived malformed receipt_version are both covered independently')
+  const missingArchivedDisposition = {
+    ...correctedGapFinalData,
+    feedbackDispositions:correctedGapFinalData.feedbackDispositions.filter(entry =>
+      !(entry.key === 'conversation:' + malformedGapReply.id &&
+        entry.receipt_version === version(malformedGapReply)))
+  }
+  assert.equal(feedbackDispositionCoverage(malformedGap, missingArchivedDisposition), false,
+    'omitting the archived receipt_version must fail even though the current comment version is covered')
   assert.equal(malformedGap.comments.filter(comment =>
     /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? ''))).length, 1,
   'the malformed GAP receipt is repaired in the same persistent report comment')
