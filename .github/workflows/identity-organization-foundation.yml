@@ -229,14 +229,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  static:
+  static-plan:
     # Required checks must execute even for drafts; a skipped required check can count as success.
     if: github.event_name != 'workflow_dispatch'
-    name: Foundation static checks
+    name: Foundation planning and diagnostic contracts
     runs-on: ubuntu-24.04
-    # Full diagnostic-rich contract and application suites need more than 25 minutes.
-    # Preserve all checks; do not truncate the job during the SMTP/API test stages.
-    timeout-minutes: 60
+    # Repository-wide classification and diagnostic-contract planning runs before fan-out.
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
@@ -246,6 +245,7 @@ jobs:
       actions: read
     outputs:
       docs_only: ${{ steps.docs_classify.outputs.docs_only }}
+      application_tests: ${{ steps.docs_classify.outputs.application_tests }}
       classification: ${{ steps.docs_classify.outputs.classification }}
       plan_mode: ${{ steps.docs_classify.outputs.plan_mode }}
       decision_foundation_static: ${{ steps.docs_classify.outputs.decision_foundation_static }}
@@ -537,6 +537,48 @@ jobs:
           path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Upload diagnostic adapter LCOV for downstream aggregation
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-foundation-coverage-${{ github.sha }}-diagnostics
+          path: |
+            coverage/bun-diagnostics-adapter/lcov.info
+            coverage/bun-scenario-transform/lcov.info
+          if-no-files-found: ignore
+          retention-days: 7
+
+  static-quality-contracts:
+    needs: static-plan
+    if: §{{ always() && !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' }}
+    name: Foundation quality and governance contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Checkout protected PR base for trusted classifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: §{{ github.event.pull_request.base.sha }}
+          path: .ci_trusted_base
+          persist-credentials: false
       # Three isolated diagnostic-runner processes execute independent test groups.
       # The parent step joins every PID and fails if any shard fails.
       - name: Review, learning and PR orchestration unit contracts (3 shards)
@@ -693,38 +735,35 @@ jobs:
           path: ${{ runner.temp }}/pr-review-preflight/
           if-no-files-found: error
           retention-days: 3
-      - name: Setup Bun
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        id: setup_bun
-        continue-on-error: true
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Upload quality contract diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          bun-version: '1.4.2'
-          no-cache: true
-      # Fallback is only for GitHub release download errors. Never skip tests.
-      - name: Fallback to official pinned Bun from npm
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' && steps.setup_bun.outcome == 'failure' }}
-        run: npm install -g --no-audit --no-fund bun@1.4.2
-      - name: Verify exact Bun runtime
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        run: test "$(bun --version)" = "1.4.2"
-      - name: Cache Bun package store
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          name: da-test-diagnostics-§{{ github.run_id }}-quality-contracts
+          path: |
+            §{{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+            §{{ runner.temp }}/review-shard.log
+            §{{ runner.temp }}/orchestration-shard.log
+            §{{ runner.temp }}/governance-shard.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  static-app-build:
+    needs: static-plan
+    if: §{{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
+    name: Foundation application builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-1.4.2-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-${{ runner.os }}-1.4.2-
-      - name: Install locked dependencies
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        id: install
-        run: bun install --frozen-lockfile
-      # Reuse the existing required Foundation job for the approved #159 build
-      # repair and #309 Next.js security patch branches only.
-      # Never skip or suppress TypeScript, ESLint or Next production failures.
+          persist-credentials: false
+      - uses: ./.github/actions/setup-foundation-shard
       - name: Storefront #159 type, lint and production build diagnostics
-        if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') }}
         timeout-minutes: 8
         working-directory: apps/storefront
         shell: bash
@@ -817,165 +856,8 @@ jobs:
       # shared runner and therefore gets a unique diagnostic JSONL/JUnit file.
       # Focused Storefront suites remain separate Bun processes to preserve
       # their module-mock isolation, but share the fourth bounded shard.
-      - name: Admin, Vendor and Storefront unit coverage (4 parallel shards)
-        id: application_unit_shards
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.docs_classify.outputs.application_tests == 'true' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          run_logged() {
-            local name="$1"
-            shift
-            "$@" > "$RUNNER_TEMP/${name}.log" 2>&1
-          }
-
-          (
-            cd "$GITHUB_WORKSPACE/apps/admin"
-            run_logged admin-unit-coverage node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
-              src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx \
-              src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx \
-              src/i18n/__tests__/resource-parity.unit.spec.ts \
-              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
-          ) &
-          admin_pid=$!
-
-          (
-            cd "$GITHUB_WORKSPACE/apps/vendor"
-            run_logged vendor-unit-coverage node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
-              src/routes/returns/__tests__/returns-page.unit.spec.ts \
-              src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts \
-              src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts \
-              src/i18n/__tests__/resource-parity.unit.spec.ts \
-              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
-          ) &
-          vendor_pid=$!
-
-          (
-            cd "$GITHUB_WORKSPACE/apps/storefront"
-            run_logged storefront-unit-coverage node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
-              next.config.headers.test.ts next.config.image.test.ts \
-              'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' \
-              'src/app/[locale]/(auth)/register/__tests__/registration-flow.unit.spec.tsx' \
-              'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen.unit.spec.tsx' \
-              src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts \
-              src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts \
-              src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts \
-              src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts \
-              src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx \
-              src/lib/auth/safe-workspace-return.test.ts \
-              src/lib/data/__tests__/cache-tags.unit.spec.ts \
-              src/lib/data/__tests__/cart-address-utils.unit.spec.ts \
-              src/lib/helpers/__tests__/compare-addresses.unit.spec.ts \
-              src/lib/helpers/__tests__/hreflang.unit.spec.ts \
-              src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts \
-              src/lib/helpers/__tests__/tracking-url.unit.spec.ts \
-              src/lib/helpers/get-product-price.test.ts \
-              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-all
-          ) &
-          storefront_pid=$!
-
-          (
-            cd "$GITHUB_WORKSPACE/apps/storefront"
-            # Keep each focused test process isolated, but continue after an
-            # individual failure so diagnostics from every focused suite exist.
-            set +e
-            run_logged storefront-lock-redirect node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
-              'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen-redirect.unit.spec.tsx' \
-              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-lock-redirect
-            lock_redirect_status=$?
-            run_logged storefront-locale-navigation node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
-              'src/app/[locale]/(auth)/login/__tests__/locale-navigation.unit.spec.tsx' \
-              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-navigation
-            locale_navigation_status=$?
-            run_logged storefront-forgot-password node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
-              'src/components/molecules/ForgotPasswordForm/__tests__/forgot-password-form.unit.spec.tsx' \
-              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-forgot
-            forgot_password_status=$?
-            run_logged storefront-password-reset-action node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
-              'src/lib/data/__tests__/customer-password-reset.unit.spec.ts' \
-              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-reset-action
-            password_reset_status=$?
-            run_logged storefront-login-navigation node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test \
-              src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
-            login_navigation_status=$?
-            printf 'Focused Storefront: lock-redirect=%s locale-navigation=%s forgot-password=%s password-reset=%s login-navigation=%s\n' \
-              "$lock_redirect_status" "$locale_navigation_status" "$forgot_password_status" \
-              "$password_reset_status" "$login_navigation_status"
-            if [ "$lock_redirect_status" -ne 0 ] || [ "$locale_navigation_status" -ne 0 ] || \
-               [ "$forgot_password_status" -ne 0 ] || [ "$password_reset_status" -ne 0 ] || \
-               [ "$login_navigation_status" -ne 0 ]; then
-              exit 1
-            fi
-          ) &
-          focused_pid=$!
-
-          # Wait for every shard before failing so one error never hides another.
-          set +e
-          wait "$admin_pid"; admin_status=$?
-          wait "$vendor_pid"; vendor_status=$?
-          wait "$storefront_pid"; storefront_status=$?
-          wait "$focused_pid"; focused_status=$?
-          set -e
-
-          for log in \
-            admin-unit-coverage vendor-unit-coverage storefront-unit-coverage \
-            storefront-lock-redirect storefront-locale-navigation \
-            storefront-forgot-password storefront-password-reset-action \
-            storefront-login-navigation; do
-            echo "===== $log ====="
-            if [ -f "$RUNNER_TEMP/$log.log" ]; then cat "$RUNNER_TEMP/$log.log"; fi
-          done
-
-          printf 'Admin=%s Vendor=%s Storefront=%s FocusedStorefront=%s\n' \
-            "$admin_status" "$vendor_status" "$storefront_status" "$focused_status"
-          if [ "$admin_status" -ne 0 ] || [ "$vendor_status" -ne 0 ] || \
-             [ "$storefront_status" -ne 0 ] || [ "$focused_status" -ne 0 ]; then
-            echo "One or more application unit coverage shards failed."
-            exit 1
-          fi
-      - name: Recovered orphan governance/e2e unit contracts (inventory guard)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/governance/review-freshness-audit.test.mjs quality/e2e/foundation-enroll-exit.unit.test.mjs quality/e2e/foundation-divergence.unit.test.mjs quality/e2e/foundation-generated-crud.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/mfa-admin-contract.test.mjs quality/e2e/person-mfa-ui-negative.unit.test.mjs quality/e2e/returns-empty-line-negative.unit.test.mjs
-      - name: Dashboard CSP unit contract (inventory guard direct execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test packages/api/scripts/dashboard-csp.unit.test.mjs
-      - name: Native SMTP HTTPS privacy negative regressions
-        id: asvs_smtp_http
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: |
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-smtp
-      # This focused Bun run emits a separate security/authz LCOV report.
-      # The full Jest unit suite still runs later; both executions are intentional.
-      - name: Focused security and authorization unit tests
-        id: asvs_authz_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test ../../quality/ci/permission-effective-coverage.bun.test.mjs src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/__tests__/appearance-preferences.unit.spec.ts src/modules/dogruadres-access/__tests__/account-lifecycle.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/modules/dogruadres-access/commerce/job/__tests__/job-permission.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/permission-groups-operations.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts src/scripts/__tests__/realapp-seed.guard.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-security
-      # Company launcher tests deliberately run in a separate Bun process.
-      # They mock the canonical Job Board permission module; keeping them isolated
-      # prevents that module mock from leaking into job-permission.unit.spec.ts.
-      - name: Isolated Company launcher unit coverage
-        id: bun_company_launcher_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test src/modules/dogruadres-access/__tests__/company-launcher.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-company-launcher
-      - name: Production HTTP secret guard regressions
-        id: asvs_secrets_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test src/infrastructure/config/__tests__/production-secrets.unit.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-secrets
-      - name: API TypeScript check
-        # Runtime/PostgreSQL/browser evidence is collected separately; this is unit-only.
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        # Keep every TypeScript diagnostic active. This project-wide Medusa
-        # typecheck exceeds Node's default V8 call stack (RangeError) on
-        # current B22 source; provide bounded stack headroom, not --skipCheck.
-        run: node --stack-size=4096 ../../node_modules/typescript/bin/tsc --noEmit --incremental false -p tsconfig.json
       - name: Admin dashboard TypeScript and Vite build
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+
         working-directory: apps/admin
         run: |
           bun run build
@@ -983,7 +865,7 @@ jobs:
           grep -Fq '/dashboard/assets/' dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
       - name: Vendor dashboard TypeScript and Vite build
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+
         working-directory: apps/vendor
         run: |
           bun run build
@@ -991,7 +873,7 @@ jobs:
           grep -Fq '/assets/' dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
       - name: Preserve exact-SHA Admin and Vendor dashboard assets
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: foundation-dashboards-${{ github.sha }}
@@ -1000,76 +882,106 @@ jobs:
             apps/vendor/dist/
           if-no-files-found: error
           retention-days: 1
-      - name: Closed public front door unit contract
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
-      # Jest's supported --shard partition splits the complete TEST_TYPE=unit
-      # testMatch into two disjoint groups. Independent processes use separate
-      # caches and LCOV output directories; both must pass for this step to pass.
-      # Keep separate Bun/Node, PG16 and Chrome contracts as independent layers.
-      # Authorization and session-policy .unit.spec.ts files remain in this full
-      # Jest glob; do not execute or upload parallel Bun subsets again.
-      - name: Full API unit coverage - all DogruAdres suites (2 shards)
-        id: api_unit_all
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
+      - name: Upload optional Storefront price coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-foundation-coverage-§{{ github.sha }}-app-build
+          path: coverage/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload application build diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-§{{ github.run_id }}-application-build
+          path: §{{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+
+  static-test-shards:
+    needs: static-plan
+    if: §{{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
+    name: Foundation static test shard — §{{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        shard: [admin, vendor, storefront, storefront-focused, api-unit-1, api-unit-2, api-security, api-regressions, api-typecheck]
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-foundation-shard
+      - name: Validate shard script syntax
+        run: bash -n quality/ci/run-foundation-static-shard.sh
+      - name: Run isolated Foundation test shard with complete diagnostics
         env:
-          TEST_TYPE: unit
+          FOUNDATION_SHARD: §{{ matrix.shard }}
         shell: bash
-        run: |
-          set +e
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --shard=1/2 --cacheDirectory="$RUNNER_TEMP/jest-api-shard-1" --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-shard-1 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts' &
-          shard_1_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --shard=2/2 --cacheDirectory="$RUNNER_TEMP/jest-api-shard-2" --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-shard-2 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts' &
-          shard_2_pid=$!
+        run: bash quality/ci/run-foundation-static-shard.sh
+      - name: Upload exact-SHA Foundation coverage shard
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-foundation-coverage-§{{ github.sha }}-§{{ matrix.shard }}
+          path: |
+            coverage/
+            packages/api/coverage/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload isolated Foundation shard diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-§{{ github.run_id }}-§{{ matrix.shard }}
+          path: |
+            §{{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+            §{{ runner.temp }}/*.log
+          if-no-files-found: ignore
+          retention-days: 7
 
-          wait "$shard_1_pid"; shard_1_status=$?
-          wait "$shard_2_pid"; shard_2_status=$?
-
-          printf 'API Jest shard 1: %s; shard 2: %s\n' "$shard_1_status" "$shard_2_status"
-          if [ "$shard_1_status" -ne 0 ] || [ "$shard_2_status" -ne 0 ]; then
-            echo "One or more API unit coverage shards failed."
-            exit 1
-          fi
-      - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14, #761 P-14/P-15 + GAP-03 guards)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: .
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/e2e/foundation-measured-observation.unit.test.mjs quality/e2e/foundation-ambiguous-mfa.unit.test.mjs quality/e2e/foundation-gap-packet.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/foundation-backup-guards.unit.test.mjs
-      - name: Buyer OrderGroup source isolation regression (#377)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: .
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/e2e/commerce-same-person-two-org-order.unit.test.mjs
-      - name: Native HTTP test syntax only
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --check integration-tests/http/dogruadres-foundation.native.test.mjs
-      - name: CI timing, CDP lifecycle, diagnostics, and acceptance gate contracts
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: |
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts integration-tests/helpers/__tests__/wait-regression.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test ../../quality/ci/acceptance-gate.test.mjs
-      - name: Coverage inventory guard - no orphan DogruAdres unit suites
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/coverage-inventory.test.mjs
-      # DogruAdres coverage: Jest reports (api, full src denominator) plus Bun
-      # reports (api + admin/vendor/storefront executed files) are normalized
-      # to repo-root-relative SF paths and uploaded in one Codecov call.
-      # Node --test (.mjs) suites have no lcov reporter in Node 24 (raw V8
-      # coverage only) and are intentionally not uploaded here; zero-coverage
-      # frontend integration/browser suites likewise stay out of this upload.
-      # fail_ci_if_error stays true so a missing/invalid CODECOV_TOKEN or a
-      # rejected upload is visible in this job's log instead of a silent pass.
-      # Every report a normal (non-docs-only) run produces is required here:
-      # a missing one fails the job instead of silently uploading a partial
-      # numerator. The single exception is bun-storefront-price, produced
-      # only by the branch-gated Storefront diagnostics step; the same
-      # get-product-price suite also runs unconditionally in
-      # bun-storefront-all, so that report is optional but included when present.
+  static-coverage:
+    needs: [static-plan, static-app-build, static-test-shards]
+    if: §{{ always() && !cancelled() && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-app-build'].result == 'success' && needs['static-test-shards'].result == 'success' }}
+    name: Foundation exact-SHA coverage aggregation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout exact PR merge ref with full diff history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Setup pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Install locked dependencies for coverage AST contracts
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Download all exact-SHA Foundation coverage shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: da-foundation-coverage-§{{ github.sha }}-*
+          path: .
+          merge-multiple: true
       - name: Collect DogruAdres coverage reports for Codecov
         id: coverage_reports
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1144,7 +1056,7 @@ jobs:
       # The complete API unit-all report remains uploaded unchanged, and the
       # coverage-completeness guard still evaluates every changed source.
       - name: Normalize focused LCOV source ownership
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() }}
         run: |
           node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/normalize-focused-lcov.test.mjs
           node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/normalize-focused-lcov.mjs
@@ -1152,7 +1064,7 @@ jobs:
       # has been verified. AST coverage completeness still checks executable code.
       - name: Normalize comment-only LCOV rows for Codecov
         id: coverage_normalize
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() && steps.coverage_reports.outputs.count != '0' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1162,7 +1074,7 @@ jobs:
       # Short-lived diagnostic copy of the exact normalized LCOV payload.
       # This is non-gating and contains coverage paths/counts, not source code.
       - name: Preserve normalized LCOV diagnostics (5 days)
-        if: ${{ always() && github.event_name == 'pull_request' && steps.coverage_normalize.outcome == 'success' && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ always() && steps.coverage_normalize.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -1176,7 +1088,7 @@ jobs:
       # executable lines fail this job, preventing a silent partial upload.
       # Runs on pull_request events where base/head SHAs are available.
       - name: Verify coverage completeness for changed production files
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0'  && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0' }}
         shell: bash
         run: |
           # Fetch base and head SHAs so git diff can resolve merge-base in CI.
@@ -1186,51 +1098,83 @@ jobs:
             --head-sha ${{ github.event.pull_request.head.sha }} \
             --lcov-reports ${{ steps.coverage_reports.outputs.files }}
       - name: Upload coverage reports to Codecov
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ${{ steps.coverage_normalize.outputs.files }}
-          flags: dogruadres
-          name: dogruadres-full
-          # Codecov is optional; native tests above remain authoritative.
-          fail_ci_if_error: false
-          version: v11.3.2
-
-      # Reuse executed suites. The summary identifies evidence candidates, NOT full ASVS compliance.
-      # An unsuccessful/skipped step remains visible; this step never overrides a failed job.
-      - name: Publish ASVS 5.0 existing-test evidence index (no extra scans)
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        env:
-          ASVS_SMTP_HTTP: ${{ steps.asvs_smtp_http.outcome }}
-          ASVS_AUTHZ_UNIT: ${{ steps.api_unit_all.outcome }}
-          ASVS_SECRETS_UNIT: ${{ steps.asvs_secrets_unit.outcome }}
-          ASVS_SESSION_UNIT: ${{ steps.api_unit_all.outcome }}
-          ASVS_TOKEN_PRIVACY_UNIT: ${{ steps.api_unit_all.outcome }}
-        run: |
-          {
-            echo '### OWASP ASVS 5.0 — existing test evidence (partial, not compliance)'
-            echo '| Related ASVS area | Existing test step | Actual step outcome | Evidence limit |'
-            echo '|---|---|---|---|'
-            echo "| V8.2 / V8.3 | Full API unit glob (includes authorization contracts) | ${ASVS_AUTHZ_UNIT} | Aggregate unit outcome; not full tenant HTTP proof |"
-            echo "| V7 | Full API unit glob (includes session policy/DTO contracts) | ${ASVS_SESSION_UNIT} | Aggregate unit outcome; not full session termination E2E |"
-            echo "| V13 | Production HTTP secret guard regressions | ${ASVS_SECRETS_UNIT} | Rejects weak secrets; does not establish secrets vault controls |"
-            echo "| V14 / V16 | Native SMTP HTTPS privacy negative regressions | ${ASVS_SMTP_HTTP} | Synthetic HTTP negative tests; not production egress verification |"
-            echo "| V14 | Full API unit glob (includes token privacy and SMTP suites) | ${ASVS_TOKEN_PRIVACY_UNIT} | Aggregate unit step; tests are not a standalone security verification |"
-            echo ''
-            echo 'Other pre-existing checks: CodeQL JS/TS (separate ready PR job), isolated PostgreSQL 16/Chrome (separate ready PR job), Governance Chromium (separate ready workflow). Inspect their actual runs; this summary does not infer their outcomes.'
-            echo ''
-            echo 'Step success is evidence that the named tests ran, **not** PASS for every ASVS requirement in that area. Uncovered, partial, and NOT TESTED requirements remain for risk-based manual review under AGENTS.md and the ASVS auditor skill.'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload machine-readable test diagnostics
+      - name: Upload machine-readable coverage diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          name: da-foundation-coverage-diagnostics-${{ github.run_id }}
           path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
           if-no-files-found: ignore
           retention-days: 7
+
+  static:
+    needs: [static-plan, static-quality-contracts, static-app-build, static-test-shards, static-coverage]
+    if: ${{ always() && !cancelled() && github.event_name != 'workflow_dispatch' }}
+    name: Foundation static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ needs['static-plan'].outputs.docs_only }}
+      application_tests: ${{ needs['static-plan'].outputs.application_tests }}
+      classification: ${{ needs['static-plan'].outputs.classification }}
+      plan_mode: ${{ needs['static-plan'].outputs.plan_mode }}
+      decision_foundation_static: ${{ needs['static-plan'].outputs.decision_foundation_static }}
+      decision_api_build: ${{ needs['static-plan'].outputs.decision_api_build }}
+      decision_codeql_js_ts: ${{ needs['static-plan'].outputs.decision_codeql_js_ts }}
+      decision_r1_windows: ${{ needs['static-plan'].outputs.decision_r1_windows }}
+      decision_mfa_postgres: ${{ needs['static-plan'].outputs.decision_mfa_postgres }}
+      decision_b22_browser: ${{ needs['static-plan'].outputs.decision_b22_browser }}
+    steps:
+      - name: Require every applicable Foundation planning, test and coverage shard
+        env:
+          PLAN_RESULT: ${{ needs['static-plan'].result }}
+          QUALITY_RESULT: ${{ needs['static-quality-contracts'].result }}
+          APP_BUILD_RESULT: ${{ needs['static-app-build'].result }}
+          TEST_SHARDS_RESULT: ${{ needs['static-test-shards'].result }}
+          COVERAGE_RESULT: ${{ needs['static-coverage'].result }}
+          DOCS_ONLY: ${{ needs['static-plan'].outputs.docs_only }}
+          APPLICATION_TESTS: ${{ needs['static-plan'].outputs.application_tests }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo '### Foundation static check fan-out'
+            echo ''
+            echo '| Lane | Result |'
+            echo '|---|---|'
+            echo "| Plan and repository-wide diagnostic audit | ${PLAN_RESULT} |"
+            echo "| Review, learning and governance contracts | ${QUALITY_RESULT} |"
+            echo "| Application builds | ${APP_BUILD_RESULT} |"
+            echo "| Independent test shards (9) | ${TEST_SHARDS_RESULT} |"
+            echo "| Exact-SHA coverage aggregation | ${COVERAGE_RESULT} |"
+            echo ''
+            echo "docs_only=${DOCS_ONLY}; application_tests=${APPLICATION_TESTS}"
+            echo ''
+            echo '### OWASP ASVS 5.0 — existing-test evidence (partial, not compliance)'
+            echo '| Related area | Existing test group | Aggregate result | Evidence limit |'
+            echo '|---|---|---|---|'
+            echo "| V8.2 / V8.3 | Complete API Jest unit glob (two shards) | ${TEST_SHARDS_RESULT} | Overall matrix result; inspect the two API shard logs for the exact suite. |"
+            echo "| V7 / V14 | API session, token and privacy contracts | ${TEST_SHARDS_RESULT} | Overall matrix result; not full session-termination or production-egress proof. |"
+            echo "| V13 | Production HTTP secret guard regressions | ${TEST_SHARDS_RESULT} | Included in API security shard; no vault-control claim. |"
+            echo "| V14 / V16 | SMTP HTTPS privacy negative regressions | ${TEST_SHARDS_RESULT} | Included in API security shard; synthetic tests only. |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$PLAN_RESULT" = "success"
+          test "$QUALITY_RESULT" = "success"
+          if [ "$DOCS_ONLY" != "true" ] && [ "$APPLICATION_TESTS" = "true" ]; then
+            test "$APP_BUILD_RESULT" = "success"
+            test "$TEST_SHARDS_RESULT" = "success"
+            test "$COVERAGE_RESULT" = "success"
+          else
+            for result in "$APP_BUILD_RESULT" "$TEST_SHARDS_RESULT" "$COVERAGE_RESULT"; do
+              case "$result" in
+                success|skipped) ;;
+                *) echo "Unexpected non-applicable Foundation lane result: $result"; exit 1 ;;
+              esac
+            done
+          fi
+
   build:
     # Required checks must execute even for drafts; a skipped required check can count as success.
     # Keep API compilation independent: a failed static contract must not make this separate required build disappear as a skipped check.
@@ -2780,3 +2724,4 @@ jobs:
           path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
           if-no-files-found: ignore
           retention-days: 7
+
