@@ -1283,10 +1283,10 @@ test('Review task binding survives the status transition to GAP and remains exac
           ...comment,
           // An in-place PATCH is allowed only while preserving the exact task key.
           // Changing it proves that same comment ID/author/timestamp alone is not enough.
-          body:comment.body.split('\\n')
+          body:comment.body.split('\n')
             .map(line => line.startsWith('request_key:')
               ? 'request_key: ' + 'f'.repeat(64) : line)
-            .join('\\n'),
+            .join('\n'),
           updated_at:new Date(Date.parse(comment.updated_at) + 1000).toISOString()
         }
       : comment)
