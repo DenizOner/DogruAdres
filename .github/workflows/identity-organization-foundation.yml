@@ -830,7 +830,7 @@ jobs:
               src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts \
               src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx \
               src/lib/auth/safe-workspace-return.test.ts \
-              src/lib/data/__tests__/cache-tags.unit.test.ts \
+              src/lib/data/__tests__/cache-tags.unit.spec.ts \
               src/lib/data/__tests__/cart-address-utils.unit.spec.ts \
               src/lib/helpers/__tests__/compare-addresses.unit.spec.ts \
               src/lib/helpers/__tests__/hreflang.unit.spec.ts \
