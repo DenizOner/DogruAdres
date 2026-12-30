@@ -435,6 +435,87 @@ test("shared diagnostics runtime covers context, source inventory, traces and as
   expect(serialized.expected).toEqual({ status: 200 });
   expect(serialized.cause.message).toBe("nested cause");
 
+  // Cover diagnostic snapshot edge cases without evaluating getters or
+  // retaining unbounded arrays, deep objects, or binary payloads.
+  const getterOnly = {};
+  Object.defineProperty(getterOnly, "deferred", {
+    enumerable: true,
+    get() { throw new Error("getter must not execute"); }
+  });
+  const snapshotEdges = diagnostics.snapshot({
+    validDate: new Date("2026-12-30T12:00:00.000Z"),
+    invalidDate: new Date(Number.NaN),
+    binary: Buffer.from([0, 1, 255]),
+    values: Array.from({ length: 22 }, (_, index) => index),
+    deep: { a: { b: { c: { d: { e: { f: "bounded" } } } } } },
+    getterOnly
+  });
+  expect(snapshotEdges.validDate).toBe("2026-12-30T12:00:00.000Z");
+  expect(snapshotEdges.invalidDate).toBe("[Invalid Date]");
+  expect(snapshotEdges.binary).toEqual({ type: "Buffer", length: 3, preview: "0001ff" });
+  expect(snapshotEdges.values.omitted).toBe(2);
+  expect(snapshotEdges.deep.a.b.c.d).toBe("[Max diagnostic depth]");
+  expect(snapshotEdges.getterOnly.deferred).toBe("[Getter omitted]");
+
+  const circularError = new Error("circular cause");
+  circularError.cause = circularError;
+  expect(diagnostics.serializeError(circularError).cause.message).toBe("[Circular cause]");
+  expect(diagnostics.serializeError("non-error value")).toEqual({ message: "non-error value" });
+
+  // Exercise the Node assertion installer under Bun as well as the higher-level
+  // expect/assert adapters. Nested expected failures must be recorded as PASS.
+  expect(() => diagnostics.installDiagnosticAssertions(null)).toThrow(
+    "An assertion library object is required."
+  );
+  const assertionLibrary = {
+    strictEqual(actual, expected) {
+      if (actual !== expected) {
+        const failure = new Error("synthetic installed assertion failure");
+        failure.actual = actual;
+        failure.expected = expected;
+        throw failure;
+      }
+      return true;
+    },
+    throws(callback, matcher) {
+      let caught;
+      try { callback(); } catch (error) { caught = error; }
+      if (!caught || (matcher instanceof RegExp && !matcher.test(caught.message))) {
+        throw new Error("Expected a synchronous callback to throw");
+      }
+      return caught;
+    },
+    rejects(callback, matcher) {
+      return Promise.resolve().then(callback).then(
+        () => { throw new Error("Expected an asynchronous callback to reject"); },
+        error => {
+          if (matcher instanceof RegExp && !matcher.test(error.message)) {
+            throw new Error("Promise rejected with an unexpected error");
+          }
+          return error;
+        }
+      );
+    }
+  };
+  const installedAssertions = diagnostics.installDiagnosticAssertions(assertionLibrary, {
+    runner: "bun-installed-assertions"
+  });
+  expect(installedAssertions.strictEqual(7, 7)).toBe(true);
+  expect(installedAssertions.throws(
+    () => installedAssertions.strictEqual(7, 8),
+    /synthetic installed assertion failure/
+  )).toBeInstanceOf(Error);
+  await expect(installedAssertions.rejects(
+    async () => installedAssertions.strictEqual(8, 9),
+    /synthetic installed assertion failure/
+  )).resolves.toBeInstanceOf(Error);
+  expect(diagnostics.installDiagnosticAssertions(assertionLibrary)).toBe(assertionLibrary);
+
+  diagnostics.reportGateResult("synthetic-explicit-status", 1, 2, {
+    status: "PASS",
+    reason: "The caller explicitly supplied the gate outcome."
+  });
+
   const firstId = diagnostics.stableTestId("/repo/synthetic.test.ts", "stable scenario", 42);
   expect(diagnostics.stableTestId("/repo/synthetic.test.ts", "stable scenario", 42)).toBe(firstId);
   expect(diagnostics.stableTestId("/repo/synthetic.test.ts", "stable scenario", 43)).not.toBe(firstId);

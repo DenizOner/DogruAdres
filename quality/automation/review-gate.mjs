@@ -2576,6 +2576,20 @@ export function feedbackInventory(s, options = {}) {
   // reconstructed safely from free-form prose.
   const canAutoReconcileReceipt = report =>
     !!report && (Array.isArray(report.findingRegistry) || report.findings === 'none')
+  function reconciledReceiptDisposition(report, comment, stage) {
+    // A prior receipt with no stable finding records has no defect that can
+    // truthfully be called "fixed". A later exact PASS adjudicates that
+    // history as not-a-defect. Concrete finding records retain "fixed";
+    // their individual statuses are reconciled separately below.
+    const hasConcreteFinding = Array.isArray(report?.findingRegistry) &&
+      report.findingRegistry.length > 0
+    return {
+      status: hasConcreteFinding ? 'fixed' : 'not-a-defect',
+      evidence: hasConcreteFinding
+        ? 'A later valid ' + stage + ' PASS reconciles immutable report version ' + version(comment) + ' and its stable finding IDs.'
+        : 'A later valid ' + stage + ' PASS confirms that this historical receipt recorded no concrete finding; no defect was established.'
+    }
+  }
   function dispositionForFinding(finding, c, report, state, schema) {
     const resolver = matchingResolver(c, report, state)
     const isCurrentPass = currentPassingReceipt(c, report, state, schema)
@@ -2658,7 +2672,7 @@ export function feedbackInventory(s, options = {}) {
         const currentPass = r && currentPassingReceipt(c, r, reviewEvidence, 'REVIEW-PROVENANCE-v3')
         const auto = canAutoReconcileReceipt(r) ? (currentPass
           ? { status: 'informational', evidence: 'Current exact-target independent REVIEW-PROVENANCE-v3 PASS receipt.' }
-          : resolver ? { status: 'fixed', evidence: 'A later valid PASS reconciles immutable report version ' + version(c) + ' and its stable finding IDs.' } : null) : null
+          : resolver ? reconciledReceiptDisposition(r, c, 'Review') : null) : null
         add(kind, c.id, c, c.state ?? 'AUDIT_RECORD', adverse, false, 'AUDIT_RECORD', auto)
         for (const finding of r?.findingRegistry ?? []) {
           const findingAuto = dispositionForFinding(finding, c, r, reviewEvidence, 'REVIEW-PROVENANCE-v3')
@@ -2673,7 +2687,7 @@ export function feedbackInventory(s, options = {}) {
         const currentPass = r && currentPassingReceipt(c, r, gapEvidence, 'TASK-GAP-AUDIT-v4')
         const auto = canAutoReconcileReceipt(r) ? (currentPass
           ? { status: 'informational', evidence: 'Current exact-target independent TASK-GAP-AUDIT-v4 PASS receipt.' }
-          : resolver ? { status: 'fixed', evidence: 'A later valid GAP PASS reconciles immutable report version ' + version(c) + ' and its stable finding IDs.' } : null) : null
+          : resolver ? reconciledReceiptDisposition(r, c, 'GAP') : null) : null
         add(kind, c.id, c, c.state ?? 'AUDIT_RECORD', adverse, false, 'AUDIT_RECORD', auto)
         for (const finding of r?.findingRegistry ?? []) {
           const findingAuto = dispositionForFinding(finding, c, r, gapEvidence, 'TASK-GAP-AUDIT-v4')
