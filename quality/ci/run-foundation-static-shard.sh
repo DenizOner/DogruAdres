@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Run one exact Foundation static-test partition.
 # Every suite gets a separate log and diagnostic-runner invocation. A failure
-# is recorded, but does not prevent later suites in the same shard from running.
+# is recorded, but does not prevent later suites in the same test group from running.
 set -uo pipefail
 
 : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE must be set by GitHub Actions}"
 : "${RUNNER_TEMP:?RUNNER_TEMP must be set by GitHub Actions}"
-: "${FOUNDATION_SHARD:?FOUNDATION_SHARD matrix value is required}"
+: "${FOUNDATION_SUITE:?FOUNDATION_SUITE matrix value is required}"
 
 ROOT="$GITHUB_WORKSPACE"
 RUNNER="$ROOT/quality/testing/runner.mjs"
@@ -24,7 +24,7 @@ run_suite() {
   if [ "$status" -ne 0 ]; then failed=1; fi
 }
 
-case "$FOUNDATION_SHARD" in
+case "$FOUNDATION_SUITE" in
   admin)
     cd "$ROOT/apps/admin"
     run_suite admin-unit-coverage node "$RUNNER" -- bun test \
@@ -84,10 +84,10 @@ case "$FOUNDATION_SHARD" in
   api-unit-1|api-unit-2)
     cd "$ROOT/packages/api"
     export TEST_TYPE=unit
-    shard="${FOUNDATION_SHARD##*-}"
-    run_suite "api-jest-shard-${shard}" node "$RUNNER" -- bun run jest --runInBand \
-      --shard="${shard}/2" --cacheDirectory="$RUNNER_TEMP/jest-api-shard-${shard}" \
-      --coverage --coverageReporters=lcov --coverageDirectory="coverage/unit-shard-${shard}" \
+    partition="${FOUNDATION_SUITE##*-}"
+    run_suite "api-domain-unit-tests-partition-${partition}-of-2" node "$RUNNER" -- bun run jest --runInBand \
+      --shard="${partition}/2" --cacheDirectory="$RUNNER_TEMP/jest-api-partition-${partition}" \
+      --coverage --coverageReporters=lcov --coverageDirectory="coverage/unit-partition-${partition}" \
       --collectCoverageFrom='src/**/*.{ts,tsx}' \
       --collectCoverageFrom='!src/**/__tests__/**' \
       --collectCoverageFrom='medusa-config.ts'
@@ -149,10 +149,10 @@ case "$FOUNDATION_SHARD" in
       ../../node_modules/typescript/bin/tsc --noEmit --incremental false -p tsconfig.json
     ;;
   *)
-    echo "Unknown Foundation shard: $FOUNDATION_SHARD" >&2
+    echo "Unknown Foundation test suite: $FOUNDATION_SUITE" >&2
     exit 2
     ;;
 esac
 
-echo "Foundation shard $FOUNDATION_SHARD failure_flag=$failed"
+echo "Foundation test suite $FOUNDATION_SUITE failure_flag=$failed"
 exit "$failed"

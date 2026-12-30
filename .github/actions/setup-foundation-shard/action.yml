@@ -1,5 +1,5 @@
-name: Setup Foundation static shard runtime
-description: Set up the pinned Node/Bun runtime and install the locked dependency graph for an isolated Foundation test shard.
+name: Setup Foundation test runtime
+description: Set up the pinned Node/Bun runtime and install the locked dependency graph for an independently executed Foundation test suite.
 runs:
   using: composite
   steps:

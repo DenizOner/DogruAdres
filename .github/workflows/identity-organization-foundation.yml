@@ -580,38 +580,54 @@ jobs:
           path: .ci_trusted_base
           persist-credentials: false
       # Three isolated diagnostic-runner processes execute independent test groups.
-      # The parent step joins every PID and fails if any shard fails.
-      - name: Review, learning and PR orchestration unit contracts (3 shards)
-        id: review_contract_shards
+      # The parent step joins every test process and fails if any test group fails.
+      - name: Review lifecycle, learning and PR quality orchestration tests
+        id: quality_contract_tests
         shell: bash
         run: |
           set +e
           # Give this test group an isolated diagnostic namespace so its JSONL
           # and JUnit records can be uploaded immediately, before later long CI.
           export DA_TEST_RUN_ID="${GITHUB_RUN_ID}-quality-contracts"
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs > "$RUNNER_TEMP/review-shard.log" 2>&1 &
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs > "$RUNNER_TEMP/review-lifecycle-tests.log" 2>&1 &
           review_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs > "$RUNNER_TEMP/orchestration-shard.log" 2>&1 &
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs > "$RUNNER_TEMP/pr-quality-orchestration-tests.log" 2>&1 &
           orchestration_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs > "$RUNNER_TEMP/governance-shard.log" 2>&1 &
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs > "$RUNNER_TEMP/governance-session-tests.log" 2>&1 &
           governance_pid=$!
 
           wait "$review_pid"; review_status=$?
           wait "$orchestration_pid"; orchestration_status=$?
           wait "$governance_pid"; governance_status=$?
 
-          printf 'Review shard: %s; orchestration shard: %s; governance shard: %s\n' \
+          print_failure_details() {
+            local group="$1" status="$2" log="$3"
+            [ "$status" -ne 0 ] || return 0
+            echo "===== Failed tests: $group ====="
+            if grep -Eq '^not ok [0-9]+ ' "$log"; then
+              # Emit failing TAP test names with bounded assertion/stack context.
+              awk '/^not ok [0-9]+ / { remaining=28; print; next }
+                   remaining > 0 { print; remaining-- }' "$log" | sed -n '1,220p'
+            else
+              tail -n 80 "$log"
+            fi
+          }
+          print_failure_details "Review lifecycle and learning" "$review_status" "$RUNNER_TEMP/review-lifecycle-tests.log"
+          print_failure_details "PR quality orchestration and task completion" "$orchestration_status" "$RUNNER_TEMP/pr-quality-orchestration-tests.log"
+          print_failure_details "Governance, documentation and session contracts" "$governance_status" "$RUNNER_TEMP/governance-session-tests.log"
+
+          printf 'Review lifecycle tests: %s; quality orchestration tests: %s; governance tests: %s\n' \
             "$review_status" "$orchestration_status" "$governance_status"
           {
-            echo "## Quality contract test shards"
+            echo "## Review lifecycle, quality orchestration and governance tests"
             echo ""
-            echo "| Shard | Exit code |"
+            echo "| Test group | Exit code |"
             echo "|---|---:|"
-            echo "| Review / learning | $review_status |"
-            echo "| PR orchestration / task completion | $orchestration_status |"
-            echo "| Governance / documentation / session | $governance_status |"
+            echo "| Review lifecycle and learning | $review_status |"
+            echo "| PR quality orchestration and task completion | $orchestration_status |"
+            echo "| Governance, documentation and session contracts | $governance_status |"
             echo ""
-            echo "Detailed stdout/stderr and JSONL/JUnit diagnostics are uploaded by the immediately following artifact step."
+            echo "On failure, Actions logs show failed TAP cases with assertion context; full diagnostics are retained in the final artifact."
           } >> "$GITHUB_STEP_SUMMARY"
           {
             echo "review_status=$review_status"
@@ -619,22 +635,9 @@ jobs:
             echo "governance_status=$governance_status"
           } >> "$GITHUB_OUTPUT"
           if [ "$review_status" -ne 0 ] || [ "$orchestration_status" -ne 0 ] || [ "$governance_status" -ne 0 ]; then
-            echo "One or more review/orchestration contract shards failed."
+            echo "One or more Review, orchestration or governance test groups failed."
             exit 1
           fi
-      - name: Upload isolated quality contract shard diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: da-quality-contract-diagnostics-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/review-shard.log
-            ${{ runner.temp }}/orchestration-shard.log
-            ${{ runner.temp }}/governance-shard.log
-            ${{ runner.temp }}/dogruadres-test-diagnostics/${{ github.run_id }}-quality-contracts-*.jsonl
-            ${{ runner.temp }}/dogruadres-test-diagnostics/${{ github.run_id }}-quality-contracts-*.junit.xml
-          if-no-files-found: warn
-          retention-days: 7
       - name: PR Gate GitHub App webhook security and invalidation contracts
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/pr-gate-app/pr-gate-app.test.mjs
       # coverage-completeness uses the repository-pinned TypeScript compiler AST.
@@ -742,9 +745,9 @@ jobs:
           name: da-test-diagnostics-${{ github.run_id }}-quality-contracts
           path: |
             ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
-            ${{ runner.temp }}/review-shard.log
-            ${{ runner.temp }}/orchestration-shard.log
-            ${{ runner.temp }}/governance-shard.log
+            ${{ runner.temp }}/review-lifecycle-tests.log
+            ${{ runner.temp }}/pr-quality-orchestration-tests.log
+            ${{ runner.temp }}/governance-session-tests.log
           if-no-files-found: ignore
           retention-days: 7
 
@@ -851,11 +854,11 @@ jobs:
             node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/verify-image-optimizer.mjs
             node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/verify-image-dev.mjs
           fi
-      # Independent app unit suites have isolated runtimes and LCOV targets.
-      # Execute them as four parallel shards; each invocation still uses the
-      # shared runner and therefore gets a unique diagnostic JSONL/JUnit file.
+      # Independent app test suites have isolated runtimes and LCOV targets.
+      # Execute them in parallel; each invocation uses the shared runner and
+      # receives its own diagnostic JSONL/JUnit file.
       # Focused Storefront suites remain separate Bun processes to preserve
-      # their module-mock isolation, but share the fourth bounded shard.
+      # their module-mock isolation while sharing one bounded test group.
       - name: Admin dashboard TypeScript and Vite build
 
         working-directory: apps/admin
@@ -899,17 +902,35 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  static-test-shards:
+  static-test-suites:
     needs: static-plan
     if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
-    name: Foundation static test shard — ${{ matrix.shard }}
+    name: Foundation tests — ${{ matrix.suite_name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       max-parallel: 9
       matrix:
-        shard: [admin, vendor, storefront, storefront-focused, api-unit-1, api-unit-2, api-security, api-regressions, api-typecheck]
+        include:
+          - suite: admin
+            suite_name: "Admin organization management and localization"
+          - suite: vendor
+            suite_name: "Vendor returns, vehicles and localization"
+          - suite: storefront
+            suite_name: "Storefront registration, checkout and order flows"
+          - suite: storefront-focused
+            suite_name: "Storefront authentication, navigation and account recovery"
+          - suite: api-unit-1
+            suite_name: "API domain unit tests — partition 1 of 2"
+          - suite: api-unit-2
+            suite_name: "API domain unit tests — partition 2 of 2"
+          - suite: api-security
+            suite_name: "API authorization, privacy and production-secret tests"
+          - suite: api-regressions
+            suite_name: "API regressions, governance and acceptance contracts"
+          - suite: api-typecheck
+            suite_name: "API TypeScript type validation"
     permissions:
       contents: read
     steps:
@@ -918,28 +939,28 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-foundation-shard
-      - name: Validate shard script syntax
+      - name: Validate Foundation test runner syntax
         run: bash -n quality/ci/run-foundation-static-shard.sh
-      - name: Run isolated Foundation test shard with complete diagnostics
+      - name: Run ${{ matrix.suite_name }}
         env:
-          FOUNDATION_SHARD: ${{ matrix.shard }}
+          FOUNDATION_SUITE: ${{ matrix.suite }}
         shell: bash
         run: bash quality/ci/run-foundation-static-shard.sh
-      - name: Upload exact-SHA Foundation coverage shard
+      - name: Upload exact-SHA coverage reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: da-foundation-coverage-${{ github.sha }}-${{ matrix.shard }}
+          name: da-foundation-coverage-${{ github.sha }}-${{ matrix.suite }}
           path: |
             coverage/
             packages/api/coverage/
           if-no-files-found: ignore
           retention-days: 7
-      - name: Upload isolated Foundation shard diagnostics
+      - name: Upload Foundation test diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: da-test-diagnostics-${{ github.run_id }}-${{ matrix.shard }}
+          name: da-test-diagnostics-${{ github.run_id }}-${{ matrix.suite }}
           path: |
             ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
             ${{ runner.temp }}/*.log
@@ -949,8 +970,8 @@ jobs:
   static-coverage:
     # The diagnostics Bun LCOV inputs are emitted by static-quality-contracts.
     # Wait for that producer before downloading the wildcard artifact set.
-    needs: [static-plan, static-quality-contracts, static-app-build, static-test-shards]
-    if: ${{ always() && !cancelled() && needs['static-plan'].result == 'success' && needs['static-quality-contracts'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-app-build'].result == 'success' && needs['static-test-shards'].result == 'success' }}
+    needs: [static-plan, static-quality-contracts, static-app-build, static-test-suites]
+    if: ${{ always() && !cancelled() && needs['static-plan'].result == 'success' && needs['static-quality-contracts'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-app-build'].result == 'success' && needs['static-test-suites'].result == 'success' }}
     name: Foundation exact-SHA coverage aggregation
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -975,7 +996,7 @@ jobs:
           no-cache: true
       - name: Install locked dependencies for coverage AST contracts
         run: bun install --frozen-lockfile --ignore-scripts
-      - name: Download all exact-SHA Foundation coverage shards
+      - name: Download exact-SHA Foundation coverage reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: da-foundation-coverage-${{ github.sha }}-*
@@ -1132,7 +1153,7 @@ jobs:
           retention-days: 7
 
   static:
-    needs: [static-plan, static-quality-contracts, static-app-build, static-test-shards, static-coverage]
+    needs: [static-plan, static-quality-contracts, static-app-build, static-test-suites, static-coverage]
     if: ${{ always() && !cancelled() && github.event_name != 'workflow_dispatch' }}
     name: Foundation static checks
     runs-on: ubuntu-24.04
@@ -1151,12 +1172,12 @@ jobs:
       decision_mfa_postgres: ${{ needs['static-plan'].outputs.decision_mfa_postgres }}
       decision_b22_browser: ${{ needs['static-plan'].outputs.decision_b22_browser }}
     steps:
-      - name: Require every applicable Foundation planning, test and coverage shard
+      - name: Require all applicable Foundation test suites and coverage reports
         env:
           PLAN_RESULT: ${{ needs['static-plan'].result }}
           QUALITY_RESULT: ${{ needs['static-quality-contracts'].result }}
           APP_BUILD_RESULT: ${{ needs['static-app-build'].result }}
-          TEST_SHARDS_RESULT: ${{ needs['static-test-shards'].result }}
+          TEST_SUITES_RESULT: ${{ needs['static-test-suites'].result }}
           COVERAGE_RESULT: ${{ needs['static-coverage'].result }}
           DOCS_ONLY: ${{ needs['static-plan'].outputs.docs_only }}
           APPLICATION_TESTS: ${{ needs['static-plan'].outputs.application_tests }}
@@ -1171,7 +1192,7 @@ jobs:
             echo "| Plan and repository-wide diagnostic audit | ${PLAN_RESULT} |"
             echo "| Review, learning and governance contracts | ${QUALITY_RESULT} |"
             echo "| Application builds | ${APP_BUILD_RESULT} |"
-            echo "| Independent test shards (9) | ${TEST_SHARDS_RESULT} |"
+            echo "| Independent test suites (9) | ${TEST_SUITES_RESULT} |"
             echo "| Exact-SHA coverage aggregation | ${COVERAGE_RESULT} |"
             echo ''
             echo "docs_only=${DOCS_ONLY}; application_tests=${APPLICATION_TESTS}"
@@ -1179,19 +1200,19 @@ jobs:
             echo '### OWASP ASVS 5.0 — existing-test evidence (partial, not compliance)'
             echo '| Related area | Existing test group | Aggregate result | Evidence limit |'
             echo '|---|---|---|---|'
-            echo "| V8.2 / V8.3 | Complete API Jest unit glob (two shards) | ${TEST_SHARDS_RESULT} | Overall matrix result; inspect the two API shard logs for the exact suite. |"
-            echo "| V7 / V14 | API session, token and privacy contracts | ${TEST_SHARDS_RESULT} | Overall matrix result; not full session-termination or production-egress proof. |"
-            echo "| V13 | Production HTTP secret guard regressions | ${TEST_SHARDS_RESULT} | Included in API security shard; no vault-control claim. |"
-            echo "| V14 / V16 | SMTP HTTPS privacy negative regressions | ${TEST_SHARDS_RESULT} | Included in API security shard; synthetic tests only. |"
+            echo "| V8.2 / V8.3 | Complete API Jest unit suite (two partitions) | ${TEST_SUITES_RESULT} | Overall matrix result; inspect both API unit-test logs for exact cases. |"
+            echo "| V7 / V14 | API session, token and privacy contracts | ${TEST_SUITES_RESULT} | Overall matrix result; not full session-termination or production-egress proof. |"
+            echo "| V13 | Production HTTP secret-guard regressions | ${TEST_SUITES_RESULT} | Included in API authorization and production-secret tests; no vault-control claim. |"
+            echo "| V14 / V16 | SMTP HTTPS privacy negative regressions | ${TEST_SUITES_RESULT} | Included in API SMTP privacy tests; synthetic tests only. |"
           } >> "$GITHUB_STEP_SUMMARY"
           test "$PLAN_RESULT" = "success"
           test "$QUALITY_RESULT" = "success"
           if [ "$DOCS_ONLY" != "true" ] && [ "$APPLICATION_TESTS" = "true" ]; then
             test "$APP_BUILD_RESULT" = "success"
-            test "$TEST_SHARDS_RESULT" = "success"
+            test "$TEST_SUITES_RESULT" = "success"
             test "$COVERAGE_RESULT" = "success"
           else
-            for result in "$APP_BUILD_RESULT" "$TEST_SHARDS_RESULT" "$COVERAGE_RESULT"; do
+            for result in "$APP_BUILD_RESULT" "$TEST_SUITES_RESULT" "$COVERAGE_RESULT"; do
               case "$result" in
                 success|skipped) ;;
                 *) echo "Unexpected non-applicable Foundation lane result: $result"; exit 1 ;;
