@@ -142,6 +142,16 @@ const gapV3 = (overrides = {}, id = 2, stamp = done) => {
 function planFixture(decisions = {}) {
   const jobs = {}
   for (const r of REQUIRED_CHECKS) jobs[r.key] = { context: r.context, decision: 'RUN', reason: 'relevant_impact', fingerprint: 'f'.repeat(64) }
+  // B22 is intentionally outside REQUIRED_CHECKS because its ruleset context
+  // represents the aggregate acceptance job, not the three real producers.
+  // Keep this separate planner disposition explicit in fixtures: successful
+  // producer check-runs below are valid only when the planner says RUN.
+  jobs.b22_browser = {
+    context: 'B22 browser acceptance and document scanner — Chrome and ClamAV',
+    decision: 'RUN',
+    reason: 'relevant_impact',
+    fingerprint: 'b'.repeat(64)
+  }
   for (const [key, job] of Object.entries(decisions)) jobs[key] = { ...jobs[key], ...job }
   return { schema: 'CI-IMPACT-PLAN-v1', repository: 'DenizOner/DogruAdres', pr: 1, headSha: head,
     baseSha: base, mainSha: base, mergeTreeId: 'e'.repeat(40), mode: 'impact-scoped',
