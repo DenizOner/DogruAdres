@@ -1409,13 +1409,11 @@ jobs:
           retention-days: 7
   mfa-postgres16:
     # Preserve isolated workflow_dispatch even though static intentionally skips on dispatch.
-    # The job runs a sequential PG16 suite plus Ready-PR browser and recovery
-    # proofs; the previous 10-minute cap cancelled the test step before it ran.
     needs: static
     if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && (needs.static.result != 'success' || needs.static.outputs.decision_mfa_postgres == 'RUN' || needs.static.outputs.decision_mfa_postgres == 'FULL_FALLBACK'))) }}
     name: MFA migration and transaction — isolated PostgreSQL 16
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 10
     permissions:
       contents: read
       actions: read

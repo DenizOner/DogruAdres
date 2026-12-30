@@ -2574,20 +2574,26 @@ export function feedbackInventory(s, options = {}) {
   // report version may be explicitly resolved, but the receipt itself must
   // remain manually assessed because the old finding inventory cannot be
   // reconstructed safely from free-form prose.
-  const canAutoReconcileReceipt = report =>
-    !!report && (Array.isArray(report.findingRegistry) || report.findings === 'none')
+  const canAutoReconcileReceipt = report => {
+    if (!report) return false
+    // A stable non-empty registry can be reconciled finding by finding. An
+    // empty (or absent legacy) registry is safe only when the old receipt
+    // explicitly recorded "findings: none"; free-form findings cannot be
+    // silently erased merely because no stable IDs were supplied.
+    return (Array.isArray(report.findingRegistry) && report.findingRegistry.length > 0) ||
+      report.findings === 'none'
+  }
   function reconciledReceiptDisposition(report, comment, stage) {
-    // A prior receipt with no stable finding records has no defect that can
-    // truthfully be called "fixed". A later exact PASS adjudicates that
-    // history as not-a-defect. Concrete finding records retain "fixed";
-    // their individual statuses are reconciled separately below.
-    const hasConcreteFinding = Array.isArray(report?.findingRegistry) &&
-      report.findingRegistry.length > 0
+    // A prior receipt with no established finding is not a defect. Concrete
+    // stable findings retain a report-level fixed disposition, while their
+    // individual records are reconciled independently below.
+    const hasConcreteFinding = report?.findings !== 'none' ||
+      (Array.isArray(report?.findingRegistry) && report.findingRegistry.length > 0)
     return {
       status: hasConcreteFinding ? 'fixed' : 'not-a-defect',
       evidence: hasConcreteFinding
         ? 'A later valid ' + stage + ' PASS reconciles immutable report version ' + version(comment) + ' and its stable finding IDs.'
-        : 'A later valid ' + stage + ' PASS confirms that this historical receipt recorded no concrete finding; no defect was established.'
+        : 'A later valid ' + stage + ' PASS confirms that this historical receipt explicitly recorded no finding; no defect was established.'
     }
   }
   function dispositionForFinding(finding, c, report, state, schema) {

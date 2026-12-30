@@ -124,6 +124,7 @@ case "$FOUNDATION_SUITE" in
       quality/e2e/foundation-measured-observation.unit.test.mjs \
       quality/e2e/foundation-ambiguous-mfa.unit.test.mjs \
       quality/e2e/foundation-gap-packet.unit.test.mjs \
+      quality/e2e/foundation-proof.unit.test.mjs \
       quality/e2e/foundation-backup-guards.unit.test.mjs
     run_suite buyer-ordergroup-isolation node "$RUNNER" -- node --test \
       quality/e2e/commerce-same-person-two-org-order.unit.test.mjs

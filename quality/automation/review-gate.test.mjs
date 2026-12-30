@@ -2219,19 +2219,35 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-READY-03'))
 })
 
-test('adverse GAP reports require later resolving GAP PASS; edits invalidate resolution', () => {
+test('adverse GAP reports require later resolving GAP PASS; in-place edits invalidate resolution', () => {
   const s = good()
-  const adverse = gapFor(s, { verdict: 'GAP FINDINGS', findings: 'Missing journey' }, 4, early)
-  s.comments.push(adverse)
+  const adverse = updateLatestGapComment(s, {
+    verdict:'GAP FINDINGS', findings:'Missing journey'
+  }, '2026-01-01T00:02:00Z')
   blocked(s, 'PR-GAP-01')
-  const resolver = gapFor(s, {
-    finding_registry: JSON.stringify([{ id:'GAP-FIXTURE', fingerprint:findingFingerprint({ id:'GAP-FIXTURE', severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.' }), status:'RESOLVED',
-      severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.',
-      resolutionEvidence:['B22 browser acceptance: journey now succeeds', 'packages/api/src/example.test.ts: regression test passes'] }]) },
-    5, '2026-01-01T00:03:00Z')
-  s.comments.push(resolver)
+
+  const resolver = updateLatestGapComment(s, {
+    finding_registry: JSON.stringify([{ id:'GAP-FIXTURE',
+      fingerprint:findingFingerprint({ id:'GAP-FIXTURE', severity:'P2', summary:'Fixture GAP finding that requires tracked resolution.' }),
+      status:'RESOLVED', severity:'P2',
+      summary:'Fixture GAP finding that requires tracked resolution.',
+      resolutionEvidence:['B22 browser acceptance: journey now succeeds',
+        'packages/api/src/example.test.ts: regression test passes'] }])
+  }, '2026-01-01T00:03:00Z')
+  assert.equal(resolver.id, adverse.id,
+    'GAP corrections edit the existing GAP report; they do not create another live report comment')
+  assert.equal(s.comments.filter(c => /^TASK-GAP-AUDIT-v\d+\b/.test(String(c.body ?? ''))).length, 1)
   assert.ok(!evaluate(s).failures.includes('PR-GAP-01'))
-  adverse.body += '\n  New evidence'
+
+  // An out-of-band edit changes the immutable receipt version without
+  // refreshing the authenticated status ledger; the former PASS must no
+  // longer resolve it.
+  const tampered = {
+    ...resolver,
+    body:resolver.body + '\n  New evidence',
+    updated_at:new Date(Date.parse(resolver.updated_at) + 1000).toISOString()
+  }
+  s.comments[s.comments.findIndex(c => c.id === resolver.id)] = tampered
   blocked(s, 'PR-GAP-01')
 })
 
@@ -2275,14 +2291,43 @@ test('independent proof must be current and explicit', () => {
   assert.equal(reviewStateDiagnostics(unverifiedIdentity).reports.at(-1).independence, 'UNVERIFIED')
 })
 test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
-  const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4, done)
-  s.comments.push(negative, review({}, 5, late)); blocked(s, 'PR-READY-03')
-  s.comments.push(reviewFor(s, { findings:'none',
-    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
-      severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
-      resolutionEvidence:['packages/api/src/example.ts: repaired invariant', 'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 6, '2026-01-01T00:03:00Z'))
-  assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
-  negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
+  const s = good()
+  const negative = appendReview(s, {
+    verdict:'CHANGES REQUIRED', findings:'Defect'
+  }, '2026-01-01T00:01:00Z')
+  blocked(s, 'PR-READY-03')
+
+  // A report-level PASS without the stable finding ID is not a resolution.
+  const reportOnlyResolution = appendReview(s, {
+    findings:'none', finding_registry:'[]'
+  }, '2026-01-01T00:02:00Z')
+  blocked(s, 'PR-READY-03')
+
+  const stableResolution = appendReview(s, {
+    findings:'none',
+    finding_registry: JSON.stringify([{ id:'REV-FIXTURE',
+      fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }),
+      status:'RESOLVED', severity:'P2',
+      summary:'Fixture review finding that requires tracked resolution.',
+      resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
+        'quality/automation/review-gate.test.mjs: regression test passes'] }])
+  }, '2026-01-01T00:03:00Z')
+  assert.equal(stableResolution.id, negative.id,
+    'each Review revision edits the same report comment')
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\d+\b/.test(String(c.body ?? ''))).length, 1)
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  blocked(s, 'PR-READY-08')
+
+  // Mutating the published report outside the status-ledger writer invalidates
+  // its exact immutable version, even when the comment ID remains the same.
+  const tampered = {
+    ...stableResolution,
+    body:stableResolution.body + '\n  New evidence',
+    updated_at:new Date(Date.parse(stableResolution.updated_at) + 1000).toISOString()
+  }
+  s.comments[s.comments.findIndex(c => c.id === stableResolution.id)] = tampered
+  blocked(s, 'PR-READY-03')
+  assert.ok(reportOnlyResolution.id === stableResolution.id)
 })
 test('versioned report parsers reject a different schema header', (t) => {
   reportTestContext(t, {
@@ -2318,33 +2363,48 @@ test('stable finding IDs must survive report-level reconciliation', (t) => {
   assert.deepEqual(parseFindingRegistry(JSON.stringify([validFingerprint]), 'REV'), [validFingerprint])
   assert.equal(parseFindingRegistry(JSON.stringify([{ ...validFingerprint, summary:'Changed meaning without changing fingerprint.' }]), 'REV'), null,
     'fingerprint must bind the stable ID, severity and canonical summary')
+
+  // Keep exactly one live Review comment. Its adverse, incomplete and corrected
+  // versions are separately retained in the status ledger as immutable receipts.
   const s = good()
-  const negative = reviewFor(s, { verdict:'CHANGES REQUIRED', findings:'Defect' }, 40, late)
-  s.comments.push(negative)
-  const reportOnlyResolution = reviewFor(s, {
-    resolves:version(negative), findings:'none', finding_registry:'[]'
-  }, 41, '2026-01-01T00:03:00Z')
-  s.comments.push(reportOnlyResolution)
+  const negative = appendReview(s, {
+    verdict:'CHANGES REQUIRED', findings:'Defect'
+  }, '2026-01-01T00:01:00Z')
+  const reportOnlyResolution = appendReview(s, {
+    findings:'none', finding_registry:'[]'
+  }, '2026-01-01T00:02:00Z')
   blocked(s, 'PR-READY-03')
-  const stableResolution = reviewFor(s, {
-    resolves:version(negative)+','+version(reportOnlyResolution), findings:'none',
-    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
-      severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
+  const stableResolution = appendReview(s, {
+    findings:'none',
+    finding_registry: JSON.stringify([{ id:'REV-FIXTURE',
+      fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }),
+      status:'RESOLVED', severity:'P2',
+      summary:'Fixture review finding that requires tracked resolution.',
       resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
         'quality/automation/review-gate.test.mjs: regression test passes'] }])
-  }, 42, '2026-01-01T00:04:00Z')
-  s.comments.push(stableResolution)
+  }, '2026-01-01T00:03:00Z')
+  assert.equal(stableResolution.id, negative.id)
+  assert.equal(reportOnlyResolution.id, negative.id)
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\d+\b/.test(String(c.body ?? ''))).length, 1,
+    'historical versions live in the status ledger, not duplicate Review comments')
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
   // New receipts change the exact checkpoint receipt-set binding; re-analyze
   // only after the complete immutable audit history is reconciled.
   s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final'))
   const inventory = feedbackInventory(s)
-  const oldReceipt = inventory.items.find(item => item.key === 'conversation:40')
-  const oldFinding = inventory.items.find(item => item.key === 'finding:conversation:40:REV-FIXTURE')
-  assert.equal(oldReceipt.category, 'AUDIT_RECORD')
-  assert.equal(oldReceipt.automaticDisposition.status, 'fixed')
-  assert.equal(oldFinding.category, 'ACTIONABLE')
-  assert.equal(oldFinding.automaticDisposition.status, 'fixed')
+  const liveReceipt = inventory.items.find(item => item.key === 'conversation:' + stableResolution.id)
+  const liveFinding = inventory.items.find(item =>
+    item.key === 'finding:conversation:' + stableResolution.id + ':REV-FIXTURE')
+  assert.equal(liveReceipt.category, 'AUDIT_RECORD')
+  assert.equal(liveReceipt.automaticDisposition.status, 'informational',
+    'the current exact PASS is an informational audit receipt')
+  assert.equal(liveFinding.category, 'AUDIT_RECORD')
+  assert.equal(liveFinding.automaticDisposition.status, 'fixed',
+    'the stable finding ID retains its independently evidenced resolution')
+  const ledger = parseQualityRequestComment(s.comments.find(parseQualityStatusComment))
+  assert.ok(ledger.auditReceipts.some(receipt =>
+    receipt.stage === 'review' && receipt.report?.verdict === 'CHANGES REQUIRED'),
+    'the adverse immutable report version remains in the audit ledger after the comment is edited')
   assert.ok(inventory.items.every(item => ['ACTIONABLE','INFORMATIONAL','AUDIT_RECORD'].includes(item.category)))
 
   // A closed historical finding is still carried forward, preventing silent
