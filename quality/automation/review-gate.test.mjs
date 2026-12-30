@@ -291,7 +291,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     phase:'WAITING_FOR_REVIEW', updatedAt:now
   }
   const statusComment = {
-    id:900, body:buildQualityStatusComment(initialState, buildQualityRequestComment(s, 'review')),
+    id:900, body:buildQualityStatusComment(initialState, buildQualityRequestComment(s, 'review', null, now)),
     created_at:now, updated_at:now,
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
     author_association:'NONE'
@@ -938,8 +938,8 @@ const snapshot = () => {
     comments: [], timeline: [], ci:ci(), prFiles: [], createdAt: early, author: user.login, body: 'Scope' }
 
   // The first task is published inside the one authenticated status comment.
-  const reviewDetail = buildQualityRequestComment(s, 'review')
   const statusTime = new Date(Date.now() + 1000).toISOString()
+  const reviewDetail = buildQualityRequestComment(s, 'review', null, statusTime)
   const statusState = {
     schema:'DA-PR-QUALITY-STATE-v1', pr:s.pr, head:s.head, base:s.base,
     phase:'WAITING_FOR_REVIEW', updatedAt:statusTime
@@ -1165,7 +1165,7 @@ test('orchestration request and single status receipts are authenticated and exa
 
   // Exercise the production hand-off builder: unlike the compact fixture,
   // its machine marker is deliberately appended after the human-readable task.
-  const builtBody = buildQualityRequestComment(source, 'review')
+  const builtBody = buildQualityRequestComment(source, 'review', null, late)
   const builtRequest = {
     id:92, body:builtBody, created_at:late, updated_at:late,
     user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
@@ -1202,7 +1202,7 @@ test('direct REVIEW PASS to GAP handoff preserves the live Review receipt withou
   const now = new Date().toISOString()
   const state = { schema:'DA-PR-QUALITY-STATE-v1', pr:1, head, base,
     phase:'WAITING_FOR_REVIEW', updatedAt:now }
-  const reviewTask = buildQualityRequestComment(s, 'review')
+  const reviewTask = buildQualityRequestComment(s, 'review', null, now)
   const reviewStatus = {
     id:950, body:buildQualityStatusComment(state, reviewTask),
     created_at:now, updated_at:now,
