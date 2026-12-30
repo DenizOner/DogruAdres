@@ -1593,9 +1593,17 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   assert.equal(repairedGapDiagnostics.valid, true,
     'a later valid GAP report may reconcile a malformed task-bound receipt by exact version: ' +
       JSON.stringify(repairedGapDiagnostics))
-  const archivedMalformedGap = repairedGapDiagnostics.reports
-    .find(report => report.commentId === malformedGapReply.id)
-    ?.priorReceiptResolution?.items.find(item => item.receiptVersion === version(malformedGapReply))
+  const sameCommentReceiptVersions = repairedGapDiagnostics.reports.filter(report =>
+    report.commentId === malformedGapReply.id)
+  assert.equal(sameCommentReceiptVersions.length, 2,
+    'the patched comment keeps both immutable historical and current versions in diagnostics')
+  assert.equal(sameCommentReceiptVersions.filter(report => report.archived).length, 1,
+    'the malformed task reply is retained as exactly one archived receipt')
+  const currentGapReportDiagnostic = sameCommentReceiptVersions.find(report => !report.archived)
+  assert.ok(currentGapReportDiagnostic,
+    'the replacement GAP report remains the single live version for this comment ID')
+  const archivedMalformedGap = currentGapReportDiagnostic.priorReceiptResolution?.items
+    .find(item => item.receiptVersion === version(malformedGapReply))
   assert.deepEqual(
     archivedMalformedGap && {
       taskBoundReceipt:archivedMalformedGap.taskBoundReceipt,
