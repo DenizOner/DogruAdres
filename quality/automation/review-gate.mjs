@@ -318,7 +318,9 @@ function reportWasPublishedForTask(comment, request, requestTime) {
   const createdAt = Date.parse(createdTimestamp(comment))
   const updatedAt = Date.parse(timestamp(comment))
   const activeStageReceipt = request.activeReceipts?.[request.stage]
-  const receiptAuthor = activeStageReceipt?.commentId === comment.id
+  // Do not let two absent IDs compare equal. GitHub comments normally have an
+  // ID, but incomplete/untrusted snapshots must remain unbound and fail closed.
+  const receiptAuthor = activeStageReceipt && activeStageReceipt.commentId === comment.id
     ? activeStageReceipt.author : null
   const sameReceiptAuthor = !receiptAuthor || (
     receiptAuthor.login === (comment.user?.login ?? null) &&
@@ -2073,7 +2075,11 @@ export function buildQualityRequestComment(s, stage, previousRequest = null, ser
     const existing = latestReport(auditStage)
     const previousActive = activeReceipts[auditStage]
     const currentVersion = existing ? version(existing) : null
-    const previousTaskRequestKey = previousActive?.commentId === existing?.id &&
+    // A missing previous receipt and a missing live report are both
+    // represented as null. Optional-chain equality would turn null === null
+    // into true and dereference previousActive on a first-time handoff.
+    const previousTaskRequestKey = previousActive && existing &&
+      previousActive.commentId === existing.id &&
       /^[a-f0-9]{64}$/.test(previousActive.taskRequestKey ?? '')
       ? previousActive.taskRequestKey : null
     const taskBound = !!existing && taskBoundAuditReply(existing, s, auditStage)
