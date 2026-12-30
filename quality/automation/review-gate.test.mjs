@@ -443,6 +443,58 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     item.key === 'conversation:901'), true,
     'a changed-author report is no longer a task-bound receipt and remains visible as feedback')
 
+  // A new Review request for changed source feedback must not steal the old
+  // receipt binding while it is waiting; the edited report moves to the new
+  // task key only after an exact new-task response is observed.
+  const reissuedReviewSnapshot = structuredClone(s)
+  reissuedReviewSnapshot.comments.push(comment(
+    'A new review concern arrived after the first Review/GAP cycle.',
+    950, nextReceiptTimestamp(reissuedReviewSnapshot, 'review')))
+  const reissuedReviewKey = qualityRequestKey(reissuedReviewSnapshot, 'review')
+  const waitingReviewStatus = refreshQualityStatusRequest(
+    reissuedReviewSnapshot, 'review', gapStatus)
+  assert.notEqual(reissuedReviewKey, reviewTask.requestKey)
+  assert.equal(waitingReviewStatus.activeReceipts.review.taskRequestKey, reviewTask.requestKey,
+    'an unchanged report retains its prior task key while the new Review handoff is waiting')
+  const reissuedReview = reviewFor(reissuedReviewSnapshot, {
+    verdict:'CHANGES REQUIRED',
+    findings:'The new feedback record was inspected under the new Review request.'
+  }, 901, afterRequest(reissuedReviewSnapshot, 'review', reissuedReviewKey))
+  const reissuedReviewIndex = reissuedReviewSnapshot.comments.findIndex(comment => comment.id === 901)
+  reissuedReviewSnapshot.comments[reissuedReviewIndex] = reissuedReview
+  const reissuedReviewStatus = refreshQualityStatusRequest(
+    reissuedReviewSnapshot, 'review', waitingReviewStatus)
+  assert.equal(reissuedReviewStatus.activeReceipts.review.taskRequestKey, reissuedReviewKey,
+    'a reply to the new Review task must replace the old task binding with the new exact key')
+  assert.equal(taskBoundAuditReply(reissuedReview, reissuedReviewSnapshot, 'review'), true)
+  assert.equal(feedbackSourceInventory(reissuedReviewSnapshot).items.some(item =>
+    item.key === 'conversation:901'), false)
+
+  // Repeat the same new-task/old-receipt transition for GAP independently.
+  const reissuedGapSnapshot = structuredClone(s)
+  reissuedGapSnapshot.comments.push(comment(
+    'A new feedback record also invalidates the previous GAP audit key.',
+    951, nextReceiptTimestamp(reissuedGapSnapshot, 'gap')))
+  const reissuedGapKey = qualityRequestKey(reissuedGapSnapshot, 'gap')
+  const waitingGapStatus = refreshQualityStatusRequest(
+    reissuedGapSnapshot, 'gap', gapStatus)
+  assert.notEqual(reissuedGapKey, gapTask.requestKey)
+  assert.equal(waitingGapStatus.activeReceipts.gap.taskRequestKey, gapTask.requestKey,
+    'an unchanged GAP report retains its prior task key while the new GAP handoff is waiting')
+  const reissuedGap = gapFor(reissuedGapSnapshot, {
+    verdict:'GAP FINDINGS',
+    findings:'The new feedback record was inspected under the new GAP request.'
+  }, 902, afterRequest(reissuedGapSnapshot, 'gap', reissuedGapKey))
+  const reissuedGapIndex = reissuedGapSnapshot.comments.findIndex(comment => comment.id === 902)
+  reissuedGapSnapshot.comments[reissuedGapIndex] = reissuedGap
+  const reissuedGapStatus = refreshQualityStatusRequest(
+    reissuedGapSnapshot, 'gap', waitingGapStatus)
+  assert.equal(reissuedGapStatus.activeReceipts.gap.taskRequestKey, reissuedGapKey,
+    'a reply to the new GAP task must replace the old task binding with the new exact key')
+  assert.equal(taskBoundAuditReply(reissuedGap, reissuedGapSnapshot, 'gap'), true)
+  assert.equal(feedbackSourceInventory(reissuedGapSnapshot).items.some(item =>
+    item.key === 'conversation:902'), false)
+
   // Re-run Review: edit #901 only. GAP comment #902 must remain byte-for-byte unchanged.
   const reviewRetry = refreshQualityStatusRequest(s, 'review', gapStatus)
   const editedReview = reviewFor(s, {
