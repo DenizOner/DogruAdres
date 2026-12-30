@@ -2817,28 +2817,26 @@ test('response lost after successful write: fresh retry leaves one unchanged slo
 test('trusted ordinary feedback invalidates final learning until reanalysis', () => {
   const s = good(), old = analyzed(s)
   const feedback = comment('Material finding requires reconsideration', 31, late)
-  const priorReview = latestReviewComment(s)
   s.comments.push(feedback)
   blocked(s,'PR-READY-08')
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
   const item = feedbackSourceInventory(s).items.find(x => x.key === 'conversation:31')
-  s.comments.push(reviewFor(s, {
+  appendReview(s, {
     feedback_dispositions: JSON.stringify([{ key:item.key, version:item.version, status:'fixed',
       evidence:'The new feedback was checked against the current source and regression proof.' }])
-  }, 32, late))
+  }, late)
   restampGap(s)
   s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
   assert.deepEqual(evaluate(s).failures,[])
   feedback.body = 'Updated finding disposition'
   blocked(s,'PR-READY-08')
   const fresh = good()
-  const freshPriorReview = latestReviewComment(fresh)
   fresh.comments.push({...feedback,author_association:'NONE'})
   const externalItem = feedbackSourceInventory(fresh).items.find(x => x.key === 'conversation:31')
-  fresh.comments.push(reviewFor(fresh, {
+  appendReview(fresh, {
     feedback_dispositions: JSON.stringify([{ key:externalItem.key, version:externalItem.version, status:'informational',
       evidence:'External feedback was reviewed and does not establish an actionable defect.' }])
-  }, 32, late))
+  }, late)
   restampGap(fresh)
   fresh.body = writeSlot(fresh.body,makeRecord(fresh,analyzed(fresh),'final'))
   assert.deepEqual(evaluate(fresh).failures,[])
@@ -2875,9 +2873,9 @@ test('material PR body changes invalidate learning without hashing the slot itse
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
   // Material scope text is feedback: establish a new Review receipt for it
   // before refreshing learning and the dependent GAP evidence.
-  const priorReview = s.comments.find(c =>
-    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('REVIEW-PROVENANCE-v3'))
-  s.comments.push(reviewFor(s, {resolves:version(priorReview)}, 3, late))
+  const priorReview = latestReviewComment(s)
+  assert.ok(priorReview, 'the existing Review comment must remain available for in-place reconciliation')
+  appendReview(s, {resolves:version(priorReview)}, late)
   restampGap(s)
   const fresh = analyzed(s)
   s.body = writeSlot(s.body,makeRecord(s,fresh,'final'))
@@ -2893,7 +2891,7 @@ test('trusted CI classification and validation precede PR-authored review code',
     'Classify files with protected-base-only script',
     'Run trusted classifier contract tests on real Actions Node',
     'Verify Markdown diff (document-only)',
-    'Review, learning and PR orchestration unit contracts',
+    'Review lifecycle, learning and PR quality orchestration tests',
     'Live read-only review metadata contract'
   ]
   let previous = -1
@@ -2928,7 +2926,13 @@ test('draft pre-review does not require downstream independent PASS, GAP or Code
   stageBlocked(s, 'pre-ready')
   stageBlocked(s, 'pre-ci')
   stageBlocked(s, 'check')
-  s.comments.push(requestComment(sourceSnapshot(), 'review', 101), review())
+  const task = requestComment(sourceSnapshot(), 'review', 101)
+  const taskMeta = parseQualityRequestComment(task)
+  assert.ok(taskMeta?.requestKey, 'the draft must publish an exact Review task before its report')
+  s.comments.push(task)
+  // Model a GitHub comment created strictly after task publication.
+  s.comments.push(review({request_key:taskMeta.requestKey}, 1,
+    afterRequest(s, 'review', taskMeta.requestKey)))
   stagePass(s, 'pre-ready')
   stageBlocked(s, 'pre-ci')
 })
