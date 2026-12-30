@@ -280,8 +280,10 @@ function reportWasPublishedForTask(comment, request, requestTime) {
   // when it repeats the original task key and its new updated_at is strictly
   // later than the last accepted receipt version.
   if (request.activeReceipt === true &&
-      request.reportCommentId === comment.id &&
-      reportRequestKey(comment) === request.requestKey) {
+      request.reportCommentId === comment.id) {
+    // Even a malformed or wrong-key replacement remains a reply in this
+    // report slot. Keep it out of source feedback, but let the report parser
+    // classify it INVALID so the stage gate stays closed until corrected.
     const receiptAt = Date.parse(request.issuedAt ?? request.updatedAt ?? '')
     const createdAt = Date.parse(createdTimestamp(comment))
     const updatedAt = Date.parse(timestamp(comment))
