@@ -2325,7 +2325,16 @@ function latestBy(items, key, when) {
   for (const item of [...items].sort((a,b) => Date.parse(when(a)) - Date.parse(when(b)) || a.id - b.id)) result.set(key(item), item)
   return [...result.values()]
 }
-export function ciSettled(ci) {
+const B22_PRODUCER_CHECKS = Object.freeze([
+  'Chrome Core — Store, Buyer, Seller & Document Scanner',
+  'B22 Audit Lease & Native Worker Recovery — isolated PG16',
+  'B22 Chrome — Vehicle, Admin SMTP & Verification'
+])
+const GITHUB_ACTIONS_APP_ID = 15368
+
+export function ciSettled(ci, options = {}) {
+  const requireB22Producers = options?.requireB22Producers ?? true
+  if (typeof requireB22Producers !== 'boolean') return false
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return false
   const evidenceChecks = ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT &&
     x.name !== PR_QUALITY_ORCHESTRATOR_CONTEXT && !ADVISORY_PROVIDER_CONTEXTS.has(x.name))
@@ -2439,6 +2448,22 @@ export function ciSettled(ci) {
     if (job.decision === 'REUSED' && proofIdentityComplete(job, required.context) &&
         proofVerified(ci, required.context, job)) continue
     return false
+  }
+  // The aggregate B22 context intentionally succeeds in Draft mode while
+  // its three real browser/scanner producer jobs are skipped. That aggregate
+  // is enough to expose a source-ready draft for Ready-for-review, but it is
+  // never evidence that the post-Ready producers actually ran.
+  if (requireB22Producers) {
+    const decision = ci.plan.jobs.b22_browser?.decision
+    if (decision === 'REUSED') return false
+    if (decision !== 'NOT_APPLICABLE') {
+      if (!['RUN', 'FULL_FALLBACK'].includes(decision)) return false
+      for (const name of B22_PRODUCER_CHECKS) {
+        const producer = checks.find(x => x.name === name && x.app === GITHUB_ACTIONS_APP_ID)
+        if (!producer || producer.headSha !== ci.headSha ||
+            producer.status !== 'completed' || producer.conclusion !== 'success') return false
+      }
+    }
   }
   return true
 }
