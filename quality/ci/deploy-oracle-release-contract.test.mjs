@@ -77,6 +77,8 @@ test("release keeps shared env and local file uploads outside immutable release 
 test("changed deployment provisions and verifies PM2 systemd reboot recovery", () => {
   const activation = script.slice(script.indexOf("activate()"), script.indexOf("finalize()"))
   assert.ok(activation.includes("ensure_pm2_boot_persistence"))
+  assert.ok(activation.indexOf("ensure_pm2_boot_persistence") < activation.indexOf("DEPLOY_SKIPPED=true"),
+    "boot recovery must be verified even when the application SHA is unchanged")
   assert.ok(script.includes("validate_pm2_processes"))
   assert.ok(script.includes("pm2_unit_matches_expected_user"))
   assert.ok(script.includes('PM2_UNIT="pm2-${DEPLOY_USER}.service"'))
