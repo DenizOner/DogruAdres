@@ -275,7 +275,29 @@ function reportWasPublishedForTask(comment, request, requestTime) {
     request.activeReceiptVersion === version(comment)
   if (activeReceipt) return true
 
-  // A second comment carrying the *same* task key is a duplicate response
+  // An in-place PATCH changes the immutable receipt version but preserves the
+  // GitHub comment ID, author and creation timestamp. Accept that edit only
+  // when it repeats the original task key and its new updated_at is strictly
+  // later than the last accepted receipt version.
+  if (request.activeReceipt === true &&
+      request.reportCommentId === comment.id &&
+      reportRequestKey(comment) === request.requestKey) {
+    const receiptAt = Date.parse(request.issuedAt ?? request.updatedAt ?? '')
+    const createdAt = Date.parse(createdTimestamp(comment))
+    const updatedAt = Date.parse(timestamp(comment))
+    const author = request.author
+    const sameAuthor = !author || (
+      author.login === (comment.user?.login ?? null) &&
+      author.type === (comment.user?.type ?? null) &&
+      author.id === (Number.isSafeInteger(comment.user?.id) ? comment.user.id : null) &&
+      author.association === (comment.author_association ?? null)
+    )
+    if (sameAuthor && Number.isFinite(receiptAt) && Number.isFinite(createdAt) &&
+        Number.isFinite(updatedAt) && createdAt <= receiptAt && updatedAt > receiptAt)
+      return true
+  }
+
+  // A second comment carrying the *same* task key
   // only when it was created after the immutable receipt was accepted. This
   // catches late duplicate posts without treating unrelated historical or
   // wrong-key reports as replies to the completed task.
@@ -318,7 +340,8 @@ export function taskBoundAuditReply(c, s, expectedStage = null) {
       reportCommentId:activeReceipt.commentId,
       activeReceiptVersion:activeReceipt.version,
       requestKey:activeReceipt.taskRequestKey,
-      issuedAt:activeReceipt.updatedAt
+      issuedAt:activeReceipt.updatedAt,
+      author:activeReceipt.author ?? null
     } : null
   const boundByActiveReceipt = !!activeReceiptRequest &&
     reportWasPublishedForTask(c, activeReceiptRequest, NaN)
