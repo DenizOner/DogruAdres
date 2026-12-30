@@ -143,7 +143,7 @@ test('GAP findings or invalid receipts pause until code/feedback changes', (t) =
   assert.equal(deriveQualityPlan(input).phase, 'GAP_REPORT_INVALID')
 })
 
-test('Ready starts B22 producers; independent Review waits for their exact-HEAD success', (t) => {
+test('Ready starts browser and document validation; independent Review waits for exact-HEAD success', (t) => {
   reportTestContext(t, {
     initialState:{ suite:'pr-quality-orchestrator', evaluator:'pure deterministic state machine' },
     inputData:{ scenario:'Draft may become Ready on pre-Ready CI, but Review must wait for the post-Ready Chrome/ClamAV producers' },
