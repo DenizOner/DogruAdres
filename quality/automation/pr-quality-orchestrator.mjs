@@ -249,17 +249,21 @@ export function selectPullRequestNumbers(eventName, event, openPullRequests = []
 
   if (eventName === 'issue_comment') {
     const body = String(event.comment?.body ?? '')
-    const hasControlMarker = body.startsWith('<!-- da-pr-quality-status:v1 -->') ||
-      body.split('\n').some(line => line.startsWith('<!-- da-pr-quality-request:v2 '))
+    const isSharedStatusComment = body.startsWith('<!-- da-pr-quality-status:v1 -->')
+    const hasTaskRequestMarker = body.split('\n')
+      .some(line => line.startsWith('<!-- da-pr-quality-request:v2 '))
+    const hasControlMarker = isSharedStatusComment || hasTaskRequestMarker
     const isAuthenticControlComment = event.comment?.user?.type === 'Bot' &&
       event.comment?.user?.login === 'github-actions[bot]' &&
       event.comment?.user?.id === GITHUB_ACTIONS_BOT_ID
     if (hasControlMarker && isAuthenticControlComment) {
-      // A deleted request/status comment is a recovery signal. An edited task
-      // request is also re-read so a corrupted marker cannot strand the state
-      // machine. Status-comment edits remain presentation-only and are ignored.
-      const isTaskRequest = body.split('\n').some(line => line.startsWith('<!-- da-pr-quality-request:v2 '))
-      if (event.action === 'deleted' || (event.action === 'edited' && isTaskRequest))
+      // The production status comment contains BOTH markers. Its edits are
+      // presentation/state persistence and must not wake the same workflow.
+      // Only a standalone legacy task-request edit is a recovery signal;
+      // deletion of either control-comment form still triggers reconciliation.
+      const editedStandaloneRequest = event.action === 'edited' &&
+        hasTaskRequestMarker && !isSharedStatusComment
+      if (event.action === 'deleted' || editedStandaloneRequest)
         return event.issue?.pull_request ? unique([event.issue.number]) : []
       return []
     }
