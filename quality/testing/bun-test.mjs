@@ -35,10 +35,17 @@ export function resolveTestLocation({
     if (/bun-test\.mjs|diagnostics\.cjs/.test(line)) continue;
     const match = line.match(/(file:\/\/\/.*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (match) {
-      try { return { testFile: resolve(fileURLToPath(match[1])), line: Number(match[2]) }; }
-      catch { /* continue to plain-path discovery */ }
+      try {
+        // Bun and Node do not always reject malformed percent-encoding in
+        // fileURLToPath the same way. Validate the URL path explicitly first.
+        const parsed = new URL(match[1]);
+        decodeURIComponent(parsed.pathname);
+        return { testFile: resolve(fileURLToPath(parsed)), line: Number(match[2]) };
+      } catch { /* continue to plain-path discovery */ }
     }
-    const plain = line.match(/((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
+    // Do not start inside a file:// URL's "file:" prefix: its final "e:"
+    // otherwise looks like a Windows drive-relative path.
+    const plain = line.match(/(?<![A-Za-z0-9_:])((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (plain) return { testFile: resolve(plain[1]), line: Number(plain[2]) };
   }
   return { testFile: importerPath, line: null };
