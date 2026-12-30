@@ -843,20 +843,36 @@ jobs:
 
           (
             cd "$GITHUB_WORKSPACE/apps/storefront"
+            # Keep each focused test process isolated, but continue after an
+            # individual failure so diagnostics from every focused suite exist.
+            set +e
             run_logged storefront-lock-redirect node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
               'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen-redirect.unit.spec.tsx' \
               --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-lock-redirect
+            lock_redirect_status=$?
             run_logged storefront-locale-navigation node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
               'src/app/[locale]/(auth)/login/__tests__/locale-navigation.unit.spec.tsx' \
               --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-navigation
+            locale_navigation_status=$?
             run_logged storefront-forgot-password node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
               'src/components/molecules/ForgotPasswordForm/__tests__/forgot-password-form.unit.spec.tsx' \
               --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-forgot
+            forgot_password_status=$?
             run_logged storefront-password-reset-action node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
               'src/lib/data/__tests__/customer-password-reset.unit.spec.ts' \
               --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-reset-action
+            password_reset_status=$?
             run_logged storefront-login-navigation node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test \
               src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
+            login_navigation_status=$?
+            printf 'Focused Storefront: lock-redirect=%s locale-navigation=%s forgot-password=%s password-reset=%s login-navigation=%s\n' \
+              "$lock_redirect_status" "$locale_navigation_status" "$forgot_password_status" \
+              "$password_reset_status" "$login_navigation_status"
+            if [ "$lock_redirect_status" -ne 0 ] || [ "$locale_navigation_status" -ne 0 ] || \
+               [ "$forgot_password_status" -ne 0 ] || [ "$password_reset_status" -ne 0 ] || \
+               [ "$login_navigation_status" -ne 0 ]; then
+              exit 1
+            fi
           ) &
           focused_pid=$!
 
