@@ -779,38 +779,111 @@ jobs:
             node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/verify-image-optimizer.mjs
             node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/verify-image-dev.mjs
           fi
-      - name: Admin DogruAdres unit coverage (first CI execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/admin
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
-      - name: Vendor DogruAdres unit coverage (first CI execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/vendor
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
-      - name: Storefront full unit coverage (all DogruAdres suites)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test next.config.headers.test.ts next.config.image.test.ts 'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' 'src/app/[locale]/(auth)/register/__tests__/registration-flow.unit.spec.tsx' 'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen.unit.spec.tsx' src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx src/lib/auth/safe-workspace-return.test.ts src/lib/data/__tests__/cache-tags.unit.spec.ts src/lib/data/__tests__/cart-address-utils.unit.spec.ts src/lib/helpers/__tests__/compare-addresses.unit.spec.ts src/lib/helpers/__tests__/hreflang.unit.spec.ts src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts src/lib/helpers/__tests__/tracking-url.unit.spec.ts src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-all
-      - name: Storefront lock-screen redirect unit contract (isolated React hooks)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test 'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen-redirect.unit.spec.tsx' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-lock-redirect
-      - name: Storefront locale navigation unit contract (isolated module mocks)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test 'src/app/[locale]/(auth)/login/__tests__/locale-navigation.unit.spec.tsx' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-navigation
-      - name: Storefront ForgotPasswordForm navigation unit contract (isolated module mocks)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test 'src/components/molecules/ForgotPasswordForm/__tests__/forgot-password-form.unit.spec.tsx' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-forgot
-      - name: Storefront password-reset server action unit contract (isolated SDK mock)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test 'src/lib/data/__tests__/customer-password-reset.unit.spec.ts' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-reset-action
-      - name: Storefront LoginForm navigation unit test (node)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
+      # Independent app unit suites have isolated runtimes and LCOV targets.
+      # Execute them as four parallel shards; each invocation still uses the
+      # shared runner and therefore gets a unique diagnostic JSONL/JUnit file.
+      # Focused Storefront suites remain separate Bun processes to preserve
+      # their module-mock isolation, but share the fourth bounded shard.
+      - name: Admin, Vendor and Storefront unit coverage (4 parallel shards)
+        id: application_unit_shards
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.docs_classify.outputs.application_tests == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_logged() {
+            local name="$1"
+            shift
+            "$@" > "$RUNNER_TEMP/${name}.log" 2>&1
+          }
+
+          (
+            cd "$GITHUB_WORKSPACE/apps/admin"
+            run_logged admin-unit-coverage node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
+              src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx \
+              src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx \
+              src/i18n/__tests__/resource-parity.unit.spec.ts \
+              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
+          ) &
+          admin_pid=$!
+
+          (
+            cd "$GITHUB_WORKSPACE/apps/vendor"
+            run_logged vendor-unit-coverage node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
+              src/routes/returns/__tests__/returns-page.unit.spec.ts \
+              src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts \
+              src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts \
+              src/i18n/__tests__/resource-parity.unit.spec.ts \
+              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
+          ) &
+          vendor_pid=$!
+
+          (
+            cd "$GITHUB_WORKSPACE/apps/storefront"
+            run_logged storefront-unit-coverage node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
+              next.config.headers.test.ts next.config.image.test.ts \
+              'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' \
+              'src/app/[locale]/(auth)/register/__tests__/registration-flow.unit.spec.tsx' \
+              'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen.unit.spec.tsx' \
+              src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts \
+              src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts \
+              src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts \
+              src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts \
+              src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx \
+              src/lib/auth/safe-workspace-return.test.ts \
+              src/lib/data/__tests__/cache-tags.unit.test.ts \
+              src/lib/data/__tests__/cart-address-utils.unit.spec.ts \
+              src/lib/helpers/__tests__/compare-addresses.unit.spec.ts \
+              src/lib/helpers/__tests__/hreflang.unit.spec.ts \
+              src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts \
+              src/lib/helpers/__tests__/tracking-url.unit.spec.ts \
+              src/lib/helpers/get-product-price.test.ts \
+              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-all
+          ) &
+          storefront_pid=$!
+
+          (
+            cd "$GITHUB_WORKSPACE/apps/storefront"
+            run_logged storefront-lock-redirect node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
+              'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen-redirect.unit.spec.tsx' \
+              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-lock-redirect
+            run_logged storefront-locale-navigation node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
+              'src/app/[locale]/(auth)/login/__tests__/locale-navigation.unit.spec.tsx' \
+              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-navigation
+            run_logged storefront-forgot-password node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
+              'src/components/molecules/ForgotPasswordForm/__tests__/forgot-password-form.unit.spec.tsx' \
+              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-forgot
+            run_logged storefront-password-reset-action node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test \
+              'src/lib/data/__tests__/customer-password-reset.unit.spec.ts' \
+              --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-reset-action
+            run_logged storefront-login-navigation node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test \
+              src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
+          ) &
+          focused_pid=$!
+
+          # Wait for every shard before failing so one error never hides another.
+          set +e
+          wait "$admin_pid"; admin_status=$?
+          wait "$vendor_pid"; vendor_status=$?
+          wait "$storefront_pid"; storefront_status=$?
+          wait "$focused_pid"; focused_status=$?
+          set -e
+
+          for log in \
+            admin-unit-coverage vendor-unit-coverage storefront-unit-coverage \
+            storefront-lock-redirect storefront-locale-navigation \
+            storefront-forgot-password storefront-password-reset-action \
+            storefront-login-navigation; do
+            echo "===== $log ====="
+            if [ -f "$RUNNER_TEMP/$log.log" ]; then cat "$RUNNER_TEMP/$log.log"; fi
+          done
+
+          printf 'Admin=%s Vendor=%s Storefront=%s FocusedStorefront=%s\n' \
+            "$admin_status" "$vendor_status" "$storefront_status" "$focused_status"
+          if [ "$admin_status" -ne 0 ] || [ "$vendor_status" -ne 0 ] || \
+             [ "$storefront_status" -ne 0 ] || [ "$focused_status" -ne 0 ]; then
+            echo "One or more application unit coverage shards failed."
+            exit 1
+          fi
       - name: Recovered orphan governance/e2e unit contracts (inventory guard)
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/governance/review-freshness-audit.test.mjs quality/e2e/foundation-enroll-exit.unit.test.mjs quality/e2e/foundation-divergence.unit.test.mjs quality/e2e/foundation-generated-crud.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/mfa-admin-contract.test.mjs quality/e2e/person-mfa-ui-negative.unit.test.mjs quality/e2e/returns-empty-line-negative.unit.test.mjs
