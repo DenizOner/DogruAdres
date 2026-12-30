@@ -1452,9 +1452,14 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   assert.equal(reviewStateDiagnostics(malformedReview).valid, true,
     'a later valid report may reconcile a malformed task-bound receipt by exact version: ' +
       JSON.stringify(reviewStateDiagnostics(malformedReview)))
+  const correctedReviewStatus = parseQualityRequestComment(
+    malformedReview.comments[malformedReviewStatusIndex])
+  assert.ok(correctedReviewStatus.auditReceipts.some(receipt =>
+    receipt.stage === 'review' && receipt.version === version(malformedReviewReply)),
+  'the exact malformed Review version is preserved as an immutable archived receipt')
   assert.equal(feedbackInventory(malformedReview).items.find(item =>
-    item.key === 'conversation:1003')?.automaticDisposition?.status, 'not-a-defect',
-    'a verified exact receipt_version disposition removes the duplicate manual assessment');
+    item.key === 'conversation:1003')?.automaticDisposition?.status, 'informational',
+    'the same live comment ID now holds the current passing Review report; only its archived malformed version is adjudicated separately')
 
 
   // A genuine task response may arrive after the branch has advanced. It
@@ -1629,16 +1634,25 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
     'the corrected Review PASS reconciles the wrong-key receipt by exact comment version')
 
   const gapSnapshot = good()
-  // Change the source inventory to publish a genuinely new GAP task; the
-  // previous completed receipt is history, not another reply to this handoff.
+  // New human feedback invalidates Review, the learning checkpoint and GAP.
+  // Re-run the stages in order rather than reusing the old checkpoint.
+  const previousGapKey = qualityRequestKey(gapSnapshot, 'gap')
   gapSnapshot.comments.push(comment('A new human review note requires a fresh GAP audit.', 1903, late))
+  assert.notEqual(qualityRequestKey(gapSnapshot, 'gap'), previousGapKey)
+  appendReview(gapSnapshot, {}, nextReceiptTimestamp(gapSnapshot, 'review'))
+  restampGap(gapSnapshot)
   const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1905)
+  assert.equal(currentGapReport(gapSnapshot)?.verdict, 'GAP PASS',
+    'the fresh Review and learning handoff produces a new valid GAP task before testing its reply')
   const originalGap = latestGapComment(gapSnapshot)
   assert.ok(originalGap, 'the GAP stage must retain its single persistent report comment')
   const wrongGap = gap({ request_key:'e'.repeat(64) }, originalGap.id,
     afterRequest(gapSnapshot, 'gap', activeGapKey))
-  // Model GitHub PATCH faithfully: comment identity and created_at are stable.
+  // Model GitHub PATCH faithfully: comment identity, author and created_at
+  // are immutable; only body/updated_at change when the report is edited.
   wrongGap.created_at = originalGap.created_at ?? wrongGap.created_at
+  wrongGap.user = originalGap.user
+  wrongGap.author_association = originalGap.author_association
   const originalGapIndex = gapSnapshot.comments.findIndex(comment => comment.id === originalGap.id)
   gapSnapshot.comments[originalGapIndex] = wrongGap
   const gapFeedbackBeforeReply = feedbackSourceInventory(gapSnapshot).feedbackVersion
@@ -1664,6 +1678,8 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
       ? 'feedback_dispositions: ' + JSON.stringify(correctedGapDispositions) : line)
     .join('\n')
   correctedGap.created_at = wrongGap.created_at
+  correctedGap.user = wrongGap.user
+  correctedGap.author_association = wrongGap.author_association
   const wrongGapIndex = gapSnapshot.comments.findIndex(comment => comment.id === wrongGap.id)
   gapSnapshot.comments[wrongGapIndex] = correctedGap
   gapTaskState = parseQualityRequestComment(gapSnapshot.comments[gapStatusIndex])
