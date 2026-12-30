@@ -2432,7 +2432,7 @@ test('stable finding IDs must survive report-level reconciliation', (t) => {
     finding_registry:JSON.stringify([fixtureFinding, olderFinding])
   }, '2026-01-01T00:05:00Z')
   assert.equal(closedPrior.id, stableResolution.id)
-  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\\d+\\b/.test(String(c.body ?? ''))).length, 1)
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\d+\b/.test(String(c.body ?? ''))).length, 1)
 
   // Omitting a previously closed stable ID is a ledger discontinuity, even
   // when the current report still says PASS and its own finding is resolved.
@@ -2448,7 +2448,7 @@ test('stable finding IDs must survive report-level reconciliation', (t) => {
     finding_registry:JSON.stringify([fixtureFinding, olderFinding])
   }, '2026-01-01T00:07:00Z')
   assert.equal(preserved.id, stableResolution.id)
-  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\\d+\\b/.test(String(c.body ?? ''))).length, 1,
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\d+\b/.test(String(c.body ?? ''))).length, 1,
     'the status ledger preserves immutable report versions without duplicate live Review comments')
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
