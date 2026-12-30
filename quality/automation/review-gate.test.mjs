@@ -1231,9 +1231,16 @@ test('direct REVIEW PASS to GAP handoff preserves the live Review receipt withou
   s.comments.push(report)
   // This is the actual fast path: do not call buildQualityRequestComment for
   // Review again after its report arrives; the same run immediately requests GAP.
-  const gapTask = buildQualityRequestComment(s, 'gap', reviewRequest)
-  assert.ok(gapTask.startsWith('@codex\n'))
+  // The first PATCH publishes the new GAP marker; GitHub's returned updated_at
+  // is persisted in the second PATCH and becomes the immutable task timestamp.
   const candidateTime = new Date(Date.now() + 1000).toISOString()
+  const gapTask = buildQualityRequestComment(s, 'gap', reviewRequest, candidateTime)
+  assert.ok(gapTask.startsWith('@codex\n'))
+  assert.equal(parseQualityRequestComment({
+    ...reviewStatus,
+    body:buildQualityStatusComment({ ...state, phase:'WAITING_FOR_GAP', updatedAt:candidateTime }, gapTask),
+    updated_at:candidateTime
+  }).requestPublishedAt, candidateTime)
   const candidateState = { ...state, phase:'WAITING_FOR_GAP', updatedAt:candidateTime }
   const candidateStatus = { ...reviewStatus,
     body:buildQualityStatusComment(candidateState, gapTask), updated_at:candidateTime }

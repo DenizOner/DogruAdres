@@ -540,14 +540,18 @@ jobs:
       # Three isolated diagnostic-runner processes execute independent test groups.
       # The parent step joins every PID and fails if any shard fails.
       - name: Review, learning and PR orchestration unit contracts (3 shards)
+        id: review_contract_shards
         shell: bash
         run: |
           set +e
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs &
+          # Give this test group an isolated diagnostic namespace so its JSONL
+          # and JUnit records can be uploaded immediately, before later long CI.
+          export DA_TEST_RUN_ID="${GITHUB_RUN_ID}-quality-contracts"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs > "$RUNNER_TEMP/review-shard.log" 2>&1 &
           review_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs &
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs > "$RUNNER_TEMP/orchestration-shard.log" 2>&1 &
           orchestration_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs &
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs > "$RUNNER_TEMP/governance-shard.log" 2>&1 &
           governance_pid=$!
 
           wait "$review_pid"; review_status=$?
@@ -556,10 +560,37 @@ jobs:
 
           printf 'Review shard: %s; orchestration shard: %s; governance shard: %s\n' \
             "$review_status" "$orchestration_status" "$governance_status"
+          {
+            echo "## Quality contract test shards"
+            echo ""
+            echo "| Shard | Exit code |"
+            echo "|---|---:|"
+            echo "| Review / learning | $review_status |"
+            echo "| PR orchestration / task completion | $orchestration_status |"
+            echo "| Governance / documentation / session | $governance_status |"
+            echo ""
+            echo "Detailed stdout/stderr and JSONL/JUnit diagnostics are uploaded by the immediately following artifact step."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "review_status=$review_status" >> "$GITHUB_OUTPUT"
+          echo "orchestration_status=$orchestration_status" >> "$GITHUB_OUTPUT"
+          echo "governance_status=$governance_status" >> "$GITHUB_OUTPUT"
           if [ "$review_status" -ne 0 ] || [ "$orchestration_status" -ne 0 ] || [ "$governance_status" -ne 0 ]; then
             echo "One or more review/orchestration contract shards failed."
             exit 1
           fi
+      - name: Upload isolated quality contract shard diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-quality-contract-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/review-shard.log
+            ${{ runner.temp }}/orchestration-shard.log
+            ${{ runner.temp }}/governance-shard.log
+            ${{ runner.temp }}/dogruadres-test-diagnostics/${{ github.run_id }}-quality-contracts-*.jsonl
+            ${{ runner.temp }}/dogruadres-test-diagnostics/${{ github.run_id }}-quality-contracts-*.junit.xml
+          if-no-files-found: warn
+          retention-days: 7
       - name: PR Gate GitHub App webhook security and invalidation contracts
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/pr-gate-app/pr-gate-app.test.mjs
       # coverage-completeness uses the repository-pinned TypeScript compiler AST.
