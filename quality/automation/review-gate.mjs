@@ -2067,16 +2067,20 @@ export function buildQualityRequestComment(s, stage, previousRequest = null, ser
     const previousTaskRequestKey = previousActive?.commentId === existing?.id &&
       /^[a-f0-9]{64}$/.test(previousActive.taskRequestKey ?? '')
       ? previousActive.taskRequestKey : null
-    // A stage's task binding survives while the other stage owns the shared
-    // status comment. If the same report comment is edited later, keep its
-    // original taskRequestKey only when the immutable active receipt still
-    // proves that this in-place edit belongs to that exact task.
-    const taskRequestKey = existing && previousTaskRequestKey &&
-      taskBoundAuditReply(existing, s, auditStage)
-      ? previousTaskRequestKey
-      : existing && previousRequest?.stage === auditStage &&
-        taskBoundAuditReply(existing, s, auditStage)
-        ? previousRequest.requestKey : null
+    const taskBound = !!existing && taskBoundAuditReply(existing, s, auditStage)
+    // Prefer a newly published task only when the expected report was actually
+    // edited/created after that task's immutable publication timestamp. An
+    // unchanged old report keeps its previous task key while a new handoff is
+    // waiting; a later same-comment answer is rebound to the new exact request.
+    const currentTaskRequestKey = existing && previousRequest?.stage === auditStage &&
+      reportWasPublishedForTask(existing, previousRequest,
+        requestPublicationTimestamp(previousRequest))
+      ? previousRequest.requestKey : null
+    // A stage's old binding survives while the other stage owns the shared
+    // status comment. In that case the current task above is for the other
+    // stage, so retain the task key proved by this report's active receipt.
+    const taskRequestKey = currentTaskRequestKey ??
+      (taskBound && previousTaskRequestKey ? previousTaskRequestKey : null)
     const currentActive = existing
       ? compactAuditReceipt(existing, auditStage, taskRequestKey)
       : null
