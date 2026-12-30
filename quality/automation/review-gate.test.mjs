@@ -1461,6 +1461,16 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   const malformedReviewReplyIndex = malformedReview.comments.findIndex(comment =>
     comment.id === malformedReviewReply.id)
   malformedReview.comments[malformedReviewReplyIndex] = correctedReview
+  // The old immutable version is still active until the orchestrator writes
+  // the next status comment. A valid correction must not wait for that promotion.
+  const reviewLedgerBeforePromotion = parseQualityRequestComment(
+    malformedReview.comments[malformedReviewStatusIndex])
+  assert.equal(reviewLedgerBeforePromotion.activeReceipts.review?.version,
+    version(malformedReviewReply))
+  assert.equal(reviewLedgerBeforePromotion.auditReceipts.some(receipt =>
+    receipt.version === version(malformedReviewReply)), false)
+  assert.equal(reviewStateDiagnostics(malformedReview).valid, true,
+    'Review accepts an exact receipt_version while the prior version is still in activeReceipts')
   malformedReviewTask = parseQualityRequestComment(
     malformedReview.comments[malformedReviewStatusIndex])
   refreshQualityStatusRequest(malformedReview, 'review', malformedReviewTask)
@@ -1546,6 +1556,16 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   const malformedGapReplyIndex = malformedGap.comments.findIndex(comment =>
     comment.id === malformedGapReply.id)
   malformedGap.comments[malformedGapReplyIndex] = correctedGap
+  // The edited GAP version can arrive before the next status PATCH has moved
+  // its previous version from activeReceipts into the archived receipts array.
+  const gapLedgerBeforePromotion = parseQualityRequestComment(
+    malformedGap.comments[malformedGapStatusIndex])
+  assert.equal(gapLedgerBeforePromotion.activeReceipts.gap?.version,
+    version(malformedGapReply))
+  assert.equal(gapLedgerBeforePromotion.auditReceipts.some(receipt =>
+    receipt.version === version(malformedGapReply)), false)
+  assert.equal(gapStateDiagnostics(malformedGap).valid, true,
+    'GAP accepts an exact receipt_version while the prior version is still in activeReceipts')
   malformedGapTaskState = parseQualityRequestComment(
     malformedGap.comments[malformedGapStatusIndex])
   refreshQualityStatusRequest(malformedGap, 'gap', malformedGapTaskState)
