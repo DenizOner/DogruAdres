@@ -1728,9 +1728,14 @@ test('valid-schema reports with an incorrect request key after the active task a
   const gapSnapshot = good()
   const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1903)
   assert.equal(hasQualityRequest(gapSnapshot, 'gap', activeGapKey), true)
-  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904,
-    afterRequest(gapSnapshot, 'gap', activeGapKey))
-  gapSnapshot.comments.push(wrongGap)
+  const gapReportId = latestGapComment(gapSnapshot)?.id
+  const wrongGap = updateLatestGapComment(gapSnapshot, {
+    request_key:'e'.repeat(64)
+  }, afterRequest(gapSnapshot, 'gap', activeGapKey))
+  assert.equal(wrongGap.id, gapReportId,
+    'an incorrect request key is tested by editing the single live GAP report')
+  assert.equal(gapSnapshot.comments.filter(c =>
+    /^TASK-GAP-AUDIT-v\\d+\\b/.test(String(c.body ?? ''))).length, 1)
   const gapResult = currentGapReport(gapSnapshot)
   assert.equal(gapResult?.verdict, 'INVALID')
   assert.match(gapResult.reason, /request_key/)
@@ -2198,25 +2203,29 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   const s = good()
   s.prFiles = [{ filename: 'src/example.ts', status: 'modified', sha: 'd'.repeat(40) }]
   const expected = reviewDiffFingerprint(s)
-  const stale = reviewFor(s, { reviewFingerprint: '0'.repeat(64) }, 10, done)
-  // Preserve the original receipt in history; the corrected report must
-  // reconcile exact immutable versions, never a version overwritten in place.
-  s.comments.push(stale)
+  // The stale and corrected reports are two immutable versions of one live
+  // Review comment; the previous version is carried by the status ledger.
+  const stale = appendReview(s, { reviewFingerprint: '0'.repeat(64) }, done)
 
   const blockedState = reviewStateDiagnostics(s)
   assert.equal(blockedState.valid, false)
   assert.ok(blockedState.reasonCodes.includes('REVIEW_FINGERPRINT_MISMATCH'))
   assert.equal(blockedState.expectedFingerprint, expected)
-  assert.equal(blockedState.reports.find(r => r.commentId === 10).reportedFingerprint, '0'.repeat(64))
-  assert.equal(blockedState.reports.find(r => r.commentId === 10).fingerprintMatches, false)
+  assert.equal(blockedState.reports.find(r => r.commentId === stale.id).reportedFingerprint, '0'.repeat(64))
+  assert.equal(blockedState.reports.find(r => r.commentId === stale.id).fingerprintMatches, false)
   blocked(s, 'PR-READY-03')
 
-  const corrected = reviewFor(s, { reviewFingerprint: expected }, 11, late)
-  s.comments.push(corrected)
+  const corrected = appendReview(s, { reviewFingerprint: expected }, late)
+  assert.equal(corrected.id, stale.id)
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\\d+\\b/.test(String(c.body ?? ''))).length, 1)
   const acceptedState = reviewStateDiagnostics(s)
   assert.equal(acceptedState.valid, true)
   assert.deepEqual(acceptedState.reasonCodes, [])
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-READY-03'))
+  const ledger = parseQualityRequestComment(s.comments.find(parseQualityStatusComment))
+  assert.ok(ledger.auditReceipts.some(receipt =>
+    receipt.stage === 'review' && receipt.report?.reviewFingerprint === '0'.repeat(64)),
+    'the stale immutable report version remains in the status ledger after correction')
 })
 
 test('adverse GAP reports require later resolving GAP PASS; losing the exact resolution invalidates it', () => {
@@ -2318,11 +2327,11 @@ test('adverse reports require explicit exact-version reconciliation; edits inval
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
   blocked(s, 'PR-READY-08')
 
-  // Mutating the published report outside the status-ledger writer invalidates
-  // its exact immutable version, even when the comment ID remains the same.
+  // Removing the exact immutable versions from "resolves" invalidates the
+  // reconciliation. Merely adding an unrelated annotation would not.
   const tampered = {
     ...stableResolution,
-    body:stableResolution.body + '\n  New evidence',
+    body:stableResolution.body.replace(/^resolves:.*$/m, 'resolves: none'),
     updated_at:new Date(Date.parse(stableResolution.updated_at) + 1000).toISOString()
   }
   s.comments[s.comments.findIndex(c => c.id === stableResolution.id)] = tampered
