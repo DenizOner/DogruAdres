@@ -1222,9 +1222,15 @@ function auditTaskReply(stage, request, stageReports) {
     const isExistingReport = request.reportCommentId != null &&
       comment.id === request.reportCommentId && Number.isFinite(requestTime) &&
       Number.isFinite(publishedAt) && publishedAt > requestTime
+    // The shared status comment advances between stages. When Review is
+    // already complete and GAP becomes active, the Review task metadata is
+    // retained in activeReceipts; its original report is still the answer.
+    const isPersistedActiveReceipt = request.activeReceipt === true &&
+      request.reportCommentId === comment.id
     const isAfterHandoff = Number.isFinite(requestTime) &&
       Number.isFinite(publishedAt) && publishedAt > requestTime
-    return answerKey === request.requestKey || isExistingReport || isAfterHandoff
+    return answerKey === request.requestKey || isPersistedActiveReceipt ||
+      isExistingReport || isAfterHandoff
   })
 
   if (matching.length === 0)
@@ -1820,9 +1826,12 @@ export function currentReviewReport(s) {
     const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
     const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId &&
       Number.isFinite(requestTime) && Date.parse(timestamp(c)) > requestTime
+    const isPersistedActiveReceipt = request.activeReceipt === true &&
+      request.reportCommentId === c.id
     const isAfterHandoff = Number.isFinite(requestTime) &&
       Date.parse(timestamp(c)) > requestTime
-    return answerKey === request.requestKey || isExistingReport || isAfterHandoff
+    return answerKey === request.requestKey || isPersistedActiveReceipt ||
+      isExistingReport || isAfterHandoff
   })
   if (!matching.length) return null
   if (matching.length > 1) return {
@@ -1874,9 +1883,12 @@ export function currentGapReport(s) {
     const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
     const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId &&
       Number.isFinite(requestTime) && Date.parse(timestamp(c)) > requestTime
+    const isPersistedActiveReceipt = request.activeReceipt === true &&
+      request.reportCommentId === c.id
     const isAfterHandoff = Number.isFinite(requestTime) &&
       Date.parse(timestamp(c)) > requestTime
-    return answerKey === request.requestKey || isExistingReport || isAfterHandoff
+    return answerKey === request.requestKey || isPersistedActiveReceipt ||
+      isExistingReport || isAfterHandoff
   })
   if (!matching.length) return null
   if (matching.length > 1) return {

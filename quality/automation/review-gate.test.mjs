@@ -314,7 +314,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
   assert.equal(archivedReview.updatedAt, firstReview.updated_at)
   assert.deepEqual(archivedReview.author, {
     login:firstReview.user.login, type:firstReview.user.type,
-    id:firstReview.user.id, association:firstReview.author_association
+    id:firstReview.user.id ?? null, association:firstReview.author_association
   })
   assert.equal(afterReviewEdit.activeReceipts.gap.commentId, 902)
   assert.equal(afterReviewEdit.activeReceipts.gap.version, version(firstGap),
@@ -670,19 +670,76 @@ function sourceSnapshot() {
 }
 function ensureRequest(s, stage, id = stage === 'review' ? 201 : 202) {
   const key = qualityRequestKey(s, stage)
-  if (!hasQualityRequest(s, stage, key)) s.comments.push(requestComment(s, stage, id))
-  return key
+  const active = activeQualityRequest(s, stage)
+  if (active?.requestKey === key) return key
+
+  // Every stage task is published by editing the one status/timeline comment.
+  // Existing Review and GAP report comments keep their independent stable IDs.
+  let status = s.comments.find(comment => parseQualityStatusComment(comment))
+  if (status) {
+    const previous = parseQualityRequestComment(status)
+    const refreshed = refreshQualityStatusRequest(s, stage, previous)
+    if (refreshed.requestKey !== key)
+      throw Error('Fixture task key changed while refreshing the persistent status comment')
+    return refreshed.requestKey
+  }
+
+  // Promote a legacy request-only fixture in place instead of adding a second
+  // request comment. This branch exists only for historical test data.
+  const legacyRequest = s.comments.map(parseQualityRequestComment).find(Boolean)
+  if (legacyRequest) {
+    const refreshed = refreshQualityStatusRequest(s, stage, legacyRequest)
+    if (refreshed.requestKey !== key)
+      throw Error('Fixture task key changed while promoting the legacy request')
+    return refreshed.requestKey
+  }
+
+  // First task: create the single status comment with its embedded request.
+  const commentId = s.comments.some(comment => comment.id === id)
+    ? Math.max(0, ...s.comments.map(comment => comment.id).filter(Number.isSafeInteger)) + 1
+    : id
+  const updatedAt = new Date(Date.now() + 1000).toISOString()
+  const state = {
+    schema:'DA-PR-QUALITY-STATE-v1',
+    pr:s.pr, head:s.head, base:s.base,
+    phase:stage === 'review' ? 'WAITING_FOR_REVIEW' : 'WAITING_FOR_GAP',
+    updatedAt
+  }
+  const statusBody = buildQualityStatusComment(state, buildQualityRequestComment(s, stage))
+  status = {
+    id:commentId, body:statusBody,
+    created_at:updatedAt, updated_at:updatedAt,
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
+    author_association:'NONE'
+  }
+  s.comments.push(status)
+  const parsed = parseQualityRequestComment(status)
+  if (!parsed || parsed.requestKey !== key)
+    throw Error('Fixture failed to publish the first task in the single status comment')
+  return parsed.requestKey
 }
 function afterRequest(s, stage, requestKey) {
-  const task = s.comments.map(parseQualityRequestComment)
-    .find(meta => meta?.stage === stage && meta.requestKey === requestKey)
-  if (!task) throw Error('Expected task request fixture is missing')
-  // A reply is newer than the task and every prior comment, matching GitHub's
-  // immutable comment chronology. This also keeps corrected receipts ordered
-  // after a wrong-key response to the same task.
-  const priorTimes = s.comments.map(c => Date.parse(c.created_at ?? c.submitted_at ?? c.updated_at ?? 0))
+  const rows = s.comments.map(comment => ({
+    comment, meta:parseQualityRequestComment(comment)
+  }))
+  const task = rows.find(row =>
+    row.meta?.stage === stage && row.meta.requestKey === requestKey)
+  const persisted = rows.find(row =>
+    row.meta?.activeReceipts?.[stage]?.taskRequestKey === requestKey)
+  if (!task && !persisted)
+    throw Error('Expected task is missing from the status comment and its receipt ledger')
+
+  // A previously completed Review task remains in activeReceipts after the
+  // status comment is edited to publish GAP. Both timestamps are server-like
+  // lower bounds; the reply must be newer than every existing conversation item.
+  const taskAt = task
+    ? Date.parse(task.comment.updated_at ?? task.comment.created_at ?? task.meta.issuedAt)
+    : Date.parse(persisted.comment.updated_at ?? persisted.comment.created_at ?? persisted.meta.issuedAt)
+  const priorTimes = s.comments.map(comment =>
+    Date.parse(comment.created_at ?? comment.submitted_at ?? comment.updated_at ?? 0))
     .filter(Number.isFinite)
-  return new Date(Math.max(Date.parse(task.issuedAt) + 1000, ...priorTimes.map(value => value + 1000))).toISOString()
+  return new Date(Math.max(Date.now() + 1000, taskAt + 1000,
+    ...priorTimes.map(value => value + 1000))).toISOString()
 }
 function priorAuditReceiptVersions(s, stage) {
   if (!['review', 'gap'].includes(stage)) throw Error('Unknown audit receipt stage')
@@ -939,28 +996,32 @@ test('valid structured Review/GAP receipts do not mutate source feedback but rem
   assert.ok(!source.items.some(item => item.key === gapKey),
     'a valid GAP receipt must not become source feedback or invalidate its own request')
 
-  const reviewTask = s.comments.map(c => ({ comment:c, meta:parseQualityRequestComment(c) }))
-    .find(row => row.meta?.stage === 'review')
-  const gapTask = s.comments.map(c => ({ comment:c, meta:parseQualityRequestComment(c) }))
-    .find(row => row.meta?.stage === 'gap')
-  assert.ok(reviewTask, 'the immutable Review task request must remain discoverable')
-  assert.ok(gapTask, 'the immutable GAP task request must remain discoverable')
+  const statusComment = s.comments.find(comment => parseQualityStatusComment(comment))
+  const statusTask = statusComment ? parseQualityRequestComment(statusComment) : null
+  assert.ok(statusTask, 'the single persistent PR Quality status comment must remain discoverable')
+  assert.equal(statusTask.stage, 'gap', 'the current task marker is GAP after the handoff')
+  assert.equal(s.comments.filter(comment => parseQualityStatusComment(comment)).length, 1,
+    'Review-to-GAP handoff edits one status comment instead of adding a second task comment')
+  const reviewTask = statusTask.activeReceipts.review
+  const gapTask = statusTask.activeReceipts.gap
   const parsedReview = parseReviewV3(reviewComment)
   const parsedGap = parseGapReportV4(gapComment)
-  assert.equal(reviewTask.meta.feedbackVersion, source.feedbackVersion,
+  assert.ok(reviewTask, 'the Review task remains in the stage-specific immutable receipt ledger')
+  assert.ok(gapTask, 'the GAP task remains in the stage-specific immutable receipt ledger')
+  assert.equal(reviewTask.report.feedbackVersion, source.feedbackVersion,
     'Review task source-feedback fingerprint must equal the post-GAP source inventory')
   assert.equal(parsedReview.feedbackVersion, source.feedbackVersion,
     'Review receipt must remain bound to the unchanged source-feedback fingerprint')
-  assert.equal(reviewTask.meta.requestKey, qualityRequestKey(s, 'review'),
-    'adding a structured GAP receipt must not stale the existing Review request')
-  assert.equal(parsedReview.request_key, reviewTask.meta.requestKey,
-    'Review receipt must answer the exact immutable Review task')
+  assert.equal(reviewTask.taskRequestKey, qualityRequestKey(s, 'review'),
+    'adding a structured GAP receipt must not stale the persisted Review task')
+  assert.equal(parsedReview.request_key, reviewTask.taskRequestKey,
+    'Review receipt must answer the exact persisted Review task')
   assert.equal(parsedGap.feedbackVersion, gapFeedbackVersion(s),
     'GAP receipt must bind the source-feedback fingerprint without including its own receipt')
-  assert.equal(gapTask.meta.requestKey, qualityRequestKey(s, 'gap'),
+  assert.equal(gapTask.taskRequestKey, qualityRequestKey(s, 'gap'),
     'GAP task key must remain stable after its structured report is posted')
-  assert.equal(parsedGap.request_key, gapTask.meta.requestKey,
-    'GAP receipt must answer the exact immutable GAP task')
+  assert.equal(parsedGap.request_key, gapTask.taskRequestKey,
+    'GAP receipt must answer the exact persisted GAP task')
 
   const aggregate = feedbackInventory(s)
   const reviewAudit = aggregate.items.find(item => item.key === reviewKey)
@@ -1111,7 +1172,7 @@ test('direct REVIEW PASS to GAP handoff preserves the live Review receipt withou
   // This is the actual fast path: do not call buildQualityRequestComment for
   // Review again after its report arrives; the same run immediately requests GAP.
   const gapTask = buildQualityRequestComment(s, 'gap', reviewRequest)
-  assert.ok(gapTask.startsWith('@codex\\n'))
+  assert.ok(gapTask.startsWith('@codex\n'))
   const candidateTime = new Date(Date.now() + 1000).toISOString()
   const candidateState = { ...state, phase:'WAITING_FOR_GAP', updatedAt:candidateTime }
   const candidateStatus = { ...reviewStatus,
@@ -1708,8 +1769,9 @@ test('feedback and GAP fingerprints evaluate without recursive inventory calls',
 test('GAP v2 bindings: feedback or CI change invalidates, posting GAP does not', () => {
   const s0 = snapshot()
   const fv0 = gapFeedbackVersion(s0), ci0 = ciEvidenceFingerprint(s0.ci)
-  // Posting the GAP report itself must not change its own feedbackVersion.
-  assert.equal(gapFeedbackVersion({ ...s0, comments: [...s0.comments, gap()] }), fv0)
+  // A report-shaped comment without a published GAP task is ordinary source
+  // feedback. It cannot authenticate itself by merely resembling an audit report.
+  assert.notEqual(gapFeedbackVersion({ ...s0, comments: [...s0.comments, gap()] }), fv0)
   // New ordinary feedback changes feedbackVersion.
   const withComment = { ...s0, comments: [...s0.comments, comment('New finding', 31, late)] }
   assert.notEqual(gapFeedbackVersion(withComment), fv0)
