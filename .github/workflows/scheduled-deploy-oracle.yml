@@ -18,7 +18,7 @@ jobs:
   dispatch-deploy:
     name: Dispatch Deploy to Oracle
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 55
     if: >-
       github.ref == 'refs/heads/main' &&
       (
@@ -33,12 +33,20 @@ jobs:
         )
       )
     steps:
-      - name: Dispatch the production deployment workflow
+      - name: Dispatch and verify the production deployment
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
+
+          # A unique run title lets this parent wait for its own child deployment,
+          # even when another manual or scheduled deployment is dispatched nearby.
+          DISPATCH_ID="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          DEPLOY_RUN_TITLE="Deploy to Oracle [${DISPATCH_ID}]"
+          export DEPLOY_RUN_TITLE
+
           gh api \
             --method POST \
             -H "Accept: application/vnd.github+json" \
@@ -46,13 +54,64 @@ jobs:
             "repos/${GH_REPOSITORY}/actions/workflows/deploy-oracle.yml/dispatches" \
             -f ref=main \
             -f "inputs[force_deploy]=false" \
-            -f "inputs[scheduled_run]=true"
+            -f "inputs[scheduled_run]=true" \
+            -f "inputs[dispatch_id]=${DISPATCH_ID}"
 
+          RUNS_ENDPOINT="repos/${GH_REPOSITORY}/actions/workflows/deploy-oracle.yml/runs?branch=main&per_page=100"
+          DEADLINE=$((SECONDS + 50 * 60))
+          DEPLOYMENT_RUN_ID=""
+          DEPLOYMENT_STATUS=""
+          DEPLOYMENT_CONCLUSION=""
+          DEPLOYMENT_URL=""
+
+          echo "Dispatched ${DEPLOY_RUN_TITLE}; waiting for the actual deployment result."
+
+          while (( SECONDS < DEADLINE )); do
+            if ! RUN_DATA="$(gh api "${RUNS_ENDPOINT}" --jq '
+              .workflow_runs[]
+              | select(
+                  .path == ".github/workflows/deploy-oracle.yml"
+                  and .event == "workflow_dispatch"
+                  and .display_title == env.DEPLOY_RUN_TITLE
+                )
+              | [.id, .status, (.conclusion // ""), .html_url]
+              | @tsv
+            ' 2>/dev/null)"; then
+              echo "::warning::Could not read the deployment run list; will retry."
+              RUN_DATA=""
+            fi
+
+            RUN_DATA="$(printf '%s\n' "${RUN_DATA}" | head -n 1)"
+            if [[ -n "${RUN_DATA}" ]]; then
+              IFS=$'\t' read -r DEPLOYMENT_RUN_ID DEPLOYMENT_STATUS DEPLOYMENT_CONCLUSION DEPLOYMENT_URL <<< "${RUN_DATA}"
+
+              if [[ "${DEPLOYMENT_STATUS}" == "completed" ]]; then
+                {
+                  echo "## Scheduled Oracle deployment"
+                  echo
+                  echo "- Dispatch ID: `${DISPATCH_ID}`"
+                  echo "- Deployment run: [#${DEPLOYMENT_RUN_ID}](${DEPLOYMENT_URL})"
+                  echo "- Result: `${DEPLOYMENT_CONCLUSION}`"
+                } >> "$GITHUB_STEP_SUMMARY"
+
+                if [[ "${DEPLOYMENT_CONCLUSION}" == "success" ]]; then
+                  echo "PASS: ${DEPLOY_RUN_TITLE} completed successfully."
+                  exit 0
+                fi
+
+                echo "::error::Deploy to Oracle completed with conclusion '${DEPLOYMENT_CONCLUSION}': ${DEPLOYMENT_URL}"
+                exit 1
+              fi
+            fi
+
+            sleep 10
+          done
+
+          echo "::error::Timed out waiting for ${DEPLOY_RUN_TITLE} to complete."
           {
             echo "## Scheduled Oracle deployment"
             echo
-            echo "A separate Deploy to Oracle workflow run was dispatched for main."
-            echo
-            echo "- Scheduled time: 23:59 Europe/Istanbul"
-            echo "- Force deploy: false (unchanged SHA is safely skipped)"
+            echo "- Dispatch ID: `${DISPATCH_ID}`"
+            echo "- Result: timed out waiting for the Deploy to Oracle workflow."
           } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
