@@ -412,6 +412,13 @@ export function feedbackSourceInventory(s) {
   for (const [kind, records] of [['conversation', s.comments], ['inline', s.inline], ['submitted', s.submitted]]) {
     for (const c of records) {
       const body = String(c?.body ?? '')
+      // An audit-shaped record without a stable GitHub comment ID cannot answer
+      // a task and cannot be versioned as source feedback. Keep it visible to
+      // Review/GAP diagnostics (which fail closed on its invalid receipt), but
+      // do not let an incomplete API snapshot crash request-key calculation.
+      const idlessAuditCandidate = (!Number.isSafeInteger(c?.id) || c.id < 1) &&
+        (reportLike(c) || gapLike(c))
+      if (idlessAuditCandidate) continue
       const commandOnly = /^\s*@codex\s+(?:review|security review)\s*$/i.test(body)
       // A structured reply tied to a real published task is audit traffic,
       // even when malformed. Its parser result remains INVALID; it must not

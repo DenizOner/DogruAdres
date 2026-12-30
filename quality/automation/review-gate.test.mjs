@@ -1216,6 +1216,8 @@ test('first quality handoff and id-less audit candidates fail closed with empty 
   })
   assert.equal(currentReviewReport(s), null,
     'a comment without a GitHub ID and without a post-task timestamp is not a bound Review reply')
+  assert.equal(reviewStateDiagnostics(s).valid, false,
+    'an id-less audit-shaped record remains visible as invalid evidence and cannot satisfy the Review gate')
 })
 
 const analyzed = s => ({ ...input, ...analysisContext(s) })
