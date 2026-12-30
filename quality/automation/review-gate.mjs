@@ -297,7 +297,11 @@ export function taskBoundAuditReply(c, s, expectedStage = null) {
     const requestTime = requestPublicationTimestamp(meta)
     // Transitional request-only comments have their own immutable created_at.
     // A legacy shared status comment without a persisted stamp fails closed.
-    const legacyRequestTime = parseQualityStatusComment(requestComment)
+    const requestBodyLines = String(requestComment.body ?? '').split(/\r?\n/)
+    const sharedStatusEnvelope =
+      requestBodyLines[0] === QUALITY_STATUS_MARKER ||
+      requestComment.body.includes('## Automated quality handoff —')
+    const legacyRequestTime = sharedStatusEnvelope
       ? NaN
       : Date.parse(createdTimestamp(requestComment))
     const publishedAt = Number.isFinite(requestTime) ? requestTime : legacyRequestTime

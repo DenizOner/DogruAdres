@@ -186,6 +186,19 @@ test('quality task publication timestamp is validated and legacy shared-status t
   const reply = review({}, 807, new Date(Date.parse(legacy.created_at) + 1000).toISOString())
   assert.equal(taskBoundAuditReply(reply, { ...s, comments:[legacyStatus] }, 'review'), false,
     'a mutable legacy shared status comment cannot substitute updated_at for its first publication time')
+
+  // If the machine-readable status line is malformed, the intact status
+  // envelope/handoff still identifies this as a shared comment. It must not
+  // fall back to the older created_at as though it were a standalone request.
+  const malformedSharedStatus = {
+    ...legacyStatus,
+    body:legacyStatus.body.replace('WAITING_FOR_REVIEW', 'UNKNOWN_PHASE')
+  }
+  assert.equal(parseQualityStatusComment(malformedSharedStatus), null)
+  assert.equal(taskBoundAuditReply(reply, {
+    ...s, comments:[malformedSharedStatus]
+  }, 'review'), false,
+  'a malformed shared status envelope remains fail-closed without a persisted publication timestamp')
 })
 
 test('Codecov quota and missing reports are advisory, but a real deficient patch report is actionable', t => {
