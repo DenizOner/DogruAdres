@@ -1472,7 +1472,7 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'REVIEW-PROVENANCE-v3', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + staleRequestKey, 'verdict: PASS'
-  ].join('\n'), 1101, late))
+  ].join('\n'), 1101, afterRequest(staleTask, 'review', staleRequestKey)))
   assert.equal(feedbackSourceInventory(staleTask).feedbackVersion, staleFeedbackVersion,
     'a response to an authentic older HEAD task remains audit metadata after HEAD advances')
   assert.equal(currentReviewReport(staleTask), null,
