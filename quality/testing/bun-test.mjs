@@ -41,11 +41,16 @@ export function resolveTestLocation({
         const parsed = new URL(match[1]);
         decodeURIComponent(parsed.pathname);
         return { testFile: resolve(fileURLToPath(parsed)), line: Number(match[2]) };
-      } catch { /* continue to plain-path discovery */ }
+      } catch {
+        // Recover the undecoded local path from the file URL itself. This is
+        // deterministic even when Bun rejects/normalizes malformed escapes.
+        const rawPath = match[1].replace(/^file:\/\/\//i, '/');
+        return { testFile: resolve(rawPath), line: Number(match[2]) };
+      }
     }
-    // Do not start inside a file:// URL's "file:" prefix: its final "e:"
-    // otherwise looks like a Windows drive-relative path.
-    const plain = line.match(/(?<![A-Za-z0-9_:])((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
+    // Stack frames may contain a plain absolute/drive path after whitespace
+    // or "(". Requiring that boundary prevents matching the "e:" in "file:".
+    const plain = line.match(/(?:^|[\\s(])((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (plain) return { testFile: resolve(plain[1]), line: Number(plain[2]) };
   }
   return { testFile: importerPath, line: null };
