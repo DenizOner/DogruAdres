@@ -115,6 +115,74 @@ describe("workflow token resolution", () => {
   })
 })
 
+describe("workflow shell dispatcher evidence", () => {
+  it("resolves run_suite paths and verifies API unit coverage in an external shell dispatcher", () => {
+    const root = mkdtempSync(join(tmpdir(), "coverage-shell-dispatcher-"))
+    try {
+      const adminSuite = "apps/admin/src/routes/example/__tests__/example.unit.spec.tsx"
+      const storefrontSuite = "apps/storefront/src/components/example/example.unit.test.mjs"
+      for (const path of [adminSuite, storefrontSuite]) {
+        const full = join(root, path)
+        mkdirSync(dirname(full), { recursive: true })
+        writeFileSync(full, "test('fixture', () => {})\n")
+      }
+      mkdirSync(join(root, "packages/api"), { recursive: true })
+      writeFileSync(join(root, "packages/api/jest.config.js"), [
+        'if (process.env.TEST_TYPE === "integration:http") {}',
+        'else if (process.env.TEST_TYPE === "unit") {',
+        '  module.exports.testMatch = ["**/src/**/__tests__/**/*.unit.spec.[jt]s"]',
+        '}',
+      ].join("\n"))
+      mkdirSync(join(root, ".github/workflows"), { recursive: true })
+      mkdirSync(join(root, "quality/ci"), { recursive: true })
+      const workflow = [
+        "jobs:",
+        "  static-test-shards:",
+        "    steps:",
+        "      - name: Run isolated shard",
+        "        run: bash quality/ci/run-foundation-static-shard.sh",
+      ].join("\n")
+      const script = [
+        "#!/usr/bin/env bash",
+        'case "$FOUNDATION_SHARD" in',
+        "  admin)",
+        '    cd "$ROOT/apps/admin"',
+        "    run_suite admin node runner.mjs -- bun test src/routes/example/__tests__/example.unit.spec.tsx",
+        "    ;;",
+        "  storefront)",
+        '    cd "$ROOT/apps/storefront"',
+        "    run_suite storefront node runner.mjs -- node --test src/components/example/example.unit.test.mjs",
+        "    ;;",
+        "  api-unit-1|api-unit-2)",
+        '    cd "$ROOT/packages/api"',
+        "    export TEST_TYPE=unit",
+        '    shard="${FOUNDATION_SHARD##*-}"',
+        '    run_suite api-jest node runner.mjs -- bun run jest --runInBand --shard="${shard}/2" --coverage --collectCoverageFrom=\'src/**/*.{ts,tsx}\' --collectCoverageFrom=\'!src/**/__tests__/**\' --collectCoverageFrom=\'medusa-config.ts\'',
+        "    ;;",
+        "esac",
+      ].join("\n")
+      writeFileSync(join(root, ".github/workflows/identity-organization-foundation.yml"), workflow)
+      writeFileSync(join(root, "quality/ci/run-foundation-static-shard.sh"), script)
+
+      const executed = collectExecutedPaths(root)
+      assert.ok(executed.has(adminSuite), "admin suite must resolve under apps/admin")
+      assert.ok(executed.has(storefrontSuite), "storefront suite must resolve under apps/storefront")
+      assert.equal(hasFullApiUnitCoverageStep(root), true,
+        "the shell dispatcher must retain the complete two-shard API Jest denominator")
+      assert.deepEqual(findOrphans(root).orphans, [])
+
+      writeFileSync(
+        join(root, "quality/ci/run-foundation-static-shard.sh"),
+        script.replace('--shard="${shard}/2"', "--shard=1/2"),
+      )
+      assert.equal(hasFullApiUnitCoverageStep(root), false,
+        "an invalid dynamic selector must not earn full API coverage credit")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("workflow glob inventory evidence", () => {
   it("expands shell globs only to real inventoried suites that match", () => {
     const root = mkdtempSync(join(tmpdir(), "coverage-workflow-glob-"))
@@ -270,7 +338,7 @@ describe("full API Jest unit-glob execution contract", () => {
 
       // Missing, duplicate and inconsistent shard definitions fail closed.
       writeFileSync(join(root, workflow), completeShards.replace(
-        "          node runner.mjs -- bun run jest --runInBand --shard=2/2 --coverage\n", ""))
+        "          node runner.mjs -- bun run jest --runInBand --shard=2/2 --coverage", ""))
       assert.equal(hasFullApiUnitCoverageStep(root), false)
       writeFileSync(join(root, workflow), completeShards.replace(
         "--shard=2/2", "--shard=1/2"))
