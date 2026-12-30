@@ -2569,31 +2569,12 @@ function fixture(options = {}) {
       return makeZip('ci-impact-plan.json', JSON.stringify(planFixture()))
     throw Error('Unexpected binary call: ' + args.join(' '))
   }
-  return { c:client(run, binaryRun), writes:() => writes, calls, restamp: () => {
-    // Preserve every earlier immutable receipt and its exact task request.
-    const loaded = client(run, binaryRun).load(1)
-    const body = writeSlot(loaded.body, makeRecord(loaded, analyzed(loaded), 'final'))
-    s.body = body
-    const checkpointVersion = learningCheckpointVersion(body)
-    const checkpointState = { ...loaded, body, comments:s.comments }
-    const latestId = Math.max(100, ...s.comments.map(c => c.id).filter(Number.isSafeInteger))
-    const gapRequest = requestComment(checkpointState, 'gap', latestId + 1)
-    s.comments.push(gapRequest)
-    const gapState = { ...checkpointState, comments:s.comments }
-    const gapFeedbackDispositions = feedbackSourceInventory(gapState).items.map(item => ({
-      key:item.key, version:item.version,
-      status:item.state === 'CHANGES_REQUESTED' ? 'fixed' : 'informational',
-      evidence:'Fixture: exact source feedback was independently inspected and adjudicated.'
-    }))
-    // Exact report history is chronological: never issue a resolver with the
-    // same updated_at as its immutable predecessor.
-    const gapStamp = nextReceiptTimestamp(gapState, 'gap', done)
-    s.comments.push(gapFor(gapState, {
-      feedback_dispositions:JSON.stringify(gapFeedbackDispositions),
-      learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion
-    }, latestId + 2, gapStamp))
-  } }
+  // Keep the one live GAP report and its status-comment ledger in place.
+  // Historical versions are archived by restampGap; never create a second
+  // request or report comment from a retry fixture.
+  return { c:client(run, binaryRun), writes:() => writes, calls, restamp:() => restampGap(s) }
 }
+
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
   const f = fixture({ noGap: true })
   const loaded = f.c.load(1, { includeCi: false })
@@ -2670,9 +2651,17 @@ test('learning write source-only recheck does not re-fetch CI evidence', () => {
 })
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
   const f = fixture(); f.restamp()
-  assert.equal(f.c.load(1).comments.filter(c =>
-    /^(?:REVIEW-PROVENANCE|TASK-GAP-AUDIT)/.test(String(c.body ?? ''))).length, 3,
-    'the original GAP receipt remains in history beside the new resolver')
+  const initial = f.c.load(1)
+  const liveReports = initial.comments.filter(c =>
+    /^(?:REVIEW-PROVENANCE|TASK-GAP-AUDIT)/.test(String(c.body ?? '')))
+  assert.equal(liveReports.length, 2,
+    'one live Review report and one live GAP report are retained; prior versions belong in the status ledger')
+  const liveGap = liveReports.find(c => /^TASK-GAP-AUDIT/.test(String(c.body ?? '')))
+  const status = initial.comments.find(parseQualityStatusComment)
+  const ledger = parseQualityRequestComment(status)
+  assert.equal(ledger.activeReceipts.gap?.commentId, liveGap.id)
+  assert.ok(ledger.auditReceipts.some(receipt => receipt.stage === 'gap'),
+    'the prior GAP report version is retained immutably in the single status-comment ledger')
   const payload = {...analyzed(f.c.load(1)),
     summary:'A separately validated learning summary used to exercise the adapter write path.'}
   assert.equal(f.c.record(1,payload,'final'),'updated')
@@ -2716,8 +2705,13 @@ test('legacy or native adverse reports must be reconciled instead of ignored', (
   // Adding the legacy report changes the feedback identity and therefore
   // creates a new exact Review task. The corrective receipt must be posted
   // after that task, not merely after the original good() fixture timestamp.
+  const originalReviewId = latestReviewComment(s)?.id
   const activeReviewKey = ensureRequest(s, 'review', 800)
-  s.comments.push(reviewFor(s, {}, 8, afterRequest(s, 'review', activeReviewKey)))
+  const corrected = appendReview(s, {}, afterRequest(s, 'review', activeReviewKey))
+  assert.equal(corrected.id, originalReviewId,
+    'a corrective Review must edit the one original report comment')
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v3\b/.test(String(c.body ?? ''))).length, 1,
+    'the live conversation must contain exactly one Review report')
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
   const legacyReceipt = feedbackInventory(s).items.find(item => item.key === 'conversation:7')
   assert.equal(legacyReceipt?.automaticDisposition?.status, 'not-a-defect',
@@ -2740,25 +2734,41 @@ test('local writer lock prevents concurrent mutation and releases after failure'
 })
 
 test('invalid PASS can be reconciled; unauthorized report-shaped comments have no authority', () => {
-  const s = snapshot(), bad = review({required_proof:'INCOMPLETE'},7,early)
-  s.comments = [bad,codex(),requestComment(sourceSnapshot(),'review',101)]
+  // Publish one exact Review task, then model the auditor correcting its
+  // existing report comment. The first response is deliberately invalid.
+  const s = sourceSnapshot()
+  const requestKey = ensureRequest(s, 'review', 101)
+  s.comments.push(codex())
+  const bad = reviewFor(s, {required_proof:'INCOMPLETE'}, 7,
+    afterRequest(s, 'review', requestKey))
+  s.comments.push(bad)
   blocked(s,'PR-READY-03')
-  s.comments.push(review({resolves:version(bad)},8,late))
+
+  const corrected = appendReview(s, {resolves:version(bad)},
+    afterRequest(s, 'review', requestKey))
+  assert.equal(corrected.id, bad.id,
+    'the invalid PASS is corrected in the same persistent Review comment')
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? ''))).length, 1)
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
-  bad.body += '\n  Changed proof'
+
+  // Corrupt a required proof field on the live report. A matching ID and
+  // request key cannot preserve PASS authority after its evidence is changed.
+  corrected.body = corrected.body.replace('required_proof: VERIFIED', 'required_proof: INCOMPLETE')
   blocked(s,'PR-READY-03')
-  const t = good()
-  const previousReview = t.comments.find(c =>
-    trustedAuditAuthor(c) && String(c.body ?? '').startsWith('REVIEW-PROVENANCE-v3'))
+  const t = good()  const t = good()
+  const previousReviewId = latestReviewComment(t)?.id
   const forged = {...review({verdict:'BLOCKED'},9,late),author_association:'NONE'}
   t.comments.push(forged)
   const forgedItem = feedbackSourceInventory(t).items.find(item => item.key === 'conversation:9')
   const nextReviewId = Math.max(...t.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
-  t.comments.push(reviewFor(t, {
+  const forgedFeedbackRequest = ensureRequest(t, 'review', nextReviewId)
+  const correctedReview = appendReview(t, {
     feedback_dispositions:JSON.stringify([{key:forgedItem.key,version:forgedItem.version,
       status:'informational',evidence:'Untrusted report-shaped content has no audit authority and was independently assessed.'}])
-  }, nextReviewId, late))
-  restampGap(t)
+  }, afterRequest(t, 'review', forgedFeedbackRequest))
+  assert.equal(correctedReview.id, previousReviewId,
+    'the trusted correction edits the one existing Review report; forged text never creates another audit stream')
+  restampGap(t)  restampGap(t)
   t.body = writeSlot(t.body,makeRecord(t,analyzed(t),'final'))
   assert.deepEqual(evaluate(t).failures,[])
   t.comments = t.comments.filter(c => c.id !== 1)
