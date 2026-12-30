@@ -2785,15 +2785,13 @@ function fixture(options = {}) {
     if (path.endsWith('/pulls/1')) return {merge_commit_sha:'e'.repeat(40)}
     if (path.includes('/actions/artifacts?name=')) return {artifacts:[{id:77,name:'ci-impact-plan-'+'e'.repeat(40),expired:false}]}
     if (path.includes('/check-runs?')) {
-      // The mock must mirror the full union of planner, live branch-ruleset and
-      // coverage-evidence contexts, not just the planner producer list.
-      const expectedChecks = [...new Map([
-        ...REQUIRED_CHECKS,
-        ...RULESET_REQUIRED_CHECKS,
-        // CLI snapshots need individual post-Ready producer check-runs as well
-        // as the aggregate ruleset context. Keep their publisher explicit.
-        ...B22_PRODUCER_CONTEXTS.map(context => ({ context, integrationId:15368 }))
-      ].map(r => [r.context, r])).values()]
+      // Generate the same exact check-run inventory used by ciFixture().
+      // Keeping this as a single source of truth preserves check identity,
+      // provider, ordering and coverage/advisory entries in CLI snapshots.
+      const expectedChecks = ciFixture().checks.map(check => ({
+        context:check.name,
+        integrationId:check.app
+      }))
       return [{total_count:options.badTotal?expectedChecks.length+1:expectedChecks.length,
         check_runs:expectedChecks.map((r,i)=>({id:100+i,
           app:{id:r.context==='codecov/patch'?254:15368,slug:r.context==='codecov/patch'?'codecov':'github-actions'},
