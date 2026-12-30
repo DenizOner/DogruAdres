@@ -16,7 +16,7 @@ const request = (stage, requestKey, pr = 955, requestHead = head) => ({
   stage, requestKey, pr, head: requestHead, base
 })
 const baseInput = () => ({
-  pr:955, head, base, closed:false, draft:false, ciSettled:true, ciFailed:false,
+  pr:955, head, base, closed:false, draft:false, ciSettled:true, ciReadyForTransition:true, ciFailed:false,
   ciFailures:[], prerequisiteFailures:[], finalFailures:[], requests:[],
   reviewPass:false, reviewRequestKey:reviewKey, reviewReport:null,
   learningValid:false, gapPass:false, gapRequestKey:gapKey, gapReport:null
@@ -33,6 +33,7 @@ test('first commit waits for exact-HEAD CI before it requests a reviewer', (t) =
 
   const input = baseInput()
   input.ciSettled = false
+  input.ciReadyForTransition = false
   assert.equal(deriveQualityPlan(input).action, 'WAIT')
   assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
   input.ciFailed = true
@@ -142,21 +143,34 @@ test('GAP findings or invalid receipts pause until code/feedback changes', (t) =
   assert.equal(deriveQualityPlan(input).phase, 'GAP_REPORT_INVALID')
 })
 
-test('a draft PR becomes Ready immediately after source prerequisites and exact-HEAD CI pass', (t) => {
+test('Ready starts B22 producers; independent Review waits for their exact-HEAD success', (t) => {
   reportTestContext(t, {
     initialState:{ suite:'pr-quality-orchestrator', evaluator:'pure deterministic state machine' },
-    inputData:{ scenario:'Ready is set before independent Review and does not enable auto-merge' },
+    inputData:{ scenario:'Draft may become Ready on pre-Ready CI, but Review must wait for the post-Ready Chrome/ClamAV producers' },
     intermediateGateResults:[],
-    expected:{ firstAction:'MARK_READY_FOR_REVIEW', nextAction:'REQUEST_REVIEW', autoMerge:'NOT_ENABLED' },
+    expected:{ firstAction:'MARK_READY_FOR_REVIEW', afterReadyAction:'WAIT', nextAction:'REQUEST_REVIEW', autoMerge:'NOT_ENABLED' },
     actual:{ status:'RUNNING' }
   })
   const input = baseInput()
   input.draft = true
+  input.ciSettled = false
+  input.ciReadyForTransition = false
+  assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI',
+    'a Draft cannot be exposed before all pre-Ready checks pass')
+  input.ciReadyForTransition = true
   const ready = deriveQualityPlan(input)
   assert.equal(ready.action, 'MARK_READY_FOR_REVIEW')
   assert.equal(ready.phase, 'READY_FOR_REVIEW')
-  assert.match(ready.detail, /independent PR Review/)
+  assert.match(ready.detail, /B22 producers/)
+
+  // GitHub's ready_for_review event starts the producer jobs. The prior Draft
+  // aggregate success is not valid full-CI evidence while those jobs run.
   input.draft = false
+  const waiting = deriveQualityPlan(input)
+  assert.equal(waiting.action, 'WAIT')
+  assert.equal(waiting.phase, 'WAITING_FOR_CI')
+
+  input.ciSettled = true
   const review = deriveQualityPlan(input)
   assert.equal(review.action, 'REQUEST_REVIEW')
   assert.equal(review.phase, 'REVIEW_REQUESTED')
@@ -557,15 +571,18 @@ test('full event lifecycle simulation is idempotent and has no autonomous retry 
   const input = baseInput()
   input.draft = true
   input.ciSettled = false
+  input.ciReadyForTransition = false
   assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
-  input.ciSettled = true
+  input.ciReadyForTransition = true
 
-  // Once exact-HEAD CI is green, the real workflow makes the draft PR Ready
-  // before the independent Review task is requested.
+  // Source-ready CI exposes the Draft as Ready, which starts the B22 producer
+  // jobs. The independent Review handoff waits for their exact-HEAD success.
   let plan = deriveQualityPlan(input)
   assert.equal(plan.action, 'MARK_READY_FOR_REVIEW')
   assert.equal(plan.phase, 'READY_FOR_REVIEW')
   input.draft = false // Reflect the successful GitHub ready_for_review update.
+  assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
+  input.ciSettled = true
   plan = deriveQualityPlan(input)
   assert.equal(plan.action, 'REQUEST_REVIEW')
   assert.equal(plan.attempt, 1)
@@ -600,6 +617,10 @@ test('full event lifecycle simulation is idempotent and has no autonomous retry 
 
   // A new commit invalidates old receipts and starts one new identity cycle.
   input.head = 'e'.repeat(40)
+  input.ciSettled = false
+  assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI',
+    'a new HEAD invalidates all prior CI evidence before a new Review task')
+  input.ciSettled = true
   input.reviewPass = false
   input.reviewReport = null
   input.learningValid = false
