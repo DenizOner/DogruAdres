@@ -124,7 +124,8 @@ export function planQualityCheckRun(phase, latest) {
 
 /**
  * The status graph is intentionally monotonic for one exact PR/HEAD/feedback
- * identity: CI -> Review -> learning -> GAP -> Ready. A report with findings
+ * identity: source prerequisites and CI -> Ready -> independent Review ->
+ * learning -> independent GAP -> final gates/auto-merge. A report with findings
  * pauses on that identity; a new HEAD or feedback version creates a new key.
  * An already-published request is never republished, so duplicate GitHub events
  * cannot create an agent loop or comment storm.
@@ -220,9 +221,6 @@ export function deriveQualityPlan(input) {
     ...base, action: 'BLOCKED', phase: 'BLOCKED', blockers: finalBlockers,
     detail: 'Independent Review and GAP passed, but one or more final readiness or feedback-disposition conditions remain unsatisfied.'
   }
-
-  if (input.draft) return { ...base, action:'MARK_READY', phase:'READY',
-    detail:'All quality gates passed. Restore Ready status before enabling per-PR squash auto-merge.' }
 
   return { ...base, action: 'COMPLETE', phase: 'COMPLETE',
     detail: 'The current HEAD/base has passed the complete automated PR quality process. GitHub per-PR squash auto-merge is enabled; GitHub will perform the final merge only after every required protection condition passes.' }

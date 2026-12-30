@@ -205,26 +205,6 @@ test('final readiness failures remain blocking even when both independent audits
   assert.deepEqual(plan.blockers, ['PR-READY-01'])
 })
 
-test('draft status is operational; it does not prevent Review or GAP from starting', (t) => {
-  reportTestContext(t, {
-    initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
-    inputData: { scenario: "draft status is operational; it does not prevent Review or GAP from starting", fixture: 'synthetic baseInput() and test-local mutations' },
-    intermediateGateResults: [],
-    expected: { assertionOutcome: 'PASS' },
-    actual: { status: 'RUNNING' }
-  })
-
-  const input = baseInput()
-  input.draft = true
-  assert.equal(input.draft, true)
-  assert.equal(deriveQualityPlan(input).action, 'MARK_READY_FOR_REVIEW')
-  input.draft = false
-  assert.equal(deriveQualityPlan(input).action, 'REQUEST_REVIEW')
-  input.reviewPass = true
-  input.learningValid = true
-  assert.equal(deriveQualityPlan(input).action, 'REQUEST_GAP')
-})
-
 test('source readiness blockers stop all audit requests', (t) => {
   reportTestContext(t, {
     initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
