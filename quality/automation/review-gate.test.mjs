@@ -408,6 +408,41 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     item.key === 'conversation:902'), false,
     'a cross-stage GAP edit must not leak into source feedback or invalidate its request')
 
+  const malformedCrossStageReview = structuredClone(s)
+  const wrongKeyReview = reviewFor(malformedCrossStageReview, {
+    verdict:'CHANGES REQUIRED',
+    findings:'The receipt is still the same Review task reply.',
+    request_key:'f'.repeat(64)
+  }, 901, afterRequest(malformedCrossStageReview, 'review', reviewTask.requestKey))
+  const wrongKeyReviewIndex = malformedCrossStageReview.comments.findIndex(comment => comment.id === 901)
+  malformedCrossStageReview.comments[wrongKeyReviewIndex] = wrongKeyReview
+  const malformedCrossStageStatus = refreshQualityStatusRequest(
+    malformedCrossStageReview, 'gap', gapStatus)
+  assert.equal(malformedCrossStageStatus.activeReceipts.review.taskRequestKey, reviewTask.requestKey,
+    'a malformed same-comment replacement must retain its originating task identity')
+  assert.equal(taskBoundAuditReply(wrongKeyReview, malformedCrossStageReview, 'review'), true,
+    'a wrong-key in-place edit remains task-bound INVALID evidence, not new source feedback')
+  assert.equal(feedbackSourceInventory(malformedCrossStageReview).items.some(item =>
+    item.key === 'conversation:901'), false)
+
+  const changedAuthorCrossStageReview = structuredClone(s)
+  const changedAuthorReview = reviewFor(changedAuthorCrossStageReview, {
+    verdict:'CHANGES REQUIRED',
+    findings:'A different trusted actor cannot inherit the original report comment task binding.'
+  }, 901, afterRequest(changedAuthorCrossStageReview, 'review', reviewTask.requestKey))
+  changedAuthorReview.user = { login:'different-maintainer', type:'User', id:456789 }
+  changedAuthorReview.author_association = 'MEMBER'
+  const changedAuthorIndex = changedAuthorCrossStageReview.comments.findIndex(comment => comment.id === 901)
+  changedAuthorCrossStageReview.comments[changedAuthorIndex] = changedAuthorReview
+  const changedAuthorStatus = refreshQualityStatusRequest(
+    changedAuthorCrossStageReview, 'gap', gapStatus)
+  assert.equal(changedAuthorStatus.activeReceipts.review.taskRequestKey, null,
+    'a different author must not inherit the previous auditor identity')
+  assert.equal(taskBoundAuditReply(changedAuthorReview, changedAuthorCrossStageReview, 'review'), false)
+  assert.equal(feedbackSourceInventory(changedAuthorCrossStageReview).items.some(item =>
+    item.key === 'conversation:901'), true,
+    'a changed-author report is no longer a task-bound receipt and remains visible as feedback')
+
   // Re-run Review: edit #901 only. GAP comment #902 must remain byte-for-byte unchanged.
   const reviewRetry = refreshQualityStatusRequest(s, 'review', gapStatus)
   const editedReview = reviewFor(s, {
