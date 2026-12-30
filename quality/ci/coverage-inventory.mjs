@@ -217,7 +217,7 @@ function hasFullApiUnitCoverageInShellScript(scriptText) {
   const jest = commands.filter(command => /\bbun run jest\b/.test(command))
   if (jest.length !== 1) return false
   const command = jest[0]
-  const dynamicShard = "--shard=" + "$" + "{shard}/2"
+  const dynamicShard = '--shard="' + "$" + "{shard}/2" + '"'
   return command.includes(dynamicShard) &&
     command.includes("--coverage") &&
     command.includes("--collectCoverageFrom='src/**/*.{ts,tsx}'") &&
