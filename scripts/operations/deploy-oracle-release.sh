@@ -29,6 +29,9 @@ BASH_BIN="$(command -v bash)"
 NODE_BIN="$(command -v node)"
 BUN_BIN="$(command -v bun)"
 PM2_BIN="$(command -v pm2)"
+DEPLOY_USER="$(id -un)"
+PM2_HOME_DIR="${PM2_HOME:-$HOME/.pm2}"
+PM2_UNIT="pm2-${DEPLOY_USER}.service"
 
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
 safe_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]] || die "Invalid deployment SHA."; }
@@ -252,22 +255,77 @@ check_caddy() {
   done
 }
 
-check_pm2_boot_persistence() {
-  command -v systemctl >/dev/null 2>&1 || die "systemd is unavailable; PM2 reboot recovery cannot be verified."
-  local candidates candidate unit_user unit_exec unit_env
-  candidates="$(systemctl list-unit-files --type=service --no-legend --no-pager 'pm2*.service' 2>/dev/null | awk '$2 == "enabled" { print $1 }')"
-  while IFS= read -r candidate; do
-    [[ -n "$candidate" ]] || continue
-    systemctl is-active --quiet "$candidate" || continue
-    unit_user="$(systemctl show "$candidate" -p User --value 2>/dev/null || true)"
-    [[ "$unit_user" == "ubuntu" ]] || continue
-    unit_exec="$(systemctl show "$candidate" -p ExecStart --value 2>/dev/null || true)"
-    [[ "$unit_exec" == *pm2* && "$unit_exec" == *resurrect* ]] || continue
-    unit_env="$(systemctl show "$candidate" -p Environment --value 2>/dev/null || true)"
-    [[ "$unit_env" == *"PM2_HOME=$HOME/.pm2"* ]] || continue
-    return 0
-  done <<< "$candidates"
-  die "No active, enabled PM2 systemd resurrect service for ubuntu/.pm2; pm2 save alone does not guarantee reboot recovery."
+validate_pm2_processes() {
+  local process_snapshot
+  process_snapshot="$(mktemp)"
+
+  if ! PM2_HOME="$PM2_HOME_DIR" "$PM2_BIN" jlist > "$process_snapshot"; then
+    rm -f "$process_snapshot"
+    die "Could not read the current PM2 process list."
+  fi
+
+  if ! "$NODE_BIN" - "$process_snapshot" "$API_NAME" "$STORE_NAME" <<'NODE'
+const fs = require("node:fs");
+const [file, ...expectedNames] = process.argv.slice(2);
+const processes = JSON.parse(fs.readFileSync(file, "utf8"));
+
+for (const name of expectedNames) {
+  const process = processes.find((entry) => (entry.name || entry.pm2_env?.name) === name);
+  if (!process || process.pm2_env?.status !== "online") {
+    throw new Error("Expected PM2 process is missing or not online: " + name);
+  }
+}
+NODE
+  then
+    rm -f "$process_snapshot"
+    die "PM2 must have both production application processes online before boot recovery can be configured."
+  fi
+
+  rm -f "$process_snapshot"
+}
+
+pm2_unit_matches_expected_user() {
+  local unit_user unit_exec unit_env
+
+  unit_user="$(systemctl show "$PM2_UNIT" -p User --value 2>/dev/null || true)"
+  unit_exec="$(systemctl show "$PM2_UNIT" -p ExecStart --value 2>/dev/null || true)"
+  unit_env="$(systemctl show "$PM2_UNIT" -p Environment --value 2>/dev/null || true)"
+
+  [[ "$unit_user" == "$DEPLOY_USER" ]] || return 1
+  [[ "$unit_exec" == *pm2* && "$unit_exec" == *resurrect* ]] || return 1
+  [[ " $unit_env " == *" PM2_HOME=$PM2_HOME_DIR "* ]] || return 1
+  return 0
+}
+
+ensure_pm2_boot_persistence() {
+  command -v systemctl >/dev/null 2>&1 || die "systemd is unavailable; PM2 reboot recovery cannot be configured."
+
+  # Never create a boot service from an empty or stale PM2 process list.
+  validate_pm2_processes
+
+  # PM2 resurrect restores this snapshot after a VM reboot.
+  PM2_HOME="$PM2_HOME_DIR" "$PM2_BIN" save >/dev/null
+
+  local unit_load_state
+  unit_load_state="$(systemctl show "$PM2_UNIT" -p LoadState --value 2>/dev/null || true)"
+
+  if [[ "$unit_load_state" == "loaded" ]]; then
+    # A dedicated PM2 unit with another user or PM2_HOME is not safe to replace.
+    pm2_unit_matches_expected_user || die "Existing $PM2_UNIT does not match the active deployment user or PM2_HOME; refusing to overwrite it."
+  else
+    # PM2 generates its supported systemd unit. sudo must be non-interactive so
+    # unattended deployments fail clearly rather than hanging for a password.
+    sudo -n true || die "Passwordless sudo is required to configure PM2 systemd boot recovery."
+    sudo -n env "PATH=$PATH" "PM2_HOME=$PM2_HOME_DIR" "$PM2_BIN" startup systemd -u "$DEPLOY_USER" --hp "$HOME" || die "PM2 could not generate its systemd startup unit."
+    sudo -n systemctl daemon-reload || die "systemd could not reload the generated PM2 unit."
+  fi
+
+  sudo -n systemctl enable --now "$PM2_UNIT" || die "Could not enable and start $PM2_UNIT."
+  systemctl is-enabled --quiet "$PM2_UNIT" || die "$PM2_UNIT is not enabled for boot."
+  systemctl is-active --quiet "$PM2_UNIT" || die "$PM2_UNIT is not active."
+  pm2_unit_matches_expected_user || die "$PM2_UNIT does not point to the expected PM2 user, resurrect command, and PM2_HOME."
+
+  printf 'PASS: PM2 boot recovery is enabled and active for %s (%s).\\n' "$DEPLOY_USER" "$PM2_HOME_DIR"
 }
 
 # EXIT traps run after activate() returns, so their state must be global.
@@ -360,7 +418,7 @@ activate() {
     printf 'DEPLOY_SKIPPED=true\n'
     return 0
   fi
-  check_pm2_boot_persistence
+  ensure_pm2_boot_persistence
   [[ -z "$previous_marker" || "$previous_marker" =~ ^[0-9a-f]{40}$ ]] || die "Previous success marker is malformed."
   local baseline
   if [[ -n "$previous_marker" ]]; then baseline="$previous_marker"; else baseline="$(git -C "$ROOT" rev-parse HEAD)"; fi
@@ -473,6 +531,8 @@ NODE
 case "$ACTION" in
   activate) activate ;;
   finalize) finalize ;;
+  # Internal contract-test entry point; production workflows use activate/finalize/rollback only.
+  test-pm2-boot) ensure_pm2_boot_persistence ;;
   rollback)
     safe_id "$RUN_ID"
     acquire_lock
