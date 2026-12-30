@@ -613,11 +613,14 @@ test('final Review gate rejects duplicate report comments even when both answer 
   const s = good()
   const first = latestReviewComment(s)
   assert.ok(first)
+  const feedbackBeforeDuplicate = feedbackSourceInventory(s).feedbackVersion
   const id = Math.max(...s.comments.map(comment => comment.id).filter(Number.isSafeInteger)) + 1
   const updatedAt = new Date(Date.parse(first.updated_at ?? first.created_at) + 1000).toISOString()
   s.comments.push({
     ...first, id, created_at:updatedAt, updated_at:updatedAt
   })
+  assert.equal(feedbackSourceInventory(s).feedbackVersion, feedbackBeforeDuplicate,
+    'a duplicate carrying the exact completed task key is audit traffic, not new source feedback')
 
   const diagnostics = reviewStateDiagnostics(s)
   assert.equal(diagnostics.taskReply.valid, false)
@@ -1406,7 +1409,7 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     'REVIEW-PROVENANCE-v3', 'target: DenizOner/DogruAdres PR #1',
     'HEAD_SHA: ' + head, 'base_SHA: ' + base,
     'request_key: ' + reviewRequestKey, 'verdict: PASS'
-  ].join('\n'), 1003, late)
+  ].join('\n'), 1003, afterRequest(malformedReview, 'review', reviewRequestKey))
   const reviewFeedbackBeforeReply = feedbackSourceInventory(malformedReview).feedbackVersion
   malformedReview.comments.push(malformedReviewReply)
   assert.equal(feedbackSourceInventory(malformedReview).feedbackVersion, reviewFeedbackBeforeReply,
@@ -1608,11 +1611,19 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
     'the corrected Review PASS reconciles the wrong-key receipt by exact comment version')
 
   const gapSnapshot = good()
-  const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1903)
-  const wrongGap = gap({ request_key:'e'.repeat(64) }, 1904,
+  // Change the source inventory to publish a genuinely new GAP task; the
+  // previous completed receipt is history, not another reply to this handoff.
+  gapSnapshot.comments.push(comment('A new human review note requires a fresh GAP audit.', 1903, late))
+  const activeGapKey = ensureRequest(gapSnapshot, 'gap', 1905)
+  const originalGap = latestGapComment(gapSnapshot)
+  assert.ok(originalGap, 'the GAP stage must retain its single persistent report comment')
+  const wrongGap = gap({ request_key:'e'.repeat(64) }, originalGap.id,
     afterRequest(gapSnapshot, 'gap', activeGapKey))
+  // Model GitHub PATCH faithfully: comment identity and created_at are stable.
+  wrongGap.created_at = originalGap.created_at ?? wrongGap.created_at
+  const originalGapIndex = gapSnapshot.comments.findIndex(comment => comment.id === originalGap.id)
+  gapSnapshot.comments[originalGapIndex] = wrongGap
   const gapFeedbackBeforeReply = feedbackSourceInventory(gapSnapshot).feedbackVersion
-  gapSnapshot.comments.push(wrongGap)
   assert.equal(feedbackSourceInventory(gapSnapshot).feedbackVersion, gapFeedbackBeforeReply,
     'a newly created wrong-key GAP reply is an audit receipt, not new source feedback')
   const gapResult = currentGapReport(gapSnapshot)
@@ -1634,6 +1645,7 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
     .map(line => line.startsWith('feedback_dispositions:')
       ? 'feedback_dispositions: ' + JSON.stringify(correctedGapDispositions) : line)
     .join('\n')
+  correctedGap.created_at = wrongGap.created_at
   const wrongGapIndex = gapSnapshot.comments.findIndex(comment => comment.id === wrongGap.id)
   gapSnapshot.comments[wrongGapIndex] = correctedGap
   gapTaskState = parseQualityRequestComment(gapSnapshot.comments[gapStatusIndex])

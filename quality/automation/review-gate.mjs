@@ -183,6 +183,10 @@ const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
 const createdTimestamp = c => c.created_at ?? c.submitted_at ?? timestamp(c)
 const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(c.body)
+// The request key is the durable task identity when the status comment advances
+// and the live request timestamp is no longer available.
+const reportRequestKey = c => String(c?.body ?? '').split(/\r?\n/)
+  .find(line => line.startsWith('request_key:'))?.slice('request_key:'.length).trim() ?? null
 const report3Like = c => typeof c.body === 'string' && /^REVIEW-PROVENANCE-v3(?:\r?\n|$)/.test(c.body)
 const report2Like = c => typeof c.body === 'string' && /^REVIEW-PROVENANCE-v2(?:\r?\n|$)/.test(c.body)
 const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(c.body)
@@ -271,6 +275,18 @@ function reportWasPublishedForTask(comment, request, requestTime) {
     request.activeReceiptVersion === version(comment)
   if (activeReceipt) return true
 
+  // A second comment carrying the *same* task key is a duplicate response
+  // only when it was created after the immutable receipt was accepted. This
+  // catches late duplicate posts without treating unrelated historical or
+  // wrong-key reports as replies to the completed task.
+  if (request.activeReceipt === true &&
+      reportRequestKey(comment) === request.requestKey) {
+    const receiptAt = Date.parse(request.issuedAt ?? request.updatedAt ?? '')
+    const duplicateCreatedAt = Date.parse(createdTimestamp(comment))
+    if (Number.isFinite(receiptAt) && Number.isFinite(duplicateCreatedAt) &&
+        duplicateCreatedAt > receiptAt) return true
+  }
+
   // For a task still carried directly by the status comment, only the
   // immutable first-publication timestamp (never mutable updated_at) can bind
   // a later comment/reply to that task.
@@ -295,9 +311,17 @@ export function taskBoundAuditReply(c, s, expectedStage = null) {
 
   const ledger = auditLedgerForSnapshot(s)
   const activeReceipt = ledger.activeReceipts?.[stage]
-  const boundByActiveReceipt = activeReceipt?.commentId === c.id &&
-    activeReceipt.version === version(c) &&
+  const activeReceiptRequest = activeReceipt &&
     /^[a-f0-9]{64}$/.test(activeReceipt.taskRequestKey ?? '')
+    ? {
+      activeReceipt:true,
+      reportCommentId:activeReceipt.commentId,
+      activeReceiptVersion:activeReceipt.version,
+      requestKey:activeReceipt.taskRequestKey,
+      issuedAt:activeReceipt.updatedAt
+    } : null
+  const boundByActiveReceipt = !!activeReceiptRequest &&
+    reportWasPublishedForTask(c, activeReceiptRequest, NaN)
 
   const hasPublishedTask = (s.comments ?? []).some(requestComment => {
     const meta = parseQualityRequestComment(requestComment)
