@@ -1549,6 +1549,8 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
   malformedGapTaskState = parseQualityRequestComment(
     malformedGap.comments[malformedGapStatusIndex])
   refreshQualityStatusRequest(malformedGap, 'gap', malformedGapTaskState)
+  assert.equal(feedbackDispositionCoverage(malformedGap, correctedGapData), true,
+    'the current source-feedback version and archived malformed receipt_version are both covered independently')
   assert.equal(malformedGap.comments.filter(comment =>
     /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? ''))).length, 1,
   'the malformed GAP receipt is repaired in the same persistent report comment')
