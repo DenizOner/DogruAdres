@@ -2748,14 +2748,14 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
     afterRequest(s, 'review', requestKey))
   assert.equal(corrected.id, bad.id,
     'the invalid PASS is corrected in the same persistent Review comment')
-  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v3\\b/.test(String(c.body ?? ''))).length, 1)
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v3\b/.test(String(c.body ?? ''))).length, 1)
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 
   // Corrupt a required proof field on the live report. A matching ID and
   // request key cannot preserve PASS authority after its evidence is changed.
   corrected.body = corrected.body.replace('required_proof: VERIFIED', 'required_proof: INCOMPLETE')
   blocked(s,'PR-READY-03')
-  const t = good()  const t = good()
+  const t = good()
   const previousReviewId = latestReviewComment(t)?.id
   const forged = {...review({verdict:'BLOCKED'},9,late),author_association:'NONE'}
   t.comments.push(forged)
@@ -2768,7 +2768,7 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
   }, afterRequest(t, 'review', forgedFeedbackRequest))
   assert.equal(correctedReview.id, previousReviewId,
     'the trusted correction edits the one existing Review report; forged text never creates another audit stream')
-  restampGap(t)  restampGap(t)
+  restampGap(t)
   t.body = writeSlot(t.body,makeRecord(t,analyzed(t),'final'))
   assert.deepEqual(evaluate(t).failures,[])
   t.comments = t.comments.filter(c => c.id !== 1)
