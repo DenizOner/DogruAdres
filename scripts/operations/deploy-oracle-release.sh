@@ -414,11 +414,13 @@ activate() {
 
   local previous_marker
   previous_marker="$(cat "$MARKER" 2>/dev/null || true)"
+  # Keep VM boot recovery healthy even when the application SHA is unchanged
+  # and the release build itself can be skipped.
+  ensure_pm2_boot_persistence
   if [[ "$previous_marker" == "$SHA" && "$FORCE" != "true" ]]; then
     printf 'DEPLOY_SKIPPED=true\n'
     return 0
   fi
-  ensure_pm2_boot_persistence
   [[ -z "$previous_marker" || "$previous_marker" =~ ^[0-9a-f]{40}$ ]] || die "Previous success marker is malformed."
   local baseline
   if [[ -n "$previous_marker" ]]; then baseline="$previous_marker"; else baseline="$(git -C "$ROOT" rev-parse HEAD)"; fi
