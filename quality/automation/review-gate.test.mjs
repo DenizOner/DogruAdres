@@ -1735,7 +1735,7 @@ test('valid-schema reports with an incorrect request key after the active task a
   assert.equal(wrongGap.id, gapReportId,
     'an incorrect request key is tested by editing the single live GAP report')
   assert.equal(gapSnapshot.comments.filter(c =>
-    /^TASK-GAP-AUDIT-v\\d+\\b/.test(String(c.body ?? ''))).length, 1)
+    /^TASK-GAP-AUDIT-v\d+\b/.test(String(c.body ?? ''))).length, 1)
   const gapResult = currentGapReport(gapSnapshot)
   assert.equal(gapResult?.verdict, 'INVALID')
   assert.match(gapResult.reason, /request_key/)
@@ -2217,7 +2217,7 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
 
   const corrected = appendReview(s, { reviewFingerprint: expected }, late)
   assert.equal(corrected.id, stale.id)
-  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\\d+\\b/.test(String(c.body ?? ''))).length, 1)
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\d+\b/.test(String(c.body ?? ''))).length, 1)
   const acceptedState = reviewStateDiagnostics(s)
   assert.equal(acceptedState.valid, true)
   assert.deepEqual(acceptedState.reasonCodes, [])
