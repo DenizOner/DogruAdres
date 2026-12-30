@@ -2047,7 +2047,7 @@ test('freshness App status is excluded from CI fingerprint but required from the
   }
 })
 
-test('review gate requires exact-HEAD success from every B22 producer, not only the Draft aggregate', (t) => {
+test('Review requires exact-HEAD success from every browser and document-validation producer', (t) => {
   reportTestContext(t, {
     initialState:{ suite:'review-gate', evaluator:'exact-HEAD CI evidence contract', externalServices:false },
     inputData:{ scenario:'Draft B22 aggregate success cannot replace the three post-Ready producer checks', fixture:'ciFixture() with missing, pending, failed, stale and invalid planner variants' },
