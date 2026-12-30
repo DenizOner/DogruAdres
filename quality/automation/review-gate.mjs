@@ -264,7 +264,10 @@ function requestPublicationTimestamp(request) {
 }
 
 function reportWasPublishedForTask(comment, request, requestTime) {
-  if (!comment || !request) return false
+  // Report identity is immutable and always includes a positive GitHub comment
+  // ID. An id-less snapshot cannot answer a task, even if its timestamps look
+  // newer than the task publication time.
+  if (!comment || !request || !Number.isSafeInteger(comment.id) || comment.id < 1) return false
 
   // Once the single status comment advances from Review to GAP, the earlier
   // task is represented by its authenticated immutable active receipt. That
