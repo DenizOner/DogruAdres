@@ -470,6 +470,31 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
   assert.equal(feedbackSourceInventory(reissuedReviewSnapshot).items.some(item =>
     item.key === 'conversation:901'), false)
 
+  const reissuedReviewChangedAuthor = structuredClone(s)
+  reissuedReviewChangedAuthor.comments.push(comment(
+    'Another source feedback record creates a different Review request.',
+    952, nextReceiptTimestamp(reissuedReviewChangedAuthor, 'review')))
+  const changedAuthorReviewKey = qualityRequestKey(reissuedReviewChangedAuthor, 'review')
+  const changedAuthorWaitingStatus = refreshQualityStatusRequest(
+    reissuedReviewChangedAuthor, 'review', gapStatus)
+  assert.equal(changedAuthorWaitingStatus.activeReceipts.review.taskRequestKey, reviewTask.requestKey)
+  const changedAuthorReply = reviewFor(reissuedReviewChangedAuthor, {
+    verdict:'CHANGES REQUIRED',
+    findings:'The replacement actor cannot inherit the existing report task.'
+  }, 901, afterRequest(reissuedReviewChangedAuthor, 'review', changedAuthorReviewKey))
+  changedAuthorReply.user = { login:'replacement-maintainer', type:'User', id:456790 }
+  changedAuthorReply.author_association = 'MEMBER'
+  const changedAuthorReplyIndex = reissuedReviewChangedAuthor.comments.findIndex(comment => comment.id === 901)
+  reissuedReviewChangedAuthor.comments[changedAuthorReplyIndex] = changedAuthorReply
+  const changedAuthorReplyStatus = refreshQualityStatusRequest(
+    reissuedReviewChangedAuthor, 'review', changedAuthorWaitingStatus)
+  assert.equal(changedAuthorReplyStatus.activeReceipts.review.taskRequestKey, null,
+    'a different author cannot inherit either the old receipt key or the newly published task key')
+  assert.equal(taskBoundAuditReply(changedAuthorReply, reissuedReviewChangedAuthor, 'review'), false)
+  assert.equal(feedbackSourceInventory(reissuedReviewChangedAuthor).items.some(item =>
+    item.key === 'conversation:901'), true,
+    'a changed-author edit cannot be mislabeled as the original auditor response')
+
   // Repeat the same new-task/old-receipt transition for GAP independently.
   const reissuedGapSnapshot = structuredClone(s)
   reissuedGapSnapshot.comments.push(comment(
