@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { describe, it } from "node:test"
+import { describe } from "node:test"
+import { test as it, reportTestContext } from "../testing/node-test.mjs"
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -116,7 +117,34 @@ describe("workflow token resolution", () => {
 })
 
 describe("workflow shell dispatcher evidence", () => {
-  it("resolves run_suite paths and verifies API unit coverage in an external shell dispatcher", () => {
+  it("resolves run_suite paths and verifies API unit coverage in an external shell dispatcher", (t) => {
+    reportTestContext(t, {
+      scenario: {
+        name: "shell dispatcher execution inventory and API shard partition",
+        source: "temporary isolated repository fixture",
+      },
+      initialState: {
+        fixtureRoot: "not-created",
+        workflowDispatcher: "not-written",
+        shellInvocation: "not-executed",
+      },
+      inputData: {
+        testPaths: [
+          "apps/admin/src/routes/example/__tests__/example.unit.spec.tsx",
+          "apps/storefront/src/components/example/example.unit.test.mjs",
+        ],
+        apiShardValues: ["api-unit-1", "api-unit-2"],
+        expectedApiSelector: '--shard="${shard}/2"',
+      },
+      intermediateGateResults: [],
+      expected: {
+        adminAndStorefrontPathsResolved: true,
+        completeApiUnitDenominatorRecognized: true,
+        invalidShardSelectorRejected: true,
+        orphanSuites: [],
+      },
+      actual: { phase: "fixture-setup-before-assertions" },
+    })
     const root = mkdtempSync(join(tmpdir(), "coverage-shell-dispatcher-"))
     try {
       const adminSuite = "apps/admin/src/routes/example/__tests__/example.unit.spec.tsx"
