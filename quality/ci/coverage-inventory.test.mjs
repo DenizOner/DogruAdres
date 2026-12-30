@@ -208,7 +208,7 @@ describe("workflow shell dispatcher evidence", () => {
 
       writeFileSync(
         join(root, "quality/ci/run-foundation-static-shard.sh"),
-        script.replace('--shard="${shard}/2"', "--shard=1/2"),
+        script.replace('--shard="${partition}/2"', "--shard=1/2"),
       )
       assert.equal(hasFullApiUnitCoverageStep(root), false,
         "an invalid dynamic selector must not earn full API coverage credit")

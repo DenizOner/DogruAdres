@@ -50,6 +50,18 @@ const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
 const early = '2026-01-01T00:00:00Z', done = '2026-01-01T00:01:00Z', late = '2026-01-01T00:02:00Z'
 const comment = (body, id = 1, updated_at = early) => ({ id, body, created_at:updated_at, updated_at, user, author_association: 'OWNER' })
+
+// Category B detail is a continuation of engineering_challenge. Keep it
+// adjacent to that field so fixtures follow the real machine-readable grammar.
+function withEngineeringChallengeDetail(body, detail) {
+  if (!detail) return body
+  const lines = String(body ?? '').split(/\r?\n/)
+  const at = lines.findIndex(line => line.startsWith('engineering_challenge:'))
+  if (at < 0) throw Error('Cannot attach challenge detail without engineering_challenge')
+  lines.splice(at + 1, 0, '  ' + detail.trim())
+  return lines.join('\n')
+}
+
 // Every correction receipt must be strictly later than every prior receipt in
 // its own ledger. Tests should model GitHub's immutable chronology, not create
 // ambiguous equal-timestamp versions.
@@ -77,7 +89,9 @@ const review = (overrides = {}, id = 1, stamp = early) => {
     learning_record: JSON.stringify(learningInput()), request_key: qualityRequestKey(sourceSnapshot(), 'review'),
     engineering_challenge: 'ACCEPTABLE', finding_registry: overrides.finding_registry ?? (overrides.findings && overrides.findings !== 'none' ? JSON.stringify([{ id: 'REV-FIXTURE', fingerprint: findingFingerprint({ id: 'REV-FIXTURE', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }), status: 'OPEN', severity: 'P2', summary: 'Fixture review finding that requires tracked resolution.' }]) : '[]'),
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
-  return comment(['REVIEW-PROVENANCE-v3', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
+  // Undefined means the field is absent, not the literal string "undefined".
+  const reportFields = Object.entries(fields).filter(([, value]) => value !== undefined)
+  return comment(['REVIEW-PROVENANCE-v3', ...reportFields.map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
 const reviewV2 = (overrides = {}, id = 1, stamp = early) => {
   const current = review(overrides, id, stamp)
@@ -850,10 +864,14 @@ function appendReview(s, overrides = {}, stamp = late, detail = '') {
   const existing = latestReviewComment(s)
   const id = existing?.id ?? Math.max(0, ...s.comments.map(c => c.id).filter(Number.isSafeInteger)) + 1
   const receipt = reviewFor(s, overrides, id, nextReceiptTimestamp(s, 'review', stamp))
-  if (detail) receipt.body += '\n  ' + detail
+  receipt.body = withEngineeringChallengeDetail(receipt.body, detail)
   const existingIndex = s.comments.findIndex(c => c.id === id)
-  if (existingIndex >= 0) s.comments[existingIndex] = receipt
-  else s.comments.push(receipt)
+  if (existingIndex >= 0) {
+    // GitHub PATCH changes updated_at/body but leaves created_at immutable.
+    const existing = s.comments[existingIndex]
+    receipt.created_at = existing.created_at ?? receipt.created_at
+    s.comments[existingIndex] = receipt
+  } else s.comments.push(receipt)
   refreshQualityStatusRequest(s, 'review', request)
   return receipt
 }
@@ -913,6 +931,7 @@ function updateLatestGapComment(s, overrides = {}, stamp = undefined) {
     trustedAuditAuthor(c) && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(String(c.body ?? '')))
   const resolves = reports.map(version).join(',')
   const replacement = gapFor(s, { resolves, ...overrides }, current.id, updatedAt)
+  replacement.created_at = current.created_at ?? replacement.created_at
   const currentIndex = s.comments.findIndex(c => c.id === current.id)
   s.comments[currentIndex] = replacement
   refreshQualityStatusRequest(s, 'gap', request)
@@ -1013,6 +1032,8 @@ const restampGap = s => {
     learning_checkpoint: checkpointVersion ? 'VERIFIED' : 'INCOMPLETE',
     learning_checkpoint_version: checkpointVersion ?? 'NONE'
   }, previous.id, laterThanPrevious)
+  // Editing the one live GAP comment preserves its original creation time.
+  gapReport.created_at = previous.created_at ?? gapReport.created_at
   const reportIndex = s.comments.findIndex(c => c.id === previous.id)
   s.comments[reportIndex] = gapReport
   // Persist the edited report's exact immutable version; retain the prior version in the ledger.
@@ -3491,38 +3512,53 @@ const atBoundary = new Date(CHALLENGE_FROM_MS).toISOString()
 const afterBoundary = new Date(CHALLENGE_FROM_MS + 1000).toISOString()
 const challenged = (overrides = {}, stamp = afterBoundary, detail) => {
   const c = review(overrides, 9, stamp)
-  if (detail) c.body += '\n  ' + detail
+  c.body = withEngineeringChallengeDetail(c.body, detail)
   return c
 }
 test('R1 historical report before the boundary without engineering_challenge remains valid', () => {
-  const s = good(); appendReview(s, {}, beforeBoundary)
-  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  const historical = review({engineering_challenge:undefined}, 9, beforeBoundary)
+  assert.ok(parseReviewV3(historical), 'a report created before the boundary remains valid')
 })
 test('R2 report exactly at the transition boundary requires engineering_challenge', () => {
-  const missing = good(); appendReview(missing, {}, atBoundary); blocked(missing, 'PR-READY-03')
-  const present = good(); appendReview(present, {engineering_challenge:'ACCEPTABLE'}, atBoundary)
+  const missing = good()
+  appendReview(missing, {engineering_challenge:undefined}, atBoundary)
+  blocked(missing, 'PR-READY-03')
+  const present = good()
+  appendReview(present, {engineering_challenge:'ACCEPTABLE'}, atBoundary)
+  restampGap(present)
   assert.ok(!evaluate(present).failures.includes('PR-READY-03'))
 })
 test('R3 post-transition report without engineering_challenge is rejected', () => {
-  const s = good(); appendReview(s, {}, afterBoundary); blocked(s, 'PR-READY-03')
-  assert.equal(parseReview(review({}, 1, afterBoundary)), null)
+  const s = good()
+  appendReview(s, {engineering_challenge:undefined}, afterBoundary)
+  blocked(s, 'PR-READY-03')
+  assert.equal(parseReviewV3(review({engineering_challenge:undefined}, 1, afterBoundary)), null)
 })
 test('R4 historical compatibility and edited-report boundary', () => {
-  const present = good(); present.comments[0] = challenged({ engineering_challenge: 'ACCEPTABLE' }, beforeBoundary)
-  assert.ok(!evaluate(present).failures.includes('PR-READY-03'))
+  const historical = review({engineering_challenge:undefined}, 9, beforeBoundary)
+  assert.ok(parseReviewV3(historical), 'pre-transition v3 evidence is accepted as historical')
+  const edited = { ...historical, updated_at:afterBoundary }
+  assert.equal(parseReviewV3(edited), null, 'editing after the boundary requires the field')
+  const requestKey = qualityRequestKey(sourceSnapshot(), 'review')
+  const fixed = { ...edited, body:edited.body.replace(
+    'request_key: ' + requestKey,
+    'engineering_challenge: ACCEPTABLE\nrequest_key: ' + requestKey) }
+  assert.ok(parseReviewV3(fixed), 'the edited report is valid once the required field is present')
+
   const original = reviewV1({}, 7, beforeBoundary)
   assert.notEqual(parseReview(original), null)
-  const edited = { ...original, updated_at: afterBoundary, body: original.body + '\n  Edited after the boundary' }
-  assert.equal(parseReview(edited), null)
-  const s = good(); s.comments[0] = edited; blocked(s, 'PR-READY-03')
-  const fixed = { ...edited, body: edited.body + '\nengineering_challenge: ACCEPTABLE' }
-  assert.notEqual(parseReview(fixed), null)
-  assert.notEqual(version(fixed), version(original))
+  const legacyEdited = { ...original, updated_at:afterBoundary, body:original.body + '\n  Edited after the boundary' }
+  assert.equal(parseReview(legacyEdited), null)
+  const legacyFixed = { ...legacyEdited, body:legacyEdited.body + '\nengineering_challenge: ACCEPTABLE' }
+  assert.notEqual(parseReview(legacyFixed), null)
+  assert.notEqual(version(legacyFixed), version(original))
 })
 test('R5 Category B-only report with detail passes without a blocking finding', () => {
   const s = good()
   appendReview(s, {engineering_challenge:'NON-BLOCKING-RECOMMENDATIONS'}, afterBoundary,
     'Optional benefit: simpler future change; current approach remains acceptable.')
+  // The Review version changed, so refresh the final learning binding and GAP receipt.
+  restampGap(s)
   const result = evaluate(s)
   assert.ok(!result.failures.includes('PR-READY-03'), JSON.stringify({
     failures:result.failures,
