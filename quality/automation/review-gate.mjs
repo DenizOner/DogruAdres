@@ -491,9 +491,11 @@ export function feedbackDispositionCoverage(s, report) {
   // A later in-place PATCH replaces the live body at the same comment ID.
   // Its prior body/version is then absent from s.comments and exists only in
   // the stage-specific immutable receipt ledger.
-  const archivedReceipts = stage
-    ? auditLedgerForSnapshot(s).receipts.filter(receipt => receipt.stage === stage)
-    : []
+  // The previous in-place report version may still be the stage's active
+  // receipt until the orchestrator publishes its next status edit. That version
+  // is already immutable in activeReceipts and must be accepted immediately;
+  // waiting for promotion into auditReceipts creates a false one-cycle blocker.
+  const archivedReceipts = stage ? archivedAuditReceipts(s, stage) : []
   return [...received.values()]
     // A single comment ID can have both a current source-feedback version and
     // an archived malformed task-reply version after an in-place repair. The
@@ -507,8 +509,8 @@ export function feedbackDispositionCoverage(s, report) {
       if (stage && item.key.startsWith('conversation:')) {
         const commentId = Number(item.key.slice('conversation:'.length))
         return archivedReceipts.some(receipt =>
-          receipt.commentId === commentId && receipt.version === item.receipt_version &&
-          typeof receipt.body === 'string' && receipt.body.length > 0 &&
+          receipt.c.id === commentId && receipt.receiptVersion === item.receipt_version &&
+          typeof receipt.c.body === 'string' && receipt.c.body.length > 0 &&
           /^[a-f0-9]{64}$/.test(receipt.taskRequestKey ?? ''))
       }
       return false
