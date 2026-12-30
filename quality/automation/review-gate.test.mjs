@@ -2219,7 +2219,7 @@ test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-versio
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-READY-03'))
 })
 
-test('adverse GAP reports require later resolving GAP PASS; in-place edits invalidate resolution', () => {
+test('adverse GAP reports require later resolving GAP PASS; losing the exact resolution invalidates it', () => {
   const s = good()
   const adverse = updateLatestGapComment(s, {
     verdict:'GAP FINDINGS', findings:'Missing journey'
@@ -2239,12 +2239,12 @@ test('adverse GAP reports require later resolving GAP PASS; in-place edits inval
   assert.equal(s.comments.filter(c => /^TASK-GAP-AUDIT-v\d+\b/.test(String(c.body ?? ''))).length, 1)
   assert.ok(!evaluate(s).failures.includes('PR-GAP-01'))
 
-  // An out-of-band edit changes the immutable receipt version without
-  // refreshing the authenticated status ledger; the former PASS must no
-  // longer resolve it.
+  // An unrelated annotation does not revoke a valid resolution. Removing the
+  // exact adverse receipt version from "resolves" does: the current PASS may no
+  // longer silently close that historical GAP finding.
   const tampered = {
     ...resolver,
-    body:resolver.body + '\n  New evidence',
+    body:resolver.body.replace(/^resolves:.*$/m, 'resolves: none'),
     updated_at:new Date(Date.parse(resolver.updated_at) + 1000).toISOString()
   }
   s.comments[s.comments.findIndex(c => c.id === resolver.id)] = tampered
@@ -2407,32 +2407,49 @@ test('stable finding IDs must survive report-level reconciliation', (t) => {
     'the adverse immutable report version remains in the audit ledger after the comment is edited')
   assert.ok(inventory.items.every(item => ['ACTIONABLE','INFORMATIONAL','AUDIT_RECORD'].includes(item.category)))
 
-  // A closed historical finding is still carried forward, preventing silent
-  // disappearance from the immutable finding ledger.
-  const closedPrior = reviewFor(s, { findings:'none', finding_registry: JSON.stringify([{
-    id:'REV-OLDER', fingerprint:findingFingerprint({ id:'REV-OLDER', severity:'P3', summary:'Earlier closed review finding remains in the audit ledger.' }), status:'RESOLVED', severity:'P3',
+  // A previously closed finding must remain in the registry on every later
+  // edit. Each revision updates the one live Review report comment; immutable
+  // versions are retained separately by the authenticated status ledger.
+  const olderFinding = {
+    id:'REV-OLDER',
+    fingerprint:findingFingerprint({ id:'REV-OLDER', severity:'P3', summary:'Earlier closed review finding remains in the audit ledger.' }),
+    status:'RESOLVED',
+    severity:'P3',
     summary:'Earlier closed review finding remains in the audit ledger.',
     resolutionEvidence:['src/older.ts: previous change', 'src/older.test.ts: prior regression proof']
-  }]) }, 43, '2026-01-01T00:05:00Z')
-  s.comments.push(closedPrior)
-  const omitted = reviewFor(s, { resolves:version(negative)+','+version(closedPrior),
-    finding_registry: JSON.stringify([{ id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED',
-      severity:'P2', summary:'Fixture review finding that requires tracked resolution.',
-      resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
-        'quality/automation/review-gate.test.mjs: regression test passes'] }]) }, 44, '2026-01-01T00:06:00Z')
-  s.comments.push(omitted)
+  }
+  const fixtureFinding = {
+    id:'REV-FIXTURE',
+    fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }),
+    status:'RESOLVED',
+    severity:'P2',
+    summary:'Fixture review finding that requires tracked resolution.',
+    resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
+      'quality/automation/review-gate.test.mjs: regression test passes']
+  }
+  const closedPrior = appendReview(s, {
+    findings:'none',
+    finding_registry:JSON.stringify([fixtureFinding, olderFinding])
+  }, '2026-01-01T00:05:00Z')
+  assert.equal(closedPrior.id, stableResolution.id)
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\\d+\\b/.test(String(c.body ?? ''))).length, 1)
+
+  // Omitting a previously closed stable ID is a ledger discontinuity, even
+  // when the current report still says PASS and its own finding is resolved.
+  appendReview(s, {
+    findings:'none',
+    finding_registry:JSON.stringify([fixtureFinding])
+  }, '2026-01-01T00:06:00Z')
   blocked(s, 'PR-READY-03')
-  const preserved = reviewFor(s, { resolves:version(negative)+','+version(closedPrior),
-    finding_registry: JSON.stringify([
-      { id:'REV-FIXTURE', fingerprint:findingFingerprint({ id:'REV-FIXTURE', severity:'P2', summary:'Fixture review finding that requires tracked resolution.' }), status:'RESOLVED', severity:'P2',
-        summary:'Fixture review finding that requires tracked resolution.',
-        resolutionEvidence:['packages/api/src/example.ts: repaired invariant',
-          'quality/automation/review-gate.test.mjs: regression test passes'] },
-      { id:'REV-OLDER', fingerprint:findingFingerprint({ id:'REV-OLDER', severity:'P3', summary:'Earlier closed review finding remains in the audit ledger.' }), status:'RESOLVED', severity:'P3',
-        summary:'Earlier closed review finding remains in the audit ledger.',
-        resolutionEvidence:['src/older.ts: previous change', 'src/older.test.ts: prior regression proof'] }
-    ]) }, 45, '2026-01-01T00:07:00Z')
-  s.comments[s.comments.length - 1] = preserved
+
+  // Restoring the same stable ID and fingerprint makes the ledger continuous.
+  const preserved = appendReview(s, {
+    findings:'none',
+    finding_registry:JSON.stringify([fixtureFinding, olderFinding])
+  }, '2026-01-01T00:07:00Z')
+  assert.equal(preserved.id, stableResolution.id)
+  assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v\\d+\\b/.test(String(c.body ?? ''))).length, 1,
+    'the status ledger preserves immutable report versions without duplicate live Review comments')
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
 
