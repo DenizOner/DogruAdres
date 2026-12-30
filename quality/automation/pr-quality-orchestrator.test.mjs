@@ -304,6 +304,23 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
     user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',
     body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [],
     'status-comment edits are presentation-only and do not create self-trigger loops')
+  const combinedStatusBody = [
+    '<!-- da-pr-quality-status:v1 -->',
+    '<!-- da-pr-quality-state:v1 {"schema":"DA-PR-QUALITY-STATE-v1"} -->',
+    '## PR Quality Process',
+    '## Automated quality handoff — Independent PR Review',
+    '<!-- da-pr-quality-request:v2 {"stage":"review"} -->'
+  ].join('\n')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', {
+    action:'edited', issue:{number:955,pull_request:{}},
+    comment:{user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',body:combinedStatusBody}
+  }, prs), [],
+  'the real combined status/request comment must not wake the orchestrator when it edits its own state')
+  assert.deepEqual(selectPullRequestNumbers('issue_comment', {
+    action:'deleted', issue:{number:955,pull_request:{}},
+    comment:{user:{login:'github-actions[bot]',type:'Bot',id:41898282},author_association:'NONE',body:combinedStatusBody}
+  }, prs), [955],
+  'deleting the combined status/request comment must still trigger recovery')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{
     ...owner,body:'<!-- da-pr-quality-status:v1 -->' } }, prs), [955],
     'a human cannot suppress their own feedback by copying an orchestration marker')
