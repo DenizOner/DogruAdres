@@ -9,10 +9,10 @@ DEPLOY_SCRIPT="$SCRIPT_DIR/deploy-oracle-release.sh"
 TEST_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TEST_ROOT"' EXIT
 
-BIN_DIR="$TEST_ROOT/bin"
+BIN_DIR="$HOME_DIR/.local/bin"
 HOME_DIR="$TEST_ROOT/home"
 STATE_DIR="$TEST_ROOT/state"
-mkdir -p "$BIN_DIR" "$HOME_DIR" "$STATE_DIR"
+mkdir -p "$BIN_DIR" "$HOME_DIR/.bun/bin" "$STATE_DIR"
 
 cat > "$BIN_DIR/pm2" <<'PM2'
 #!/usr/bin/env bash
