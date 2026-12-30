@@ -2039,10 +2039,16 @@ export function buildQualityRequestComment(s, stage, previousRequest = null, ser
     const existing = latestReport(auditStage)
     const previousActive = activeReceipts[auditStage]
     const currentVersion = existing ? version(existing) : null
-    const taskRequestKey = existing && previousActive?.commentId === existing.id &&
-      previousActive.version === currentVersion &&
+    const previousTaskRequestKey = previousActive?.commentId === existing?.id &&
       /^[a-f0-9]{64}$/.test(previousActive.taskRequestKey ?? '')
-      ? previousActive.taskRequestKey
+      ? previousActive.taskRequestKey : null
+    // A stage's task binding survives while the other stage owns the shared
+    // status comment. If the same report comment is edited later, keep its
+    // original taskRequestKey only when the immutable active receipt still
+    // proves that this in-place edit belongs to that exact task.
+    const taskRequestKey = existing && previousTaskRequestKey &&
+      taskBoundAuditReply(existing, s, auditStage)
+      ? previousTaskRequestKey
       : existing && previousRequest?.stage === auditStage &&
         taskBoundAuditReply(existing, s, auditStage)
         ? previousRequest.requestKey : null
