@@ -987,6 +987,18 @@ jobs:
           set -euo pipefail
           files=""
           count=0
+          # download-artifact merges each producer's artifact-relative root into
+          # the workspace. The focused Bun artifacts therefore arrive as
+          # bun-*/lcov.info, not coverage/bun-*/lcov.info. Rehydrate the canonical
+          # coverage/ paths before the strict completeness checks below.
+          for name in bun-diagnostics-adapter bun-scenario-transform; do
+            expected="coverage/$name/lcov.info"
+            downloaded="$name/lcov.info"
+            if [ ! -s "$expected" ] && [ -s "$downloaded" ]; then
+              mkdir -p "coverage/$name"
+              cp -- "$downloaded" "$expected"
+            fi
+          done
           add_report() {
             report="$1"; required="$2"; shift 2
             if [ ! -s "$report" ]; then

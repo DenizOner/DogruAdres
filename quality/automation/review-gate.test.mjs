@@ -1021,6 +1021,32 @@ const restampGap = s => {
 }
 
 const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return restampGap(s) }
+
+test('Review task binding survives the status transition to GAP and remains exact-version bound', () => {
+  const s = good()
+  const reviewComment = latestReviewComment(s)
+  assert.ok(reviewComment)
+
+  // The single status comment now carries GAP, while the authenticated
+  // ledger retains the Review report as the exact active Review receipt.
+  const priorStageRequest = activeQualityRequest(s, 'review')
+  assert.equal(priorStageRequest?.activeReceipt, true)
+  assert.equal(priorStageRequest?.reportCommentId, reviewComment.id)
+  assert.equal(priorStageRequest?.activeReceiptVersion, version(reviewComment))
+  assert.equal(reviewStateDiagnostics(s).taskReply.valid, true)
+  assert.equal(reviewStateDiagnostics(s).valid, true)
+
+  // Same comment ID is not sufficient: an out-of-band body edit changes the
+  // immutable version and cannot inherit the archived task binding.
+  const tampered = {
+    ...s,
+    comments:s.comments.map(comment => comment.id === reviewComment.id
+      ? { ...comment, body:comment.body + '\\nUnexpected edit', updated_at:new Date(Date.parse(comment.updated_at) + 1000).toISOString() }
+      : comment)
+  }
+  assert.equal(reviewStateDiagnostics(tampered).taskReply.valid, false)
+  assert.equal(reviewStateDiagnostics(tampered).valid, false)
+})
 function blocked(s, id) {
   const evaluation = evaluate(s)
   assert.ok(evaluation.failures.includes(id), id + ': ' + JSON.stringify({

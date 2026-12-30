@@ -260,16 +260,28 @@ function requestPublicationTimestamp(request) {
 }
 
 function reportWasPublishedForTask(comment, request, requestTime) {
-  if (!comment || !request || !Number.isFinite(requestTime)) return false
+  if (!comment || !request) return false
+
+  // Once the single status comment advances from Review to GAP, the earlier
+  // task is represented by its authenticated immutable active receipt. That
+  // ledger binding is stronger than a timestamp: require the exact live
+  // comment ID AND the exact ID/timestamp/body version captured in the ledger.
+  const activeReceipt = request.activeReceipt === true &&
+    request.reportCommentId === comment.id &&
+    request.activeReceiptVersion === version(comment)
+  if (activeReceipt) return true
+
+  // For a task still carried directly by the status comment, only the
+  // immutable first-publication timestamp (never mutable updated_at) can bind
+  // a later comment/reply to that task.
+  if (!Number.isFinite(requestTime)) return false
   const createdAt = Date.parse(createdTimestamp(comment))
   const updatedAt = Date.parse(timestamp(comment))
   const editedExpectedComment = request.reportCommentId != null &&
     comment.id === request.reportCommentId &&
     Number.isFinite(updatedAt) && updatedAt > requestTime
-  const activeReceipt = request.activeReceipt === true &&
-    request.reportCommentId === comment.id
   const newlyCreatedReply = Number.isFinite(createdAt) && createdAt > requestTime
-  return activeReceipt || editedExpectedComment || newlyCreatedReply
+  return editedExpectedComment || newlyCreatedReply
 }
 
 // A report is audit traffic only when its creation/expected in-place edit can
@@ -776,6 +788,7 @@ export function activeQualityRequest(s, stage) {
     return {
       schema:QUALITY_REQUEST_SCHEMA, stage, pr:s.pr, head:s.head, base:s.base,
       requestKey:active.requestKey, reportCommentId:active.commentId,
+      activeReceiptVersion:active.version,
       feedbackVersion:report.feedbackVersion, issuedAt:active.updatedAt,
       requestCommentId:ledger.requestComment?.id ?? null,
       activeReceipt:true
