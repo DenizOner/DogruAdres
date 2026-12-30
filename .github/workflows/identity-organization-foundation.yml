@@ -571,9 +571,11 @@ jobs:
             echo ""
             echo "Detailed stdout/stderr and JSONL/JUnit diagnostics are uploaded by the immediately following artifact step."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "review_status=$review_status" >> "$GITHUB_OUTPUT"
-          echo "orchestration_status=$orchestration_status" >> "$GITHUB_OUTPUT"
-          echo "governance_status=$governance_status" >> "$GITHUB_OUTPUT"
+          {
+            echo "review_status=$review_status"
+            echo "orchestration_status=$orchestration_status"
+            echo "governance_status=$governance_status"
+          } >> "$GITHUB_OUTPUT"
           if [ "$review_status" -ne 0 ] || [ "$orchestration_status" -ne 0 ] || [ "$governance_status" -ne 0 ]; then
             echo "One or more review/orchestration contract shards failed."
             exit 1
