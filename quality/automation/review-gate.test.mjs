@@ -1419,18 +1419,36 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
       JSON.stringify({ rows:malformedReview.comments.map(c=>({id:c.id,body:c.body.slice(0,100)})),
         request:currentReviewReport(malformedReview) }))
 
-  const correctedReview = reviewFor(malformedReview, {}, 1006, '2026-01-01T00:04:00Z')
+  // Persist the malformed response before correcting it. The correction must
+  // PATCH the same persistent Review comment ID, preserving created_at and
+  // archiving the exact prior version in the status ledger.
+  let malformedReviewStatusIndex = malformedReview.comments.findIndex(comment =>
+    parseQualityStatusComment(comment))
+  let malformedReviewTask = parseQualityRequestComment(
+    malformedReview.comments[malformedReviewStatusIndex])
+  refreshQualityStatusRequest(malformedReview, 'review', malformedReviewTask)
+
+  const correctedReview = reviewFor(malformedReview, {}, malformedReviewReply.id, '2026-01-01T00:04:00Z')
   const correctedReviewData = parseReviewV3(correctedReview)
   const correctedReviewDispositions = [
     ...correctedReviewData.feedbackDispositions,
-    { key:'conversation:1003', receipt_version:version(malformedReviewReply),
+    { key:'conversation:' + malformedReviewReply.id, receipt_version:version(malformedReviewReply),
       status:'not-a-defect', evidence:'The malformed task-bound receipt was inspected and replaced by this complete v3 report.' }
   ]
   correctedReview.body = correctedReview.body.split('\n')
     .map(line => line.startsWith('feedback_dispositions:')
       ? 'feedback_dispositions: ' + JSON.stringify(correctedReviewDispositions) : line)
     .join('\n')
-  malformedReview.comments.push(correctedReview)
+  correctedReview.created_at = malformedReviewReply.created_at
+  const malformedReviewReplyIndex = malformedReview.comments.findIndex(comment =>
+    comment.id === malformedReviewReply.id)
+  malformedReview.comments[malformedReviewReplyIndex] = correctedReview
+  malformedReviewTask = parseQualityRequestComment(
+    malformedReview.comments[malformedReviewStatusIndex])
+  refreshQualityStatusRequest(malformedReview, 'review', malformedReviewTask)
+  assert.equal(malformedReview.comments.filter(comment =>
+    /^REVIEW-PROVENANCE-v3\b/.test(String(comment.body ?? ''))).length, 1,
+  'the malformed report is corrected in place rather than creating a duplicate Review comment')
   assert.equal(reviewStateDiagnostics(malformedReview).valid, true,
     'a later valid report may reconcile a malformed task-bound receipt by exact version: ' +
       JSON.stringify(reviewStateDiagnostics(malformedReview)))
@@ -1638,7 +1656,7 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
   const correctedGapData = parseGapReportV4(correctedGap)
   const correctedGapDispositions = [
     ...correctedGapData.feedbackDispositions,
-    { key:'conversation:1904', receipt_version:version(wrongGap),
+    { key:'conversation:' + wrongGap.id, receipt_version:version(wrongGap),
       status:'not-a-defect', evidence:'The exact wrong-key task receipt was archived and corrected in place under the same comment ID.' }
   ]
   correctedGap.body = correctedGap.body.split('\n')
@@ -1654,7 +1672,8 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
     /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? ''))).length, 1)
   assert.equal(correctedGap.id, wrongGap.id)
   assert.equal(gapStateDiagnostics(gapSnapshot).valid, true,
-    'the corrected GAP PASS reconciles the wrong-key receipt by exact comment version')
+    'the corrected GAP PASS reconciles the wrong-key receipt by exact comment version: ' +
+      JSON.stringify(gapStateDiagnostics(gapSnapshot)))
 
   const missingKeySnapshot = sourceSnapshot()
   const missingKeyRequest = ensureRequest(missingKeySnapshot, 'review', 1907)
