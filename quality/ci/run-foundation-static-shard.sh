@@ -145,7 +145,7 @@ case "$FOUNDATION_SHARD" in
     ;;
   api-typecheck)
     cd "$ROOT/packages/api"
-    run_suite api-typescript-check node --stack-size=4096 \
+    run_suite api-typescript-check node "$RUNNER" -- node --stack-size=4096 \
       ../../node_modules/typescript/bin/tsc --noEmit --incremental false -p tsconfig.json
     ;;
   *)
