@@ -947,8 +947,10 @@ jobs:
           retention-days: 7
 
   static-coverage:
-    needs: [static-plan, static-app-build, static-test-shards]
-    if: ${{ always() && !cancelled() && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-app-build'].result == 'success' && needs['static-test-shards'].result == 'success' }}
+    # The diagnostics Bun LCOV inputs are emitted by static-quality-contracts.
+    # Wait for that producer before downloading the wildcard artifact set.
+    needs: [static-plan, static-quality-contracts, static-app-build, static-test-shards]
+    if: ${{ always() && !cancelled() && needs['static-plan'].result == 'success' && needs['static-quality-contracts'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-app-build'].result == 'success' && needs['static-test-shards'].result == 'success' }}
     name: Foundation exact-SHA coverage aggregation
     runs-on: ubuntu-24.04
     timeout-minutes: 15
