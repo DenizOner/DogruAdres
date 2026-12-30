@@ -1128,8 +1128,29 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
         registryCovered
       }
     }
-    const source = sourceItems.find(item =>
-      item.key === 'conversation:' + prior.c.id || item.key === 'submitted:' + prior.c.id)
+    const stage = String(r.schema ?? '').startsWith('REVIEW-PROVENANCE') ? 'review' :
+      String(r.schema ?? '').startsWith('TASK-GAP-AUDIT') ? 'gap' : null
+    const key = (s.comments ?? []).some(x => x.id === prior.c.id)
+      ? 'conversation:' + prior.c.id
+      : 'submitted:' + prior.c.id
+    // An archived malformed task reply is an immutable audit receipt even
+    // after its live comment ID has been patched into a valid report. Resolve
+    // that exact historical body/version before considering the current body
+    // as source feedback; otherwise a valid replacement hides its receipt_version.
+    const taskBound = prior.archived === true ||
+      (!!s && !!stage && taskBoundAuditReply(prior.c, s, stage))
+    if (taskBound) {
+      const disposition = r.feedbackDispositions?.find(entry =>
+        entry.key === key && entry.receipt_version === receiptVersion)
+      return {
+        receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
+        priorSchema:null, sourceFeedbackKey:key,
+        dispositionStatus:disposition?.status ?? null,
+        registryCovered:!!disposition && disposition.status !== 'awaiting-independent-confirmation',
+        taskBoundReceipt:true
+      }
+    }
+    const source = sourceItems.find(item => item.key === key)
     if (source) {
       const disposition = r.feedbackDispositions?.find(entry =>
         entry.key === source.key && entry.version === source.version)
@@ -1141,18 +1162,11 @@ export function priorReceiptResolutionDiagnostics(candidate, reports, s) {
         registryCovered:!!disposition && disposition.status !== 'awaiting-independent-confirmation'
       }
     }
-    const stage = String(r.schema ?? '').startsWith('REVIEW-PROVENANCE') ? 'review' :
-      String(r.schema ?? '').startsWith('TASK-GAP-AUDIT') ? 'gap' : null
-    const key = (s.comments ?? []).some(x => x.id === prior.c.id)
-      ? 'conversation:' + prior.c.id
-      : 'submitted:' + prior.c.id
-    const disposition = (prior.archived === true || taskBoundAuditReply(prior.c, s, stage)) &&
-      r.feedbackDispositions?.find(entry => entry.key === key && entry.receipt_version === receiptVersion)
     return {
       receiptVersion, foundEarlier:true, priorCommentId:prior.c.id,
       priorSchema:null, sourceFeedbackKey:key,
-      dispositionStatus:disposition?.status ?? null,
-      registryCovered:!!disposition && disposition.status !== 'awaiting-independent-confirmation'
+      dispositionStatus:null, registryCovered:false,
+      reason:'PRIOR_RECEIPT_NOT_A_TASK_BOUND_SOURCE_ITEM'
     }
   })
   return { valid:items.every(item => item.registryCovered), requested, items }
