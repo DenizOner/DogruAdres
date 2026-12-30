@@ -89,11 +89,10 @@ case "${1:-}" in
     [[ "${2:-}" == "--now" && "${3:-}" == "$EXPECTED_UNIT" ]] || exit 4
     : > "$UNIT_STATE"
     ;;
-  is-enabled)
-    [[ "${2:-}" == "$EXPECTED_UNIT" && -f "$UNIT_STATE" ]]
-    ;;
-  is-active)
-    [[ "${2:-}" == "$EXPECTED_UNIT" && -f "$UNIT_STATE" ]]
+  is-enabled|is-active)
+    unit="${2:-}"
+    [[ "$unit" == "--quiet" ]] && unit="${3:-}"
+    [[ "$unit" == "$EXPECTED_UNIT" && -f "$UNIT_STATE" ]]
     ;;
   *)
     echo "Unexpected systemctl test command: $*" >&2
