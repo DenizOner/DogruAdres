@@ -242,35 +242,47 @@ export function bootstrapQualityRequest(snapshot, stage) {
   }
 }
 
-function taskBoundAuditReply(c, s, expectedStage = null) {
+function reportWasPublishedForTask(comment, request, requestTime) {
+  if (!comment || !request || !Number.isFinite(requestTime)) return false
+  const createdAt = Date.parse(createdTimestamp(comment))
+  const updatedAt = Date.parse(timestamp(comment))
+  const editedExpectedComment = request.reportCommentId != null &&
+    comment.id === request.reportCommentId &&
+    Number.isFinite(updatedAt) && updatedAt > requestTime
+  const activeReceipt = request.activeReceipt === true &&
+    request.reportCommentId === comment.id
+  const newlyCreatedReply = Number.isFinite(createdAt) && createdAt > requestTime
+  return activeReceipt || editedExpectedComment || newlyCreatedReply
+}
+
+// A report is audit traffic only when its creation/expected in-place edit can
+// be tied to a real task. A pre-task comment edited later is still historical;
+// a new wrong-key reply remains a task-bound INVALID receipt, not source feedback.
+export function taskBoundAuditReply(c, s, expectedStage = null) {
   if (!trustedAuditAuthor(c) || !Number.isSafeInteger(c?.id) ||
       !time(timestamp(c)) || !(reportLike(c) || gapLike(c))) return false
   const stage = reportLike(c) ? 'review' : 'gap'
   if (expectedStage && stage !== expectedStage) return false
-  // Any newly created, trusted report-shaped reply after a genuine task is
-  // audit traffic, even when request_key is missing or wrong. The report
-  // selector validates schema and exact request identity independently and
-  // exposes the response as INVALID; this classifier only prevents it from
-  // changing the feedback digest that authenticates that same task. Its exact
-  // immutable comment version is reconciled separately.
-  const responseAt = Date.parse(timestamp(c))
+
   const ledger = auditLedgerForSnapshot(s)
   const activeReceipt = ledger.activeReceipts?.[stage]
-  // A status-comment PATCH advances its updated_at beyond an already-posted
-  // report. Stable comment ID + exact report version + persisted task key is
-  // the durable provenance for that unchanged live receipt.
   const boundByActiveReceipt = activeReceipt?.commentId === c.id &&
     activeReceipt.version === version(c) &&
     /^[a-f0-9]{64}$/.test(activeReceipt.taskRequestKey ?? '')
-  const hasPublishedTask = (s.comments ?? []).some(request => {
-    const meta = parseQualityRequestComment(request)
-    const publishedAt = Date.parse(timestamp(request))
-    return meta?.stage === stage && meta.pr === s.pr &&
-      sha(meta.head) && sha(meta.base) && Number.isFinite(publishedAt) &&
-      Number.isFinite(responseAt) && publishedAt <= responseAt
+
+  const hasPublishedTask = (s.comments ?? []).some(requestComment => {
+    const meta = parseQualityRequestComment(requestComment)
+    if (meta?.stage !== stage || meta.pr !== s.pr ||
+        !sha(meta.head) || !sha(meta.base)) return false
+    const taskTimes = [timestamp(requestComment), meta.issuedAt]
+      .map(value => Date.parse(value ?? ''))
+      .filter(Number.isFinite)
+    const requestTime = taskTimes.length ? Math.min(...taskTimes) : NaN
+    return reportWasPublishedForTask(c, meta, requestTime)
   })
+
   return boundByActiveReceipt || hasPublishedTask || (isPR955Bootstrap(s) &&
-    Number.isFinite(responseAt) && responseAt > Date.parse(s.createdAt))
+    Date.parse(createdTimestamp(c)) > Date.parse(s.createdAt))
 }
 const gap3Like = c => typeof c.body === 'string' && /^TASK-GAP-AUDIT-v3(?:\r?\n|$)/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
@@ -1215,23 +1227,8 @@ function auditTaskReply(stage, request, stageReports) {
     .map(value => Date.parse(value ?? ''))
     .filter(Number.isFinite)
   const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
-  const matching = (stageReports ?? []).filter(comment => {
-    const keyLine = String(comment.body ?? '').split(/\r?\n/).find(line => line.startsWith('request_key:'))
-    const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
-    const publishedAt = Date.parse(timestamp(comment))
-    const isExistingReport = request.reportCommentId != null &&
-      comment.id === request.reportCommentId && Number.isFinite(requestTime) &&
-      Number.isFinite(publishedAt) && publishedAt > requestTime
-    // The shared status comment advances between stages. When Review is
-    // already complete and GAP becomes active, the Review task metadata is
-    // retained in activeReceipts; its original report is still the answer.
-    const isPersistedActiveReceipt = request.activeReceipt === true &&
-      request.reportCommentId === comment.id
-    const isAfterHandoff = Number.isFinite(requestTime) &&
-      Number.isFinite(publishedAt) && publishedAt > requestTime
-    return answerKey === request.requestKey || isPersistedActiveReceipt ||
-      isExistingReport || isAfterHandoff
-  })
+  const matching = (stageReports ?? []).filter(comment =>
+    reportWasPublishedForTask(comment, request, requestTime))
 
   if (matching.length === 0)
     return { valid:false, reasonCode:prefix + '_TASK_REPLY_MISSING', commentId:null }
@@ -1821,18 +1818,7 @@ export function currentReviewReport(s) {
     .map(value => Date.parse(value ?? ''))
     .filter(Number.isFinite)
   const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
-  const matching = rows.filter(c => {
-    const keyLine = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
-    const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
-    const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId &&
-      Number.isFinite(requestTime) && Date.parse(timestamp(c)) > requestTime
-    const isPersistedActiveReceipt = request.activeReceipt === true &&
-      request.reportCommentId === c.id
-    const isAfterHandoff = Number.isFinite(requestTime) &&
-      Date.parse(timestamp(c)) > requestTime
-    return answerKey === request.requestKey || isPersistedActiveReceipt ||
-      isExistingReport || isAfterHandoff
-  })
+  const matching = rows.filter(c => reportWasPublishedForTask(c, request, requestTime))
   if (!matching.length) return null
   if (matching.length > 1) return {
     verdict:'INVALID', commentId:matching[0].id, updatedAt:timestamp(matching[0]),
@@ -1878,18 +1864,7 @@ export function currentGapReport(s) {
     .map(value => Date.parse(value ?? ''))
     .filter(Number.isFinite)
   const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
-  const matching = rows.filter(c => {
-    const keyLine = String(c.body ?? '').split(/\r?\n/).find(x => x.startsWith('request_key:'))
-    const answerKey = keyLine?.slice('request_key:'.length).trim() ?? null
-    const isExistingReport = request.reportCommentId != null && c.id === request.reportCommentId &&
-      Number.isFinite(requestTime) && Date.parse(timestamp(c)) > requestTime
-    const isPersistedActiveReceipt = request.activeReceipt === true &&
-      request.reportCommentId === c.id
-    const isAfterHandoff = Number.isFinite(requestTime) &&
-      Date.parse(timestamp(c)) > requestTime
-    return answerKey === request.requestKey || isPersistedActiveReceipt ||
-      isExistingReport || isAfterHandoff
-  })
+  const matching = rows.filter(c => reportWasPublishedForTask(c, request, requestTime))
   if (!matching.length) return null
   if (matching.length > 1) return {
     verdict:'INVALID', commentId:matching[0].id, updatedAt:timestamp(matching[0]),

@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
+import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, taskBoundAuditReply, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -344,7 +344,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
   assert.equal(archivedGap.updatedAt, firstGap.updated_at)
   assert.deepEqual(archivedGap.author, {
     login:firstGap.user.login, type:firstGap.user.type,
-    id:firstGap.user.id, association:firstGap.author_association
+    id:firstGap.user.id ?? null, association:firstGap.author_association
   })
   assert.equal(finalStatus.activeReceipts.review.commentId, 901)
   assert.equal(finalStatus.activeReceipts.review.version, version(editedReview))
@@ -774,6 +774,7 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
       evidence:'Fixture: exact source feedback was independently inspected and explicitly adjudicated.'
     }
   })
+  const responseAt = nextReceiptTimestamp(s, 'review', stamp)
   return review({
     feedbackVersion: inventory.feedbackVersion,
     reviewFingerprint: reviewDiffFingerprint(s),
@@ -781,7 +782,7 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
     resolves,
     feedback_dispositions:JSON.stringify(feedbackDispositions),
     ...overrides
-  }, id, stamp)
+  }, id, responseAt)
 }
 
 function appendReview(s, overrides = {}, stamp = late, detail = '') {
@@ -822,6 +823,7 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
       evidence:'Fixture: exact source feedback was independently inspected and explicitly adjudicated.'
     }
   })
+  const responseAt = nextReceiptTimestamp(s, 'gap', stamp)
   return gap({
     feedbackVersion: gapFeedbackVersion(s),
     ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
@@ -831,7 +833,7 @@ function gapFor(s, overrides = {}, id = 2, stamp = done) {
     resolves,
     feedback_dispositions:JSON.stringify(dispositions),
     ...overrides
-  }, id, stamp)
+  }, id, responseAt)
 }
 
 function latestGapComment(s) {
