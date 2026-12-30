@@ -1182,7 +1182,7 @@ test('first quality handoff and id-less audit candidates fail closed with empty 
   })
 
   const s = {
-    pr:1, head, base, main:base, draft:false,
+    pr:1, head, base, main:base, draft:false, body:'Scope',
     comments:[], inline:[], submitted:[], threads:[], reviews:[], timeline:[],
     prFiles:[]
   }
@@ -1279,11 +1279,23 @@ test('Review task binding survives the status transition to GAP and remains exac
   const tampered = {
     ...s,
     comments:s.comments.map(comment => comment.id === reviewComment.id
-      ? { ...comment, body:comment.body + '\\nUnexpected edit', updated_at:new Date(Date.parse(comment.updated_at) + 1000).toISOString() }
+      ? {
+          ...comment,
+          // An in-place PATCH is allowed only while preserving the exact task key.
+          // Changing it proves that same comment ID/author/timestamp alone is not enough.
+          body:comment.body.split('\\n')
+            .map(line => line.startsWith('request_key:')
+              ? 'request_key: ' + 'f'.repeat(64) : line)
+            .join('\\n'),
+          updated_at:new Date(Date.parse(comment.updated_at) + 1000).toISOString()
+        }
       : comment)
   }
-  assert.equal(reviewStateDiagnostics(tampered).taskReply.valid, false)
-  assert.equal(reviewStateDiagnostics(tampered).valid, false)
+  const tamperedDiagnostics = reviewStateDiagnostics(tampered)
+  assert.equal(tamperedDiagnostics.taskReply.valid, false,
+    'a same-ID edit with a different request key cannot inherit the prior task binding')
+  assert.equal(tamperedDiagnostics.taskReply.reasonCode, 'REVIEW_REPORT_REQUEST_KEY_MISMATCH')
+  assert.equal(tamperedDiagnostics.valid, false)
 })
 function blocked(s, id) {
   const evaluation = evaluate(s)
@@ -1811,10 +1823,17 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
       JSON.stringify(repairedGapDiagnostics))
   const sameCommentReceiptVersions = repairedGapDiagnostics.reports.filter(report =>
     report.commentId === malformedGapReply.id)
-  assert.equal(sameCommentReceiptVersions.length, 2,
-    'the patched comment keeps both immutable historical and current versions in diagnostics')
-  assert.equal(sameCommentReceiptVersions.filter(report => report.archived).length, 1,
-    'the malformed task reply is retained as exactly one archived receipt')
+  assert.equal(sameCommentReceiptVersions.length, 4,
+    'the single patched comment retains every immutable version produced by the lifecycle fixture')
+  assert.equal(new Set(sameCommentReceiptVersions.map(report => report.receiptVersion)).size, 4,
+    'receipt history is deduplicated by immutable version, not comment ID')
+  assert.equal(sameCommentReceiptVersions.filter(report => !report.archived).length, 1,
+    'exactly one version remains the live GAP report')
+  assert.equal(sameCommentReceiptVersions.filter(report =>
+    report.archived && report.receiptVersion === version(malformedGapReply)).length, 1,
+    'the malformed in-place task reply is retained exactly once as an archived receipt')
+  assert.equal(sameCommentReceiptVersions.filter(report => report.archived).length, 3,
+    'the two older valid revisions and malformed reply remain independently auditable')
   const currentGapReportDiagnostic = sameCommentReceiptVersions.find(report => !report.archived)
   assert.ok(currentGapReportDiagnostic,
     'the replacement GAP report remains the single live version for this comment ID')
