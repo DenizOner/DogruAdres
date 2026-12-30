@@ -151,20 +151,30 @@ export function deriveQualityPlan(input) {
   if (blockers.length) return { ...base, action: 'BLOCKED', phase: 'BLOCKED', blockers,
     detail: 'Resolve the listed readiness prerequisites. No independent audit task is issued while these source conditions are unsafe.' }
 
-  if (!input.ciSettled) return {
+  // Draft and Ready states have different CI contracts. The B22 aggregate
+  // deliberately succeeds in Draft while its real Chrome/ClamAV producer jobs
+  // are skipped. That is sufficient only to expose a source-ready PR; after
+  // the Ready transition, the full exact-HEAD producer evidence is mandatory.
+  const phaseCiSettled = input.draft
+    ? input.ciReadyForTransition === true
+    : input.ciSettled === true
+  if (!phaseCiSettled) return {
     ...base, action: input.ciFailed ? 'CI_BLOCKED' : 'WAIT',
     phase: input.ciFailed ? 'CI_BLOCKED' : 'WAITING_FOR_CI',
     blockers: input.ciFailures ?? [],
     detail: input.ciFailed
       ? 'Current exact-HEAD CI/security evidence contains a failed or cancelled required check. A new successful run is required.'
-      : 'Waiting for all exact-HEAD required CI, security, planner and coverage evidence to settle.'
+      : input.draft
+        ? 'Waiting for exact-HEAD source, static, build, test and security checks before the Ready transition.'
+        : 'Waiting for all exact-HEAD required CI, security, planner, coverage and individual B22 producer checks to succeed.'
   }
 
-  // Once source prerequisites and exact-HEAD CI are green, expose the PR for
-  // independent review immediately. Review/GAP/merge remain separate gates.
+  // Ready starts the real B22 Chrome/ClamAV producers. Do not publish a Review
+  // task in this same pass: the next live snapshot must prove those individual
+  // producer checks completed successfully for this exact HEAD.
   if (input.draft) return {
     ...base, action:'MARK_READY_FOR_REVIEW', phase:'READY_FOR_REVIEW',
-    detail:'Source prerequisites and exact-HEAD CI are complete. Mark the PR Ready for review and publish the single persistent independent PR Review handoff.'
+    detail:'Pre-Ready exact-HEAD source and CI checks are complete. Mark the PR Ready to start the mandatory B22 producers; independent Review is handed off only after all three producer checks succeed.'
   }
 
   if (!input.reviewPass) {
