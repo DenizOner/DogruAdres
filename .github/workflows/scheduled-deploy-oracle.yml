@@ -89,9 +89,9 @@ jobs:
                 {
                   echo "## Scheduled Oracle deployment"
                   echo
-                  echo "- Dispatch ID: `${DISPATCH_ID}`"
+                  echo "- Dispatch ID: ${DISPATCH_ID}"
                   echo "- Deployment run: [#${DEPLOYMENT_RUN_ID}](${DEPLOYMENT_URL})"
-                  echo "- Result: `${DEPLOYMENT_CONCLUSION}`"
+                  echo "- Result: ${DEPLOYMENT_CONCLUSION}"
                 } >> "$GITHUB_STEP_SUMMARY"
 
                 if [[ "${DEPLOYMENT_CONCLUSION}" == "success" ]]; then
@@ -111,7 +111,7 @@ jobs:
           {
             echo "## Scheduled Oracle deployment"
             echo
-            echo "- Dispatch ID: `${DISPATCH_ID}`"
+            echo "- Dispatch ID: ${DISPATCH_ID}"
             echo "- Result: timed out waiting for the Deploy to Oracle workflow."
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
