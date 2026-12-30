@@ -18,6 +18,11 @@ import { buildOrchestratorCheckRunPayload } from './publish-pr-feedback-check.mj
 
 const gh = createGhRunner()
 const gates = client(gh)
+const B22_PRODUCER_CHECKS = Object.freeze([
+  'Chrome Core — Store, Buyer, Seller & Document Scanner',
+  'B22 Audit Lease & Native Worker Recovery — isolated PG16',
+  'B22 Chrome — Vehicle, Admin SMTP & Verification'
+])
 const api = (path, method, payload) => gh(['api', path, ...(method ? ['--method', method, '--input', '-'] : [])],
   payload === undefined ? undefined : JSON.stringify(payload))
 
@@ -28,6 +33,9 @@ function currentCiFailures(ci, head) {
     ...RULESET_REQUIRED_CONTEXTS,
     ...COVERAGE_REQUIRED_CHECKS.map(x => x.context)
   ])
+  if (ci.plan?.jobs?.b22_browser?.decision !== 'NOT_APPLICABLE') {
+    for (const name of B22_PRODUCER_CHECKS) names.add(name)
+  }
   const latest = new Map()
   for (const check of ci.checks ?? []) {
     if (check.name === PR_FEEDBACK_GATE_CONTEXT || check.name === PR_QUALITY_ORCHESTRATOR_CONTEXT) continue
@@ -82,7 +90,11 @@ function derive(snapshot) {
     requireReview: false, requireLearning: false, requireGap: false
   })
   const failures = currentCiFailures(snapshot.ci, snapshot.head)
+  // This weaker-but-still-fail-closed result is used only to decide whether a
+  // Draft may become Ready. The normal settled flag requires all real B22
+  // producer jobs and is the only one allowed to start an independent review.
   const settled = ciSettled(snapshot.ci)
+  const readyForTransition = ciSettled(snapshot.ci, { requireB22Producers:false })
   const codecov = codecovPatchCoverage(snapshot)
   const prerequisiteFailures = [...preflight.failures]
   if (codecov.present && !codecov.passed)
@@ -100,6 +112,7 @@ function derive(snapshot) {
       closed: snapshot.state !== 'OPEN',
       draft: snapshot.draft,
       ciSettled: settled,
+      ciReadyForTransition: readyForTransition,
       ciFailed: failures.length > 0,
       ciFailures: failures,
       prerequisiteFailures: [...new Set(prerequisiteFailures)],
