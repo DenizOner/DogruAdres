@@ -312,7 +312,7 @@ test("Bun adapter resolves importer, file URL, stack, environment and fallback l
   reportTestContext(t, {
     initialState: { fixture: "synthetic Bun module and stack metadata" },
     inputData: {
-      sources: ["da_test_file query", "file URL", "stack URL", "plain stack path", "DA_TEST_FILE", "invalid URI"]
+      sources: ["da_test_file query", "file URL", "stack URL", "plain stack path", "DA_TEST_FILE", "invalid URI", "malformed UTF-8 stack URL fallback"]
     },
     intermediateGateResults: [],
     expected: { everyResolutionIsDeterministic: true, lineFallback: null },
@@ -346,6 +346,18 @@ test("Bun adapter resolves importer, file URL, stack, environment and fallback l
     stack: "Error\n at malformed (file:///repo/%ZZ.test.ts:2:3)"
   });
   expect(fromMalformedStackUrl).toEqual({ testFile: "/repo/%ZZ.test.ts", line: 2 });
+
+  // A malformed UTF-8 escape must make fileURLToPath throw. The adapter must
+  // catch that URI error, then recover the plain absolute path and line number.
+  const fromMalformedUtf8StackUrl = resolveTestLocation({
+    moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
+    env: {},
+    stack: "Error\n at malformed (file:///repo/%E0%A4%A.test.ts:6:7)"
+  });
+  expect(fromMalformedUtf8StackUrl).toEqual({
+    testFile: "/repo/%E0%A4%A.test.ts",
+    line: 6
+  });
 
   const fromPlainStack = resolveTestLocation({
     moduleUrl: "file:///repo/quality/testing/bun-test.mjs",
