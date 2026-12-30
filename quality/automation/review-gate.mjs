@@ -252,6 +252,15 @@ export function bootstrapQualityRequest(snapshot, stage) {
   }
 }
 
+function requestPublicationTimestamp(request) {
+  // Prefer the server-stamped timestamp of the persistent task/status comment.
+  // issuedAt is retained for audit metadata only and is a fallback solely for
+  // transitional records that do not carry the server timestamp.
+  const publishedAt = Date.parse(request?.requestPublishedAt ?? '')
+  if (Number.isFinite(publishedAt)) return publishedAt
+  return Date.parse(request?.issuedAt ?? '')
+}
+
 function reportWasPublishedForTask(comment, request, requestTime) {
   if (!comment || !request || !Number.isFinite(requestTime)) return false
   const createdAt = Date.parse(createdTimestamp(comment))
@@ -284,11 +293,12 @@ export function taskBoundAuditReply(c, s, expectedStage = null) {
     const meta = parseQualityRequestComment(requestComment)
     if (meta?.stage !== stage || meta.pr !== s.pr ||
         !sha(meta.head) || !sha(meta.base)) return false
-    const taskTimes = [timestamp(requestComment), meta.issuedAt]
-      .map(value => Date.parse(value ?? ''))
-      .filter(Number.isFinite)
-    const requestTime = taskTimes.length ? Math.min(...taskTimes) : NaN
-    return reportWasPublishedForTask(c, meta, requestTime)
+    // The GitHub comment timestamp is the authoritative publication time.
+    // issuedAt is a runner clock and may be skewed; it must never backdate a
+    // task and cause an older comment to be accepted as its response.
+    const requestTime = Date.parse(timestamp(requestComment) ?? '')
+    return Number.isFinite(requestTime) &&
+      reportWasPublishedForTask(c, meta, requestTime)
   })
 
   return boundByActiveReceipt || hasPublishedTask || (isPR955Bootstrap(s) &&
@@ -1233,10 +1243,7 @@ function auditTaskReply(stage, request, stageReports) {
   if (!request || request.stage !== stage || !/^[a-f0-9]{64}$/.test(request.requestKey ?? ''))
     return { valid:false, reasonCode:prefix + '_TASK_REQUEST_MISSING', commentId:null }
 
-  const requestTimes = [request.requestPublishedAt, request.issuedAt]
-    .map(value => Date.parse(value ?? ''))
-    .filter(Number.isFinite)
-  const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
+  const requestTime = requestPublicationTimestamp(request)
   const matching = (stageReports ?? []).filter(comment =>
     reportWasPublishedForTask(comment, request, requestTime))
 
@@ -1824,10 +1831,7 @@ export function currentReviewReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && reportLike(c))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
-  const requestTimes = [request.requestPublishedAt, request.issuedAt]
-    .map(value => Date.parse(value ?? ''))
-    .filter(Number.isFinite)
-  const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
+  const requestTime = requestPublicationTimestamp(request)
   const matching = rows.filter(c => reportWasPublishedForTask(c, request, requestTime))
   if (!matching.length) return null
   if (matching.length > 1) return {
@@ -1870,10 +1874,7 @@ export function currentGapReport(s) {
   const rows = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trustedAuditAuthor(c) && gapLike(c))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))
-  const requestTimes = [request.requestPublishedAt, request.issuedAt]
-    .map(value => Date.parse(value ?? ''))
-    .filter(Number.isFinite)
-  const requestTime = requestTimes.length ? Math.min(...requestTimes) : NaN
+  const requestTime = requestPublicationTimestamp(request)
   const matching = rows.filter(c => reportWasPublishedForTask(c, request, requestTime))
   if (!matching.length) return null
   if (matching.length > 1) return {

@@ -242,11 +242,32 @@ export function hasFullApiUnitCoverageStep(repoRoot) {
   const text = readFileSync(workflow, "utf8")
   return stepChunks(text).some((chunk) => {
     const command = runTextOf(chunk)
-    return /working-directory:\s*packages\/api\s*$/m.test(chunk) &&
-      /^\s*TEST_TYPE:\s*unit\s*$/m.test(chunk) &&
-      /\bbun run jest\b/.test(command) &&
-      command.includes("--coverage") &&
-      !command.includes("--runTestsByPath")
+    if (!/working-directory:\s*packages\/api\s*$/m.test(chunk) ||
+        !/^\s*TEST_TYPE:\s*unit\s*$/m.test(chunk) ||
+        command.includes("--runTestsByPath")) return false
+
+    // Consider only actual Jest command lines, not comments or echoed examples.
+    const jestCommands = command.split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => !/^(?:#|echo\b|printf\b)/.test(line) &&
+        /\bbun run jest\b/.test(line))
+    if (!jestCommands.length || jestCommands.some(line => !line.includes("--coverage"))) return false
+
+    // Backward compatibility for the former single full-glob invocation.
+    if (jestCommands.length === 1 && !/--shard(?:=|\s+)\d+\/\d+\b/.test(jestCommands[0])) return true
+
+    // A sharded full-glob is valid only when every shard index appears exactly
+    // once and all commands agree on the same denominator.
+    const shardMatches = jestCommands.map(line =>
+      line.match(/--shard(?:=|\s+)(\d+)\/(\d+)\b/))
+    if (shardMatches.some(match => !match)) return false
+    const indices = shardMatches.map(match => Number(match[1]))
+    const totals = shardMatches.map(match => Number(match[2]))
+    const total = totals[0]
+    if (!Number.isSafeInteger(total) || total < 2 || total !== shardMatches.length ||
+        totals.some(value => value !== total)) return false
+    return new Set(indices).size === total &&
+      indices.every(index => Number.isSafeInteger(index) && index >= 1 && index <= total)
   })
 }
 

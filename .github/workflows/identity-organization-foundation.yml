@@ -537,8 +537,29 @@ jobs:
           path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
           if-no-files-found: warn
           retention-days: 7
-      - name: Review, learning and PR orchestration unit contracts
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs quality/automation/pr-quality-orchestrator.test.mjs quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/task-completion-gate.test.mjs quality/automation/repo-pulse.test.mjs
+      # Three isolated diagnostic-runner processes execute independent test groups.
+      # The parent step joins every PID and fails if any shard fails.
+      - name: Review, learning and PR orchestration unit contracts (3 shards)
+        shell: bash
+        run: |
+          set +e
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs &
+          review_pid=$!
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs &
+          orchestration_pid=$!
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs &
+          governance_pid=$!
+
+          wait "$review_pid"; review_status=$?
+          wait "$orchestration_pid"; orchestration_status=$?
+          wait "$governance_pid"; governance_status=$?
+
+          printf 'Review shard: %s; orchestration shard: %s; governance shard: %s\n' \
+            "$review_status" "$orchestration_status" "$governance_status"
+          if [ "$review_status" -ne 0 ] || [ "$orchestration_status" -ne 0 ] || [ "$governance_status" -ne 0 ]; then
+            echo "One or more review/orchestration contract shards failed."
+            exit 1
+          fi
       - name: PR Gate GitHub App webhook security and invalidation contracts
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/pr-gate-app/pr-gate-app.test.mjs
       # coverage-completeness uses the repository-pinned TypeScript compiler AST.
@@ -861,19 +882,34 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
-      # This one TEST_TYPE=unit full-glob run executes every suite matched by
-      # packages/api/jest.config.js. Earlier named subsets duplicated suites
-      # and generated overlapping LCOV reports; they are intentionally removed.
+      # Jest's supported --shard partition splits the complete TEST_TYPE=unit
+      # testMatch into two disjoint groups. Independent processes use separate
+      # caches and LCOV output directories; both must pass for this step to pass.
       # Keep separate Bun/Node, PG16 and Chrome contracts as independent layers.
-      # Authorization and session-policy .unit.spec.ts files also run in this
-      # full Jest glob; do not execute or upload parallel Bun subsets again.
-      - name: Full API unit coverage - all DogruAdres suites
+      # Authorization and session-policy .unit.spec.ts files remain in this full
+      # Jest glob; do not execute or upload parallel Bun subsets again.
+      - name: Full API unit coverage - all DogruAdres suites (2 shards)
         id: api_unit_all
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-all --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts'
+        shell: bash
+        run: |
+          set +e
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --shard=1/2 --cacheDirectory="$RUNNER_TEMP/jest-api-shard-1" --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-shard-1 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts' &
+          shard_1_pid=$!
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --shard=2/2 --cacheDirectory="$RUNNER_TEMP/jest-api-shard-2" --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-shard-2 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts' &
+          shard_2_pid=$!
+
+          wait "$shard_1_pid"; shard_1_status=$?
+          wait "$shard_2_pid"; shard_2_status=$?
+
+          printf 'API Jest shard 1: %s; shard 2: %s\n' "$shard_1_status" "$shard_2_status"
+          if [ "$shard_1_status" -ne 0 ] || [ "$shard_2_status" -ne 0 ]; then
+            echo "One or more API unit coverage shards failed."
+            exit 1
+          fi
       - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14, #761 P-14/P-15 + GAP-03 guards)
         if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: .
@@ -934,8 +970,12 @@ jobs:
           API_ABS='s|^SF:.*/packages/api/|SF:packages/api/|'
           API_SRC='s|^SF:src/|SF:packages/api/src/|'
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
-          # The complete Jest TEST_TYPE=unit glob is the sole API unit LCOV source.
-          add_report "packages/api/coverage/unit-all/lcov.info" required "$API_ABS" "$API_SRC"
+          # Both Jest shards are required and together cover the full TEST_TYPE=unit glob.
+          # Keep their LCOV files separate; downstream completeness and Codecov
+          # combine their line evidence across every required report.
+          for shard in 1 2; do
+            add_report "packages/api/coverage/unit-shard-${shard}/lcov.info" required "$API_ABS" "$API_SRC"
+          done
           # Focused ASVS/authz unit contracts produce their own LCOV; include it
           # in the single combined upload so changed service wiring reached by those
           # tests is not falsely reported as uncovered.

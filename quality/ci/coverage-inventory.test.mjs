@@ -251,6 +251,34 @@ describe("full API Jest unit-glob execution contract", () => {
       assert.equal(hasFullApiUnitCoverageStep(root), true)
       assert.deepEqual(findOrphans(root).orphans, [])
 
+      const completeShards = [
+        "jobs:",
+        "  static:",
+        "    steps:",
+        "      - name: Full API unit coverage - all DogruAdres suites (2 shards)",
+        "        working-directory: packages/api",
+        "        env:",
+        "          TEST_TYPE: unit",
+        "        run: |",
+        "          node runner.mjs -- bun run jest --runInBand --shard=1/2 --coverage",
+        "          node runner.mjs -- bun run jest --runInBand --shard=2/2 --coverage",
+      ].join("\n")
+      writeFileSync(join(root, workflow), completeShards)
+      assert.equal(hasFullApiUnitCoverageStep(root), true,
+        "a complete partition of every Jest shard earns full API unit coverage")
+      assert.deepEqual(findOrphans(root).orphans, [])
+
+      // Missing, duplicate and inconsistent shard definitions fail closed.
+      writeFileSync(join(root, workflow), completeShards.replace(
+        "          node runner.mjs -- bun run jest --runInBand --shard=2/2 --coverage\n", ""))
+      assert.equal(hasFullApiUnitCoverageStep(root), false)
+      writeFileSync(join(root, workflow), completeShards.replace(
+        "--shard=2/2", "--shard=1/2"))
+      assert.equal(hasFullApiUnitCoverageStep(root), false)
+      writeFileSync(join(root, workflow), completeShards.replace(
+        "--shard=2/2", "--shard=2/3"))
+      assert.equal(hasFullApiUnitCoverageStep(root), false)
+
       writeFileSync(join(root, workflow), [
         "jobs:",
         "  static:",
