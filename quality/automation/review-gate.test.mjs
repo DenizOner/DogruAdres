@@ -1450,10 +1450,12 @@ test('audit reply ordering uses GitHub server timestamps rather than runner issu
   const serverCreatedAt = originalTask.requestPublishedAt
   assert.equal(serverCreatedAt, requestCommentRecord.created_at)
   const skewedIssuedAt = new Date(Date.parse(serverCreatedAt) + 60 * 60 * 1000).toISOString()
-  requestCommentRecord.body = requestCommentRecord.body.replace(
-    /"issuedAt":"[^"]+"/,
-    '"issuedAt":"' + skewedIssuedAt + '"'
-  )
+  const skewedTask = buildQualityRequestComment(s, 'review', {
+    ...originalTask,
+    issuedAt:skewedIssuedAt
+  }, serverCreatedAt)
+  const originalState = parseQualityStatusComment(requestCommentRecord)
+  requestCommentRecord.body = buildQualityStatusComment(originalState, skewedTask)
   assert.equal(parseQualityRequestComment(requestCommentRecord).issuedAt, skewedIssuedAt)
   const responseAt = new Date(Date.parse(serverCreatedAt) + 1000).toISOString()
   const receipt = reviewFor(s, {
