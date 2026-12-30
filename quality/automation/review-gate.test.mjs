@@ -2418,8 +2418,18 @@ test('GAP diagnostics explain each report binding and failure reason', (t) => {
   assert.equal(current.ciFingerprintMatches, true)
   assert.equal(current.learningCheckpointMatches, true)
   assert.equal(current.resolvedByCommentId, null)
-  latestGapComment(s).body = latestGapComment(s).body.replace(/feedbackVersion: [a-f0-9]{64}/,
+  const corruptedGap = latestGapComment(s)
+  const originalBody = corruptedGap.body
+  const originalVersion = version(corruptedGap)
+  corruptedGap.body = corruptedGap.body.replace(/feedbackVersion: [a-f0-9]{64}/,
     'feedbackVersion: ' + '0'.repeat(64))
+  assert.notEqual(corruptedGap.body, originalBody,
+    'the tamper fixture must actually change the structured feedback binding')
+  // A real GitHub comment edit retains its ID but advances updated_at.
+  corruptedGap.updated_at = nextReceiptTimestamp(s, 'gap',
+    new Date(Date.parse(corruptedGap.updated_at ?? corruptedGap.created_at) + 1000).toISOString())
+  assert.notEqual(version(corruptedGap), originalVersion,
+    'the edited comment must have a new immutable receipt version')
   const failed = gapStateDiagnostics(s)
   assert.equal(failed.valid, false)
   assert.ok(failed.reasonCodes.includes('GAP_FEEDBACK_VERSION_MISMATCH'))
@@ -2572,7 +2582,15 @@ function fixture(options = {}) {
   // Keep the one live GAP report and its status-comment ledger in place.
   // Historical versions are archived by restampGap; never create a second
   // request or report comment from a retry fixture.
-  return { c:client(run, binaryRun), writes:() => writes, calls, restamp:() => restampGap(s) }
+  return { c:client(run, binaryRun), writes:() => writes, calls, restamp:() => {
+    // The CLI adapter fixture starts from the initial Review/GAP handoff,
+    // before a learning checkpoint exists. Seed the same final checkpoint
+    // that the production lifecycle writes before refreshing GAP.
+    if (!readSlot(s.body).value) {
+      s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final'))
+    }
+    return restampGap(s)
+  } }
 }
 
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
@@ -2707,7 +2725,7 @@ test('legacy or native adverse reports must be reconciled instead of ignored', (
   // after that task, not merely after the original good() fixture timestamp.
   const originalReviewId = latestReviewComment(s)?.id
   const activeReviewKey = ensureRequest(s, 'review', 800)
-  const corrected = appendReview(s, {}, afterRequest(s, 'review', activeReviewKey))
+  const corrected = appendReview(s, { resolves:version(legacy) }, afterRequest(s, 'review', activeReviewKey))
   assert.equal(corrected.id, originalReviewId,
     'a corrective Review must edit the one original report comment')
   assert.equal(s.comments.filter(c => /^REVIEW-PROVENANCE-v3\b/.test(String(c.body ?? ''))).length, 1,
