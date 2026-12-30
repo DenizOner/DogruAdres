@@ -2453,11 +2453,12 @@ export function ciSettled(ci, options = {}) {
   // its three real browser/scanner producer jobs are skipped. That aggregate
   // is enough to expose a source-ready draft for Ready-for-review, but it is
   // never evidence that the post-Ready producers actually ran.
+  const b22Decision = ci.plan.jobs.b22_browser?.decision
+  // B22 reuse is disabled: neither the Draft transition nor the full gate may
+  // mistake a previous aggregate result for current producer evidence.
+  if (!['RUN', 'FULL_FALLBACK', 'NOT_APPLICABLE'].includes(b22Decision)) return false
   if (requireB22Producers) {
-    const decision = ci.plan.jobs.b22_browser?.decision
-    if (decision === 'REUSED') return false
-    if (decision !== 'NOT_APPLICABLE') {
-      if (!['RUN', 'FULL_FALLBACK'].includes(decision)) return false
+    if (b22Decision !== 'NOT_APPLICABLE') {
       for (const name of B22_PRODUCER_CHECKS) {
         const producer = checks.find(x => x.name === name && x.app === GITHUB_ACTIONS_APP_ID)
         if (!producer || producer.headSha !== ci.headSha ||
