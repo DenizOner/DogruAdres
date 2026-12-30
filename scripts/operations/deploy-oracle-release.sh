@@ -325,7 +325,7 @@ ensure_pm2_boot_persistence() {
   systemctl is-active --quiet "$PM2_UNIT" || die "$PM2_UNIT is not active."
   pm2_unit_matches_expected_user || die "$PM2_UNIT does not point to the expected PM2 user, resurrect command, and PM2_HOME."
 
-  printf 'PASS: PM2 boot recovery is enabled and active for %s (%s).\\n' "$DEPLOY_USER" "$PM2_HOME_DIR"
+  printf 'PASS: PM2 boot recovery is enabled and active for %s (%s).\n' "$DEPLOY_USER" "$PM2_HOME_DIR"
 }
 
 # EXIT traps run after activate() returns, so their state must be global.
