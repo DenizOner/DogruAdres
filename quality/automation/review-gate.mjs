@@ -494,19 +494,25 @@ export function feedbackDispositionCoverage(s, report) {
   const archivedReceipts = stage
     ? auditLedgerForSnapshot(s).receipts.filter(receipt => receipt.stage === stage)
     : []
-  return [...received.values()].filter(item => !sourceKeys.has(item.key)).every(item => {
-    const record = records.find(x => x.key === item.key)
-    if (record && version(record.c) === item.receipt_version &&
-        taskBoundAuditReply(record.c, s, stage)) return true
-    if (stage && item.key.startsWith('conversation:')) {
-      const commentId = Number(item.key.slice('conversation:'.length))
-      return archivedReceipts.some(receipt =>
-        receipt.commentId === commentId && receipt.version === item.receipt_version &&
-        typeof receipt.body === 'string' && receipt.body.length > 0 &&
-        /^[a-f0-9]{64}$/.test(receipt.taskRequestKey ?? ''))
-    }
-    return false
-  })
+  return [...received.values()]
+    // A single comment ID can have both a current source-feedback version and
+    // an archived malformed task-reply version after an in-place repair. The
+    // receipt_version entry must be checked even when its key is also current
+    // source feedback; the ordinary version entry is checked above.
+    .filter(item => Object.hasOwn(item, 'receipt_version') || !sourceKeys.has(item.key))
+    .every(item => {
+      const record = records.find(x => x.key === item.key)
+      if (record && version(record.c) === item.receipt_version &&
+          taskBoundAuditReply(record.c, s, stage)) return true
+      if (stage && item.key.startsWith('conversation:')) {
+        const commentId = Number(item.key.slice('conversation:'.length))
+        return archivedReceipts.some(receipt =>
+          receipt.commentId === commentId && receipt.version === item.receipt_version &&
+          typeof receipt.body === 'string' && receipt.body.length > 0 &&
+          /^[a-f0-9]{64}$/.test(receipt.taskRequestKey ?? ''))
+      }
+      return false
+    })
 }
 export function qualityRequestKey(s, stage) {
   if (!['review', 'gap'].includes(stage)) throw Error('Unknown quality request stage')
