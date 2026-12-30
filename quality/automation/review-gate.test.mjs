@@ -1172,6 +1172,51 @@ const snapshot = () => {
   s.comments = [reviewReceipt, initialGapReceipt, s.comments.find(c => parseQualityStatusComment(c))]
   return s
 }
+test('first quality handoff and id-less audit candidates fail closed with empty receipt slots', (t) => {
+  reportTestContext(t, {
+    initialState:{ suite:'review-gate', stage:'initial request publication', previousRequest:null, activeReceipts:{review:null,gap:null} },
+    inputData:{ scenario:'A first task has no prior report or receipt; an audit-shaped comment without a GitHub ID is not a task answer' },
+    intermediateGateResults:[],
+    expected:{ firstHandoff:'published', activeReceipts:{review:null,gap:null}, idlessReport:'ignored' },
+    actual:{ status:'RUNNING' }
+  })
+
+  const s = {
+    pr:1, head, base, main:base, draft:false,
+    comments:[], inline:[], submitted:[], threads:[], reviews:[], timeline:[],
+    prFiles:[]
+  }
+  const detail = buildQualityRequestComment(s, 'review', null, late)
+  assert.match(detail, /Existing report comment: none/)
+
+  const statusTime = late
+  const statusBody = buildQualityStatusComment({
+    schema:'DA-PR-QUALITY-STATE-v1', pr:s.pr, head:s.head, base:s.base,
+    phase:'WAITING_FOR_REVIEW', updatedAt:statusTime
+  }, detail)
+  const status = {
+    id:801, body:statusBody, created_at:statusTime, updated_at:statusTime,
+    user:{ login:'github-actions[bot]', type:'Bot', id:GITHUB_ACTIONS_BOT_ID },
+    author_association:'NONE'
+  }
+  s.comments.push(status)
+
+  const request = parseQualityRequestComment(status)
+  assert.ok(request, 'the first Review request must produce a valid persistent status receipt')
+  assert.equal(request.reportCommentId, null)
+  assert.deepEqual(request.activeReceipts, { review:null, gap:null })
+
+  // Simulate an audit-shaped record from an incomplete snapshot. Its absent ID
+  // must not accidentally match the absent active receipt or be dereferenced.
+  s.comments.push({
+    body:'REVIEW-PROVENANCE-v3\nrequest_key: ' + 'f'.repeat(64),
+    created_at:early, updated_at:early,
+    user, author_association:'OWNER'
+  })
+  assert.equal(currentReviewReport(s), null,
+    'a comment without a GitHub ID and without a post-task timestamp is not a bound Review reply')
+})
+
 const analyzed = s => ({ ...input, ...analysisContext(s) })
 const restampGap = s => {
   const prior = readSlot(s.body).value
