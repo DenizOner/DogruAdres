@@ -1553,9 +1553,22 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? ''))).length, 1,
   'the malformed GAP receipt is repaired in the same persistent report comment')
   assert.equal(correctedGap.id, malformedGapReply.id)
-  assert.equal(gapStateDiagnostics(malformedGap).valid, true,
+  const repairedGapDiagnostics = gapStateDiagnostics(malformedGap)
+  assert.equal(repairedGapDiagnostics.valid, true,
     'a later valid GAP report may reconcile a malformed task-bound receipt by exact version: ' +
-      JSON.stringify(gapStateDiagnostics(malformedGap)))
+      JSON.stringify(repairedGapDiagnostics))
+  const archivedMalformedGap = repairedGapDiagnostics.reports
+    .find(report => report.commentId === malformedGapReply.id)
+    ?.priorReceiptResolution?.items.find(item => item.receiptVersion === version(malformedGapReply))
+  assert.deepEqual(
+    archivedMalformedGap && {
+      taskBoundReceipt:archivedMalformedGap.taskBoundReceipt,
+      dispositionStatus:archivedMalformedGap.dispositionStatus,
+      registryCovered:archivedMalformedGap.registryCovered
+    },
+    { taskBoundReceipt:true, dispositionStatus:'not-a-defect', registryCovered:true },
+    'the archived malformed task reply is resolved by its immutable receipt_version, not the replacement comment version'
+  )
   assert.equal(feedbackInventory(malformedGap).items.find(item =>
     item.key === 'conversation:' + malformedGapReply.id)?.automaticDisposition?.status, 'not-a-defect',
     'a verified exact GAP receipt_version disposition removes the duplicate manual assessment')
