@@ -764,7 +764,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-foundation-shard
+      - name: Setup application build environment
+        uses: ./.github/actions/setup-foundation-shard
       - name: Storefront #159 type, lint and production build diagnostics
         if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') }}
         timeout-minutes: 8
@@ -938,7 +939,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-foundation-shard
+      - name: Setup Foundation test runtime
+        uses: ./.github/actions/setup-foundation-shard
       - name: Validate Foundation test runner syntax
         run: bash -n quality/ci/run-foundation-static-shard.sh
       - name: Run ${{ matrix.suite_name }}
@@ -1039,11 +1041,11 @@ jobs:
           API_ABS='s|^SF:.*/packages/api/|SF:packages/api/|'
           API_SRC='s|^SF:src/|SF:packages/api/src/|'
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
-          # Both Jest shards are required and together cover the full TEST_TYPE=unit glob.
+          # Both API unit-test partitions are required to represent the full TEST_TYPE=unit glob.
           # Keep their LCOV files separate; downstream completeness and Codecov
           # combine their line evidence across every required report.
-          for shard in 1 2; do
-            add_report "packages/api/coverage/unit-shard-${shard}/lcov.info" required "$API_ABS" "$API_SRC"
+          for partition in 1 2; do
+            add_report "packages/api/coverage/unit-partition-${partition}/lcov.info" required "$API_ABS" "$API_SRC"
           done
           # Focused ASVS/authz unit contracts produce their own LCOV; include it
           # in the single combined upload so changed service wiring reached by those

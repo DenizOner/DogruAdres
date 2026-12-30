@@ -201,7 +201,7 @@ export function executedPathsFromShellScript(scriptText) {
 function hasFullApiUnitCoverageInShellScript(scriptText) {
   const branch = scriptText.match(/^\s*api-unit-1\|api-unit-2\)([\s\S]*?)^\s*;;/m)?.[1]
   if (!branch || !/^\s*export\s+TEST_TYPE=unit\s*$/m.test(branch)) return false
-  if (!/^\s*shard="\$\{FOUNDATION_SHARD##\*-\}"\s*$/m.test(branch)) return false
+  if (!/^\s*partition="\$\{FOUNDATION_SUITE##\*-\}"\s*$/m.test(branch)) return false
 
   const lines = branch.split("\n")
   const commands = []
@@ -217,8 +217,9 @@ function hasFullApiUnitCoverageInShellScript(scriptText) {
   const jest = commands.filter(command => /\bbun run jest\b/.test(command))
   if (jest.length !== 1) return false
   const command = jest[0]
-  const dynamicShard = '--shard="' + "$" + "{shard}/2" + '"'
-  return command.includes(dynamicShard) &&
+  const dynamicPartition = '--shard="' + "$" + "{partition}/2" + '"'
+  return command.includes(dynamicPartition) &&
+    command.includes('--coverageDirectory="coverage/unit-partition-${partition}"') &&
     command.includes("--coverage") &&
     command.includes("--collectCoverageFrom='src/**/*.{ts,tsx}'") &&
     command.includes("--collectCoverageFrom='!src/**/__tests__/**'") &&
@@ -335,24 +336,26 @@ export function hasFullApiUnitCoverageStep(repoRoot) {
     // Backward compatibility for the former single full-glob invocation.
     if (jestCommands.length === 1 && !/--shard(?:=|\s+)\d+\/\d+\b/.test(jestCommands[0])) return true
 
-    // A sharded full-glob is valid only when every shard index appears exactly
+    // A partitioned full-glob is valid only when every partition appears exactly
     // once and all commands agree on the same denominator.
-    const shardMatches = jestCommands.map(line =>
+    const partitionMatches = jestCommands.map(line =>
       line.match(/--shard(?:=|\s+)(\d+)\/(\d+)\b/))
-    if (shardMatches.some(match => !match)) return false
-    const indices = shardMatches.map(match => Number(match[1]))
-    const totals = shardMatches.map(match => Number(match[2]))
+    if (partitionMatches.some(match => !match)) return false
+    const indices = partitionMatches.map(match => Number(match[1]))
+    const totals = partitionMatches.map(match => Number(match[2]))
     const total = totals[0]
-    if (!Number.isSafeInteger(total) || total < 2 || total !== shardMatches.length ||
+    if (!Number.isSafeInteger(total) || total < 2 || total !== partitionMatches.length ||
         totals.some(value => value !== total)) return false
     return new Set(indices).size === total &&
       indices.every(index => Number.isSafeInteger(index) && index >= 1 && index <= total)
   })
   if (directWorkflowStep) return true
 
-  // The new isolated-runner workflow moves the full TEST_TYPE=unit Jest
-  // denominator into a repository-owned shell dispatcher. Verify both matrix
-  // values, the dynamic selector and the original LCOV include/exclude set.
+  // The isolated-runner workflow moves the full TEST_TYPE=unit Jest
+  // denominator into a repository-owned shell dispatcher. Verify the suite
+  // selector, LCOV output directory, collector and include/exclude set.
+  const partitionCollector = /for partition in 1 2; do[\s\S]*?add_report "packages\/api\/coverage\/unit-partition-\$\{partition\}\/lcov\.info" required/m
+  if (!partitionCollector.test(text)) return false
   for (const scriptPath of shellScriptReferences(text, { stepAware: true })) {
     const absoluteScriptPath = join(repoRoot, scriptPath)
     if (!existsSync(absoluteScriptPath)) continue

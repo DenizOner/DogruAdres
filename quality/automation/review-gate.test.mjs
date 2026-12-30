@@ -49,7 +49,7 @@ const evaluateStage = traceGateCall('evaluateStage', rawEvaluateStage)
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
 const early = '2026-01-01T00:00:00Z', done = '2026-01-01T00:01:00Z', late = '2026-01-01T00:02:00Z'
-const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, user, author_association: 'OWNER' })
+const comment = (body, id = 1, updated_at = early) => ({ id, body, created_at:updated_at, updated_at, user, author_association: 'OWNER' })
 // Every correction receipt must be strictly later than every prior receipt in
 // its own ledger. Tests should model GitHub's immutable chronology, not create
 // ambiguous equal-timestamp versions.
@@ -3523,7 +3523,12 @@ test('R5 Category B-only report with detail passes without a blocking finding', 
   const s = good()
   appendReview(s, {engineering_challenge:'NON-BLOCKING-RECOMMENDATIONS'}, afterBoundary,
     'Optional benefit: simpler future change; current approach remains acceptable.')
-  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  const result = evaluate(s)
+  assert.ok(!result.failures.includes('PR-READY-03'), JSON.stringify({
+    failures:result.failures,
+    review:reviewStateDiagnostics(s),
+    activeReviewRequest:activeQualityRequest(s, 'review')
+  }))
 })
 test('R6 NON-BLOCKING-RECOMMENDATIONS without an indented detail line is rejected', () => {
   const c = challenged({ engineering_challenge: 'NON-BLOCKING-RECOMMENDATIONS' }, afterBoundary)
@@ -4817,8 +4822,12 @@ test('snapshot workflow publishes only a validated pair and never exposes raw mi
 
 test('review report validator rejects empty first-line fields and field aliases', () => {
   const s = snapshot()
-  const validationAt = nextReceiptTimestamp(s, 'review', new Date().toISOString())
-  const body = reviewFor(s, {}, 99, validationAt).body
+  const currentStatus = s.comments.find(comment => parseQualityStatusComment(comment))
+  const previousRequest = parseQualityRequestComment(currentStatus)
+  const reviewRequest = refreshQualityStatusRequest(s, 'review', previousRequest)
+  const candidate = reviewFor(s, {}, 99, afterRequest(s, 'review', reviewRequest.requestKey))
+  const validationAt = candidate.updated_at
+  const body = candidate.body
   const valid = validateReviewReportBody(s, body, validationAt)
   assert.equal(valid.valid, true, JSON.stringify(valid.errors))
   assert.equal(valid.gateReady, true)
@@ -4835,7 +4844,7 @@ test('review report validator rejects empty first-line fields and field aliases'
 
   // Windows editors commonly save CRLF; the parser must not reject a valid receipt.
   const windowsBody = body.replace(/\n/g, '\r\n')
-  const windowsResult = validateReviewReportBody(s, windowsBody, late)
+  const windowsResult = validateReviewReportBody(s, windowsBody, validationAt)
   assert.equal(windowsResult.valid, true, JSON.stringify(windowsResult.errors))
 })
 
@@ -5036,9 +5045,13 @@ test('GAP report validator accepts a fully bound current GAP PASS', () => {
   const s = snapshot()
   const finalRecord = makeRecord(s, analyzed(s), 'final')
   s.body = writeSlot(s.body, finalRecord)
+  const currentStatus = s.comments.find(comment => parseQualityStatusComment(comment))
+  const previousRequest = parseQualityRequestComment(currentStatus)
+  const gapRequest = refreshQualityStatusRequest(s, 'gap', previousRequest)
   const priorGapVersion = version(latestGapComment(s))
-  const body = gapFor(s, { resolves: priorGapVersion }, 10, late).body
-  const result = validateGapReportBody(s, body, late)
+  const candidate = gapFor(s, { resolves:priorGapVersion }, 10,
+    afterRequest(s, 'gap', gapRequest.requestKey))
+  const result = validateGapReportBody(s, candidate.body, candidate.updated_at)
   assert.equal(result.valid, true, JSON.stringify(result.errors))
   assert.equal(result.parsed.verdict, 'GAP PASS')
   assert.equal(result.gateReady, true)

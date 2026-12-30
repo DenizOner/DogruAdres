@@ -1692,10 +1692,12 @@ function validationComment(s, body, updatedAt) {
   const at = updatedAt ?? new Date(Math.max(Date.now(), ...latest.map(x => x + 1))).toISOString()
   return {
     id, body,
-    ...(existing?.created_at ? { created_at: existing.created_at } : {}),
-    updated_at: at,
-    user: existing?.user ?? { login: 'local-report-validator', type: 'User' },
-    author_association: existing?.author_association ?? 'OWNER'
+    created_at:existing?.created_at ?? at,
+    updated_at:at,
+    user:existing?.user ?? {
+      login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID
+    },
+    author_association:existing?.author_association ?? 'NONE'
   }
 }
 

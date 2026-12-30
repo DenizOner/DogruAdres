@@ -120,7 +120,7 @@ describe("workflow shell dispatcher evidence", () => {
   it("resolves run_suite paths and verifies API unit coverage in an external shell dispatcher", (t) => {
     reportTestContext(t, {
       scenario: {
-        name: "shell dispatcher execution inventory and API shard partition",
+        name: "shell dispatcher execution inventory and API unit-test partitioning",
         source: "temporary isolated repository fixture",
       },
       initialState: {
@@ -133,14 +133,14 @@ describe("workflow shell dispatcher evidence", () => {
           "apps/admin/src/routes/example/__tests__/example.unit.spec.tsx",
           "apps/storefront/src/components/example/example.unit.test.mjs",
         ],
-        apiShardValues: ["api-unit-1", "api-unit-2"],
-        expectedApiSelector: '--shard="${shard}/2"',
+        apiSuiteValues: ["api-unit-1", "api-unit-2"],
+        expectedPartitionSelector: '--shard="${partition}/2"',
       },
       intermediateGateResults: [],
       expected: {
         adminAndStorefrontPathsResolved: true,
         completeApiUnitDenominatorRecognized: true,
-        invalidShardSelectorRejected: true,
+        invalidPartitionSelectorRejected: true,
         orphanSuites: [],
       },
       actual: { phase: "fixture-setup-before-assertions" },
@@ -165,14 +165,21 @@ describe("workflow shell dispatcher evidence", () => {
       mkdirSync(join(root, "quality/ci"), { recursive: true })
       const workflow = [
         "jobs:",
-        "  static-test-shards:",
+        "  static-test-suites:",
         "    steps:",
-        "      - name: Run isolated shard",
+        "      - name: Run API unit-test partition",
         "        run: bash quality/ci/run-foundation-static-shard.sh",
+        "  static-coverage:",
+        "    steps:",
+        "      - name: Collect exact API unit-test partition reports",
+        "        run: |",
+        "          for partition in 1 2; do",
+        '            add_report "packages/api/coverage/unit-partition-${partition}/lcov.info" required',
+        "          done",
       ].join("\n")
       const script = [
         "#!/usr/bin/env bash",
-        'case "$FOUNDATION_SHARD" in',
+        'case "$FOUNDATION_SUITE" in',
         "  admin)",
         '    cd "$ROOT/apps/admin"',
         "    run_suite admin node runner.mjs -- bun test src/routes/example/__tests__/example.unit.spec.tsx",
@@ -184,8 +191,8 @@ describe("workflow shell dispatcher evidence", () => {
         "  api-unit-1|api-unit-2)",
         '    cd "$ROOT/packages/api"',
         "    export TEST_TYPE=unit",
-        '    shard="${FOUNDATION_SHARD##*-}"',
-        '    run_suite api-jest node runner.mjs -- bun run jest --runInBand --shard="${shard}/2" --coverage --collectCoverageFrom=\'src/**/*.{ts,tsx}\' --collectCoverageFrom=\'!src/**/__tests__/**\' --collectCoverageFrom=\'medusa-config.ts\'',
+        '    partition="${FOUNDATION_SUITE##*-}"',
+        '    run_suite api-domain-unit-tests-partition node runner.mjs -- bun run jest --runInBand --shard="${partition}/2" --coverage --coverageDirectory="coverage/unit-partition-${partition}" --collectCoverageFrom=\'src/**/*.{ts,tsx}\' --collectCoverageFrom=\'!src/**/__tests__/**\' --collectCoverageFrom=\'medusa-config.ts\'',
         "    ;;",
         "esac",
       ].join("\n")
@@ -196,7 +203,7 @@ describe("workflow shell dispatcher evidence", () => {
       assert.ok(executed.has(adminSuite), "admin suite must resolve under apps/admin")
       assert.ok(executed.has(storefrontSuite), "storefront suite must resolve under apps/storefront")
       assert.equal(hasFullApiUnitCoverageStep(root), true,
-        "the shell dispatcher must retain the complete two-shard API Jest denominator")
+        "the shell dispatcher must retain the complete two-partition API Jest denominator")
       assert.deepEqual(findOrphans(root).orphans, [])
 
       writeFileSync(
@@ -347,11 +354,11 @@ describe("full API Jest unit-glob execution contract", () => {
       assert.equal(hasFullApiUnitCoverageStep(root), true)
       assert.deepEqual(findOrphans(root).orphans, [])
 
-      const completeShards = [
+      const completePartitions = [
         "jobs:",
         "  static:",
         "    steps:",
-        "      - name: Full API unit coverage - all DogruAdres suites (2 shards)",
+        "      - name: Full API unit-test coverage — both partitions",
         "        working-directory: packages/api",
         "        env:",
         "          TEST_TYPE: unit",
@@ -359,19 +366,19 @@ describe("full API Jest unit-glob execution contract", () => {
         "          node runner.mjs -- bun run jest --runInBand --shard=1/2 --coverage",
         "          node runner.mjs -- bun run jest --runInBand --shard=2/2 --coverage",
       ].join("\n")
-      writeFileSync(join(root, workflow), completeShards)
+      writeFileSync(join(root, workflow), completePartitions)
       assert.equal(hasFullApiUnitCoverageStep(root), true,
-        "a complete partition of every Jest shard earns full API unit coverage")
+        "both Jest partitions must be present before the API unit suite receives full coverage credit")
       assert.deepEqual(findOrphans(root).orphans, [])
 
-      // Missing, duplicate and inconsistent shard definitions fail closed.
-      writeFileSync(join(root, workflow), completeShards.replace(
+      // Missing, duplicate and inconsistent API unit-test partitions fail closed.
+      writeFileSync(join(root, workflow), completePartitions.replace(
         "          node runner.mjs -- bun run jest --runInBand --shard=2/2 --coverage", ""))
       assert.equal(hasFullApiUnitCoverageStep(root), false)
-      writeFileSync(join(root, workflow), completeShards.replace(
+      writeFileSync(join(root, workflow), completePartitions.replace(
         "--shard=2/2", "--shard=1/2"))
       assert.equal(hasFullApiUnitCoverageStep(root), false)
-      writeFileSync(join(root, workflow), completeShards.replace(
+      writeFileSync(join(root, workflow), completePartitions.replace(
         "--shard=2/2", "--shard=2/3"))
       assert.equal(hasFullApiUnitCoverageStep(root), false)
 
