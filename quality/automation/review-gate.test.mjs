@@ -1605,9 +1605,12 @@ test('stale Review and GAP receipts trigger a fresh exact task instead of freezi
     { taskBoundReceipt:true, dispositionStatus:'not-a-defect', registryCovered:true },
     'the archived malformed task reply is resolved by its immutable receipt_version, not the replacement comment version'
   )
-  assert.equal(feedbackInventory(malformedGap).items.find(item =>
-    item.key === 'conversation:' + malformedGapReply.id)?.automaticDisposition?.status, 'not-a-defect',
-    'a verified exact GAP receipt_version disposition removes the duplicate manual assessment')
+  const currentGapInventory = feedbackInventory(malformedGap).items.filter(item =>
+    item.key === 'conversation:' + malformedGapReply.id)
+  assert.equal(currentGapInventory.length, 1,
+    'the in-place report repair keeps one live feedback identity instead of duplicating the old receipt')
+  assert.equal(currentGapInventory[0]?.automaticDisposition?.status, 'informational',
+    'the current valid GAP PASS is an audit record; the archived malformed version is independently adjudicated by receipt_version')
 
 })
 
