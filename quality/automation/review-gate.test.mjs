@@ -1581,7 +1581,7 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
   reviewTaskState = parseQualityRequestComment(reviewSnapshot.comments[reviewStatusIndex])
   refreshQualityStatusRequest(reviewSnapshot, 'review', reviewTaskState)
   assert.equal(reviewSnapshot.comments.filter(comment =>
-    /^REVIEW-PROVENANCE-v3\\b/.test(String(comment.body ?? ''))).length, 1)
+    /^REVIEW-PROVENANCE-v3\b/.test(String(comment.body ?? ''))).length, 1)
   assert.equal(correctedReview.id, wrongReview.id)
   assert.equal(reviewStateDiagnostics(reviewSnapshot).valid, true,
     'the corrected Review PASS reconciles the wrong-key receipt by exact comment version')
@@ -1618,7 +1618,7 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
   gapTaskState = parseQualityRequestComment(gapSnapshot.comments[gapStatusIndex])
   refreshQualityStatusRequest(gapSnapshot, 'gap', gapTaskState)
   assert.equal(gapSnapshot.comments.filter(comment =>
-    /^TASK-GAP-AUDIT-v4\\b/.test(String(comment.body ?? ''))).length, 1)
+    /^TASK-GAP-AUDIT-v4\b/.test(String(comment.body ?? ''))).length, 1)
   assert.equal(correctedGap.id, wrongGap.id)
   assert.equal(gapStateDiagnostics(gapSnapshot).valid, true,
     'the corrected GAP PASS reconciles the wrong-key receipt by exact comment version')
@@ -1655,7 +1655,7 @@ test('valid-schema Review and GAP reports with a wrong request key remain INVALI
   missingTaskState = parseQualityRequestComment(missingKeySnapshot.comments[missingStatusIndex])
   refreshQualityStatusRequest(missingKeySnapshot, 'review', missingTaskState)
   assert.equal(missingKeySnapshot.comments.filter(comment =>
-    /^REVIEW-PROVENANCE-v3\\b/.test(String(comment.body ?? ''))).length, 1)
+    /^REVIEW-PROVENANCE-v3\b/.test(String(comment.body ?? ''))).length, 1)
   assert.equal(repairedMissingKey.id, missingKeyReply.id)
   assert.equal(reviewStateDiagnostics(missingKeySnapshot).valid, true,
     'a later valid Review PASS reconciles the schema-incomplete receipt by exact comment version')
@@ -2878,8 +2878,14 @@ test('trusted CI classification and validation precede PR-authored review code',
   let previous = -1
   for (const name of names) {
     const marker = '      - name: ' + name + '\n'
+    const occurrences = workflow.split(marker).length - 1
+    // Both static-plan and static-quality-contracts independently check out
+    // the protected base in their own jobs. This is intentional duplication,
+    // not a repeated step in one job or an ordering defect.
+    const expectedOccurrences = name === 'Checkout protected PR base for trusted classifier' ? 2 : 1
+    assert.equal(occurrences, expectedOccurrences, name)
     const index = workflow.indexOf(marker)
-    assert.ok(index > previous && workflow.lastIndexOf(marker) === index, name)
+    assert.ok(index > previous, name)
     previous = index
   }
 })
@@ -3041,7 +3047,7 @@ test('presentation-only status comments do not churn feedback/evidence; substant
   const beforeGapFeedback = gapFeedbackVersion(s)
   const beforeStableRead = stableReadFingerprint(s)
   const statusComment = {
-    ...comment('## Codecov Report\\n:white_check_mark: All modified lines are covered.', 91, early),
+    ...comment('Codecov upload skipped: monthly credit limit reached; no measured patch report was published.', 91, early),
     user: { login: 'codecov[bot]', type: 'Bot' },
     author_association: 'NONE'
   }
@@ -3064,7 +3070,7 @@ test('presentation-only status comments do not churn feedback/evidence; substant
   const updated = structuredClone(s)
   const updatedStatus = updated.comments.find(c => c.id === 91)
   updatedStatus.updated_at = late
-  updatedStatus.body = '## Codecov Report\\n:white_check_mark: Updated patch coverage.'
+  updatedStatus.body = 'Codecov upload completed without publishing measured patch data.'
   const updatedQuota = updated.comments.find(c => c.id === 93)
   updatedQuota.updated_at = late
   assert.equal(feedbackInventory(updated).feedbackVersion, before.feedbackVersion)
