@@ -117,27 +117,37 @@ export function codecovPatchCoverage(s) {
   // revision when Codecov did not publish a replacement.
   const currentEvents = headCommitTime === null ? codecovComments :
     codecovComments.filter(comment => Date.parse(timestamp(comment)) >= headCommitTime)
-  const latestComment = latestCodecovEvent(currentEvents)
-  const latestReport = latestComment ? parseCodecovPatchReport(latestComment) : null
-  if (!latestComment && reportCount === 0) return {
+  // Select the latest measured patch report independently of provider status
+  // notifications. A quota/service message is advisory and cannot erase an
+  // actual measured deficit for the same HEAD.
+  const latestReportComment = currentEvents
+    .filter(comment => parseCodecovPatchReport(comment))
+    .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
+  if (latestReportComment) {
+    const latestReport = parseCodecovPatchReport(latestReportComment)
+    return {
+      present:true, required:true, passed:latestReport.meetsTarget,
+      reportCount, commentId:latestReportComment.id,
+      updatedAt:timestamp(latestReportComment), patchPercent:latestReport.patchPercent,
+      missingLines:latestReport.missingLines, parseable:latestReport.parseable === true
+    }
+  }
+
+  // Only status/quota updates (or no update at all) remain non-blocking when
+  // no measured report exists for the live HEAD. Historical measured reports
+  // are retained for diagnostics but never applied to a newer commit.
+  const latestStatusComment = latestCodecovEvent(currentEvents)
+  if (!latestStatusComment && reportCount === 0) return {
     present:false, required:false, passed:true, reportCount:0, report:null
   }
-  if (!latestComment) return {
+  if (!latestStatusComment) return {
     present:false, required:false, passed:true, reportCount, report:null,
     staleReportCount:reportCount
   }
-  // A newer quota, missing-upload or service-status comment supersedes any
-  // older measured result. Non-report status comments never create an obligation.
-  if (!latestReport) return {
-    present:false, required:false, passed:true, reportCount, report:null,
-    latestStatusCommentId:latestComment.id,
-    latestStatusUpdatedAt:timestamp(latestComment)
-  }
   return {
-    present:true, required:true, passed:latestReport.meetsTarget,
-    reportCount, commentId:latestComment.id,
-    updatedAt:timestamp(latestComment), patchPercent:latestReport.patchPercent,
-    missingLines:latestReport.missingLines, parseable:latestReport.parseable === true
+    present:false, required:false, passed:true, reportCount, report:null,
+    latestStatusCommentId:latestStatusComment.id,
+    latestStatusUpdatedAt:timestamp(latestStatusComment)
   }
 }
 // Codex quota notices are delivery status only; they contain no review finding.

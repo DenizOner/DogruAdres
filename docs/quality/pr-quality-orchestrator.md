@@ -30,7 +30,7 @@ Her yeni oturumda PR, branch ve main'in güncel SHA'larını GitHub'dan yeniden 
 
 **Bağımsız GAP Auditor:** `.agents/skills/task-completion-audit/SKILL.md` talimatıyla kapsam/requirement/criterion/acceptance kanıtının bağımsız doğrulaması. İlk GAP sonucu tek PR conversation report comment olarak yayımlanır; sonraki koşularda aynı comment ID düzenlenir. Şema `TASK-GAP-AUDIT-v4` olur.
 
-**Orkestratör:** Canlı GitHub verisini tekrar okur, rapor şemasını ve fingerprint/request/receipt ilişkisini doğrular, öğrenme checkpoint'ini yazar, tek durum yorumunu günceller ve bir sonraki aşama için bir kez görev yorumu yayımlar. Denetim yapmaz veya merge etmez.
+**Orkestratör:** Canlı GitHub verisini tekrar okur, rapor şemasını ve fingerprint/request/receipt ilişkisini doğrular, öğrenme checkpoint'ini yazar ve tek durum yorumunu günceller. Bağımsız denetim yapmaz, deploy etmez ve hiçbir koşulda doğrudan merge API'si çağırmaz. Son kalite kapıları geçtiğinde yalnızca exact HEAD precondition ile GitHub per-PR squash auto-merge özelliğini etkinleştirir; nihai merge işlemini tüm branch-protection koşulları sağlandığında GitHub gerçekleştirir.
 
 ## 4. Kalite aşamaları ve durum makinesi
 

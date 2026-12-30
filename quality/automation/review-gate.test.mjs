@@ -188,20 +188,22 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
     { present:true, required:true, passed:false, patchPercent:85.78947, missingLines:81 }
   )
 
-  // A later quota/service-status event supersedes an earlier measured report:
-  // the old metrics are not evidence for the current PR state when Codecov
-  // explicitly reports that it could not produce a newer measurement.
+  // A newer provider-status event is advisory; it cannot erase a real
+  // measured patch report for the current HEAD or hide its missing lines.
   const latestQuota = {
     ...comment('Codecov upload skipped: account has reached its monthly credit limit.', 505, late),
     user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
   }
   const superseded = { ...base, comments:[deficient, latestQuota] }
-  assert.deepEqual(codecovPatchCoverage(superseded), {
-    present:false, required:false, passed:true, reportCount:1,
-    report:null, latestStatusCommentId:505, latestStatusUpdatedAt:late
-  })
-  assert.equal(feedbackSourceInventory(superseded).items.some(x => x.key === 'conversation:502'), false,
-    'a stale Codecov report no longer appears as current source feedback after a newer quota status')
+  assert.deepEqual(
+    (({ present, required, passed, commentId, patchPercent, missingLines }) =>
+      ({ present, required, passed, commentId, patchPercent, missingLines }))(codecovPatchCoverage(superseded)),
+    { present:true, required:true, passed:false, commentId:502, patchPercent:85.78947, missingLines:81 }
+  )
+  assert.equal(feedbackSourceInventory(superseded).items.some(x => x.key === 'conversation:502'), true,
+    'the measured current-HEAD Codecov report remains actionable despite a later quota notice')
+  assert.equal(feedbackSourceInventory(superseded).items.some(x => x.key === 'conversation:505'), false,
+    'a quota-only provider status is not source feedback')
   const olderHeadReport = { ...deficient, created_at:early, updated_at:early }
   const newerHeadWithoutCodecov = {
     ...base, head:'c'.repeat(40), headCommittedAt:done, comments:[olderHeadReport]
