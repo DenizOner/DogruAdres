@@ -15,7 +15,7 @@ function jobSection(jobName) {
   return workflow.slice(start, end)
 }
 
-test("B22 Admin/Vehicle browser producer waits for successful Foundation dashboard assets", (t) => {
+test("dashboard browser consumer waits for successful Foundation dashboard assets", (t) => {
   const adminJob = jobSection("b22-browser-admin-vehicle-verify")
   const staticBuildJob = jobSection("static-app-build")
   const condition = adminJob.split(/\r?\n/).find(line => /^    if:/.test(line)) ?? ""
