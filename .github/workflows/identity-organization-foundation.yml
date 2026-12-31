@@ -636,8 +636,8 @@ jobs:
             if (match) metrics[match[1]] = Number(match[2])
           }
 
-          if (metrics.tests === null || metrics.tests < 1) {
-            console.error('Missing or empty TAP test summary in ' + path)
+          if (metrics.tests === null || metrics.tests < 1 || metrics.pass < 1) {
+            console.error('Missing or empty TAP test summary or no passing test case in ' + path)
             process.exit(2)
           }
 

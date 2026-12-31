@@ -74,6 +74,8 @@ test('Foundation quality contracts and API regressions own disjoint test files',
     'the entire Foundation workflow must have one authoritative acceptance-gate test invocation')
   assert.ok(workflow.includes('node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs'),
     'the final aggregate job must still execute the real acceptance gate using live producer evidence')
+  assert.ok(workflow.includes('metrics.tests === null || metrics.tests < 1 || metrics.pass < 1'),
+    'an empty or all-skipped quality test group must fail closed')
   assert.equal(apiOccurrences.filter(path => path === resolve(repositoryRoot, 'quality/e2e/foundation-proof.unit.test.mjs')).length, 1,
     'foundation-proof must run only once in the API regression suite')
 })
