@@ -3682,6 +3682,7 @@ test('final preflight preserves every original readiness condition and requires 
 
 test('presentation-only status comments do not churn feedback/evidence; substantive bot comments remain inventoried', () => {
   const s = snapshot()
+  s.headRepositoryFullName = 'DenizOner/DogruAdres'
   const before = feedbackInventory(s)
   const beforeEvidence = evidenceVersion(s)
   const beforeGapFeedback = gapFeedbackVersion(s)
@@ -3721,6 +3722,10 @@ test('presentation-only status comments do not churn feedback/evidence; substant
   const humanFeedback = structuredClone(s)
   humanFeedback.comments.push(comment('New human reviewer finding', 92, late))
   assert.notEqual(stableReadFingerprint(humanFeedback), stableReadFingerprint(s))
+  const forkOrigin = structuredClone(s)
+  forkOrigin.headRepositoryFullName = 'contributor/DogruAdres'
+  assert.notEqual(stableReadFingerprint(forkOrigin), beforeStableRead,
+    'the live source repository is part of the stable read identity')
   assert.notEqual(evidenceVersion(humanFeedback), evidenceVersion(s))
 
   // A real Codex review receipt is still inventoried; only the quota notice is ignored.
