@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, reportTestContext } from './node-test.mjs';
-import { summarize, assessSourceTransformPreview, executableModuleSpecifiers, classifyJavaScript, hasExecutableDefaultImport, countDeclaredSetupHookCalls } from './audit-test-scenario-coverage.mjs';
+import { summarize, assessSourceTransformPreview, executableModuleSpecifiers, classifyJavaScript, hasExecutableDefaultImport, countDeclaredSetupHookCalls, detectScenarioReportAdapterContractsFromSources } from './audit-test-scenario-coverage.mjs';
 
 test('repository audit summary reports source-only missing explicit scenario contexts', t => {
   reportTestContext(t, {
@@ -82,6 +82,47 @@ test('repository audit summary reports source-only missing explicit scenario con
   assert.equal(result.fixtureStateCaptureCoveragePercent, 100);
   assert.equal(result.runtimeFixtureCaptureUnresolvedCases, 0);
   assert.equal(result.sourceOnlyFixtureStateCases, 0);
+});
+
+test('standalone fixture capability follows the collector module after runner refactoring', t => {
+  const javascript = [
+    'function buildScenarioReport() {}',
+    "appendRecord('TEST_SCENARIO_REPORT'",
+    "event==='RUN_FINISH'",
+    'reportAutomaticTestContext(testName,{',
+    "captureSource:'shared-js-adapter-explicit-declaration'",
+    "declarationMode:'ADAPTER_GENERATED_EXPLICIT'",
+    "phase==='SCRIPT_FIXTURE_DECLARATION'"
+  ].join('\n');
+  const python = [
+    'def _build_scenario_report(): pass',
+    '_append("TEST_SCENARIO_REPORT"',
+    'captureSource": "shared-unittest-adapter-explicit-declaration"',
+    '"declarationMode": "ADAPTER_GENERATED_EXPLICIT"',
+    'report_test_context('
+  ].join('\n');
+  const runner = [
+    'DA_TEST_CASE_ID',
+    "d.appendRecord('RUN_FINISH'",
+    'd.reportTestContext(scenarioContext,{',
+    '"declarationMode":"ADAPTER_GENERATED_EXPLICIT"',
+    'collectDiagnosticEvidence',
+    'RUN_FIXTURE_CAPTURE_FAIL'
+  ].join('\n');
+  const bunPreload = "standaloneScript: process.env.DA_TEST_RUNNER === 'bun:script'";
+  const bunLoader = 'scriptFixtureCapturePoints';
+  const diagnosticCollector = "record.phase === 'SCRIPT_FIXTURE_DECLARATION'";
+
+  const sources = { javascript, python, runner, bunPreload, bunLoader, diagnosticCollector };
+  const supported = detectScenarioReportAdapterContractsFromSources(sources);
+  assert.equal(supported.standaloneFixtureCapture, true);
+
+  const missingCollectorBinding = detectScenarioReportAdapterContractsFromSources({
+    ...sources,
+    diagnosticCollector:'record.phase === "SOME_OTHER_PHASE"'
+  });
+  assert.equal(missingCollectorBinding.standaloneFixtureCapture, false,
+    'standalone fixture capability must fail closed when the collector no longer reads the script fixture phase');
 });
 
 test('standalone acceptance scripts require a real runtime fixture transform', t => {

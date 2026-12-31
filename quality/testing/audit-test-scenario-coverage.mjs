@@ -310,12 +310,14 @@ export function assessSourceTransformPreview(path, source, registrationCount, cl
   };
 }
 
-function detectScenarioReportAdapterContracts(head) {
-  const javascript = sourceAt(head, 'quality/testing/diagnostics.cjs');
-  const python = sourceAt(head, 'quality/testing/unittest_diagnostics.py');
-  const runner = sourceAt(head, 'quality/testing/runner.mjs');
-  const bunPreload = sourceAt(head, 'quality/testing/bun-preload.mjs');
-  const bunLoader = sourceAt(head, 'quality/testing/bun-plugin-loader.mjs');
+export function detectScenarioReportAdapterContractsFromSources({
+  javascript,
+  python,
+  runner,
+  bunPreload,
+  bunLoader,
+  diagnosticCollector
+}) {
   const javascriptTerminalReport = javascript.includes('function buildScenarioReport(') &&
     javascript.includes("appendRecord('TEST_SCENARIO_REPORT'") &&
     javascript.includes("event==='RUN_FINISH'");
@@ -332,13 +334,13 @@ function detectScenarioReportAdapterContracts(head) {
     python.includes('report_test_context(');
   const standaloneExplicitContext = runner.includes('d.reportTestContext(scenarioContext,{') &&
     runner.includes('"declarationMode":"ADAPTER_GENERATED_EXPLICIT"');
-  // The standalone route is considered fixture-capable only when its live
-  // loader performs lexical capture, the diagnostics adapter records it, and
-  // the parent runner merges those child-process values into RUN_FINISH.
+  // Runtime aggregation lives in diagnostic-collector.mjs rather than runner.mjs.
+  // Validate the real data path across loader -> diagnostics -> collector -> runner.
   const standaloneFixtureCapture = bunPreload.includes("standaloneScript: process.env.DA_TEST_RUNNER === 'bun:script'") &&
     bunLoader.includes('scriptFixtureCapturePoints') &&
     javascript.includes("phase==='SCRIPT_FIXTURE_DECLARATION'") &&
-    runner.includes("record.phase==='SCRIPT_FIXTURE_DECLARATION'") &&
+    diagnosticCollector.includes("record.phase === 'SCRIPT_FIXTURE_DECLARATION'") &&
+    runner.includes("collectDiagnosticEvidence") &&
     runner.includes('RUN_FIXTURE_CAPTURE_FAIL');
   return {
     javascript: javascriptTerminalReport,
@@ -349,6 +351,17 @@ function detectScenarioReportAdapterContracts(head) {
     standaloneExplicitContext,
     standaloneFixtureCapture
   };
+}
+
+function detectScenarioReportAdapterContracts(head) {
+  return detectScenarioReportAdapterContractsFromSources({
+    javascript:sourceAt(head, 'quality/testing/diagnostics.cjs'),
+    python:sourceAt(head, 'quality/testing/unittest_diagnostics.py'),
+    runner:sourceAt(head, 'quality/testing/runner.mjs'),
+    bunPreload:sourceAt(head, 'quality/testing/bun-preload.mjs'),
+    bunLoader:sourceAt(head, 'quality/testing/bun-plugin-loader.mjs'),
+    diagnosticCollector:sourceAt(head, 'quality/testing/diagnostic-collector.mjs')
+  });
 }
 
 function auditFile(head, path, changed, adapterContracts) {
