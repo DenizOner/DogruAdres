@@ -14,6 +14,29 @@ const response = () => {
   return res
 }
 
+type TestScenarioContext = {
+  scenario: { name: string; contract: string }
+  initialState: Record<string, unknown>
+  inputData: Record<string, unknown>
+  intermediateGateResults: Array<{
+    gate: string
+    expected: unknown
+    actual: unknown
+    status: "PASS" | "FAIL"
+  }>
+  expected: Record<string, unknown>
+  actual: Record<string, unknown>
+}
+
+// The API Jest setup installs the shared diagnostics adapter before each test.
+const reportTestContext = (
+  globalThis as typeof globalThis & {
+    __DA_TEST_DIAGNOSTICS__: {
+      reportTestContext: (testContext: unknown, details: TestScenarioContext) => void
+    }
+  }
+).__DA_TEST_DIAGNOSTICS__.reportTestContext
+
 describe("B20 personal workspace first-entry navigation", () => {
   beforeEach(() => {
     jest.resetAllMocks()
@@ -92,12 +115,46 @@ describe("B20 personal workspace first-entry navigation", () => {
     const res=response()
     await GET({} as any,res)
     const html=String(res.send.mock.calls[0]?.[0]??'')
-    for(const id of ["login","register","challenge","mfa-enroll-start","mfa-enroll-verify"]){
+    const formIds=["login","register","challenge","mfa-enroll-start","mfa-enroll-verify"]
+    const observed=formIds.map(id=>{
       const start=html.indexOf('<form id="'+id+'"')
-      expect(start).toBeGreaterThan(-1)
-      const end=html.indexOf('>',start)
-      expect(end).toBeGreaterThan(start)
-      expect(html.slice(start,end+1)).toContain('method="post"')
+      const end=start<0?-1:html.indexOf('>',start)
+      const tag=start>=0&&end>start?html.slice(start,end+1):""
+      return {id,method:tag.includes('method="post"')?"post":null}
+    })
+    reportTestContext(null,{
+      scenario:{
+        name:"Credential and MFA forms use POST as their browser-native fallback",
+        contract:"Credential and verification fields must not enter the URL when JavaScript is unavailable."
+      },
+      initialState:{
+        request:"GET /personal",
+        browserJavaScript:"not assumed",
+        responseRendered:true
+      },
+      inputData:{
+        checkedFormIds:formIds,
+        requiredMethod:"post",
+        formCount:formIds.length
+      },
+      intermediateGateResults:observed.map(({id,method})=>({
+        gate:"native-form-method:"+id,
+        expected:"post",
+        actual:method,
+        status:method==="post"?"PASS":"FAIL"
+      })),
+      expected:{
+        formCount:5,
+        allFormsExplicitlyPost:true
+      },
+      actual:{
+        formCount:observed.length,
+        forms:observed,
+        allFormsExplicitlyPost:observed.length===5&&observed.every(item=>item.method==="post")
+      }
+    })
+    for(const {id,method} of observed){
+      expect(method).toBe("post")
     }
   })
 
