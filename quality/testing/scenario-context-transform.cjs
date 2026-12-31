@@ -299,6 +299,10 @@ function declarationBindingNames(masked, body, includeAll = false) {
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
     const start = match.index;
     if (start <= body.start || start >= body.end) continue;
+    // Standalone commands represent one script-level scenario. Capturing a
+    // declaration nested in a helper, callback, branch or loop would run every
+    // time that code executes and can flood diagnostics with repeated fixtures.
+    if (topLevelOnly && !isTopLevelDeclaration(masked, body, start)) continue;
     const patternStart = start + match[0].length;
     const declarationEnd = statementEnd(masked, start, body.end);
     if (!isTopLevelDeclaration(masked, body, start)) {
@@ -447,7 +451,7 @@ function forLoopHeaderRanges(masked) {
   return ranges;
 }
 
-function localDeclarations(masked, body) {
+function localDeclarations(masked, body, { topLevelOnly = false } = {}) {
   const forHeaders = forLoopHeaderRanges(masked);
   const output = [];
   const pattern = /\b(?:const|let|var)\b/g;
@@ -627,7 +631,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js', options 
   if (standaloneScript) {
     // Standalone acceptance scripts have no test() callback to instrument.
     // Capture each initialized fixture binding from its active lexical scope.
-    const declarations = localDeclarations(masked, { start: -1, end: masked.length });
+    const declarations = localDeclarations(masked, { start: -1, end: masked.length }, { topLevelOnly: true });
     for (let index = 0; index < declarations.length; index++) {
       const declaration = declarations[index];
       const metadata = {

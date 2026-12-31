@@ -378,8 +378,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     verdict:'CHANGES REQUIRED',
     findings:'Review was edited while the GAP task owned the shared status comment.'
   }, 901, afterRequest(crossStageReviewEdit, 'review', reviewTask.requestKey))
-  const crossStageReviewIndex = crossStageReviewEdit.comments.findIndex(comment => comment.id === 901)
-  crossStageReviewEdit.comments[crossStageReviewIndex] = crossStageReview
+  replaceConversationCommentInPlace(crossStageReviewEdit, crossStageReview)
   const crossStageReviewStatus = refreshQualityStatusRequest(crossStageReviewEdit, 'gap', gapStatus)
   assert.equal(crossStageReviewStatus.activeReceipts.review.taskRequestKey, reviewTask.requestKey,
     'editing Review during a GAP status phase must preserve the original Review task binding')
@@ -396,8 +395,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     verdict:'GAP FINDINGS',
     findings:'GAP was edited while the Review task owned the shared status comment.'
   }, 902, afterRequest(crossStageGapEdit, 'gap', gapTask.requestKey))
-  const crossStageGapIndex = crossStageGapEdit.comments.findIndex(comment => comment.id === 902)
-  crossStageGapEdit.comments[crossStageGapIndex] = crossStageGap
+  replaceConversationCommentInPlace(crossStageGapEdit, crossStageGap)
   const crossStageGapStatus = refreshQualityStatusRequest(
     crossStageGapEdit, 'review', crossStageReviewStatusBeforeGapEdit)
   assert.equal(crossStageGapStatus.activeReceipts.gap.taskRequestKey, gapTask.requestKey,
@@ -414,8 +412,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     findings:'The receipt is still the same Review task reply.',
     request_key:'f'.repeat(64)
   }, 901, afterRequest(malformedCrossStageReview, 'review', reviewTask.requestKey))
-  const wrongKeyReviewIndex = malformedCrossStageReview.comments.findIndex(comment => comment.id === 901)
-  malformedCrossStageReview.comments[wrongKeyReviewIndex] = wrongKeyReview
+  replaceConversationCommentInPlace(malformedCrossStageReview, wrongKeyReview)
   const malformedCrossStageStatus = refreshQualityStatusRequest(
     malformedCrossStageReview, 'gap', gapStatus)
   assert.equal(malformedCrossStageStatus.activeReceipts.review.taskRequestKey, reviewTask.requestKey,
@@ -432,8 +429,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
   }, 901, afterRequest(changedAuthorCrossStageReview, 'review', reviewTask.requestKey))
   changedAuthorReview.user = { login:'different-maintainer', type:'User', id:456789 }
   changedAuthorReview.author_association = 'MEMBER'
-  const changedAuthorIndex = changedAuthorCrossStageReview.comments.findIndex(comment => comment.id === 901)
-  changedAuthorCrossStageReview.comments[changedAuthorIndex] = changedAuthorReview
+  replaceConversationCommentInPlace(changedAuthorCrossStageReview, changedAuthorReview)
   const changedAuthorStatus = refreshQualityStatusRequest(
     changedAuthorCrossStageReview, 'gap', gapStatus)
   assert.equal(changedAuthorStatus.activeReceipts.review.taskRequestKey, null,
@@ -460,8 +456,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
     verdict:'CHANGES REQUIRED',
     findings:'The new feedback record was inspected under the new Review request.'
   }, 901, afterRequest(reissuedReviewSnapshot, 'review', reissuedReviewKey))
-  const reissuedReviewIndex = reissuedReviewSnapshot.comments.findIndex(comment => comment.id === 901)
-  reissuedReviewSnapshot.comments[reissuedReviewIndex] = reissuedReview
+  replaceConversationCommentInPlace(reissuedReviewSnapshot, reissuedReview)
   const reissuedReviewStatus = refreshQualityStatusRequest(
     reissuedReviewSnapshot, 'review', waitingReviewStatus)
   assert.equal(reissuedReviewStatus.activeReceipts.review.taskRequestKey, reissuedReviewKey,
@@ -1026,6 +1021,15 @@ function reviewFor(s, overrides = {}, id = 1, stamp = early) {
   }, id, responseAt)
 }
 
+function replaceConversationCommentInPlace(s, replacement) {
+  const index = s.comments.findIndex(comment => comment.id === replacement.id)
+  if (index < 0) throw Error('Fixture cannot PATCH a missing conversation comment')
+  const current = s.comments[index]
+  replacement.created_at = current.created_at ?? replacement.created_at
+  s.comments[index] = replacement
+  return replacement
+}
+
 function appendReview(s, overrides = {}, stamp = late, detail = '') {
   const status = s.comments.find(c => parseQualityStatusComment(c))
   const previousRequest = status ? parseQualityRequestComment(status) : null
@@ -1187,7 +1191,7 @@ test('first quality handoff and id-less audit candidates fail closed with empty 
     prFiles:[]
   }
   const detail = buildQualityRequestComment(s, 'review', null, late)
-  assert.match(detail, /Existing report comment: none/)
+  assert.match(detail, /Existing report comment:\*\*\s*none/)
 
   const statusTime = late
   const statusBody = buildQualityStatusComment({

@@ -2158,7 +2158,13 @@ function captureScenarioBindings(metadata={},bindingGetters={}){
   testId:context.id,testName:context.name,testFile:context.file||metadata.testFile||null,
   runner:context.runner,phase,sourceLine:metadata.sourceLine,captureId:metadata.captureId,
   capturedBindings,unavailableBindings,capturedBindingCount:Object.keys(capturedBindings).length
- },{runner:context.runner||process.env.DA_TEST_RUNNER||'unknown'});
+ },{
+  runner:context.runner||process.env.DA_TEST_RUNNER||'unknown',
+  // The command ledger is already updated above. Reconstructing a reporter
+  // context here duplicates the full source inventory in every event and can
+  // make large standalone-test logs exceed Node's single-string limit.
+  isolateTestContext:phase==='SCRIPT_FIXTURE_DECLARATION'
+ });
  return {captured:Object.keys(capturedBindings).length,unavailable:unavailableBindings.length,correlated:true};
 }
 function reportAutomaticTestContext(scenarioName,details={}){

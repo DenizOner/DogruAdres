@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync}from'node:fs';import{tmpdir}from'node:os';
+import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync,createReadStream}from'node:fs';import{tmpdir}from'node:os';
+import{createInterface}from'node:readline';
 import{basename,dirname,join,resolve}from'node:path';import{fileURLToPath}from'node:url';import{createHash,randomUUID}from'node:crypto';
 import d from'./diagnostics.cjs';import{recordJUnit}from'./junit.mjs';
 const raw=process.argv.slice(2),command=raw[0]==='--'?raw.slice(1):raw;
@@ -7,6 +8,55 @@ if(!command.length){process.stderr.write('Usage: node quality/testing/runner.mjs
 const runId=process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+randomUUID()),dir=join(process.env.RUNNER_TEMP||process.env.TMPDIR||tmpdir(),'dogruadres-test-diagnostics');
 mkdirSync(dir,{recursive:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-'),safe=runId.replace(/[^A-Za-z0-9_.-]/g,'_');
 const outputFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.jsonl'),junitFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.junit.xml');
+async function collectDiagnosticEvidence(filePath,testId) {
+ const gateEvidence=[];
+ let gateEvidenceCount=0,failedGateCount=0,scriptFixtureCapturePoints=0,childRuntime=null;
+ const scriptFixtureBindings={},scriptFixtureCheckpoints=[];
+ const lines=createInterface({input:createReadStream(filePath,{encoding:'utf8'}),crlfDelay:Infinity});
+ let lineNumber=0;
+ try {
+  for await (const line of lines) {
+   lineNumber++;
+   if(!line.trim())continue;
+   let record;
+   try { record=JSON.parse(line); }
+   catch(error) {
+    throw new Error('Malformed test diagnostic JSONL at line '+lineNumber,{cause:error});
+   }
+   if(record.event==='GATE_RESULT') {
+    gateEvidenceCount++;
+    if(record.status==='FAIL')failedGateCount++;
+    gateEvidence.push(record);
+    if(gateEvidence.length>500)gateEvidence.shift();
+   } else if(record.event==='TEST_FIXTURE_BINDINGS'&&
+             record.testId===testId&&record.phase==='SCRIPT_FIXTURE_DECLARATION') {
+    scriptFixtureCapturePoints++;
+    for(const [name,binding] of Object.entries(record.capturedBindings||{})) {
+     if(binding&&binding.available===true)scriptFixtureBindings[name]=binding;
+    }
+    scriptFixtureCheckpoints.push({
+     sourceLine:record.sourceLine??null,
+     captureId:record.captureId??null,
+     capturedBindings:record.capturedBindings||{},
+     unavailableBindings:record.unavailableBindings||[]
+    });
+    if(scriptFixtureCheckpoints.length>100)scriptFixtureCheckpoints.shift();
+   } else if(record.event==='BUN_RUNTIME_START'&&record.runtime) {
+    childRuntime=record.runtime;
+   } else if(record.event==='RUN_START'&&!childRuntime) {
+    childRuntime=record.initialState??null;
+   }
+  }
+ } finally {
+  lines.close();
+ }
+ return {
+  gateEvidence,gateEvidenceCount,failedGateCount,
+  scriptFixtureCapturePoints,scriptFixtureBindings,scriptFixtureCheckpoints,
+  childRuntime
+ };
+}
+
 function safeArgs(items){const out=[];let mask=false;for(const rawArg of items){const v=String(rawArg);if(mask){out.push('[REDACTED]');mask=false;continue;}
  if(/^--?(?:password|passwd|secret|token|api-key|db-url|database-url|dsn|connection-string|authorization|cookie|credential)(?:$|=)/i.test(v)){const i=v.indexOf('=');if(i>=0)out.push(v.slice(0,i+1)+'[REDACTED]');else{out.push(v);mask=true;}}
  else out.push(d.redactString(v));}return out;}
@@ -108,7 +158,7 @@ function consume(stream,chunk,isOut){const text=chunk.toString('utf8');if(isOut)
  const parts=(isOut?outBuffer:errBuffer).split(/\n/),remainder=parts.pop();for(const line of parts)inspect(line,stream);if(isOut)outBuffer=remainder;else errBuffer=remainder;
  (isOut?process.stdout:process.stderr).write(chunk);}
 child.stdout.on('data',x=>consume('stdout',x,true));child.stderr.on('data',x=>consume('stderr',x,false));child.on('error',e=>{spawnError=e;});
-child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(errBuffer)inspect(errBuffer,'stderr');
+child.on('close',async (code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(errBuffer)inspect(errBuffer,'stderr');
  let junitError=null;
  if(junit){
   if(!existsSync(junitFile)){junitError=new Error('Bun did not produce the expected JUnit report.');d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(junitError)});}
@@ -116,73 +166,68 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
   catch(e){junitError=e;d.appendRecord('JUNIT_DIAGNOSTIC_ERROR',{command:label,error:d.serializeError(e)});}
  }
  let finalCode=code===0&&junitError?1:code;
- let diagnosticRecords=[],gateEvidence=[];
+ let diagnosticAggregationError=null;
+ let diagnosticEvidence={
+  gateEvidence:[],gateEvidenceCount:0,failedGateCount:0,
+  scriptFixtureCapturePoints:0,scriptFixtureBindings:{},
+  scriptFixtureCheckpoints:[],childRuntime:null
+ };
  try {
-  diagnosticRecords=readFileSync(outputFile,'utf8').split(/\r?\n/).filter(Boolean).map(line=>JSON.parse(line));
-  gateEvidence=diagnosticRecords.filter(record=>record.event==='GATE_RESULT');
+  diagnosticEvidence=await collectDiagnosticEvidence(outputFile,process.env.DA_TEST_CASE_ID);
  } catch(error) {
-  d.appendRecord('DIAGNOSTIC_AGGREGATION_ERROR',{status:'WARN',error:d.serializeError(error),diagnosticFile:outputFile});
+  diagnosticAggregationError=error;
+  d.appendRecord('DIAGNOSTIC_AGGREGATION_ERROR',{
+   status:'FAIL',error:d.serializeError(error),diagnosticFile:outputFile
+  });
+  if(finalCode===0)finalCode=1;
  }
+ let gateEvidence=diagnosticEvidence.gateEvidence;
+ let gateEvidenceCount=diagnosticEvidence.gateEvidenceCount;
+ let failedGateCount=diagnosticEvidence.failedGateCount;
+ const scriptFixtureCapturePoints=diagnosticEvidence.scriptFixtureCapturePoints;
+ const scriptFixtureBindings=diagnosticEvidence.scriptFixtureBindings;
+ const scriptFixtureCheckpoints=diagnosticEvidence.scriptFixtureCheckpoints;
+ const scriptFixtureBindingCount=Object.keys(scriptFixtureBindings).length;
  const fixtureCaptureRequired=Boolean(
   standaloneContextTarget&&
   ['bun:script','node:script'].includes(contextRunner)&&
   /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(standaloneTargetFile||'')
  );
- const scriptFixtureRecords=diagnosticRecords.filter(record=>
-  record.event==='TEST_FIXTURE_BINDINGS'&&
-  record.testId===process.env.DA_TEST_CASE_ID&&
-  record.phase==='SCRIPT_FIXTURE_DECLARATION'
- );
- const scriptFixtureBindings={};
- for(const record of scriptFixtureRecords){
-  for(const [name,binding] of Object.entries(record.capturedBindings||{})){
-   if(binding&&binding.available===true)scriptFixtureBindings[name]=binding;
-  }
- }
- const scriptFixtureBindingCount=Object.keys(scriptFixtureBindings).length;
- const scriptFixtureCheckpoints=scriptFixtureRecords.slice(-100).map(record=>({
-  sourceLine:record.sourceLine??null,
-  captureId:record.captureId??null,
-  capturedBindings:record.capturedBindings||{},
-  unavailableBindings:record.unavailableBindings||[]
- }));
  const fixtureCaptureStatus=scriptFixtureBindingCount>0?'RUNTIME_CAPTURED':'RUNTIME_CAPTURE_MISSING';
  if(fixtureCaptureRequired){
   const fixtureGate={
    gate:'standalone-script-runtime-fixture-capture',
    status:scriptFixtureBindingCount>0?'PASS':'FAIL',
    expected:{minimumCapturedFixtureBindings:1,phase:'SCRIPT_FIXTURE_DECLARATION'},
-   actual:{captureRecords:scriptFixtureRecords.length,capturedBindings:scriptFixtureBindingCount}
+   actual:{captureRecords:scriptFixtureCapturePoints,capturedBindings:scriptFixtureBindingCount}
   };
   d.appendRecord('GATE_RESULT',fixtureGate);
-  gateEvidence.push(fixtureGate);
+  gateEvidence.push(fixtureGate);\n  gateEvidenceCount++;\n  if(fixtureGate.status==='FAIL')failedGateCount++;\n  if(gateEvidence.length>500)gateEvidence.shift();
  }
  if(fixtureCaptureRequired&&scriptFixtureBindingCount===0){
   const captureError={name:'FixtureCaptureMissingError',message:'Standalone test script completed without a correlated runtime fixture snapshot.'};
   d.appendRecord('RUN_FIXTURE_CAPTURE_FAIL',{
    testId:process.env.DA_TEST_CASE_ID,testName:standaloneTargetName,testFile:standaloneTargetFile,
    expected:{minimumCapturedFixtureBindings:1,phase:'SCRIPT_FIXTURE_DECLARATION'},
-   actual:{captureRecords:scriptFixtureRecords.length,capturedBindings:scriptFixtureBindingCount},
+   actual:{captureRecords:scriptFixtureCapturePoints,capturedBindings:scriptFixtureBindingCount},
    error:captureError
   });
   if(finalCode===0)finalCode=1;
  }
  const status=finalCode===0?'PASS':'FAIL';
- const failedGates=gateEvidence.filter(record=>record.status==='FAIL');
- const childRuntime=diagnosticRecords.find(record=>record.event==='BUN_RUNTIME_START')?.runtime||
-  diagnosticRecords.find(record=>record.event==='RUN_START')?.initialState||null;
+ const childRuntime=diagnosticEvidence.childRuntime;
  const runInitialState={
   ...d.runtimeSnapshot(),
   ...(childRuntime?{childRuntime}:{}),
   captureSource:'standalone-script-runtime-fixture',
   fixtureBindings:scriptFixtureBindings,
   fixtureBindingCheckpoints:scriptFixtureCheckpoints,
-  fixtureBindingCheckpointsOmitted:Math.max(0,scriptFixtureRecords.length-scriptFixtureCheckpoints.length),
+  fixtureBindingCheckpointsOmitted:Math.max(0,scriptFixtureCapturePoints-scriptFixtureCheckpoints.length),
   fixtureStateCapture:{
    status:fixtureCaptureStatus,
    runtimeValuesCaptured:scriptFixtureBindingCount>0,
    capturedBindingCount:scriptFixtureBindingCount,
-   capturePointCount:scriptFixtureRecords.length,
+   capturePointCount:scriptFixtureCapturePoints,
    capturePhase:'SCRIPT_FIXTURE_DECLARATION'
   }
  };
@@ -191,8 +236,8 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
   arguments:safeArgs(args),argumentCount:args.length,
   fixtureBindings:scriptFixtureBindings,
   fixtureBindingCheckpoints:scriptFixtureCheckpoints,
-  fixtureBindingCheckpointsOmitted:Math.max(0,scriptFixtureRecords.length-scriptFixtureCheckpoints.length),
-  fixtureStateCapture:{status:fixtureCaptureStatus,capturedBindingCount:scriptFixtureBindingCount,capturePointCount:scriptFixtureRecords.length}
+  fixtureBindingCheckpointsOmitted:Math.max(0,scriptFixtureCapturePoints-scriptFixtureCheckpoints.length),
+  fixtureStateCapture:{status:fixtureCaptureStatus,capturedBindingCount:scriptFixtureBindingCount,capturePointCount:scriptFixtureCapturePoints}
  };
  d.appendRecord('RUN_FINISH',{
   runId,command:label,status,
@@ -200,8 +245,8 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
   actual:{
    exitCode:finalCode,originalExitCode:code,signal,
    junitDiagnosticError:junitError?d.serializeError(junitError):null,
-   assertionGateCount:gateEvidence.length,failedGateCount:failedGates.length,
-   ...(fixtureCaptureRequired?{fixtureCaptureStatus,scriptFixtureBindingCount,scriptFixtureCapturePoints:scriptFixtureRecords.length}:{})
+   assertionGateCount:gateEvidenceCount,failedGateCount,
+   ...(fixtureCaptureRequired?{fixtureCaptureStatus,scriptFixtureBindingCount,scriptFixtureCapturePoints:scriptFixtureCapturePoints}:{})
   },
   ...(fixtureCaptureRequired?{
    initialState:runInitialState,
@@ -216,7 +261,9 @@ child.on('close',(code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');if(err
   }:{}),
   intermediateGateResults:gateEvidence.slice(-500),
   durationMs:Date.now()-started,stdoutTail:outTail,stderrTail:errTail,
-  spawnError:spawnError?d.serializeError(spawnError):null,diagnosticFile:outputFile
+  spawnError:spawnError?d.serializeError(spawnError):null,
+  diagnosticAggregationError:diagnosticAggregationError?d.serializeError(diagnosticAggregationError):null,
+  diagnosticFile:outputFile
  });
 
  process.exitCode=finalCode===null?1:finalCode;});

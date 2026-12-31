@@ -109,6 +109,44 @@ test('stores standalone runtime fixture bindings in the command scenario ledger'
   );
 });
 
+test('standalone fixture events do not repeat the full source inventory', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'bounded standalone fixture diagnostic events' },
+    inputData: { scenario: 'a fixture event stores its actual binding without repeating source metadata' },
+    intermediateGateResults: [],
+    expected: { compactEvent: true, bindingPreserved: true },
+    actual: { status: 'RUNNING' }
+  });
+  const output = process.env.DA_TEST_DIAGNOSTICS_FILE;
+  assert.ok(output, 'the diagnostic runner must configure the JSONL output path');
+
+  const captureId = 'compact-standalone-capture-955';
+  let captured;
+  diagnostics.withTestContext(null, () => {
+    captured = diagnostics.captureScenarioBindings({
+      testFile: '/repo/standalone-compact.pg16.test.ts',
+      sourceLine: 12,
+      captureId,
+      phase: 'SCRIPT_FIXTURE_DECLARATION'
+    }, {
+      organization: () => ({ id: 'synthetic-org-955', status: 'ready' })
+    });
+  });
+  assert.equal(captured.captured, 1);
+
+  const record = readFileSync(output, 'utf8').split(/\r?\n/)
+    .filter(Boolean).map(line => JSON.parse(line))
+    .find(item => item.event === 'TEST_FIXTURE_BINDINGS' && item.captureId === captureId);
+  assert.ok(record, 'the exact standalone fixture event must be persisted');
+  assert.equal(record.phase, 'SCRIPT_FIXTURE_DECLARATION');
+  assert.equal(record.capturedBindings.organization.available, true);
+  assert.equal(record.capturedBindings.organization.value.id, 'synthetic-org-955');
+  assert.equal(Object.hasOwn(record, 'scenario'), false,
+    'the fixture event must not embed the full source scenario again');
+  assert.ok(Buffer.byteLength(JSON.stringify(record), 'utf8') < 10000,
+    'a fixture event must stay compact and bounded');
+});
+
 test('captures standalone script fixture values immediately after module declarations', t => {
   reportTestContext(t, {
     initialState: { purpose: 'standalone script lexical fixture capture' },
@@ -159,6 +197,68 @@ test('captures standalone script fixture values immediately after module declara
   assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.requestPayload)), { enabled: true });
   assert.equal(captures[2].bindings.stage, 'initialized');
   assert.equal(diagnostics.snapshot({ apiToken: 'synthetic-secret', ordinary: 'visible' }).apiToken, '[REDACTED]');
+});
+
+test('standalone fixture capture excludes repeatedly executed helper and loop locals', t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'standalone capture must be limited to module-scope fixtures' },
+    inputData: { scenario: 'nested helpers and loops execute without generating fixture capture records' },
+    intermediateGateResults: [],
+    expected: { scriptFixtureCaptures: 2, helperCaptureEvents: 0 },
+    actual: { status: 'RUNNING' }
+  });
+
+  const source = [
+    "const fixture = { id: 'module-fixture-955', state: 'ready' };",
+    "function buildRows() {",
+    "  const helperState = { ready: true };",
+    "  const rows = [];",
+    "  for (let index = 0; index < 3; index++) {",
+    "    const row = { id: index };",
+    "    rows.push(row);",
+    "  }",
+    "  return { helperState, rows };",
+    "}",
+    "const result = buildRows();"
+  ].join(String.fromCharCode(10));
+  const transformed = transformer.instrumentTestSource(
+    source,
+    '/repo/standalone-large.pg16.test.ts',
+    { standaloneScript: true }
+  );
+
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.scriptFixtureCaptures, 2,
+    'only the module-level fixture and final result are captured');
+  const captures = [];
+  const sandbox = {
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: {
+      captureScenarioBindings(metadata, getters) {
+        const bindings = {};
+        for (const [name, getter] of Object.entries(getters)) {
+          try { bindings[name] = getter(); }
+          catch (error) { bindings[name] = { unavailable: error.name }; }
+        }
+        captures.push({ metadata, bindings });
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(transformed.code, sandbox, {
+    filename: '/repo/standalone-large.pg16.test.ts'
+  });
+
+  assert.equal(captures.length, 2,
+    'calling a helper and iterating its rows must not emit more fixture captures');
+  assert.ok(captures.every(item => item.metadata.phase === 'SCRIPT_FIXTURE_DECLARATION'));
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[0].bindings.fixture)), {
+    id: 'module-fixture-955', state: 'ready'
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.result)), {
+    helperState: { ready: true },
+    rows: [{ id: 0 }, { id: 1 }, { id: 2 }]
+  });
 });
 
 test('records real parameterized test data as callback input', async t => {
