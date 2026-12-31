@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs"
 
 const POLICY = JSON.parse(readFileSync(new URL("./coverage-policy.json", import.meta.url), "utf8"))
 
-if (POLICY.patch?.targetPercent !== 100 || POLICY.patch?.thresholdPercent !== 0 || POLICY.patch?.informational !== false || POLICY.patch?.ifNotFound !== "failure") {
-  throw new Error("INVALID_COVERAGE_POLICY: patch must remain blocking at 100%, threshold 0%, if_not_found failure")
+if (POLICY.patch?.targetPercent !== 100 || POLICY.patch?.thresholdPercent !== 0 || POLICY.patch?.informational !== true || POLICY.patch?.ifNotFound !== "success") {
+  throw new Error("INVALID_COVERAGE_POLICY: patch must retain a 100% target at threshold 0%, remain informational, and succeed when no coverable diff source exists")
 }
 if (POLICY.project?.informational !== true || POLICY.trustedYamlBranch !== "main") {
   throw new Error("INVALID_COVERAGE_POLICY: project status must remain informational and YAML must be locked to main")

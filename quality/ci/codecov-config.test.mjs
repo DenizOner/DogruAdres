@@ -1,5 +1,5 @@
 // Tests for Codecov patch coverage configuration (Gap A).
-// Validates that codecov.yml enforces the approved blocking patch policy
+// Validates that codecov.yml enforces the approved source-only patch policy
 // and locks configuration to trusted main via strict_yaml_branch.
 // YAML structure was separately validated with Bun.YAML.parse and
 // codecov.io/validate (returns "Valid!").
@@ -20,7 +20,7 @@ test("codecov.yml exists and is readable", () => {
   assert.ok(text.length > 0, "codecov.yml must not be empty")
 })
 
-test("active Codecov YAML enforces the trusted branch, strict patch and project policies", () => {
+test("active Codecov YAML enforces the trusted branch, source-only patch and project policies", () => {
   const text = readConfig()
   assert.deepEqual(validateCodecovPolicy(text), [])
 })
