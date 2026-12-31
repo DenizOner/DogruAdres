@@ -11,7 +11,7 @@ import {
 } from './review-gate.mjs'
 import {
   deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
-  planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
+  planQualityCheckRun, selectQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
 import { buildOrchestratorCheckRunPayload } from './publish-pr-feedback-check.mjs'
@@ -238,10 +238,10 @@ function enableGitHubAutoMerge(snapshot, phase) {
 }
 
 function publishQualityCheck(snapshot, phase, runId, runAttempt, summary) {
-  const latest = (snapshot.ci?.checks ?? [])
-    .filter(check => check.name === PR_FEEDBACK_GATE_CONTEXT &&
-      check.app === PR_FEEDBACK_GATE_APP_ID && check.headSha === snapshot.head)
-    .sort((a, b) => Date.parse(b.started ?? 0) - Date.parse(a.started ?? 0))[0] ?? null
+  const latest = selectQualityCheckRun(snapshot.ci?.checks ?? [], {
+    pr:snapshot.pr, head:snapshot.head,
+    context:PR_FEEDBACK_GATE_CONTEXT, appId:PR_FEEDBACK_GATE_APP_ID
+  })
   const operation = planQualityCheckRun(phase, latest)
   if (operation.action === 'skip') return null
   if (operation.action === 'reuse') return operation.checkRunId

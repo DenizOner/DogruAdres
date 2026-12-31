@@ -119,6 +119,27 @@ export function planGitHubAutoMerge(phase, pullRequest, expected = {}) {
   return { action: 'enable', method: 'squash', expectedHead: expected.head }
 }
 
+// GitHub check-runs belong to commits, not pull requests. Two open PRs can
+// legitimately share a HEAD SHA, so name+app+SHA is not enough to attribute
+// an orchestrator check-run to the current PR.
+export function selectQualityCheckRun(checks, { pr, head, context, appId } = {}) {
+  if (!Array.isArray(checks) || !Number.isSafeInteger(pr) || pr < 1 ||
+      !sha40(head) || typeof context !== 'string' || !context ||
+      !Number.isSafeInteger(appId) || appId < 1) return null
+  const matches = checks.filter(check => {
+    if (check?.name !== context || check?.app !== appId || check?.headSha !== head ||
+        typeof check.externalId !== 'string') return false
+    const fields = check.externalId.split(':')
+    return fields.length === 6 && fields[0] === 'orchestrator' &&
+      /^\d+$/.test(fields[1]) && /^\d+$/.test(fields[2]) &&
+      fields[3] === 'pr-' + pr && fields[4] === head &&
+      typeof fields[5] === 'string' && fields[5].length > 0
+  })
+  return matches.sort((a, b) =>
+    Date.parse(b.started ?? 0) - Date.parse(a.started ?? 0) ||
+    Number(b.id ?? 0) - Number(a.id ?? 0))[0] ?? null
+}
+
 export function planQualityCheckRun(phase, latest) {
   if (phase === 'CLOSED') return { action: 'skip' }
   const complete = phase === 'COMPLETE'

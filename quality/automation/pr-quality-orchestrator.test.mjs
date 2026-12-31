@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
   deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
-  planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
+  planQualityCheckRun, selectQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
   CODEX_REVIEW_BOT_ID, CI_WORKFLOW_RUN_NAMES
 } from './pr-quality-orchestrator.mjs'
 
@@ -451,6 +451,29 @@ test('check-run lifecycle updates the existing pending run and avoids duplicate 
   assert.deepEqual(planQualityCheckRun('COMPLETE',
     { id:41, status:'completed', conclusion:'failure' }),
     { action:'create', status:'completed' })
+
+  const exactHead = 'a'.repeat(40)
+  const ownRun = {
+    id:41, name:'PR Feedback Preflight — exact HEAD review, GAP & learning',
+    app:15368, headSha:exactHead,
+    externalId:'orchestrator:700:1:pr-955:'+exactHead+':WAITING_FOR_REVIEW',
+    started:'2026-12-31T10:00:00Z', status:'in_progress', conclusion:null
+  }
+  const otherPrRun = {
+    ...ownRun, id:42, started:'2026-12-31T10:05:00Z',
+    externalId:'orchestrator:701:1:pr-956:'+exactHead+':COMPLETE',
+    status:'completed', conclusion:'success'
+  }
+  const identity = {
+    pr:955, head:exactHead,
+    context:'PR Feedback Preflight — exact HEAD review, GAP & learning', appId:15368
+  }
+  assert.equal(selectQualityCheckRun([ownRun,otherPrRun],identity)?.id,41,
+    'A later check-run for a different PR with the same HEAD must not replace this PR run')
+  assert.equal(selectQualityCheckRun([otherPrRun],identity),null,
+    'A different PR check-run must never be reused as this PR evidence')
+  assert.equal(selectQualityCheckRun([{...ownRun,externalId:'700:1:pr-955:'+exactHead}],identity),null,
+    'A legacy or unbound check-run must not be attributed to this PR')
 })
 
 test('GitHub per-PR auto-merge is activated only after both independent audits and all gates pass', (t) => {

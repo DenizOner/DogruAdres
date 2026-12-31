@@ -123,6 +123,10 @@ export async function verifyRealNextStorefrontRenameUrls(
   for(const name of ["package.json","tsconfig.json","postcss.config.mjs",
     "tailwind.config.ts","next.config.ts"])
     copyFileSync(join(root,name),join(snapshot,name))
+  // Copy Next's generated type reference only when the workspace has it;
+  // the disposable snapshot must not cause Next to mutate the source checkout.
+  if(existsSync(join(root,"next-env.d.ts")))
+    copyFileSync(join(root,"next-env.d.ts"),join(snapshot,"next-env.d.ts"))
   if(existsSync(join(root,"public")))
     symlinkSync(join(root,"public"),join(snapshot,"public"),"dir")
   const workspaceModules=join(root,"node_modules")
@@ -165,9 +169,39 @@ export async function verifyRealNextStorefrontRenameUrls(
       MEDUSA_BACKEND_URL:backendOrigin,
       NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY:publishableKey,
       NEXT_PUBLIC_DEFAULT_REGION:"de",
+      NEXT_PUBLIC_BASE_URL:origin,
+      NEXT_PUBLIC_VENDOR_URL:origin,
       NEXT_PUBLIC_SITE_NAME:"B22 disposable Storefront"}
   })
   try{
+  const readSafeNextDiagnostics=(html="")=>{
+    const log=readFileSync(logPath,"utf8")
+    const categories=[
+      ["dependency-resolution",/Cannot find module|Module not found/i],
+      ["next-compilation",/Failed to compile|Compilation failed|Build failed/i],
+      ["port-conflict",/EADDRINUSE/i],
+      ["backend-connection",/ECONNREFUSED|ECONNRESET|ETIMEDOUT|fetch failed/i],
+      ["region-resolution",/No regions found|Region not found|Error fetching regions|Middleware\.ts: Error fetching regions/i],
+      ["backend-http",/Status code:\s*[45]\d\d|Request failed/i],
+      ["runtime-error",/TypeError:|ReferenceError:|SyntaxError:|RangeError:/i]
+    ].filter(([,pattern])=>pattern.test(log)).map(([name])=>name)
+    // Emit only a few sanitized error headings. Never emit HTML, request URLs,
+    // environment values, API keys, cookies, database URLs or raw stack dumps.
+    const safeErrorLines=log.split(/\r?\n/)
+      .filter(line=>/TypeError:|ReferenceError:|SyntaxError:|RangeError:|Error:|Failed to compile|Module not found|Cannot find module|No regions found|Region not found|Status code:/i.test(line))
+      .map(line=>line
+        .replace(/\u001b\[[0-9;]*m/g,"")
+        .replace(/https?:\/\/[^\s"'<>]+/g,"[URL]")
+        .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi,"[DATABASE_URL]")
+        .replace(/\bBearer\s+[^\s"'<>]+/gi,"Bearer [REDACTED]")
+        .replace(/\bpk_[A-Za-z0-9_-]{12,}\b/g,"[PUBLISHABLE_KEY]")
+        .replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g,"[EMAIL]")
+        .replace(/\/home\/runner\/[^\s)]+/g,"[PATH]")
+        .slice(0,320))
+      .slice(-6)
+    const digest=html.match(/"digest"\s*:\s*"([A-Za-z0-9_-]{6,80})"/)?.[1]??null
+    return {categories,safeErrorLines,nextErrorOverlay:html.includes("nextjs-portal"),errorDigest:digest}
+  }
     try{
       await waitForLoopback(async()=>{
         if(child.exitCode!==null||child.signalCode!==null)
@@ -182,13 +216,10 @@ export async function verifyRealNextStorefrontRenameUrls(
     }catch(error){
       // Only a fixed non-sensitive error category is allowed out of this
       // ephemeral log. Do not expose request URLs, env, token or HTML.
-      const log=readFileSync(logPath,"utf8")
-      const cause=/Cannot find module|Module not found/i.test(log)?
-        "dependency-resolution":/EADDRINUSE/i.test(log)?
-        "port-conflict":/next\.config|config.*error/i.test(log)?
-        "next-config":/Turbopack|swc/i.test(log)?
-        "next-native-compiler":"startup-error"
-      throw new Error("Isolated Next.js startup "+cause+"; "+String(error).slice(0,160))
+      const diagnostics=readSafeNextDiagnostics()
+      process.stderr.write("B22_NEXT_STARTUP_DIAGNOSTIC "+JSON.stringify(diagnostics)+"\n")
+      throw new Error("Isolated Next.js startup failed; categories="+
+        (diagnostics.categories.join(",")||"unclassified"))
     }
     const requestPage=async(handle:string)=>{
       const response=await fetch(origin+"/de/sellers/"+encodeURIComponent(handle),{
@@ -205,27 +236,34 @@ export async function verifyRealNextStorefrontRenameUrls(
     if(former.status!==404){
       // This is a read-only diagnostic of a disposable test process. Never
       // publish raw Next output, HTTP bodies, paths, tokens, or environment.
-      const lines=readFileSync(logPath,"utf8")
-      const reason=/Module not found|Cannot find module/i.test(lines)?
-        "dependency-resolution":/Failed to compile|Compilation failed|Turbopack|swc/i.test(lines)?
-        "next-compilation":/ECONNREFUSED|fetch failed|ETIMEDOUT/i.test(lines)?
-        "backend-read":/TypeError|ReferenceError/i.test(lines)?
-        "runtime-error":/region|locale/i.test(lines)?
-        "region-resolution":"unclassified"
-      // If the first Next page fails, distinguish its middleware/renderer
-      // from the direct native Medusa Regions response, without logging PII.
+      const diagnostics=readSafeNextDiagnostics(former.html)
+      // A fresh direct native Regions read distinguishes a Next rendering or
+      // middleware fault from an unavailable local Medusa Region endpoint.
       const probe=await fetch(backendOrigin+"/store/regions",{
         headers:{"x-publishable-api-key":publishableKey},
         signal:AbortSignal.timeout(15000)
       }).then(response=>response.status).catch(()=>0)
+      process.stderr.write("B22_NEXT_HTTP_DIAGNOSTIC "+JSON.stringify({
+        requestedHandle:"former",status:former.status,redirectPresent:Boolean(former.location),
+        contentType:former.contentType,nativeRegionsStatus:probe,...diagnostics
+      })+"\n")
       throw new Error("Isolated legacy Store HTTP status "+former.status+
-        " (expected 404, no redirect); diagnostic="+reason+
+        " (expected 404, no redirect); next_categories="+
+        (diagnostics.categories.join(",")||"unclassified")+
         "; native_regions_status="+probe)
     }
     assert.equal(former.location,null,"Former Store URL may not redirect")
     assert.equal(former.status,404,
       "Real Next.js HTTP must return 404, not streamed not-found HTTP 200")
     const current=await requestPage(rename.proposed_handle)
+    if(current.status!==200){
+      const diagnostics=readSafeNextDiagnostics(current.html)
+      process.stderr.write("B22_NEXT_HTTP_DIAGNOSTIC "+JSON.stringify({
+        requestedHandle:"current",status:current.status,
+        redirectPresent:Boolean(current.location),contentType:current.contentType,
+        ...diagnostics
+      })+"\n")
+    }
     assert.equal(current.location,null,"New Store URL may not redirect")
     assert.equal(current.status,200,"New Store URL must render HTTP 200")
     assert.match(current.contentType??"",/^text\/html/)
