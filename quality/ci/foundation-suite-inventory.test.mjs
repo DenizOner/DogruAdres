@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { reportTestContext } from '../testing/node-test.mjs'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflowPath = resolve(repositoryRoot, '.github/workflows/identity-organization-foundation.yml')
@@ -39,6 +40,29 @@ test('Foundation quality contracts and API regressions own disjoint test files',
 
   const repeatedApiFiles = apiOccurrences.filter((path, index) => apiOccurrences.indexOf(path) !== index)
   const overlaps = [...apiFiles].filter(path => qualityFiles.has(path))
+  const acceptanceTestOccurrences = [...workflow.matchAll(/quality\/ci\/acceptance-gate\.test\.mjs/g)].length
+
+  reportTestContext(t, {
+    initialState: { repositoryRoot, workflowPath, shardPath },
+    inputData: {
+      staticQualityTestFiles:qualityFiles.size,
+      apiRegressionTestInvocations:apiOccurrences.length,
+      apiRegressionUniqueFiles:apiFiles.size
+    },
+    intermediateGateResults:[],
+    expected: {
+      repeatedApiFiles:0,
+      crossJobOverlaps:0,
+      acceptanceGateTestOccurrences:1,
+      finalAggregateGateExecutesRealCli:true
+    },
+    actual: {
+      repeatedApiFiles:repeatedApiFiles.length,
+      crossJobOverlaps:overlaps.length,
+      acceptanceGateTestOccurrences,
+      finalAggregateGateExecutesRealCli:workflow.includes('node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs')
+    }
+  })
 
   assert.deepEqual(repeatedApiFiles, [], 'the API regression suite must not execute the same test file more than once')
   assert.deepEqual(overlaps, [], 'the static quality job and API regression suite must have disjoint test-file ownership')
