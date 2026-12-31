@@ -26,7 +26,7 @@ function workflowJobBlock(workflow, jobId) {
   const start = lines.findIndex(line => line === "  " + jobId + ":");
   if (start < 0) return "";
   const end = lines.findIndex((line, index) =>
-    index > start && /^  [A-Za-z0-9_-]+:\\s*$/.test(line)
+    index > start && /^  [A-Za-z0-9_-]+:\s*$/.test(line)
   );
   return lines.slice(start, end < 0 ? lines.length : end).join("\n");
 }
