@@ -1218,6 +1218,8 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ steps.coverage_normalize.outputs.files }}
+          # Upload only the normalized reports; do not discover stale/raw workspace LCOV files.
+          disable_search: true
           flags: dogruadres
           name: dogruadres-full
           # Codecov is optional; native tests above remain authoritative.

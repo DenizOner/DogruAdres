@@ -1,6 +1,10 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { test, reportTestContext } from "../testing/node-test.mjs"
 import { resolveFoundationPg16Scope, FOUNDATION_PG16_ALLOWED_SCOPES } from "../../packages/api/integration-tests/postgres/foundation-medusa-cli-scope.mjs"
+
+const PG16_FIXTURE_PATH = join(process.cwd(), "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts")
 
 const baseEnv = () => ({
   GITHUB_EVENT_NAME: "pull_request",
@@ -133,4 +137,21 @@ test("unknown scope values fail closed and the catalogue contains unique entries
   assert.ok(FOUNDATION_PG16_ALLOWED_SCOPES.includes("registration"))
   assert.ok(FOUNDATION_PG16_ALLOWED_SCOPES.includes("b22-ui"))
   assert.equal(new Set(FOUNDATION_PG16_ALLOWED_SCOPES).size, FOUNDATION_PG16_ALLOWED_SCOPES.length)
+})
+test("PG16 native proof markers use real newline escapes for line-start provenance", (t) => {
+  reportTestContext(t, {
+    initialState: { runtime: "PG16 fixture stdout contract", externalServices: false },
+    inputData: { markers: ["PG16_TEST_SCOPE", "PASS B22 HR migration ledger", "PASS B22 PG16 Mercur 2.4.0"], encoding: "single JavaScript newline escape" },
+    intermediateGateResults: [],
+    expected: { eachMarkerStartsOnItsOwnPhysicalLine: true },
+    actual: { status: "RUNNING" }
+  })
+  const lines = readFileSync(PG16_FIXTURE_PATH, "utf8").split(/\\r?\\n/)
+  const markers = ["PG16_TEST_SCOPE", "PASS B22 HR migration ledger:", "PASS B22 PG16 Mercur 2.4.0 legacy token hash repair:"]
+  for (const marker of markers) {
+    const line = lines.find((candidate) => candidate.includes(marker))
+    assert.ok(line, "missing PG16 stdout marker source: " + marker)
+    assert.match(line, /\\\\n/, "marker must end with one real JavaScript newline escape: " + marker)
+    assert.doesNotMatch(line, /\\\\\\\\n/, "marker must not emit the literal backslash-n sequence: " + marker)
+  }
 })

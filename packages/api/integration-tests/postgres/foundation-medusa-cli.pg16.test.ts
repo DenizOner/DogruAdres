@@ -27,7 +27,7 @@ const SQL=(globalThis as any).Bun?.SQL
 if(typeof SQL!=="function")throw Error("Bun PostgreSQL driver unavailable")
 
 const pg16Scope = resolveFoundationPg16Scope(process.argv.slice(2), process.env)
-process.stdout.write("[PG16_TEST_SCOPE] " + JSON.stringify(pg16Scope.trace) + "\\n")
+process.stdout.write("[PG16_TEST_SCOPE] " + JSON.stringify(pg16Scope.trace) + "\n")
 
 const admin=new SQL(adminUrl.toString())
 const dbName="mfa_cli_ci_"+randomBytes(8).toString("hex")
@@ -107,7 +107,7 @@ async function run(){
         assert.equal(Number(hrColumn[0]?.n),1,
           "HR linked_membership_id column missing after native Medusa CLI migration")
         process.stdout.write(
-          "PASS B22 HR migration ledger: unique HR repair recorded and linked_membership_id present on native PG16 child DB\\n"
+          "PASS B22 HR migration ledger: unique HR repair recorded and linked_membership_id present on native PG16 child DB\n"
         )
 
         const locks=await target.unsafe("select to_regclass('public.locking') as table_name")
@@ -183,7 +183,7 @@ async function run(){
           assert.equal(repeated[0].token_hash,expected,
             "A repeated repair must not double-hash the invitation")
         })
-        process.stdout.write("PASS B22 PG16 Mercur 2.4.0 legacy token hash repair: temp-only SHA-256 conversion, old index replaced, no double-hash\\n")
+        process.stdout.write("PASS B22 PG16 Mercur 2.4.0 legacy token hash repair: temp-only SHA-256 conversion, old index replaced, no double-hash\n")
       }
       const ledger=await target.unsafe("select count(*)::int as n from mikro_orm_migrations where name like 'Migration2026102%'")
       assert.ok(Number(ledger[0].n)>=1,"No Foundation migration history from Medusa CLI")
