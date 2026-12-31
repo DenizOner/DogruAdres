@@ -122,7 +122,7 @@ jobs:
             if [ "$scan_status" -eq 0 ]; then
               scan_status=3
             fi
-            echo "--- generated Automation Framework plan ---
+            echo "--- generated Automation Framework plan ---"
             if [ -f "$attempt_dir/zap.yaml" ]; then
               sed -n '1,240p' "$attempt_dir/zap.yaml"
             else
