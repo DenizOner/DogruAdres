@@ -488,10 +488,7 @@ function standaloneEntryBodies(masked) {
       if (open < 0) continue;
       const close = findMatching(masked, open, '(', ')');
       if (close < 0) continue;
-      // TypeScript return annotations may appear between ')' and the body.
-      // The first following code block is the function body; signatures are
-      // still guarded by matching braces and top-level declaration identity.
-      const bodyStart = masked.indexOf('{', close + 1);
+      const bodyStart = masked.indexOf('{', close + 1); // Skip TypeScript return annotations and bind only a matched function body.
       if (bodyStart < 0) continue;
       const bodyEnd = findMatching(masked, bodyStart, '{', '}');
       if (bodyEnd < 0) continue;
@@ -510,23 +507,14 @@ function standaloneEntryBodies(masked) {
         body: { start: bodyStart, end: bodyEnd }
       });
     }
-    return results;
-  };
-
-  // Prefer a single exported function: test harnesses often import and call it
-  // from an outer script, so it is the actual one-shot scenario entry point.
-  const exported = findFunctions(/\bexport\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g);
+    return results; };
+  const exported = findFunctions(/\bexport\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g); // Prefer one exported function as the imported scenario entry point.
   if (exported.length === 1) return exported;
-
-  // Conventional standalone scripts may instead declare a single main().
-  if (exported.length === 0) {
+  if (exported.length === 0) { // Otherwise accept exactly one conventional main() entry point.
     const mains = findFunctions(/\b(?:async\s+)?function\s+(main)\s*\(/g);
     if (mains.length === 1) return mains;
   }
-
-  // Multiple exported entry points are ambiguous. Do not guess which function
-  // represents the executed scenario; module-scope captures remain available.
-  return [];
+  return []; // Multiple exports are ambiguous; keep module-scope captures without guessing an entry point.
 }
 
 function captureCall(names, metadata, phase, index) {

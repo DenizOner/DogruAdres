@@ -4,8 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 import diagnostics from './diagnostics.cjs';
 
-const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
-
 export function resolveTestLocation({
   moduleUrl = import.meta.url,
   env = process.env,
@@ -16,11 +14,8 @@ export function resolveTestLocation({
     ? (() => {
       try {
         if (importerFile.startsWith('file:')) {
-          // Validate percent-encoding before fileURLToPath. Some Node/Bun
-          // combinations preserve malformed sequences (for example %ZZ) as
-          // literal path characters rather than rejecting the URI.
           const parsed = new URL(importerFile);
-          decodeURIComponent(parsed.pathname);
+          decodeURIComponent(parsed.pathname); // Validate percent encoding before conversion; Node and Bun differ on malformed %ZZ paths.
           return resolve(fileURLToPath(parsed));
         }
         return resolve(importerFile);
@@ -36,15 +31,11 @@ export function resolveTestLocation({
     const match = line.match(/(file:\/\/\/.*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (match) {
       try {
-        // Bun and Node do not always reject malformed percent-encoding in
-        // fileURLToPath the same way. Validate the URL path explicitly first.
         const parsed = new URL(match[1]);
-        decodeURIComponent(parsed.pathname);
+        decodeURIComponent(parsed.pathname); // Validate before fileURLToPath; Node and Bun differ on malformed URL paths.
         return { testFile: resolve(fileURLToPath(parsed)), line: Number(match[2]) };
       } catch {
-        // Recover the undecoded local path from the file URL itself. This is
-        // deterministic even when Bun rejects/normalizes malformed escapes.
-        const rawPath = match[1].replace(/^file:\/\/\//i, '/');
+        const rawPath = match[1].replace(/^file:\/\/\//i, '/'); // Preserve the undecoded local path when URL validation fails.
         return { testFile: resolve(rawPath), line: Number(match[2]) };
       }
     }

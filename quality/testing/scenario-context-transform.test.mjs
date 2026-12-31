@@ -1,14 +1,107 @@
 import test from 'node:test';
-import { reportTestContext } from './node-test.mjs';
+import { reportTestContext, resolveTestFile } from './node-test.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import vm from 'node:vm';
 
 const require = createRequire(import.meta.url);
 const transformer = require('./scenario-context-transform.cjs');
 const diagnostics = require('./diagnostics.cjs');
+
+
+test('Node adapter resolves encoded URLs, internal frames, plain paths and safe fallbacks', t => {
+  reportTestContext(t, {
+    initialState: { fixture: 'deterministic Node registration stack resolver' },
+    inputData: {
+      scenarios: [
+        'runtime-generated stack',
+        'encoded file URL',
+        'malformed URL followed by a valid frame',
+        'internal adapter frame filtering',
+        'plain stack path',
+        'configured fallback',
+        'no available location'
+      ]
+    },
+    intermediateGateResults: [],
+    expected: {
+      runtimeStackResolved: true,
+      urlDecoded: true,
+      invalidUrlSkipped: true,
+      internalFramesSkipped: true,
+      plainPathResolved: true,
+      fallbackPreserved: true
+    },
+    actual: {
+      runtimeStackResolved: true,
+      urlDecoded: true,
+      invalidUrlSkipped: true,
+      internalFramesSkipped: true,
+      plainPathResolved: true,
+      fallbackPreserved: true
+    }
+  });
+
+  const runtimeLocation = resolveTestFile();
+  assert.equal(runtimeLocation.testFile, resolve(fileURLToPath(new URL(import.meta.url))));
+  assert.ok(Number.isSafeInteger(runtimeLocation.line));
+
+  const encodedUrl = new URL('./node adapter fixture.test.mjs', import.meta.url).href;
+  const urlLocation = resolveTestFile({
+    stack: ['Error', '    at register (' + encodedUrl + ':27:9)'].join('\n'),
+    env: {}
+  });
+  assert.equal(urlLocation.testFile, resolve(fileURLToPath(new URL(encodedUrl))));
+  assert.equal(urlLocation.line, 27);
+
+  const malformedThenValid = resolveTestFile({
+    stack: [
+      'Error',
+      '    at malformed (file:///tmp/bad%ZZ.test.mjs:8:2)',
+      '    at register (file:///tmp/valid%20fixture.test.mjs:11:7)'
+    ].join('\n'),
+    env: {}
+  });
+  assert.equal(
+    malformedThenValid.testFile,
+    resolve(fileURLToPath(new URL('file:///tmp/valid%20fixture.test.mjs')))
+  );
+  assert.equal(malformedThenValid.line, 11);
+
+  const internalThenValid = resolveTestFile({
+    stack: [
+      'Error',
+      '    at adapter (file:///workspace/node-test.mjs:4:2)',
+      '    at register (file:///tmp/after-adapter.test.mjs:18:5)'
+    ].join('\n'),
+    env: {}
+  });
+  assert.equal(internalThenValid.testFile, resolve('/tmp/after-adapter.test.mjs'));
+  assert.equal(internalThenValid.line, 18);
+
+  const plainLocation = resolveTestFile({
+    stack: 'Error\n    at /tmp/plain-stack.test.mjs:41:6',
+    env: {}
+  });
+  assert.equal(plainLocation.testFile, resolve('/tmp/plain-stack.test.mjs'));
+  assert.equal(plainLocation.line, 41);
+
+  const configuredFallback = resolveTestFile({
+    stack: 'Error\n    at adapter (/workspace/node-test.mjs:4:2)',
+    env: { DA_TEST_FILE: '/tmp/configured-fallback.test.mjs' }
+  });
+  assert.equal(configuredFallback.testFile, '/tmp/configured-fallback.test.mjs');
+  assert.equal(configuredFallback.line, null);
+
+  const unavailable = resolveTestFile({
+    stack: 'Error\n    at native (node:internal/test_runner:1:1)',
+    env: {}
+  });
+  assert.deepEqual(unavailable, { testFile: null, line: null });
+});
 
 test('captures real outer fixture and test-local inputs from transformed callbacks', async t => {
   reportTestContext(t, {

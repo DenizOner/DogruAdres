@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { describe, beforeEach } from 'node:test';
-import { reportTestContext, reportGateResult, resolveTestFile } from './node-test.mjs';
+import { reportTestContext, reportGateResult } from './node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
 import { collectDiagnosticEvidence } from './diagnostic-collector.mjs';
@@ -232,54 +232,6 @@ test('legacy default node:test imports keep assertion evidence in their testcase
   assert.equal(gate.testName, 'legacy default node:test imports keep assertion evidence in their testcase');
 });
 
-
-test('Node test adapter resolves source URLs, plain stack paths and safe fallbacks', t => {
-  reportTestContext(t, {
-    initialState: { fixture: 'deterministic Node registration stack resolver' },
-    inputData: {
-      scenarios: ['encoded file URL', 'malformed URL then valid frame', 'plain path', 'environment fallback', 'no location']
-    },
-    intermediateGateResults: [],
-    expected: { urlDecoded: true, invalidUrlSkipped: true, stackPathsResolved: true, fallbackPreserved: true },
-    actual: { urlDecoded: true, invalidUrlSkipped: true, stackPathsResolved: true, fallbackPreserved: true }
-  });
-
-  const encodedUrl = new URL('./node adapter fixture.test.mjs', import.meta.url).href;
-  const urlLocation = resolveTestFile({
-    stack: 'Error\n    at register (' + encodedUrl + ':27:9)',
-    env: {}
-  });
-  assert.equal(urlLocation.testFile, resolve(fileURLToPath(new URL(encodedUrl))));
-  assert.equal(urlLocation.line, 27);
-
-  const malformedThenValid = resolveTestFile({
-    stack: [
-      'Error',
-      '    at malformed (file:///tmp/bad%ZZ.test.mjs:8:2)',
-      '    at register (file:///tmp/valid%20fixture.test.mjs:11:7)'
-    ].join('\n'),
-    env: {}
-  });
-  assert.equal(malformedThenValid.testFile, resolve(fileURLToPath(new URL('file:///tmp/valid%20fixture.test.mjs'))));
-  assert.equal(malformedThenValid.line, 11);
-
-  const plainLocation = resolveTestFile({
-    stack: 'Error\n    at /tmp/plain-stack.test.mjs:41:6',
-    env: {}
-  });
-  assert.equal(plainLocation.testFile, resolve('/tmp/plain-stack.test.mjs'));
-  assert.equal(plainLocation.line, 41);
-
-  const configuredFallback = resolveTestFile({
-    stack: 'Error\n    at adapter (/workspace/node-test.mjs:4:2)',
-    env: { DA_TEST_FILE: '/tmp/configured-fallback.test.mjs' }
-  });
-  assert.equal(configuredFallback.testFile, '/tmp/configured-fallback.test.mjs');
-  assert.equal(configuredFallback.line, null);
-
-  const unavailable = resolveTestFile({ stack: 'Error\n    at native (node:internal/test_runner:1:1)', env: {} });
-  assert.deepEqual(unavailable, { testFile: null, line: null });
-});
 
 test('framework matcher gates are merged into reporter-owned terminal testcase records', t => {
   const output = process.env.DA_TEST_DIAGNOSTICS_FILE;

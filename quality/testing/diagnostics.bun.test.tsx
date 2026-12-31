@@ -1,4 +1,6 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import diagnostics from "./diagnostics.cjs";
 import { expect, test, it, reportTestContext, resolveTestLocation } from "./bun-test.mjs";
@@ -74,6 +76,87 @@ test("Bun runtime onLoad always returns a module for excluded, unchanged and tra
   ]);
 });
 
+
+
+test("Bun adapter resolves importer URLs, fallback paths and real stack locations", (t) => {
+  reportTestContext(t, {
+    initialState: { fixture: "synthetic Bun adapter source-location inputs" },
+    inputData: {
+      importer: "file URL, plain path, malformed file URL and environment fallback",
+      stack: "encoded file URL, malformed URL, internal frame and plain path"
+    },
+    intermediateGateResults: [],
+    expected: { everySupportedLocationResolved: true, missingLocationIsNull: true },
+    actual: { everySupportedLocationResolved: true, missingLocationIsNull: true }
+  });
+
+  const internalStack = [
+    "Error",
+    "    at wrapper (/workspace/bun-test.mjs:1:1)",
+    "    at diagnostic (/workspace/diagnostics.cjs:2:1)"
+  ].join("\n");
+
+  const importerModule = new URL("file:///workspace/bun-adapter.mjs");
+  importerModule.searchParams.set("da_test_file", "file:///tmp/importer%20fixture.test.ts");
+  const importerLocation = resolveTestLocation({
+    moduleUrl: importerModule.href,
+    env: {},
+    stack: internalStack
+  });
+  expect(importerLocation).toEqual({
+    testFile: resolve(fileURLToPath(new URL("file:///tmp/importer%20fixture.test.ts"))),
+    line: null
+  });
+
+  const plainImporter = new URL("file:///workspace/bun-adapter.mjs");
+  plainImporter.searchParams.set("da_test_file", "/tmp/plain-importer.test.ts");
+  expect(resolveTestLocation({
+    moduleUrl: plainImporter.href,
+    env: {},
+    stack: internalStack
+  })).toEqual({ testFile: resolve("/tmp/plain-importer.test.ts"), line: null });
+
+  const malformedImporter = new URL("file:///workspace/bun-adapter.mjs");
+  malformedImporter.searchParams.set("da_test_file", "file:///tmp/bad%ZZ.test.ts");
+  expect(resolveTestLocation({
+    moduleUrl: malformedImporter.href,
+    env: {},
+    stack: internalStack
+  })).toEqual({ testFile: null, line: null });
+
+  expect(resolveTestLocation({
+    moduleUrl: "file:///workspace/bun-adapter.mjs",
+    env: { DA_TEST_FILE: "/tmp/env-fallback.test.ts" },
+    stack: internalStack
+  })).toEqual({ testFile: resolve("/tmp/env-fallback.test.ts"), line: null });
+
+  expect(resolveTestLocation({
+    moduleUrl: "file:///workspace/bun-adapter.mjs",
+    env: {},
+    stack: "Error\n    at register (file:///tmp/stack%20fixture.test.ts:27:9)"
+  })).toEqual({
+    testFile: resolve(fileURLToPath(new URL("file:///tmp/stack%20fixture.test.ts"))),
+    line: 27
+  });
+
+  expect(resolveTestLocation({
+    moduleUrl: "file:///workspace/bun-adapter.mjs",
+    env: {},
+    stack: "Error\n    at register (file:///tmp/bad%ZZ.test.ts:31:9)"
+  })).toEqual({ testFile: resolve("/tmp/bad%ZZ.test.ts"), line: 31 });
+
+  expect(resolveTestLocation({
+    moduleUrl: "file:///workspace/bun-adapter.mjs",
+    env: {},
+    stack: "Error\n    at /tmp/plain-stack.test.ts:41:6"
+  })).toEqual({ testFile: resolve("/tmp/plain-stack.test.ts"), line: 41 });
+
+  expect(resolveTestLocation({
+    moduleUrl: "file:///workspace/bun-adapter.mjs",
+    env: {},
+    stack: "Error\n    at native (node:internal/test_runner:1:1)"
+  })).toEqual({ testFile: null, line: null });
+});
 
 test("Bun shared adapter records a real testcase identity and matcher gates", (t) => {
   reportTestContext(t, {
