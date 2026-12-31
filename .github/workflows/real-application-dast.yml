@@ -162,7 +162,9 @@ jobs:
               -config network.localServers.mainProxy.address=127.0.0.1 \
               -config network.localServers.mainProxy.port=8091 \
             -config api.key="${ZAP_API_KEY}" -config api.addrs.addr.name=127.0.0.1 -config api.addrs.addr.regex=true
-          if ! REALAPP_BASE_URL="${BASE_URL}" ZAP_AUTH_REPORT="$RUNNER_TEMP/zap-auth-report.json" \
+          if ! REALAPP_BASE_URL="${BASE_URL}" \
+            ZAP_AUTH_REPORT="$RUNNER_TEMP/zap-auth-report.json" \
+            ZAP_AUTH_CLASSIFICATION_REPORT="$RUNNER_TEMP/zap-auth-classification.json" \
             node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 quality/dast/zap-authenticated-scan.py; then
             echo "--- zaproxy container logs (tail) ---"
             docker logs --tail 60 zaproxy || true
@@ -180,6 +182,7 @@ jobs:
             ${{ runner.temp }}/zap-anon/zap-anon.html
             ${{ runner.temp }}/zap-anon-attempt-*.log
             ${{ runner.temp }}/zap-auth-report.json
+            ${{ runner.temp }}/zap-auth-classification.json
           if-no-files-found: warn
           retention-days: 7
 
