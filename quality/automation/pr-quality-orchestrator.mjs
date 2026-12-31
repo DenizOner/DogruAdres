@@ -241,6 +241,33 @@ export function deriveQualityPlan(input) {
  * carry the quality-control marker and are ignored, preventing self-trigger
  * loops. CI events are correlated only by the exact open PR head SHA.
  */
+const SHARED_QUALITY_STATUS_MARKER = '<!-- da-pr-quality-status:v1 -->'
+
+/**
+ * A deleted combined status comment may be the only surviving copy of the
+ * immutable Review/GAP receipt ledger. Recover its exact body from the
+ * authenticated issue_comment webhook payload, but only for the matching PR
+ * and the repository's real GitHub Actions bot identity.
+ *
+ * The caller must still validate the complete status schema before attaching
+ * this as a read-only recovery seed to a freshly fetched live PR snapshot.
+ */
+export function deletedStatusCommentRecoverySeed(eventName, event, pullRequestNumber) {
+  if (eventName !== 'issue_comment' || event?.action !== 'deleted' ||
+      !Number.isSafeInteger(pullRequestNumber) || pullRequestNumber < 1 ||
+      !event.issue?.pull_request || Number(event.issue.number) !== pullRequestNumber)
+    return null
+  const comment = event.comment
+  if (!comment || !Number.isSafeInteger(comment.id) || comment.id < 1 ||
+      comment.user?.type !== 'Bot' ||
+      comment.user?.login !== 'github-actions[bot]' ||
+      comment.user?.id !== GITHUB_ACTIONS_BOT_ID ||
+      typeof comment.body !== 'string' ||
+      !comment.body.startsWith(SHARED_QUALITY_STATUS_MARKER + '\\n'))
+    return null
+  return { ...comment, deletedRecovery:true }
+}
+
 export function selectPullRequestNumbers(eventName, event, openPullRequests = []) {
   if (!event || typeof event !== 'object') return []
   const unique = values => [...new Set(values.filter(x => Number.isSafeInteger(x) && x > 0))].sort((a, b) => a - b)

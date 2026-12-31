@@ -10,7 +10,7 @@ import {
   codecovPatchCoverage
 } from './review-gate.mjs'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext, reconcilePullRequests,
+  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, reconcilePullRequests,
   planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
@@ -161,7 +161,7 @@ function publishStatus(snapshot, phase, plan, detail, checkRunId = null) {
     ...(checkRunId ? { checkRunId } : {})
   }
   const current = snapshot.comments
-    .filter(comment => parseQualityStatusComment(comment))
+    .filter(comment => !comment.deletedRecovery && parseQualityStatusComment(comment))
     .sort((a, b) => Date.parse(b.updated_at ?? b.created_at) - Date.parse(a.updated_at ?? a.created_at))
   const previousRequest = current[0] ? parseQualityRequestComment(current[0]) : null
   const needsPublicationStamp = Boolean(previousRequest && !previousRequest.requestPublishedAt)
@@ -334,7 +334,7 @@ function eventPullRequests(eventName, event) {
   return selectPullRequestNumbers(eventName, event, open)
 }
 
-function runForPullRequest(pr) {
+function runForPullRequest(pr, deletedStatusRecoverySeed = null) {
   let snapshot = gates.load(pr, { includeCi: true })
   // issue_comment fires from the default branch for any PR in the repository.
   // Never publish status, checks, learning writes or auto-merge for a PR whose
@@ -345,6 +345,21 @@ function runForPullRequest(pr) {
       reason:'NON_MAIN_TARGET_PR'
     }) + '\n')
     return
+  }
+  if (deletedStatusRecoverySeed) {
+    // The webhook comment is never trusted solely because it carries a marker.
+    // Validate the complete status envelope and matching PR before using its
+    // compressed receipt ledger as read-only input to this live snapshot.
+    const recoveryState = parseQualityStatusComment(deletedStatusRecoverySeed)
+    if (!recoveryState || recoveryState.pr !== pr)
+      throw Error('Deleted PR Quality status comment is not a valid recovery envelope for this PR')
+    if (!snapshot.comments.some(comment =>
+      comment.id === deletedStatusRecoverySeed.id && parseQualityStatusComment(comment))) {
+      snapshot = {
+        ...snapshot,
+        comments:[...snapshot.comments, deletedStatusRecoverySeed]
+      }
+    }
   }
   let derived = derive(snapshot)
   let plan = deriveQualityPlan(derived.input)
@@ -431,7 +446,13 @@ function main() {
     throw Error('Untrusted event or workflow context; refusing to mutate the PR')
   }
   const prs = eventPullRequests(eventName, event)
-  const results = reconcilePullRequests(prs, runForPullRequest)
+  const deletedStatusRecovery = deletedStatusCommentRecoverySeed(
+    eventName, event, eventPrNumber
+  )
+  if (deletedStatusRecovery && !parseQualityStatusComment(deletedStatusRecovery))
+    throw Error('Deleted PR Quality status comment has an invalid or incomplete state envelope; refusing to publish a replacement without its receipt ledger')
+  const results = reconcilePullRequests(prs, pr =>
+    runForPullRequest(pr, pr === eventPrNumber ? deletedStatusRecovery : null))
   for (const failure of results.failures) {
     const message = String(failure.error?.message ?? failure.error)
       .replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')

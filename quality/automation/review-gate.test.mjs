@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, taskBoundAuditReply, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
+import { deletedStatusCommentRecoverySeed } from './pr-quality-orchestrator.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
 import { validateDispatchEnvelope, buildCheckRunPayload } from './publish-pr-feedback-check.mjs'
@@ -314,6 +315,51 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
   assert.equal(parseCodecovPatchReport(clean).meetsTarget, true)
   assert.equal(codecovPatchCoverage({ ...base, comments:[clean] }).passed, true)
 })
+
+test('deleted status webhook recovery preserves both exact Review and GAP receipt ledgers', t => {
+  reportTestContext(t, {
+    initialState:{ suite:'review-gate', fixture:'status comment carries the active Review and GAP receipt histories' },
+    inputData:{ scenario:'recover a deleted combined status comment without altering report identities or receipt versions' },
+    intermediateGateResults:[],
+    expected:{ reviewRequestPreserved:true, gapRequestPreserved:true, activeReceiptVersionsPreserved:true },
+    actual:{ status:'RUNNING' }
+  });
+
+  const s = sourceSnapshot();
+  const originalStatus = s.comments.find(comment => parseQualityStatusComment(comment));
+  assert.ok(originalStatus, 'the fixture contains the one persistent quality status comment');
+  const originalRequest = parseQualityRequestComment(originalStatus);
+  assert.ok(originalRequest, 'the status comment contains the compressed cross-stage audit ledger');
+  assert.ok(originalRequest.activeReceipts.review);
+  assert.ok(originalRequest.activeReceipts.gap);
+
+  const event = {
+    action:'deleted',
+    issue:{number:s.pr,pull_request:{}},
+    comment:originalStatus
+  };
+  const recoveredSeed = deletedStatusCommentRecoverySeed('issue_comment', event, s.pr);
+  assert.ok(recoveredSeed, 'the authentic deleted status comment is recoverable from its webhook payload');
+
+  const recovered = {
+    ...s,
+    comments:[
+      ...s.comments.filter(comment => comment.id !== originalStatus.id),
+      recoveredSeed
+    ]
+  };
+  const restoredStatus = recovered.comments.find(comment => parseQualityStatusComment(comment));
+  const restoredRequest = parseQualityRequestComment(restoredStatus);
+  assert.equal(restoredStatus.deletedRecovery, true);
+  assert.deepEqual(restoredRequest.activeReceipts, originalRequest.activeReceipts,
+    'both immutable active receipt versions and report comment IDs survive recovery');
+  assert.deepEqual(restoredRequest.auditReceipts, originalRequest.auditReceipts,
+    'all previously archived receipt bodies and versions survive recovery');
+  assert.equal(activeQualityRequest(recovered, 'review')?.requestKey,
+    activeQualityRequest(s, 'review')?.requestKey);
+  assert.equal(activeQualityRequest(recovered, 'gap')?.requestKey,
+    activeQualityRequest(s, 'gap')?.requestKey);
+});
 
 test('Independent Review and GAP keep separate report comments and stage-specific immutable histories', t => {
   reportTestContext(t, {

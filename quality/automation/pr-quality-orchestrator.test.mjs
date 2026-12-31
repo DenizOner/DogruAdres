@@ -2,7 +2,7 @@ import { test, reportTestContext } from '../testing/node-test.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, isTrustedOrchestratorContext, reconcilePullRequests,
+  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, reconcilePullRequests,
   planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
   CODEX_REVIEW_BOT_ID, CI_WORKFLOW_RUN_NAMES
 } from './pr-quality-orchestrator.mjs'
@@ -248,6 +248,62 @@ test('closed PR terminates the state machine', (t) => {
   assert.equal(deriveQualityPlan(input).phase, 'CLOSED')
   assert.equal(deriveQualityPlan(input).action, 'CLOSED')
 })
+
+test('deleted shared status recovery is bound to the exact Actions comment and PR', t => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', fixture:'synthetic deleted issue_comment payload' },
+    inputData: { scenario:'recover only the genuine deleted status comment for its matching PR' },
+    intermediateGateResults: [],
+    expected: { exactBotAndPrAccepted:true, spoofedOrMismatchedEventsRejected:true },
+    actual: { status:'RUNNING' }
+  });
+
+  const statusBody = [
+    '<!-- da-pr-quality-status:v1 -->',
+    '<!-- da-pr-quality-state:v1 {"schema":"DA-PR-QUALITY-STATE-v1","pr":955} -->',
+    '## PR Quality Process',
+    '<!-- da-pr-quality-request:v2 {"stage":"review"} -->'
+  ].join(String.fromCharCode(10));
+  const comment = {
+    id: 901,
+    body: statusBody,
+    created_at: '2026-12-31T01:00:00Z',
+    updated_at: '2026-12-31T01:05:00Z',
+    user: { login:'github-actions[bot]', type:'Bot', id:41898282 },
+    author_association:'NONE'
+  };
+  const event = {
+    action:'deleted',
+    issue:{number:955,pull_request:{}},
+    comment
+  };
+
+  const recovered = deletedStatusCommentRecoverySeed('issue_comment', event, 955);
+  assert.ok(recovered);
+  assert.equal(recovered.id, comment.id);
+  assert.equal(recovered.body, comment.body);
+  assert.equal(recovered.deletedRecovery, true);
+  assert.equal(comment.deletedRecovery, undefined, 'the webhook payload is not mutated');
+
+  assert.equal(deletedStatusCommentRecoverySeed('issue_comment', event, 956), null,
+    'a deleted comment cannot be replayed against another PR');
+  assert.equal(deletedStatusCommentRecoverySeed('issue_comment', {
+    ...event, issue:{number:955}
+  }, 955), null, 'an issue comment outside a PR cannot seed recovery');
+  assert.equal(deletedStatusCommentRecoverySeed('issue_comment', {
+    ...event, comment:{...comment,user:{...comment.user,id:1}}
+  }, 955), null, 'marker text from another bot cannot authorize recovery');
+  assert.equal(deletedStatusCommentRecoverySeed('issue_comment', {
+    ...event, comment:{...comment,user:{login:'human',type:'User',id:7}}
+  }, 955), null, 'a human comment cannot supply an audit-ledger recovery seed');
+  assert.equal(deletedStatusCommentRecoverySeed('issue_comment', {
+    ...event, comment:{...comment,body:'<!-- da-pr-quality-status:v1 -->'}
+  }, 955), null, 'a truncated status marker cannot replace the deleted full comment');
+  assert.equal(deletedStatusCommentRecoverySeed('issue_comment', {
+    ...event, action:'edited'
+  }, 955), null, 'ordinary status edits must not become recovery seeds');
+  assert.equal(deletedStatusCommentRecoverySeed('pull_request_target', event, 955), null);
+});
 
 test('event routing processes trusted PR feedback and required CI, ignoring self-trigger events', (t) => {
   reportTestContext(t, {
