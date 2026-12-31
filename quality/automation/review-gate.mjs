@@ -2358,6 +2358,7 @@ export function snapshotTarget(s) {
     pr: s.pr,
     head: s.head,
     base: s.base,
+    headRepositoryFullName: s.headRepositoryFullName ?? null,
     baseRef: s.baseRef,
     main: s.main,
     behind: s.behind,
@@ -3288,6 +3289,11 @@ export function client(run = gh, runBuffer = ghBuffer) {
       'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt'])
     if (!sha(p.headRefOid) || !sha(p.baseRefOid)) throw Error('Invalid PR revisions')
     const root = 'repos/' + REPO
+    // Resolve the source repository from GitHub's live PR record. Event
+    // payloads and comments are wake-up signals only; the privileged runner
+    // independently verifies this origin before publishing or mutating state.
+    const pullRequestDetails = api(root + '/pulls/' + pr)
+    const headRepositoryFullName = pullRequestDetails?.head?.repo?.full_name ?? null
     // A Codecov PR comment does not reliably expose the analyzed SHA. Record
     // the live commit timestamp so a report from an earlier HEAD cannot block
     // the current revision after a new push.
@@ -3359,10 +3365,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
       // Trusted planner artifact for this exact PR (ci-impact-plan-<merge sha>;
       // the workflow names it by github.sha, i.e. the PR merge-tree commit).
       function fetchMergeSha() {
-        try {
-          const detail = api(root + '/pulls/' + pr)
-          return sha(detail?.merge_commit_sha) ? detail.merge_commit_sha : null
-        } catch { return null }
+        return sha(pullRequestDetails?.merge_commit_sha)
+          ? pullRequestDetails.merge_commit_sha : null
       }
       function fetchPlan(mergeSha) {
         if (!mergeSha) return null
@@ -3390,6 +3394,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
   
     }
     return { pr, head: p.headRefOid, base: p.baseRefOid, main,
+      headRepositoryFullName,
       headCommittedAt:time(headCommittedAt) ? headCommittedAt : null,
       baseRef: p.baseRefName, state: p.state,
       reviewDecision: p.reviewDecision ?? null,
