@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync,createReadStream}from'node:fs';import{tmpdir}from'node:os';
 import{createInterface}from'node:readline';
-import{waitForJsonlSinkIdle}from'./jsonl-sink.mjs';
+import{waitForJsonlRecordCompletion}from'./jsonl-sink.mjs';
 import{basename,dirname,join,resolve}from'node:path';import{fileURLToPath}from'node:url';import{createHash,randomUUID}from'node:crypto';
 import d from'./diagnostics.cjs';import{recordJUnit}from'./junit.mjs';
 const raw=process.argv.slice(2),command=raw[0]==='--'?raw.slice(1):raw;
@@ -14,15 +14,18 @@ async function collectDiagnosticEvidence(filePath,testId,allowIncompleteWriteRet
  let gateEvidenceCount=0,failedGateCount=0,scriptFixtureCapturePoints=0,childRuntime=null;
  const scriptFixtureBindings={},scriptFixtureCheckpoints=[];
  const lines=createInterface({input:createReadStream(filePath,{encoding:'utf8'}),crlfDelay:Infinity});
- let lineNumber=0;
+ let lineNumber=0,byteOffset=0,incompleteWriteOffset=null;
  let incompleteWriteError=null;
  try {
   for await (const line of lines) {
    lineNumber++;
+   const currentLineOffset=byteOffset;
+   byteOffset+=Buffer.byteLength(line,'utf8')+1;
    if(!line.trim())continue;
    let record;
    try { record=JSON.parse(line); }
    catch(error) {
+    incompleteWriteOffset=currentLineOffset;
     incompleteWriteError=Object.assign(
      new Error('Malformed test diagnostic JSONL at line '+lineNumber,{cause:error}),
      {code:'DA_DIAGNOSTIC_JSONL_INCOMPLETE'}
@@ -58,7 +61,9 @@ async function collectDiagnosticEvidence(filePath,testId,allowIncompleteWriteRet
  }
  if (incompleteWriteError) {
   if (!allowIncompleteWriteRetry) throw incompleteWriteError;
-  await waitForJsonlSinkIdle(filePath,{pollIntervalMs:25,stableForMs:500,timeoutMs:8000});
+  await waitForJsonlRecordCompletion(filePath,incompleteWriteOffset,{
+   pollIntervalMs:25,timeoutMs:15000,maxRecordBytes:512*1024
+  });
   return collectDiagnosticEvidence(filePath,testId,false);
  }
  return {

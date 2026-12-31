@@ -1,55 +1,82 @@
-import { stat } from 'node:fs/promises'
+import { open } from 'node:fs/promises'
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
 
 /**
- * Wait until a shared append-only JSONL diagnostic sink stops changing.
+ * Wait for one append-only JSONL row to receive its newline terminator.
  *
- * Bun's test workers may still be appending a large fixture record just after
- * the parent test process closes. Consumers must not parse a half-written
- * final record and turn a passing test command into a false infrastructure
- * failure.
+ * A worker can append a large diagnostic JSON record after another worker has
+ * already closed its test process. File size may pause between writes, so a
+ * fixed quiescence interval is not proof that the row is complete.
  */
-export async function waitForJsonlSinkIdle(filePath, {
+export async function waitForJsonlRecordCompletion(filePath, startOffset, {
   pollIntervalMs = 25,
-  stableForMs = 150,
-  timeoutMs = 4000
+  timeoutMs = 15000,
+  maxRecordBytes = 512 * 1024
 } = {}) {
   if (typeof filePath !== 'string' || !filePath.trim() ||
+      !Number.isSafeInteger(startOffset) || startOffset < 0 ||
       !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 ||
-      !Number.isFinite(stableForMs) || stableForMs < 1 ||
-      !Number.isFinite(timeoutMs) || timeoutMs < stableForMs)
-    throw new TypeError('Invalid JSONL sink stability options')
+      !Number.isFinite(timeoutMs) || timeoutMs < 1 ||
+      !Number.isSafeInteger(maxRecordBytes) || maxRecordBytes < 1)
+    throw new TypeError('Invalid JSONL record completion options')
 
+  const handle = await open(filePath, 'r')
   const startedAt = Date.now()
-  let previousFingerprint = null
-  let stableSince = null
+  let position = startOffset
+  const chunks = []
+  let totalBytes = 0
 
-  while (Date.now() - startedAt < timeoutMs) {
-    let fingerprint = null
-    try {
-      const details = await stat(filePath)
-      fingerprint = String(details.size) + ':' + String(details.mtimeMs)
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
+  try {
+    while (Date.now() - startedAt < timeoutMs) {
+      const details = await handle.stat()
+      const available = details.size - position
 
-    if (fingerprint && fingerprint === previousFingerprint) {
-      stableSince ??= Date.now()
-      if (Date.now() - stableSince >= stableForMs) {
-        return {
-          stable: true,
-          sizeBytes: Number(fingerprint.split(':', 1)[0]),
-          stableDurationMs: Date.now() - stableSince
+      if (available > 0) {
+        const chunk = Buffer.allocUnsafe(Math.min(available, 16 * 1024))
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, position)
+
+        if (bytesRead > 0) {
+          position += bytesRead
+          const data = chunk.subarray(0, bytesRead)
+          const newlineIndex = data.indexOf(0x0a)
+
+          if (newlineIndex >= 0) {
+            const row = Buffer.concat(
+              [...chunks, data.subarray(0, newlineIndex)],
+              totalBytes + newlineIndex
+            ).toString('utf8').replace(/\r$/, '')
+
+            try {
+              JSON.parse(row)
+            } catch (error) {
+              throw new Error(
+                'JSONL diagnostic row received a newline but is still invalid JSON',
+                { cause:error }
+              )
+            }
+
+            return {
+              complete: true,
+              startOffset,
+              endOffset: position - bytesRead + newlineIndex + 1,
+              recordBytes: Buffer.byteLength(row, 'utf8')
+            }
+          }
+
+          chunks.push(data)
+          totalBytes += bytesRead
+          if (totalBytes > maxRecordBytes) {
+            throw new Error('Incomplete JSONL diagnostic record exceeded the safe record-size limit')
+          }
         }
       }
-    } else {
-      previousFingerprint = fingerprint
-      stableSince = fingerprint ? Date.now() : null
+
+      await sleep(pollIntervalMs)
     }
 
-    await sleep(pollIntervalMs)
+    throw new Error('JSONL diagnostic record did not receive its newline terminator before timeout')
+  } finally {
+    await handle.close()
   }
-
-  throw new Error('JSONL diagnostic sink did not become stable before the bounded wait expired')
 }

@@ -8,15 +8,15 @@ import { describe, beforeEach } from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
-import { waitForJsonlSinkIdle } from './jsonl-sink.mjs';
+import { waitForJsonlRecordCompletion } from './jsonl-sink.mjs';
 import scenarioTransformer from './scenario-context-transform.cjs';
 import nodeImportRewriter from './node-import-rewriter.cjs';
-test('JSONL aggregation waits for a concurrent fixture writer to finish its append', async t => {
+test('JSONL aggregation waits for the incomplete row newline from a concurrent fixture writer', async t => {
   reportTestContext(t, {
     initialState: { fixture:'shared append-only diagnostic sink' },
-    inputData: { scenario:'a worker appends the rest of one JSON record after the parent begins its terminal read' },
+    inputData: { scenario:'a worker appends the remainder of a large JSONL fixture after the parent observes an incomplete row' },
     intermediateGateResults: [],
-    expected: { jsonlRecordValid:true, sinkStable:true },
+    expected: { recordCompletesOnlyAfterNewline:true, invalidCompletedRecordRejected:true },
     actual: { status:'RUNNING' }
   });
 
@@ -24,21 +24,32 @@ test('JSONL aggregation waits for a concurrent fixture writer to finish its appe
   const filePath = join(root, 'diagnostics.jsonl');
   let writer;
   try {
-    writeFileSync(filePath, '{"event":"TEST_FIXTURE_BINDINGS","value":"partial')
+    const partial = '{"event":"TEST_FIXTURE_BINDINGS","value":"partial'
+    writeFileSync(filePath, partial)
+    const startOffset = 0
     writer = setTimeout(() => {
       appendFileSync(filePath, '-fixture"}' + String.fromCharCode(10))
     }, 60)
 
-    const stability = await waitForJsonlSinkIdle(filePath, {
-      pollIntervalMs: 10,
-      stableForMs: 80,
-      timeoutMs: 1500
+    const completion = await waitForJsonlRecordCompletion(filePath, startOffset, {
+      pollIntervalMs:10,
+      timeoutMs:1500
     })
 
-    assert.equal(stability.stable, true)
+    assert.equal(completion.complete, true)
+    assert.equal(completion.startOffset, 0)
     assert.deepEqual(JSON.parse(readFileSync(filePath, 'utf8').trim()), {
       event:'TEST_FIXTURE_BINDINGS', value:'partial-fixture'
     })
+
+    const invalidPath = join(root, 'invalid.jsonl')
+    writeFileSync(invalidPath, '{"event":')
+    appendFileSync(invalidPath, String.fromCharCode(10))
+    await assert.rejects(
+      () => waitForJsonlRecordCompletion(invalidPath, 0, { timeoutMs:500 }),
+      /received a newline but is still invalid JSON/,
+      'a complete newline-terminated malformed record must remain a hard failure'
+    )
   } finally {
     clearTimeout(writer)
     rmSync(root, { recursive:true, force:true })
