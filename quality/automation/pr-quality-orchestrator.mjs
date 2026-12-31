@@ -263,7 +263,7 @@ export function deletedStatusCommentRecoverySeed(eventName, event, pullRequestNu
       comment.user?.login !== 'github-actions[bot]' ||
       comment.user?.id !== GITHUB_ACTIONS_BOT_ID ||
       typeof comment.body !== 'string' ||
-      !comment.body.startsWith(SHARED_QUALITY_STATUS_MARKER + '\\n'))
+      comment.body.split(/\r?\n/, 1)[0] !== SHARED_QUALITY_STATUS_MARKER)
     return null
   return { ...comment, deletedRecovery:true }
 }

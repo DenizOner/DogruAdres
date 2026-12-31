@@ -449,6 +449,17 @@ function main() {
   const deletedStatusRecovery = deletedStatusCommentRecoverySeed(
     eventName, event, eventPrNumber
   )
+  const deletedActionsBotComment = eventName === 'issue_comment' &&
+    event.action === 'deleted' && event.issue?.pull_request &&
+    event.comment?.user?.type === 'Bot' &&
+    event.comment?.user?.login === 'github-actions[bot]' &&
+    event.comment?.user?.id === 41898282
+  const deletedStatusMarker = typeof event.comment?.body === 'string' &&
+    event.comment.body.split(/\r?\n/, 1)[0] === '<!-- da-pr-quality-status:v1 -->'
+  if (deletedActionsBotComment &&
+      (deletedStatusMarker || typeof event.comment?.body !== 'string') &&
+      !deletedStatusRecovery)
+    throw Error('Deleted PR Quality status comment payload is incomplete; refusing to publish a replacement without its receipt ledger')
   if (deletedStatusRecovery && !parseQualityStatusComment(deletedStatusRecovery))
     throw Error('Deleted PR Quality status comment has an invalid or incomplete state envelope; refusing to publish a replacement without its receipt ledger')
   const results = reconcilePullRequests(prs, pr =>
