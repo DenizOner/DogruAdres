@@ -25,9 +25,28 @@ if(process.env.CI!=="true" ||
 const SQL=(globalThis as any).Bun?.SQL
 if(typeof SQL!=="function")throw Error("Bun PostgreSQL driver unavailable")
 
-const scope = (process.env.PG_MFA_TEST_SCOPE ||
-  process.argv.slice(2).find(arg => arg.startsWith("--scope="))?.split("=")[1] ||
-  "all").toLowerCase()
+const cliScope = process.argv.slice(2)
+  .find(arg => arg.startsWith("--scope="))
+  ?.slice("--scope=".length)
+const environmentScope = process.env.PG_MFA_TEST_SCOPE
+// The command-line scope is an explicit least-privilege request. It takes
+// precedence over ambient workflow variables, while task-owned scopes still
+// require their independent authorization guard below.
+const scope = (cliScope || environmentScope || "all").toLowerCase()
+const scopeTrace = {
+  selectedScope:scope,
+  source:cliScope ? "command-line" : environmentScope ? "environment" : "default",
+  cliScope:cliScope || null,
+  environmentScope:environmentScope || null,
+  environmentMismatch:Boolean(cliScope && environmentScope &&
+    cliScope.toLowerCase() !== environmentScope.toLowerCase()),
+  eventName:process.env.GITHUB_EVENT_NAME || null,
+  b22UiAutoAuthorizationPresent:process.env.B22_UI_AUTO_SCOPE === "b22-ui",
+  b22UiDispatchAuthorizationPresent:process.env.B22_UI_DISPATCH_SCOPE === "b22-ui",
+  pid:process.pid,
+  parentPid:process.ppid
+}
+process.stdout.write("[PG16_TEST_SCOPE] " + JSON.stringify(scopeTrace) + "\n")
 if (!["all", "mfa", "verification", "registration", "b22-ui", "b19-ui", "b02", "b04", "b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui", "b22-audit"].includes(scope))
   throw Error(`REFUSED: invalid PG_MFA_TEST_SCOPE: "${scope}". Allowed: all, mfa, verification, registration, b22-ui, b22-audit, b19-ui, b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui`)
 if (scope === "b04-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B04_UI_DISPATCH_SCOPE !== "b04-ui"))
@@ -44,7 +63,8 @@ if (scope === "b08-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch"
 const isB22Auto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B22_UI_AUTO_SCOPE === "b22-ui"
 const isB22Dispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B22_UI_DISPATCH_SCOPE === "b22-ui"
 if (scope === "b22-ui" && !isB22Auto && !isB22Dispatch)
-  throw Error("REFUSED: task-owned B22 UI only from approved PR or workflow_dispatch")
+  throw Error("REFUSED: task-owned B22 UI only from approved PR or workflow_dispatch; scope=" +
+    JSON.stringify(scopeTrace))
 
 const isB22AuditAuto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B22_AUDIT_AUTO_SCOPE === "b22-audit"
 const isB22AuditDispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B22_AUDIT_DISPATCH_SCOPE === "b22-audit"
@@ -80,6 +100,9 @@ async function run(){
     created=true
     const env:NodeJS.ProcessEnv={
       ...process.env,
+      // Propagate the resolved scope, not an ambiguous ambient value, to
+      // nested Medusa CLI processes started by this disposable test harness.
+      PG_MFA_TEST_SCOPE:scope,
       DATABASE_URL:dbUrl.toString(),
       NODE_ENV:"test",
       REDIS_URL:"redis://127.0.0.1:1",
