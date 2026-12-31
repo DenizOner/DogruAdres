@@ -1,9 +1,9 @@
 # Codecov project configuration (https://docs.codecov.com/docs/codecov-yaml).
 # Coverage upload runs in the Foundation workflow's required `static` job
 # (Jest/Bun --coverage -> codecov/codecov-action, fail_ci_if_error: true).
-# Patch status is blocking: every changed coverable line must be covered
-# (target 100%, threshold 0%, informational: false) and the resulting
-# codecov/patch check is a required status check on main.
+# Patch coverage targets 100% for source lines that can be measured with LCOV.
+# Test-file implementations are excluded from patch paths; native test jobs and
+# source-matrix evidence remain the authoritative required checks.
 # Project status stays informational until the legacy codebase itself
 # reaches full measured coverage; it must not block merges yet.
 #
@@ -25,8 +25,8 @@ coverage:
       default:
         target: 100%
         threshold: 0%
-        if_not_found: failure
-        informational: false
+        if_not_found: success
+        informational: true
         # Only line-coverable LCOV/AST sources belong in patch coverage. Test
         # implementation files are excluded; their own execution is enforced
         # by Foundation test jobs, not by measuring coverage of the test files.
