@@ -89,7 +89,17 @@ export function parseCodecovPatchReport(comment) {
   const body = String(comment.body ?? '')
   if (!/##\s*(?:\[Codecov\](?:\([^)]+\))?|\[?Codecov\]?)\s+Report/i.test(body)) return null
   const match = body.match(/Patch coverage is\s+(?:\x60)?([0-9]+(?:\.[0-9]+)?)%(?:\x60)?\s+with\s+(?:\x60)?([0-9,]+)\s+lines?(?:\x60)?\s+in your changes missing coverage/i)
-  if (!match) return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
+  if (!match) {
+    // Codecov also emits this canonical success summary instead of numeric
+    // patch metrics when every modified, coverable line is covered.
+    // Treat only this exact report sentence as 100% / zero missing lines;
+    // every other unparseable report continues to fail closed.
+    const allCoverableLinesCovered =
+      /(?:^|\r?\n)[ \t]*(?::white_check_mark:[ \t]*)?All modified and coverable lines are covered by tests\.[ \t]*(?:\r?\n|$)/i.test(body)
+    if (allCoverableLinesCovered)
+      return { patchPercent:100, missingLines:0, meetsTarget:true, parseable:true }
+    return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
+  }
   const patchPercent = Number(match[1])
   const missingLines = Number(match[2].replace(/,/g, ''))
   if (!Number.isFinite(patchPercent) || patchPercent < 0 || patchPercent > 100 ||
