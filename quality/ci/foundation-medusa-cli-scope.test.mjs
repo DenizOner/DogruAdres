@@ -146,12 +146,12 @@ test("PG16 native proof markers use real newline escapes for line-start provenan
     expected: { eachMarkerStartsOnItsOwnPhysicalLine: true },
     actual: { status: "RUNNING" }
   })
-  const lines = readFileSync(PG16_FIXTURE_PATH, "utf8").split(/\\r?\\n/)
+  const lines = readFileSync(PG16_FIXTURE_PATH, "utf8").split(/\r?\n/)
   const markers = ["PG16_TEST_SCOPE", "PASS B22 HR migration ledger:", "PASS B22 PG16 Mercur 2.4.0 legacy token hash repair:"]
   for (const marker of markers) {
     const line = lines.find((candidate) => candidate.includes(marker))
     assert.ok(line, "missing PG16 stdout marker source: " + marker)
-    assert.match(line, /\\\\n/, "marker must end with one real JavaScript newline escape: " + marker)
-    assert.doesNotMatch(line, /\\\\\\\\n/, "marker must not emit the literal backslash-n sequence: " + marker)
+    assert.match(line, /\\n/, "marker must use one JavaScript newline escape: " + marker)
+    assert.doesNotMatch(line, /\\\\n/, "marker must not contain a double-escaped newline: " + marker)
   }
 })

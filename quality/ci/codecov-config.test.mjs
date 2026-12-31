@@ -40,13 +40,13 @@ test("codecov.yml agrees with the canonical Foundation/Codecov policy", () => {
 })
 test("Foundation Codecov upload uses only normalized reports and disables workspace discovery", () => {
   const workflow = readFileSync(FOUNDATION_WORKFLOW_PATH, "utf8")
-  const marker = "      - name: Upload coverage reports to Codecov\\n"
+  const marker = "      - name: Upload coverage reports to Codecov\n"
   const start = workflow.indexOf(marker)
   assert.notEqual(start, -1, "Foundation must keep an explicit Codecov upload step")
-  const nextStep = workflow.indexOf("\\n      - name:", start + marker.length)
+  const nextStep = workflow.indexOf("\n      - name:", start + marker.length)
   const step = workflow.slice(start, nextStep === -1 ? undefined : nextStep)
-  assert.match(step, /^\\s+files: \\$\\{\\{ steps\\.coverage_normalize\\.outputs\\.files \\}\\}$/m,
+  assert.match(step, /^\s+files: \$\{\{ steps\.coverage_normalize\.outputs\.files \}\}$/m,
     "Codecov must receive only the normalized LCOV file list")
-  assert.match(step, /^\\s+disable_search: true$/m,
+  assert.match(step, /^\s+disable_search: true$/m,
     "automatic discovery must not append stale/raw workspace reports")
 })
