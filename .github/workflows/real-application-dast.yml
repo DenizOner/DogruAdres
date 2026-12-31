@@ -80,26 +80,58 @@ jobs:
           # Debug is enabled so Automation Framework failures remain diagnosable.
           # The JSON report remains mandatory; diagnostics never turn a failure into a pass.
           mkdir -p "$RUNNER_TEMP/zap-anon"
-          chmod 777 "$RUNNER_TEMP/zap-anon"
           curl --fail --silent --show-error "${BASE_URL}/personal" -o /dev/null
-          set +e
-          docker run --rm --network host \
-            -v "$RUNNER_TEMP/zap-anon:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
-            zap-baseline.py -t "${BASE_URL}/personal" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I -d
-          scan_status=$?
-          set -e
-          if [ "$scan_status" -ne 0 ]; then
-            echo "ZAP baseline exit: $scan_status"
+          scan_status=3
+          report_ready=0
+          for attempt in 1 2; do
+            attempt_dir="$RUNNER_TEMP/zap-anon/attempt-$attempt"
+            attempt_log="$RUNNER_TEMP/zap-anon-attempt-$attempt.log"
+            mkdir -p "$attempt_dir"
+            chmod 777 "$attempt_dir"
+            echo "Starting anonymous ZAP baseline attempt $attempt/2"
+            set +e
+            docker run --rm --network host \
+              -v "$attempt_dir:/zap/wrk:rw" \
+              ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+              zap-baseline.py -t "${BASE_URL}/personal" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I -d 2>&1 | tee "$attempt_log"
+            scan_status=${PIPESTATUS[0]}
+            set -e
+
+            if [ "$scan_status" -eq 0 ] && [ -s "$attempt_dir/zap-anon.json" ]; then
+              cp "$attempt_dir/zap-anon.json" "$RUNNER_TEMP/zap-anon/zap-anon.json"
+              cp "$attempt_dir/zap-anon.md" "$RUNNER_TEMP/zap-anon/zap-anon.md"
+              cp "$attempt_dir/zap-anon.html" "$RUNNER_TEMP/zap-anon/zap-anon.html"
+              report_ready=1
+              break
+            fi
+
+            # ZAP 2.17.1 can occasionally return before the Automation
+            # Framework outputSummary job creates its file. Retry only this
+            # exact infrastructure signature once; real alert exit codes
+            # (1/2), other failures, and missing reports remain hard failures.
+            if [ "$attempt" -eq 1 ] && [ "$scan_status" -eq 3 ] &&
+              grep -Fq "Failed to access summary file /home/zap/zap_out.json" "$attempt_log" &&
+              [ ! -s "$attempt_dir/zap-anon.json" ]; then
+              echo "ZAP Automation Framework did not produce its summary on the first launch; retrying once in a fresh container."
+              sleep 5
+              continue
+            fi
+
+            echo "ZAP baseline failed on attempt $attempt/2 (exit $scan_status)."
             echo "--- generated Automation Framework plan ---"
-            if [ -f "$RUNNER_TEMP/zap-anon/zap.yaml" ]; then
-              sed -n '1,240p' "$RUNNER_TEMP/zap-anon/zap.yaml"
+            if [ -f "$attempt_dir/zap.yaml" ]; then
+              sed -n '1,240p' "$attempt_dir/zap.yaml"
             else
               echo "zap.yaml was not generated in /zap/wrk"
             fi
             echo "--- generated report files ---"
-            find "$RUNNER_TEMP/zap-anon" -maxdepth 1 -type f -printf '%f %s bytes\\n' | sort
+            find "$attempt_dir" -maxdepth 1 -type f -printf '%f %s bytes\\n' | sort
             exit "$scan_status"
+          done
+
+          if [ "$report_ready" -ne 1 ]; then
+            echo "ZAP baseline did not produce a complete JSON report."
+            exit 3
           fi
           test -s "$RUNNER_TEMP/zap-anon/zap-anon.json"
 
@@ -141,6 +173,8 @@ jobs:
           path: |
             ${{ runner.temp }}/zap-anon/zap-anon.json
             ${{ runner.temp }}/zap-anon/zap-anon.md
+            ${{ runner.temp }}/zap-anon/zap-anon.html
+            ${{ runner.temp }}/zap-anon-attempt-*.log
             ${{ runner.temp }}/zap-auth-report.json
           if-no-files-found: warn
           retention-days: 7
