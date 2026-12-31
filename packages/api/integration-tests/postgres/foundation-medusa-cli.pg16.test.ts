@@ -574,10 +574,10 @@ async function run(){
           assert.ok(result.includes("PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200"))
           return
         }
-        const chromeShard=(process.env.CHROME_CORE_SHARD?.trim()||"all").toLowerCase()
-        if(chromeShard==="q1"||chromeShard==="q2"||chromeShard==="q3"||chromeShard==="q4"){
-          assert.ok(result.includes(`PASS Chrome Core shard ${chromeShard} complete`),
-            `Missing Chrome Core ${chromeShard} completion marker`)
+        const chromeCheckpoint=(process.env.CHROME_CORE_CHECKPOINT?.trim()||"all").toLowerCase()
+        if(chromeCheckpoint==="q1"||chromeCheckpoint==="q2"||chromeCheckpoint==="q3"||chromeCheckpoint==="q4"){
+          assert.ok(result.includes(`PASS Chrome Core checkpoint ${chromeCheckpoint} complete`),
+            `Missing Chrome Core ${chromeCheckpoint} completion marker`)
           return
         }
         for(const marker of [

@@ -8,8 +8,8 @@ on:
         required: true
         type: choice
         options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, b22-ui, b22-audit, closure-20x]
-      chrome_core_shard:
-        description: Chrome Core execution shard (all, q1, q2, q3, q4)
+      chrome_core_checkpoint:
+        description: Chrome Core checkpoint selector (all, q1, q2, q3, q4)
         required: false
         type: choice
         default: all
@@ -748,7 +748,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/coverage-baseline-required.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/lcov-comment-normalizer.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/foundation-suite-inventory.test.mjs quality/ci/foundation-medusa-cli-scope.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/production-deploy-safety.test.mjs quality/ci/chrome-scenario-inventory.test.mjs quality/ci/chrome-core-shard.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/lcov-comment-normalizer.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/foundation-suite-inventory.test.mjs quality/ci/foundation-medusa-cli-scope.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/production-deploy-safety.test.mjs quality/ci/chrome-scenario-inventory.test.mjs quality/ci/chrome-core-checkpoint.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
@@ -1900,7 +1900,7 @@ jobs:
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
           B22_UI_DISPATCH_SCOPE: b22-ui
-          CHROME_CORE_SHARD: ${{ inputs.chrome_core_shard || 'all' }}
+          CHROME_CORE_CHECKPOINT: ${{ inputs.chrome_core_checkpoint || 'all' }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-core-provenance"
