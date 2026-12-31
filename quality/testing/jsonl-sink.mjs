@@ -1,4 +1,4 @@
-import { open } from 'node:fs/promises'
+import { open, stat } from 'node:fs/promises'
 
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
 
