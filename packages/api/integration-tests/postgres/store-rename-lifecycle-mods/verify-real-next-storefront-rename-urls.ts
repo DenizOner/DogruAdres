@@ -1,16 +1,22 @@
-import type { NextFunction, Request, Response } from "express"
+import type { MedusaContainer } from "@medusajs/framework/types"
 import type { StoreRenameQuery } from "./helpers"
 import {assert, createRequire, ApiLoader, expressLoader, spawn, getFreePort, waitForLoopback, killProcess, mkdirSync, cpSync, copyFileSync, symlinkSync, existsSync, openSync, readFileSync, writeFileSync, closeSync, join, dirname, plainServer, createRegionsWorkflow} from "./helpers"
 
-type B22Container = Parameters<typeof createRegionsWorkflow>[0]
+type B22Container = MedusaContainer
 type StoreRenameHistoryRow = {
   old_name: string
   old_handle: string
   proposed_name: string
   proposed_handle: string
 }
-type ScopedNativeRequest = Request & {
-  scope: ReturnType<B22Container["createScope"]>
+type ScopedNativeRequest = {
+  method: string
+  path: string
+  scope?: B22Container
+}
+type NativeResponse = {
+  status(code: number): NativeResponse
+  end(): void
 }
 
 export async function verifyRealNextStorefrontRenameUrls(
@@ -70,7 +76,7 @@ export async function verifyRealNextStorefrontRenameUrls(
   const express=requireFramework("express")
   const nativeApp=express()
   nativeApp.disable("x-powered-by")
-  nativeApp.use((req:Request,res:Response,next:NextFunction)=>{
+  nativeApp.use((req:ScopedNativeRequest,res:NativeResponse,next:()=>void)=>{
     if(req.method!=="GET"||
        !/^\/store\/(sellers|offers|regions|product-categories)(?:\/|$)/.test(req.path)){
       res.status(404).end();return
@@ -189,7 +195,7 @@ export async function verifyRealNextStorefrontRenameUrls(
   try{
   const readSafeNextDiagnostics=(html="")=>{
     const log=readFileSync(logPath,"utf8")
-    const categories: readonly [string, RegExp][] = [
+    const categories = [
       ["dependency-resolution",/Cannot find module|Module not found/i],
       ["next-compilation",/Failed to compile|Compilation failed|Build failed/i],
       ["port-conflict",/EADDRINUSE/i],
@@ -197,7 +203,10 @@ export async function verifyRealNextStorefrontRenameUrls(
       ["region-resolution",/No regions found|Region not found|Error fetching regions|Middleware\.ts: Error fetching regions/i],
       ["backend-http",/Status code:\s*[45]\d\d|Request failed/i],
       ["runtime-error",/TypeError:|ReferenceError:|SyntaxError:|RangeError:/i]
-    ].filter(([,pattern])=>pattern.test(log)).map(([name])=>name)
+    ] as const
+    const matchedCategories=categories
+      .filter(([,pattern])=>pattern.test(log))
+      .map(([name])=>name)
     // Emit only a few sanitized error headings. Never emit HTML, request URLs,
     // environment values, API keys, cookies, database URLs or raw stack dumps.
     const safeErrorLines=log.split(/\r?\n/)
@@ -213,7 +222,7 @@ export async function verifyRealNextStorefrontRenameUrls(
         .slice(0,320))
       .slice(-6)
     const digest=html.match(/"digest"\s*:\s*"([A-Za-z0-9_-]{6,80})"/)?.[1]??null
-    return {categories,safeErrorLines,nextErrorOverlay:html.includes("nextjs-portal"),errorDigest:digest}
+    return {categories:matchedCategories,safeErrorLines,nextErrorOverlay:html.includes("nextjs-portal"),errorDigest:digest}
   }
     try{
       await waitForLoopback(async()=>{
