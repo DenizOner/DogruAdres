@@ -406,7 +406,7 @@ export function normalizeLcovContent(lcovText, options = {}) {
     throw new Error("PRESERVED_SHARED_TEST_HELPER_SOURCE_NOT_FOUND:" + missingPreservedSources.join(","))
   }
   return {
-    content: output.join("\\n").replace(/\\n*$/, "\\n"),
+    content: output.join("\n").replace(/\n*$/, "\n"),
     removedRows,
     totalDaRows,
     sourceFiles: sourceCache.size,

@@ -1315,7 +1315,7 @@ test('captures a simple parameter from an expression-bodied setup hook', t => {
     "  beforeEach(context => fixture = { id: context.fixtureId });",
     "  test('reads the fixture', () => fixture);",
     "});"
-  ].join('\\n');
+  ].join('\n');
   const transformed = transformer.instrumentTestSource(source, '/repo/simple-parameter-hook.test.mjs');
   assert.equal(transformed.changed, true);
   assert.equal(transformed.hooks, 1);

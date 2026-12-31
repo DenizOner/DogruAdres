@@ -254,7 +254,7 @@ test("focused adapter reports retain only the shared helper they directly measur
       "LF:1",
       "LH:0",
       "end_of_record"
-    ].join("\\n")
+    ].join("\n")
     const result = normalizeLcovContent(lcov, {
       repoRoot: dir,
       preserveSharedTestHelperSources: ["quality/testing/bun-test.mjs"]
@@ -284,13 +284,13 @@ test("focused helper preservation uses exact report owners and rejects unapprove
   ])
   assert.deepEqual(preservedSharedTestHelperSourcesForReport("coverage/api-unit-1/lcov.info"), [])
   assert.throws(
-    () => normalizeLcovContent("SF:quality/testing/bun-test.mjs\\nDA:1,1\\nend_of_record\\n", {
+    () => normalizeLcovContent("SF:quality/testing/bun-test.mjs\nDA:1,1\nend_of_record\n", {
       preserveSharedTestHelperSources: ["packages/api/src/example.ts"]
     }),
     /UNAPPROVED_SHARED_TEST_HELPER_PRESERVATION/
   )
   assert.throws(
-    () => normalizeLcovContent("SF:quality/ci/lcov-comment-normalizer.mjs\\nDA:1,1\\nLF:1\\nLH:1\\nend_of_record\\n", {
+    () => normalizeLcovContent("SF:quality/ci/lcov-comment-normalizer.mjs\nDA:1,1\nLF:1\nLH:1\nend_of_record\n", {
       repoRoot: process.cwd(),
       preserveSharedTestHelperSources: ["quality/testing/bun-test.mjs"]
     }),
