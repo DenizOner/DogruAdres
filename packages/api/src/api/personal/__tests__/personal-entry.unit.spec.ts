@@ -153,8 +153,8 @@ describe("B20 personal workspace first-entry navigation", () => {
         allFormsExplicitlyPost:observed.length===5&&observed.every(item=>item.method==="post")
       }
     })
-    for(const {id,method} of observed){
-      expect(method).toBe("post")
+    for(const form of observed){
+      expect(form.method).toBe("post")
     }
   })
 
