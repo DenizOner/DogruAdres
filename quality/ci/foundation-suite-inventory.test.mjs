@@ -11,12 +11,12 @@ const workflow = readFileSync(workflowPath, 'utf8')
 const shard = readFileSync(shardPath, 'utf8')
 
 function extractTestPaths(source) {
-  const expression = /(?:\.\.\/)*(?:quality|packages\/api|integration-tests)\/[A-Za-z0-9_./()[\]-]+\.(?:test|spec)\.[cm]?[jt]sx?/g
+  const expression = /(?:\.\.\/)*(?:quality|packages\/api|integration-tests)\/[A-Za-z0-9_./()-]+\.(?:test|spec)\.[cm]?[jt]sx?/g
   return [...source.matchAll(expression)].map(match => match[0])
 }
 
 function normalizePath(value, workingDirectory = repositoryRoot) {
-  return resolve(workingDirectory, value.replace(/^(?:\.\.\/)+/, prefix => prefix))
+  return resolve(workingDirectory, value)
 }
 
 test('Foundation quality contracts and API regressions own disjoint test files', () => {
