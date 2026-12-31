@@ -1,5 +1,5 @@
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
-import { CODEX_REVIEW_BOT_ID } from './review-gate.mjs'
+import { CODEX_REVIEW_BOT_ID, parseQualityStatusComment } from './review-gate.mjs'
 
 export { CODEX_REVIEW_BOT_ID }
 
@@ -261,10 +261,10 @@ export function deletedStatusCommentRecoverySeed(eventName, event, pullRequestNu
   if (!comment || !Number.isSafeInteger(comment.id) || comment.id < 1 ||
       comment.user?.type !== 'Bot' ||
       comment.user?.login !== 'github-actions[bot]' ||
-      comment.user?.id !== GITHUB_ACTIONS_BOT_ID ||
-      typeof comment.body !== 'string' ||
-      comment.body.split(/\r?\n/, 1)[0] !== SHARED_QUALITY_STATUS_MARKER)
+      comment.user?.id !== GITHUB_ACTIONS_BOT_ID)
     return null
+  const state = parseQualityStatusComment(comment)
+  if (!state || state.pr !== pullRequestNumber) return null
   return { ...comment, deletedRecovery:true }
 }
 

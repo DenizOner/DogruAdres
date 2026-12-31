@@ -325,7 +325,7 @@ test('deleted status webhook recovery preserves both exact Review and GAP receip
     actual:{ status:'RUNNING' }
   });
 
-  const s = sourceSnapshot();
+  const s = snapshot();
   const originalStatus = s.comments.find(comment => parseQualityStatusComment(comment));
   assert.ok(originalStatus, 'the fixture contains the one persistent quality status comment');
   const originalRequest = parseQualityRequestComment(originalStatus);

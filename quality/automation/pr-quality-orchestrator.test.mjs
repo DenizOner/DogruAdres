@@ -260,7 +260,7 @@ test('deleted shared status recovery is bound to the exact Actions comment and P
 
   const statusBody = [
     '<!-- da-pr-quality-status:v1 -->',
-    '<!-- da-pr-quality-state:v1 {"schema":"DA-PR-QUALITY-STATE-v1","pr":955} -->',
+    '<!-- da-pr-quality-state:v1 {"schema":"DA-PR-QUALITY-STATE-v1","pr":955,"head":"' + head + '","base":"' + base + '","phase":"WAITING_FOR_REVIEW","updatedAt":"2026-12-31T01:05:00Z"} -->',
     '## PR Quality Process',
     '<!-- da-pr-quality-request:v2 {"stage":"review"} -->'
   ].join(String.fromCharCode(10));
@@ -752,8 +752,10 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
     'issue_comment events must carry an identifiable PR number into the trusted-context check')
   assert.match(runner, /if \(snapshot\.baseRef !== 'main'\)/,
     'issue_comment wake-ups for non-main-target PRs must be rejected after live lookup')
-  assert.match(runner, /reconcilePullRequests\(prs, runForPullRequest\)/,
-    'one PR failure must not stop the remaining scheduled/main-target reconciliation sweep')
+  assert.match(runner, /reconcilePullRequests\(prs,\s*pr\s*=>\s*runForPullRequest\(pr,\s*pr\s*===\s*eventPrNumber\s*\?\s*deletedStatusRecovery\s*:\s*null\)\)/,
+    'one PR failure must not stop the remaining sweep, and only the deleted comment PR may receive its recovery seed')
+  assert.match(runner, /const deletedStatusRecovery = deletedStatusCommentRecoverySeed\(/,
+    'deleted status recovery must originate from the authenticated event payload')
   const reviewGate = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
   assert.match(reviewGate, /reviewTask \? '@codex review' : '@codex'/,
     'the single status comment performs the one-shot GitHub Codex handoff')
