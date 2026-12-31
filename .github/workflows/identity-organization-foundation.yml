@@ -612,27 +612,100 @@ jobs:
               tail -n 80 "$log"
             fi
           }
+          # Parse Node's TAP summary separately from the process exit status.
+          # A successful exit code is not a test count; missing or empty suites fail closed.
+          parse_test_metrics() {
+            local log_file="$1"
+            node --input-type=module - "$log_file" <<'NODE'
+          import { readFileSync } from 'node:fs'
+
+          const path = process.argv[2]
+          const raw = readFileSync(path, 'utf8')
+          const output = raw.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
+          const metrics = {
+            tests: null,
+            pass: 0,
+            fail: 0,
+            skipped: 0,
+            cancelled: 0,
+            todo: 0
+          }
+
+          for (const line of output.split(/\r?\n/)) {
+            const match = line.match(/^\s*(?:ℹ|#)\s*(tests|pass|fail|skipped|cancelled|todo)\s+(\d+)\s*$/u)
+            if (match) metrics[match[1]] = Number(match[2])
+          }
+
+          if (metrics.tests === null || metrics.tests < 1) {
+            console.error('Missing or empty TAP test summary in ' + path)
+            process.exit(2)
+          }
+
+          process.stdout.write([
+            metrics.tests,
+            metrics.pass,
+            metrics.fail,
+            metrics.skipped,
+            metrics.cancelled,
+            metrics.todo
+          ].join(' ') + '\n')
+          NODE
+          }
+
+          review_metrics=""
+          orchestration_metrics=""
+          governance_metrics=""
+          if ! review_metrics="$(parse_test_metrics "$RUNNER_TEMP/review-lifecycle-tests.log")"; then
+            review_status=1
+            review_metrics="0 0 1 0 0 0"
+          fi
+          if ! orchestration_metrics="$(parse_test_metrics "$RUNNER_TEMP/pr-quality-orchestration-tests.log")"; then
+            orchestration_status=1
+            orchestration_metrics="0 0 1 0 0 0"
+          fi
+          if ! governance_metrics="$(parse_test_metrics "$RUNNER_TEMP/governance-session-tests.log")"; then
+            governance_status=1
+            governance_metrics="0 0 1 0 0 0"
+          fi
+
+          read -r review_tests review_pass review_fail review_skipped review_cancelled review_todo <<< "$review_metrics"
+          read -r orchestration_tests orchestration_pass orchestration_fail orchestration_skipped orchestration_cancelled orchestration_todo <<< "$orchestration_metrics"
+          read -r governance_tests governance_pass governance_fail governance_skipped governance_cancelled governance_todo <<< "$governance_metrics"
+
+          # Guard against a runner that exits successfully without executing tests,
+          # and against a reporter/exit-status disagreement.
+          if [ "$review_tests" -lt 1 ] || [ "$review_fail" -gt 0 ] || [ "$review_cancelled" -gt 0 ]; then review_status=1; fi
+          if [ "$orchestration_tests" -lt 1 ] || [ "$orchestration_fail" -gt 0 ] || [ "$orchestration_cancelled" -gt 0 ]; then orchestration_status=1; fi
+          if [ "$governance_tests" -lt 1 ] || [ "$governance_fail" -gt 0 ] || [ "$governance_cancelled" -gt 0 ]; then governance_status=1; fi
+
           print_failure_details "Review lifecycle and learning" "$review_status" "$RUNNER_TEMP/review-lifecycle-tests.log"
           print_failure_details "PR quality orchestration and task completion" "$orchestration_status" "$RUNNER_TEMP/pr-quality-orchestration-tests.log"
           print_failure_details "Governance, documentation and session contracts" "$governance_status" "$RUNNER_TEMP/governance-session-tests.log"
 
-          printf 'Review lifecycle tests: %s; quality orchestration tests: %s; governance tests: %s\n' \
-            "$review_status" "$orchestration_status" "$governance_status"
+          printf 'Review lifecycle: %s tests (%s pass, %s fail, %s skipped); exit=%s\n' \
+            "$review_tests" "$review_pass" "$review_fail" "$review_skipped" "$review_status"
+          printf 'Quality orchestration: %s tests (%s pass, %s fail, %s skipped); exit=%s\n' \
+            "$orchestration_tests" "$orchestration_pass" "$orchestration_fail" "$orchestration_skipped" "$orchestration_status"
+          printf 'Governance: %s tests (%s pass, %s fail, %s skipped); exit=%s\n' \
+            "$governance_tests" "$governance_pass" "$governance_fail" "$governance_skipped" "$governance_status"
           {
             echo "## Review lifecycle, quality orchestration and governance tests"
             echo ""
-            echo "| Test group | Exit code |"
-            echo "|---|---:|"
-            echo "| Review lifecycle and learning | $review_status |"
-            echo "| PR quality orchestration and task completion | $orchestration_status |"
-            echo "| Governance, documentation and session contracts | $governance_status |"
+            echo "| Test group | Tests | Passed | Failed | Skipped | Cancelled | Exit code |"
+            echo "|---|---:|---:|---:|---:|---:|---:|"
+            echo "| Review lifecycle and learning | $review_tests | $review_pass | $review_fail | $review_skipped | $review_cancelled | $review_status |"
+            echo "| PR quality orchestration and task completion | $orchestration_tests | $orchestration_pass | $orchestration_fail | $orchestration_skipped | $orchestration_cancelled | $orchestration_status |"
+            echo "| Governance, documentation and session contracts | $governance_tests | $governance_pass | $governance_fail | $governance_skipped | $governance_cancelled | $governance_status |"
             echo ""
-            echo "On failure, Actions logs show failed TAP cases with assertion context; full diagnostics are retained in the final artifact."
+            echo "The previous 'tests: 0' values were process exit codes, not test counts. This summary reports actual TAP case totals and fails closed when a suite is empty or has no parseable test summary."
           } >> "$GITHUB_STEP_SUMMARY"
           {
             echo "review_status=$review_status"
             echo "orchestration_status=$orchestration_status"
             echo "governance_status=$governance_status"
+            echo "review_tests=$review_tests"
+            echo "orchestration_tests=$orchestration_tests"
+            echo "governance_tests=$governance_tests"
           } >> "$GITHUB_OUTPUT"
           if [ "$review_status" -ne 0 ] || [ "$orchestration_status" -ne 0 ] || [ "$governance_status" -ne 0 ]; then
             echo "One or more Review, orchestration or governance test groups failed."
