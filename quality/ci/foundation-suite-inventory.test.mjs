@@ -46,6 +46,10 @@ test('Foundation quality contracts and API regressions own disjoint test files',
     'the acceptance-gate contract must retain one authoritative owner in static quality contracts')
   assert.ok(!apiFiles.has(resolve(repositoryRoot, 'quality/ci/acceptance-gate.test.mjs')),
     'the API regression job must not repeat the static acceptance-gate contract')
+  assert.equal([...workflow.matchAll(/quality\/ci\/acceptance-gate\.test\.mjs/g)].length, 1,
+    'the entire Foundation workflow must have one authoritative acceptance-gate test invocation')
+  assert.ok(workflow.includes('node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs'),
+    'the final aggregate job must still execute the real acceptance gate using live producer evidence')
   assert.equal(apiOccurrences.filter(path => path === resolve(repositoryRoot, 'quality/e2e/foundation-proof.unit.test.mjs')).length, 1,
     'foundation-proof must run only once in the API regression suite')
 })

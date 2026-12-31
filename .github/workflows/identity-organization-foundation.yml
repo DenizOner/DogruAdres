@@ -2375,7 +2375,6 @@ jobs:
           ACTUAL_SHA="$(git rev-parse HEAD)"
           ACCEPTANCE_GATE_INPUT="$(node -e 'const d = JSON.parse(process.env.GATE_BASE_JSON); d.actualHeadSha = process.argv[1]; console.log(JSON.stringify(d))' "$ACTUAL_SHA")"
           export ACCEPTANCE_GATE_INPUT
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/acceptance-gate.test.mjs
           node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs
       # No b22_browser proof emission: the required context names this
       # aggregate job, whose draft-mode success cannot prove either actual
