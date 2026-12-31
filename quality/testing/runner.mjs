@@ -202,7 +202,10 @@ child.on('close',async (code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');
    actual:{captureRecords:scriptFixtureCapturePoints,capturedBindings:scriptFixtureBindingCount}
   };
   d.appendRecord('GATE_RESULT',fixtureGate);
-  gateEvidence.push(fixtureGate);\n  gateEvidenceCount++;\n  if(fixtureGate.status==='FAIL')failedGateCount++;\n  if(gateEvidence.length>500)gateEvidence.shift();
+  gateEvidence.push(fixtureGate);
+  gateEvidenceCount++;
+  if(fixtureGate.status==='FAIL')failedGateCount++;
+  if(gateEvidence.length>500)gateEvidence.shift();
  }
  if(fixtureCaptureRequired&&scriptFixtureBindingCount===0){
   const captureError={name:'FixtureCaptureMissingError',message:'Standalone test script completed without a correlated runtime fixture snapshot.'};
