@@ -495,9 +495,18 @@ function standaloneEntryBodies(masked) {
       if (bodyStart < 0) continue;
       const bodyEnd = findMatching(masked, bodyStart, '{', '}');
       if (bodyEnd < 0) continue;
+      const parameters = [];
+      for (const [parameterStart, parameterEnd] of splitTopLevel(masked, open + 1, close)) {
+        const assignment = findTopLevelAssignment(masked, parameterStart, parameterEnd);
+        const initializedEnd = assignment >= 0 ? assignment : parameterEnd;
+        const typeAnnotation = topLevelColon(masked, parameterStart, initializedEnd);
+        const bindingEnd = typeAnnotation >= 0 ? typeAnnotation : initializedEnd;
+        parameters.push(...patternBindingNames(masked, parameterStart, bindingEnd));
+      }
       results.push({
         name: match[1] || 'anonymous',
         declarationStart,
+        parameters: [...new Set(parameters)],
         body: { start: bodyStart, end: bodyEnd }
       });
     }
@@ -682,13 +691,20 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js', options 
       ...standaloneEntryBodies(masked).map(entry => ({
         body: entry.body,
         name: entry.name,
+        parameters: entry.parameters,
         source: 'standalone-entry-function-fixture'
       }))
     ];
-    const declarations = scopes.flatMap(scope =>
-      localDeclarations(masked, scope.body, { topLevelOnly: true })
+    const declarations = scopes.flatMap(scope => [
+      ...(scope.parameters?.length ? [{
+        start: scope.body.start,
+        end: scope.body.start + 1,
+        names: scope.parameters,
+        scope: { ...scope, source: 'standalone-entry-function-parameters' }
+      }] : []),
+      ...localDeclarations(masked, scope.body, { topLevelOnly: true })
         .map(declaration => ({ ...declaration, scope }))
-    ).sort((left, right) => left.start - right.start);
+    ]).sort((left, right) => left.start - right.start);
 
     for (let index = 0; index < declarations.length; index++) {
       const declaration = declarations[index];

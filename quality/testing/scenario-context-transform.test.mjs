@@ -228,7 +228,7 @@ test('standalone fixture capture excludes repeatedly executed helper and loop lo
   );
 
   assert.equal(transformed.changed, true);
-  assert.equal(transformed.scriptFixtureCaptures, 2,
+  assert.equal(transformed.scriptFixtureCaptures, 3,
     'only the module-level fixture and final result are captured');
   const captures = [];
   const sandbox = {
@@ -255,7 +255,7 @@ test('standalone fixture capture excludes repeatedly executed helper and loop lo
   assert.deepEqual(JSON.parse(JSON.stringify(captures[0].bindings.fixture)), {
     id: 'module-fixture-955', state: 'ready'
   });
-  assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.result)), {
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[2].bindings.result)), {
     helperState: { ready: true },
     rows: [{ id: 0 }, { id: 1 }, { id: 2 }]
   });
@@ -271,7 +271,7 @@ test('standalone fixture capture instruments one exported scenario entry without
   });
 
   const source = [
-    "export async function verifyConstraints() {",
+    "export async function verifyConstraints(databaseName) {",
     "  const fixture = { id: 'entry-fixture-955', state: 'ready' };",
     "  function buildRows() {",
     "    const helperState = { ready: true };",
@@ -312,14 +312,17 @@ test('standalone fixture capture instruments one exported scenario entry without
   sandbox.globalThis = sandbox;
   const executable = transformed.code.replace('export async function', 'async function');
   vm.runInNewContext(executable, sandbox, { filename: '/repo/ownership.pg16.test.ts' });
-  const result = await sandbox.verifyConstraints();
+  const result = await sandbox.verifyConstraints('synthetic-pg16-db');
 
-  assert.equal(captures.length, 2);
+  assert.equal(captures.length, 3);
   assert.deepEqual(captures.map(item => item.metadata.captureSource), [
+    'standalone-entry-function-parameters',
     'standalone-entry-function-fixture',
     'standalone-entry-function-fixture'
   ]);
-  assert.deepEqual(JSON.parse(JSON.stringify(captures[0].bindings.fixture)), {
+  assert.equal(captures[0].bindings.databaseName, 'synthetic-pg16-db',
+    'the real database input is captured at entry before user code executes');
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.fixture)), {
     id: 'entry-fixture-955', state: 'ready'
   });
   assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.result)), {
