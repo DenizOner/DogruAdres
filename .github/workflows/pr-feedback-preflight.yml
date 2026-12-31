@@ -78,7 +78,7 @@ jobs:
           GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
           GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
           GITHUB_CHECKOUT_SHA: ${{ steps.trusted_checkout.outputs.checkout_sha }}
-        run: node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
 
       - name: Wait for this run's exact App freshness status when required
         if: ${{ inputs.stage != 'snapshot' }}
@@ -92,7 +92,7 @@ jobs:
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
           PR_GATE_APP_ID: ${{ secrets.PR_GATE_APP_ID }}
           PR_GATE_APP_SLUG: ${{ secrets.PR_GATE_APP_SLUG }}
-        run: node quality/pr-gate-app/wait-for-freshness-status.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/pr-gate-app/wait-for-freshness-status.mjs
 
       - name: Execute read-only gate against live GitHub state
         id: gate
@@ -116,7 +116,7 @@ jobs:
             INVENTORY_PATH="${{ runner.temp }}/pr-review-preflight/pre-resume.json"
             PAIR_ERROR_PATH="${{ runner.temp }}/pr-review-preflight/pair-error.txt"
             set +e
-            node quality/automation/review-gate.mjs snapshot-pair "$PR_NUMBER" > "$PAIR_PATH" 2> "$PAIR_ERROR_PATH"
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/review-gate.mjs snapshot-pair "$PR_NUMBER" > "$PAIR_PATH" 2> "$PAIR_ERROR_PATH"
             result=$?
             if [ "$result" -eq 0 ]; then
               node --input-type=module - "$PAIR_PATH" "$SNAPSHOT_PATH" "$INVENTORY_PATH" > "$OUTPUT_PATH" 2> "$PAIR_ERROR_PATH" <<'NODE'
@@ -157,7 +157,7 @@ jobs:
             fi
           else
             set +e
-            node quality/automation/review-gate.mjs "$STAGE" "$PR_NUMBER" "$ASSESSMENT_PATH" > "$OUTPUT_PATH" 2>&1
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/review-gate.mjs "$STAGE" "$PR_NUMBER" "$ASSESSMENT_PATH" > "$OUTPUT_PATH" 2>&1
             result=$?
             set -e
           fi
@@ -212,8 +212,16 @@ jobs:
           PR_FEEDBACK_MANIFEST_PATH: ${{ runner.temp }}/pr-review-preflight/manifest.json
           PR_FEEDBACK_RESULT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-result.json
           PR_FEEDBACK_OUTPUT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-output.txt
-        run: node quality/automation/publish-pr-feedback-check.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/publish-pr-feedback-check.mjs
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Publish run summary and enforce gate result
         if: ${{ always() }}
         env:

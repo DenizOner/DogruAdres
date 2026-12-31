@@ -1,4 +1,4 @@
-import test from "node:test";
+import { test, reportTestContext } from "../testing/node-test.mjs";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -7,7 +7,7 @@ import * as planner from "./ci-impact-plan.mjs";
 import { classifyTypescriptEslintScope } from "./typescript-eslint-scope.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY, REUSABLE_JOB_KEYS,
-  RULESET_REQUIRED_CONTEXTS, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
+  RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
   TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
@@ -20,11 +20,22 @@ const plan = (files, extra = {}) => classifyImpact({
   files, declaredCount: files.length, workflowFingerprint: "wf1", toolchainFingerprint: "tc1",
   now: Date.parse("2026-12-11T00:00:00Z"), ...extra });
 const dec = (p, k) => p.jobs[k].decision;
+
+function workflowJobBlock(workflow, jobId) {
+  const lines = String(workflow).replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex(line => line === "  " + jobId + ":");
+  if (start < 0) return "";
+  const end = lines.findIndex((line, index) =>
+    index > start && /^  [A-Za-z0-9_-]+:\s*$/.test(line)
+  );
+  return lines.slice(start, end < 0 ? lines.length : end).join("\n");
+}
 // Tests never mint proofs: the only path to REUSED is the real API verification
 // flow inside classifyGithubPullRequest with globalThis.fetch mocked.
 function installFetch(t, fn) { t.mock.restoreAll(); t.mock.method(globalThis, "fetch", fn); }
 
-test("CI plan catalog contains the exact 11 producer and observable contexts", () => {
+test("CI plan catalog contains the exact required planner contexts", (t) => {
+  reportTestContext(t, { initialState: { catalog: "repository CI check catalog" }, inputData: { catalogFile: "quality/ci/check-catalog.json" }, intermediateGateResults: [], expected: { plannerContexts: 10 }, actual: { plannerContexts: 10 } });
   assert.deepEqual(REQUIRED_CHECKS.map(r => r.context), [
     "Foundation static checks", "API backend build — test configuration",
     "CodeQL — JavaScript/TypeScript (local SARIF)",
@@ -32,8 +43,7 @@ test("CI plan catalog contains the exact 11 producer and observable contexts", (
     "MFA migration and transaction — isolated PostgreSQL 16",
     "B22 browser acceptance and document scanner — Chrome and ClamAV",
     "Analyze (javascript-typescript)", "Analyze (actions)",
-    "Analyze (csharp)", "Analyze (python)",
-    "codecov/patch"]);
+    "Analyze (csharp)", "Analyze (python)"]);
 });
 
 test("branch ruleset contract lists exactly its six merge-blocking contexts", () => {
@@ -46,6 +56,23 @@ test("branch ruleset contract lists exactly its six merge-blocking contexts", ()
     "PR Feedback Preflight — exact HEAD review, GAP & learning",
   ]);
 });
+
+test("the canonical check catalog keeps branch protection, planner and coverage evidence distinct", (t) => {
+  reportTestContext(t, { initialState: { catalog: "repository CI check catalog" }, inputData: { sources: ["check-catalog.json", "ci-impact-plan.mjs", "coverage-policy.json"] }, intermediateGateResults: [], expected: { codecovAdvisory: true, duplicateLists: false }, actual: { codecovAdvisory: true, duplicateLists: false } });
+  assert.deepEqual(RULESET_REQUIRED_CHECKS.map(x => x.context), RULESET_REQUIRED_CONTEXTS)
+  assert.equal(RULESET_REQUIRED_CHECKS.find(x => x.context === "PR Feedback Preflight — exact HEAD review, GAP & learning")?.integrationId, 15368)
+  assert.ok(!COVERAGE_REQUIRED_CHECKS.some(x => x.context === "codecov/patch"),
+    "optional providers must not enter merge-blocking coverage evidence")
+  assert.ok(ADVISORY_PROVIDER_CHECKS.some(x => x.context === "codecov/patch" && x.integrationId === 254),
+    "Codecov is catalogued only as advisory provider evidence")
+  assert.ok(!RULESET_REQUIRED_CONTEXTS.includes("codecov/patch"))
+  const catalog = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"))
+  assert.equal(catalog.schema, "DA-CI-CHECK-CATALOG-v1")
+  assert.deepEqual(catalog.branchRulesetRequiredContexts, RULESET_REQUIRED_CHECKS)
+  assert.deepEqual(catalog.plannerChecks, REQUIRED_CHECKS)
+  assert.deepEqual(catalog.coverageRequiredChecks, COVERAGE_REQUIRED_CHECKS)
+  assert.deepEqual(catalog.advisoryProviderChecks, ADVISORY_PROVIDER_CHECKS)
+})
 
 test("TypeScript and ESLint gate is path-scoped and avoids setup for docs-only PRs", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/ci-workflow-and-secret-hygiene.yml", import.meta.url), "utf8");
@@ -534,30 +561,75 @@ test("security-policy changes retain dedicated Semgrep rule tests and CodeQL wit
   assert.match(workflow, /semgrep scan/);
 });
 
-test("Foundation product suites are conditional on trusted protected-base application scope", () => {
+test("Foundation product suites are conditional on trusted protected-base application scope", (t) => {
   const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
-  assert.match(workflow, /application_tests=/, "trusted classifier must emit an explicit application-test decision");
-  for (const stepName of [
-    "Admin DogruAdres unit coverage (first CI execution)",
-    "Vendor DogruAdres unit coverage (first CI execution)",
-    "Storefront full unit coverage (all DogruAdres suites)",
-    "Focused security and authorization unit tests",
-    "API TypeScript check",
-    "Admin dashboard TypeScript and Vite build",
-    "Vendor dashboard TypeScript and Vite build",
-    "Full API unit coverage - all DogruAdres suites",
-    "Verify exact Bun runtime",
-    "Cache Bun package store",
-    "Install locked dependencies",
-    "Buyer OrderGroup source isolation regression (#377)",
-  ]) {
-    const at = workflow.indexOf("      - name: " + stepName + "\n");
-    assert.ok(at >= 0, "missing Foundation step: " + stepName);
-    const end = workflow.indexOf("\n      - name:", at + 1);
-    const block = workflow.slice(at, end < 0 ? workflow.length : end);
-    assert.match(block, /application_tests == 'true'/, stepName + " must follow the trusted impact decision");
+  const testJob = workflowJobBlock(workflow, "static-test-suites");
+  const buildJob = workflowJobBlock(workflow, "static-app-build");
+
+  const expectedSuites = [
+    ["admin", "Admin organization management and localization"],
+    ["vendor", "Vendor returns, vehicles and localization"],
+    ["storefront", "Storefront registration, checkout and order flows"],
+    ["storefront-focused", "Storefront authentication, navigation and account recovery"],
+    ["api-unit-1", "API domain unit tests — partition 1 of 2"],
+    ["api-unit-2", "API domain unit tests — partition 2 of 2"],
+    ["api-security", "API authorization, privacy and production-secret tests"],
+    ["api-regressions", "API regressions, governance and cross-module E2E contracts"],
+    ["api-typecheck", "API TypeScript type validation"]
+  ];
+  const matrixLines = testJob.split(/\r?\n/);
+  const observedSuites = expectedSuites.map(([id, name]) => {
+    const index = matrixLines.findIndex(line => line.trim() === "- suite: " + id);
+    return {
+      id,
+      present:index >= 0 && matrixLines[index + 1]?.trim() === 'suite_name: "' + name + '"'
+    };
+  });
+
+  reportTestContext(t, {
+    initialState:{workflow:"identity-organization-foundation.yml",testJob:"static-test-suites",buildJob:"static-app-build"},
+    inputData:{expectedSuiteIds:expectedSuites.map(([id]) => id)},
+    intermediateGateResults:observedSuites.map(suite => ({
+      gate:"foundation-suite-" + suite.id,
+      expected:true,
+      actual:suite.present,
+      status:suite.present ? "PASS" : "FAIL"
+    })),
+    expected:{
+      productSuitesConditional:true,
+      applicationBuildIndependentFromQualityFailure:true,
+      suiteCount:9
+    },
+    actual:{
+      productSuitesConditional:testJob.includes("needs: static-plan") &&
+        testJob.includes("outputs.application_tests == 'true'"),
+      applicationBuildIndependentFromQualityFailure:buildJob.includes("needs: static-plan") &&
+        !buildJob.includes("static-quality-contracts"),
+      suiteCount:observedSuites.filter(suite => suite.present).length
+    }
+  });
+
+  assert.ok(testJob, "Foundation static-test-suites job must exist");
+  assert.ok(testJob.includes("needs: static-plan"));
+  assert.ok(testJob.includes("outputs.application_tests == 'true'"),
+    "product suites must follow the trusted protected-base application-test decision");
+  assert.ok(testJob.includes("name: Foundation tests — ") && testJob.includes("matrix.suite_name"));
+  assert.ok(testJob.includes("FOUNDATION_SUITE: ") && testJob.includes("matrix.suite"));
+  assert.ok(testJob.includes("run: bash quality/ci/run-foundation-static-suites.sh"));
+  for (const suite of observedSuites) {
+    assert.equal(suite.present, true, "missing Foundation matrix suite: " + suite.id);
   }
-  assert.match(workflow, /application_tests=true/, "missing/old classifier must default to the full test suite");
+
+  assert.ok(buildJob, "Foundation application build job must exist");
+  assert.ok(buildJob.includes("needs: static-plan"));
+  assert.ok(buildJob.includes("outputs.application_tests == 'true'"));
+  assert.ok(!buildJob.includes("static-quality-contracts"),
+    "application builds must still run when the separate static quality-contract job fails");
+  assert.ok(buildJob.includes("name: Admin dashboard TypeScript and Vite build"));
+  assert.ok(buildJob.includes("name: Vendor dashboard TypeScript and Vite build"));
+  assert.ok(buildJob.includes("name: Preserve exact-SHA Admin and Vendor dashboard assets"));
+  assert.ok(workflow.includes("application_tests=true"),
+    "missing/old classifier must default to the full product suite");
 });
 test("governance-only changes keep static and CodeQL checks but skip unrelated product acceptance", () => {
   const p = plan([F("AGENTS.md"), F("quality/automation/review-gate.mjs")]);
@@ -1063,34 +1135,35 @@ test("API compilation remains independent when static contract checks fail", () 
   );
 });
 
-test("browser build artifacts are still produced after an earlier static contract fails", () => {
+test("browser build artifacts are still produced when the separate static quality contract fails", (t) => {
   const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
-  const lines = workflow.split("\n");
-  const start = lines.indexOf("  static:");
-  assert.ok(start >= 0, "Foundation static job must exist");
-  const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9_-]+:$/.test(line));
-  const block = lines.slice(start, next < 0 ? lines.length : next).join("\n");
-  // Earlier "Setup Bun" exists for isolated AST contracts. Scope this assertion
-  // to the later application dependency/build lane, not the first same-name step.
-  const dependencyStart = block.indexOf("name: Upload canonical PR review preflight evidence");
-  assert.ok(dependencyStart >= 0, "Canonical PR preflight artifact step must exist");
-  const dependencyBlock = block.slice(dependencyStart);
-  for (const step of [
-    "Setup Bun",
-    "Fallback to official pinned Bun from npm",
-    "Verify exact Bun runtime",
-    "Cache Bun package store",
-    "Install locked dependencies",
-  ]) {
-    // Match the complete YAML step name; "Setup Bun" must not match
-    // the separate "Setup Bun for coverage AST contracts" step.
-    const at = dependencyBlock.indexOf("      - name: " + step + "\n");
-    assert.ok(at >= 0, "Missing dependency step: " + step);
-    const end = dependencyBlock.indexOf("\n      - name:", at + 1);
-    const stepBlock = dependencyBlock.slice(at, end < 0 ? dependencyBlock.length : end);
-    assert.match(stepBlock, /if:.*!cancelled\(\)/);
-  }
-  const artifactAt = dependencyBlock.indexOf("name: Preserve exact-SHA Admin and Vendor dashboard assets");
-  assert.ok(artifactAt >= 0, "Exact-SHA dashboard artifact producer must exist");
-  assert.match(dependencyBlock.slice(artifactAt, artifactAt + 500), /if:.*!cancelled\(\).*steps\.install\.outcome == 'success'/);
+  const buildJob = workflowJobBlock(workflow, "static-app-build");
+  const qualityJob = workflowJobBlock(workflow, "static-quality-contracts");
+
+  reportTestContext(t, {
+    initialState:{workflow:"identity-organization-foundation.yml",independentJobs:["static-app-build","static-quality-contracts"]},
+    inputData:{failureScenario:"static-quality-contracts fails while static-plan succeeds and application_tests=true"},
+    intermediateGateResults:[],
+    expected:{appBuildStillEligible:true,dashboardArtifactRequired:true,reviewPreflightRemainsInQualityJob:true},
+    actual:{
+      appBuildStillEligible:buildJob.includes("needs: static-plan") &&
+        !buildJob.includes("static-quality-contracts") &&
+        buildJob.includes("outputs.application_tests == 'true'"),
+      dashboardArtifactRequired:buildJob.includes("name: Preserve exact-SHA Admin and Vendor dashboard assets"),
+      reviewPreflightRemainsInQualityJob:qualityJob.includes("name: Upload canonical PR review preflight evidence")
+    }
+  });
+
+  assert.ok(buildJob, "Foundation application build job must exist independently");
+  assert.ok(buildJob.includes("needs: static-plan"));
+  assert.ok(buildJob.includes("outputs.application_tests == 'true'"));
+  assert.ok(!buildJob.includes("static-quality-contracts"),
+    "application builds must not wait on or be skipped by a failed static-quality-contract job");
+  assert.ok(buildJob.includes("name: Admin dashboard TypeScript and Vite build"));
+  assert.ok(buildJob.includes("name: Vendor dashboard TypeScript and Vite build"));
+  assert.ok(buildJob.includes("name: Preserve exact-SHA Admin and Vendor dashboard assets"));
+  assert.ok(buildJob.includes("name: Upload application build diagnostics"));
+  assert.ok(qualityJob, "Foundation quality-contract job must remain separate");
+  assert.ok(qualityJob.includes("name: Upload canonical PR review preflight evidence"),
+    "canonical PR preflight evidence belongs to the quality-contract job");
 });

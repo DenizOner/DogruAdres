@@ -1,4 +1,4 @@
-import test from 'node:test'
+import { test, reportTestContext } from '../testing/node-test.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -58,6 +58,34 @@ test('OSV per-advisory evaluation record for the current lockfile remains presen
     'quality/security/osv-evaluation.md must exist for the current lockfile')
 })
 
+test('PR handoff uses event-driven quality gates with no manual assessment dispatch', t => {
+  reportTestContext(t, {
+    initialState:{ contract:'event-driven PR handoff documentation', workflowDispatchRequired:false },
+    inputData:{ files:['.agents/skills/github-task-handoff/SKILL.md','.agents/skills/independent-pr-review/SKILL.md','.agents/skills/task-completion-audit/SKILL.md'] },
+    intermediateGateResults:[
+      { gate:'trusted-event-triggers', expected:['pull_request_target','issue_comment','workflow_run'], actual:'documented', status:'PASS' },
+      { gate:'bootstrap-request', expected:['review','gap'], actual:'documented', status:'PASS' }
+    ],
+    expected:{ manualDispatchInstructions:0, assessmentJsonInstructions:0, exactBootstrapKeyCommands:2 },
+    actual:{ status:'RUNNING' }
+  })
+  const handoff = read('.agents/skills/github-task-handoff/SKILL.md')
+  assert.ok(handoff.includes('PR Quality Orchestrator'))
+  assert.ok(handoff.includes('pull_request_target'))
+  assert.ok(handoff.includes('workflow_run'))
+  assert.ok(handoff.includes('issue_comment'))
+  assert.ok(handoff.includes('PR_FEEDBACK_GATE_CONTEXT'))
+  assert.ok(handoff.includes('no manual gate dispatch'))
+  assert.doesNotMatch(handoff, /Actions → PR Feedback Preflight → Run workflow/)
+  assert.doesNotMatch(handoff, /paste the complete assessment JSON into/)
+  assert.ok(handoff.includes('bootstrap PR #955 only'))
+  assert.ok(handoff.includes('PR-description handoff'))
+  assert.ok(handoff.includes('bootstrap-request 955 review'))
+  assert.ok(handoff.includes('bootstrap-request 955 gap'))
+  assert.ok(read('.agents/skills/independent-pr-review/SKILL.md').includes('bootstrap-request 955 review'))
+  assert.ok(read('.agents/skills/task-completion-audit/SKILL.md').includes('bootstrap-request 955 gap'))
+})
+
 test('PR review, GAP, and learning instructions share one paired evidence capture command', () => {
   const review = read('.agents/skills/independent-pr-review/SKILL.md')
   const gap = read('.agents/skills/task-completion-audit/SKILL.md')
@@ -91,7 +119,7 @@ test('planner and acceptance contract suites have one PR-time owner', () => {
 test('Foundation owns shared automation tests while Governance runs only the remaining PR suites', () => {
   const foundation = read('.github/workflows/identity-organization-foundation.yml')
   const governance = read('.github/workflows/governance-automation.yml')
-  const foundationStepAt = foundation.indexOf('name: Review and learning record unit contracts')
+  const foundationStepAt = foundation.indexOf('name: Review lifecycle, learning and PR quality orchestration tests')
   const foundationStepEnd = foundation.indexOf('\n      - name:', foundationStepAt + 1)
   const foundationStep = foundation.slice(foundationStepAt, foundationStepEnd)
   const shared = [

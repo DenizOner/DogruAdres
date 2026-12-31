@@ -1,10 +1,34 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import vm from "node:vm"
 import { organizationConsoleHtml, personalConsoleHtml, platformConsoleHtml } from "../../../shared/composition/html"
 import { organizationConsoleScripts, scriptApiClient, scriptVehicles } from "../../../shared/composition/scripts"
 
+type DiagnosticScenarioDetails = Record<string, unknown>;
+const reportTestContext = (details: DiagnosticScenarioDetails): void => {
+  const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+};
 describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #482)", () => {
   it("renders vehicle panel ONLY in organizationConsoleHtml, never in personal or platform", () => {
+    const observed = {
+      organizationPanel: organizationConsoleHtml.includes('id="company-vehicles-panel"'),
+      searchControl: organizationConsoleHtml.includes('id="company-vehicles-search"'),
+      vehicleList: organizationConsoleHtml.includes('id="company-vehicles-list"'),
+      detailCard: organizationConsoleHtml.includes('id="company-vehicle-detail-card"'),
+      vehicleForm: organizationConsoleHtml.includes('id="company-vehicle-form"'),
+      scriptLoader: organizationConsoleScripts.includes("loadCompanyVehicles"),
+      personalPanelAbsent: !personalConsoleHtml.includes('id="company-vehicles-panel"'),
+      platformPanelAbsent: !platformConsoleHtml.includes('id="company-vehicles-panel"'),
+    };
+    reportTestContext({
+      scenario: { name: "Company vehicle panel exists only in organization console", contract: "workspace access boundary" },
+      initialState: { companyVehiclePanelIsOrganizationOnly: true },
+      inputData: { requiredOrganizationMarkers: ['id="company-vehicles-panel"', 'id="company-vehicles-search"', 'id="company-vehicles-list"', 'id="company-vehicle-detail-card"', 'id="company-vehicle-form"'], forbiddenPersonalAndPlatformMarker: 'id="company-vehicles-panel"' },
+      intermediateGateResults: Object.entries(observed).map(([gate, actual]) => ({ gate, expected: true, actual, status: actual ? "PASS" : "FAIL" })),
+      expected: { organizationPanel: true, searchControl: true, vehicleList: true, detailCard: true, vehicleForm: true, scriptLoader: true, personalPanelAbsent: true, platformPanelAbsent: true },
+      actual: observed,
+    });
+
     expect(organizationConsoleHtml).toContain('id="company-vehicles-panel"')
     expect(organizationConsoleHtml).toContain('id="company-vehicles-search"')
     expect(organizationConsoleHtml).toContain('id="company-vehicles-list"')
@@ -786,6 +810,18 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
   })
 
   it("compiles full organizationConsoleScripts cleanly in JS syntax check", () => {
+    let syntaxError: string | null = null;
+    try { new vm.Script(organizationConsoleScripts); }
+    catch (error) { syntaxError = error instanceof Error ? error.message : String(error); }
+    reportTestContext({
+      scenario: { name: "Organization console vehicle script passes JavaScript syntax compilation", contract: "generated browser bundle syntax" },
+      initialState: { bundleMustCompileBeforeBrowserExecution: true },
+      inputData: { sourceBinding: "organizationConsoleScripts", parser: "node:vm.Script", sourceLength: organizationConsoleScripts.length },
+      intermediateGateResults: [{ gate: "javascript-syntax", expected: null, actual: syntaxError, status: syntaxError === null ? "PASS" : "FAIL" }],
+      expected: { syntaxError: null },
+      actual: { syntaxError, sourceLength: organizationConsoleScripts.length },
+    });
+
     expect(() => new vm.Script(organizationConsoleScripts)).not.toThrow()
   })
 })

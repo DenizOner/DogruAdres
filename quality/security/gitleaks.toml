@@ -4,7 +4,7 @@ title = "DoğruAdres Gitleaks Configuration"
 useDefault = true
 
 [allowlist]
-description = "Exclude generated build/cache directories, lockfile integrity hashes, and the exact verified synthetic test fixtures listed below (full-history dispatch 2026-12-09: all 20 branch-history findings were synthetic — repeating-hex SMTP test keys, synthetic PEM/JWT fixtures, pk_ci173_synthetic, adj_key_* idempotency literals). Narrow per-file entries only: a broad __tests__ allowlist would hide real future credentials (Codex P2, PR #730). Production paths remain fully gated."
+description = "Exclude generated build/cache directories, lockfile integrity hashes, exact verified synthetic fixtures, and the one reviewed historical diagnostics-toolkit commit listed below. That commit added only the 15 quality/testing diagnostics files; its generic-api-key finding was the harmless __omittedKeys truncation-property label on diagnostics.cjs line 35, later renamed to __omittedPropertyCount. All files in the commit were reviewed and contained no credentials. The commit entry is exact and temporary; do not broaden it. Narrow per-file entries only: a broad __tests__ allowlist would hide real future credentials (Codex P2, PR #730). Production paths remain fully gated."
 paths = [
   '''^bun\.lock$''',
   '''(^|/)node_modules/''',
@@ -23,4 +23,7 @@ paths = [
 ]
 regexes = [
   '''ghp_1234567890abcdef''',
+]
+commits = [
+  '''e264d73472e78e50c156c228e712db13f1e5f64e''',
 ]

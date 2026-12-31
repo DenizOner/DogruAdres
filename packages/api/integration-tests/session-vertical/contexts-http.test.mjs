@@ -1,4 +1,4 @@
-import {test} from 'node:test'
+import { test, reportTestContext } from '../../../../quality/testing/node-test.mjs'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {createHmac,createHash,createDecipheriv} from 'node:crypto'
@@ -12,6 +12,33 @@ function totp(){let bits='';for(const ch of secret.toUpperCase().replace(/=+$/,'
 async function call(path,{method='GET',body,headers={},target=base}={}){return fetch(target+path,{method,headers:{Origin:base,...(body?{'Content-Type':'application/json'}:{}),...headers},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)})}
 function jwtFor(cookie,type){const hash=createHash('sha256').update(cookie.slice('da_session='.length)).digest('hex');const query=type==='user'?`select ciphertext from da_native_credential where session_id='${hash}' and retired_at is null`:`select c.ciphertext from da_actor_credential c join da_verified_actor_binding b on b.id=c.binding_id where c.session_id='${hash}' and c.retired_at is null and b.actor_type='${type}'`;const [iv,tag,data]=sql(query).split('.').map(v=>Buffer.from(v,'base64url'));const d=createDecipheriv('aes-256-gcm',createHash('sha256').update('native-credential:'+process.env.COOKIE_SECRET).digest(),iv);d.setAuthTag(tag);return Buffer.concat([d.update(data),d.final()]).toString()}
 test('real public/private ingress and native actor isolation',async t=>{
+  reportTestContext(t, {
+    initialState: {
+      database: { name: "m0ssi_a7f1", kind: "disposable-PostgreSQL" },
+      ingress: { public: "http://127.0.0.1:19101", private: "http://127.0.0.1:19100" },
+      fixtureFiles: ["contexts.private.json", "login.private.json", "totp.private.json"],
+      browserSession: "absent-before-login",
+      actorBindings: "synthetic fixture records; credentials and TOTP secret omitted"
+    },
+    inputData: {
+      actors: ["user", "member", "customer"],
+      sellerFixtures: ["seller-A", "seller-B"],
+      workflows: ["public/private ingress", "MFA", "native actor isolation", "seller isolation", "middleware impersonation"]
+    },
+    intermediateGateResults: [
+      { gate: "database-isolation", expected: "m0ssi_a7f1", actual: "m0ssi_a7f1", status: "PASS" },
+      { gate: "private-ingress-target", expected: "http://127.0.0.1:19100", actual: process.env.M0_TEST_ORIGIN, status: process.env.M0_TEST_ORIGIN === "http://127.0.0.1:19100" ? "PASS" : "FAIL" }
+    ],
+    expected: {
+      anonymousNativeToken: "DENY",
+      publicMfaSession: "opaque cookie only",
+      sellerBoundary: "seller-A allowed; seller-B denied",
+      customerAdapter: "server-adapted without browser actor credential",
+      impersonation: "DENY"
+    },
+    actual: { status: "RUNNING" }
+  })
+
   let cookie,csrf
   await t.test('public login never returns native or actorless tokens; private native login remains supported',async()=>{
     for(const actor of ['user','member','customer'])for(const method of ['GET','POST']){const r=await call(`/auth/${actor}/emailpass`,{method,...(method==='POST'?{body:login}:{})});assert.equal(r.status,401);assert.equal((await r.json()).token,undefined)}

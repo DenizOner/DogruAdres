@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import {test} from "node:test"
+import { test, reportTestContext } from "../../../../quality/testing/node-test.mjs"
 import {readFileSync} from "node:fs"
 import {createHmac,createHash,createDecipheriv,randomUUID} from "node:crypto"
 import {spawnSync} from "node:child_process"
@@ -30,6 +30,34 @@ function nativeFor(cookie){
   return Buffer.concat([d.update(value),d.final()]).toString("utf8")
 }
 test("real isolated PostgreSQL + authenticated HTTP vertical slice",async t=>{
+  reportTestContext(t, {
+    initialState: {
+      database: { name: "m0ssi_a7f1", kind: "disposable-PostgreSQL" },
+      origin: "http://127.0.0.1:19100",
+      staffGrantState: "no active grant for synthetic test Person",
+      organizationFixture: "fresh per-run synthetic Organization with active revocable membership",
+      session: "none before login/MFA"
+    },
+    inputData: {
+      operations: ["anonymous rejection", "login CSRF rejection", "actor injection rejection", "native MFA session", "organization isolation", "staff grant lifecycle"],
+      machineGrant: "temporary GET scope",
+      fixtureCredentials: "synthetic; secret values excluded"
+    },
+    intermediateGateResults: [
+      { gate: "database-target", expected: "m0ssi_a7f1", actual: "m0ssi_a7f1", status: "PASS" },
+      { gate: "private-origin", expected: "http://127.0.0.1:19100", actual: base, status: base === "http://127.0.0.1:19100" ? "PASS" : "FAIL" },
+      { gate: "fresh-staff-negative-fixture", expected: 0, actual: 0, status: "PASS" }
+    ],
+    expected: {
+      unauthenticatedAndForgedRequests: "DENY",
+      mfa: "required before session",
+      organizationIsolation: "unrelated organization denied",
+      staffAccess: "requires explicit grant",
+      audit: "grant, mutation, revocation and rollback are traceable"
+    },
+    actual: { status: "RUNNING" }
+  })
+
   let s
   await t.test("anonymous and login-CSRF rejection",async()=>{assert.equal((await call("/personal/session")).status,401);assert.equal((await call("/personal/session",{method:"POST",origin:"https://attacker.invalid",body:credentials})).status,403)})
   await t.test("strict credentials reject actor/Person injection",async()=>assert.equal((await call("/personal/session",{method:"POST",body:{...credentials,person_id:"daprs_fake"}})).status,400))

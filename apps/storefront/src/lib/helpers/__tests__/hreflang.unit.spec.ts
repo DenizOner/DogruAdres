@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it } from '../../../../../../quality/testing/bun-test.mjs';
 import {
   buildHreflangAlternates,
   getPublicSiteOrigin,
@@ -7,8 +7,26 @@ import {
   toHreflang,
 } from '../hreflang';
 
+type DiagnosticScenarioDetails = Record<string, unknown>;
+const reportTestContext = (details: DiagnosticScenarioDetails): void => {
+  const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+};
 describe('hreflang and public crawler route contracts', () => {
   it('shares the only supported public locales with the middleware', () => {
+    const expectedLocales = ["tr", "en", "ar"];
+    const actualLocales = [...SUPPORTED_STOREFRONT_LOCALES];
+    const matches = JSON.stringify(actualLocales) === JSON.stringify(expectedLocales);
+    reportTestContext({
+      scenario: { name: "Storefront and middleware public-locale parity", contract: "canonical locale set" },
+      initialState: { localeSource: "shared storefront export", middlewareMustUseSameLocaleSet: true },
+      inputData: { expectedLocales, actualSource: "SUPPORTED_STOREFRONT_LOCALES" },
+      intermediateGateResults: [{ gate: "supported-locale-set", expected: expectedLocales, actual: actualLocales, status: matches ? "PASS" : "FAIL" }],
+      expected: { supportedLocales: expectedLocales },
+      actual: { supportedLocales: actualLocales, matches },
+    });
+
     expect(SUPPORTED_STOREFRONT_LOCALES).toEqual(['tr', 'en', 'ar']);
   });
 

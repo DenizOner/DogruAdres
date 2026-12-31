@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect, mock } from "bun:test"
+import { describe, it, expect, mock } from '../../../../../../quality/testing/bun-test.mjs'
 import {
   validateVehicleForm,
   canDeleteVehicle,

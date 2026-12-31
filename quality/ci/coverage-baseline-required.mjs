@@ -98,8 +98,9 @@ function main() {
 
   // A main push starts this baseline workflow and the PR workflow nearly at
   // the same time. Do not turn that normal scheduling race into a false
-  // Foundation failure: wait for the exact-base run to appear and finish.
-  // The wait is bounded; absent or failed baselines still fail closed.
+  // Foundation failure: wait for the exact-base native LCOV artifact.
+  // Codecov upload is optional; absent or failed native baseline production
+  // still fails closed.
   for (;;) {
     const response = ghJson(endpoint)
     const runs = response.workflow_runs ?? []
@@ -136,7 +137,7 @@ function main() {
     sleepSync(Math.min(pollIntervalMs, remainingMs))
   }
 
-  console.error("coverage-baseline: FAIL no successful trusted-main LCOV + Codecov upload for exact PR base SHA")
+  console.error("coverage-baseline: FAIL no successful trusted-main LCOV artifact for exact PR base SHA")
   console.error("  required workflow: " + WORKFLOW_PATH)
   console.error("  required base SHA: " + baseSha)
   console.error("  required artifact: dogruadres-main-baseline-" + baseSha)

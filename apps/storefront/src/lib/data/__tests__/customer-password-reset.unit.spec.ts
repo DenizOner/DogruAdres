@@ -1,4 +1,4 @@
-import { describe, expect, it, mock } from "bun:test"
+import { describe, expect, it, mock } from '../../../../../../quality/testing/bun-test.mjs'
 
 type ResetPasswordInput = {
   $actorType: "customer"

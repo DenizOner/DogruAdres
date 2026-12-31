@@ -420,13 +420,17 @@ test('real public email CORS enforces configured Storefront origin and exact JSO
 
 test('independent Staff decision exposes exact protected GET/POST only',()=>{
   const path='/platform/store-closing-reviews'
-  for(const method of ['GET','POST'])
+  for(const method of ['GET','POST']) {
     assert.equal(allowedPublicRequest(method,path),true)
-  for(const method of ['PUT','PATCH','DELETE','OPTIONS'])
+  }
+  for(const method of ['PUT','PATCH','DELETE','OPTIONS']) {
     assert.equal(allowedPublicRequest(method,path),false)
-  for(const nested of [path+'/id',path+'/',path+'/native'])
-    for(const method of ['GET','POST'])
+  }
+  for(const nested of [path+'/id',path+'/',path+'/native']) {
+    for(const method of ['GET','POST']) {
       assert.equal(allowedPublicRequest(method,nested),false)
+    }
+  }
 })
 
 test('second-stage Owner review accepts exact POST only at the public TLS ingress',()=>{

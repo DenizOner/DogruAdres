@@ -11,12 +11,32 @@ jest.mock("../../workflows/dogruadres-audit-relay", () => ({
   relayJobBoardAuditWorkflow: jest.fn(),
 }))
 
+type DiagnosticScenarioDetails = Record<string, unknown>;
+const reportTestContext = (details: DiagnosticScenarioDetails): void => {
+  const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+};
 describe("dogruadres-audit-relay scheduled job", () => {
   beforeEach(() => {
     jest.clearAllMocks()
   })
 
   it("exports valid Medusa scheduled job configuration", () => {
+    const observed = { name: config.name, schedule: config.schedule, handlerType: typeof dogruadresAuditRelayJob };
+    reportTestContext({
+      scenario: { name: "Audit relay scheduled job configuration", contract: "valid Medusa cron export" },
+      initialState: { expectedScheduleKind: "cron", runner: "Medusa scheduled job" },
+      inputData: { expectedName: "dogruadres-audit-relay", expectedSchedule: "* * * * *", expectedHandlerType: "function" },
+      intermediateGateResults: [
+        { gate: "job-name", expected: "dogruadres-audit-relay", actual: observed.name, status: observed.name === "dogruadres-audit-relay" ? "PASS" : "FAIL" },
+        { gate: "cron-schedule", expected: "* * * * *", actual: observed.schedule, status: observed.schedule === "* * * * *" ? "PASS" : "FAIL" },
+        { gate: "handler-export", expected: "function", actual: observed.handlerType, status: observed.handlerType === "function" ? "PASS" : "FAIL" },
+      ],
+      expected: { name: "dogruadres-audit-relay", schedule: "* * * * *", handlerType: "function" },
+      actual: observed,
+    });
+
     expect(config.name).toBe("dogruadres-audit-relay")
     expect(config.schedule).toBe("* * * * *")
     expect(typeof dogruadresAuditRelayJob).toBe("function")

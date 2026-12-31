@@ -10,8 +10,8 @@
  *    run<Name>Suite(input) function.
  * 3. Explicit state boundaries: pass required fixtures in via input and return
  *    only state genuinely consumed by downstream suites. Avoid implicit closure
- *    coupling across q1, q2, q3, and q4 shards.
- * 4. Shard awareness: keep suites compatible with CHROME_CORE_SHARD (all | q1 | q2 | q3 | q4).
+ *    coupling across q1, q2, q3, and q4 checkpoints.
+ * 4. Checkpoint awareness: keep suites compatible with CHROME_CORE_CHECKPOINT (all | q1 | q2 | q3 | q4).
  * 5. Size guard: keep individual fixture suites focused and readable (~200-1000 lines).
  */
 /**
@@ -42,7 +42,7 @@ import { B06Chrome } from "./mfa-enrollment-ui-browser"
 import { verifyCustomerUnlinkRace } from "./personal-journeys.accept"
 
 
-import { resolveChromeCoreShard } from "./fixtures/chrome-core-shard"
+import { resolveChromeCoreCheckpoint } from "./fixtures/chrome-core-checkpoint"
 import { runCartConcurrencySuite } from "./fixtures/cart-concurrency-suite"
 import { runBuyerRevokeRaceSuite } from "./fixtures/buyer-revoke-race-suite"
 import { runAlphaBuyerRevokeSuite } from "./fixtures/alpha-buyer-revoke-suite"
@@ -268,7 +268,7 @@ export default async function({container}:any){
   try{
     assert.equal((await q("select current_database() db"))[0].db,u.pathname.slice(1))
     assert.equal((await q("select mfa_activated from da_session_policy where id='current'"))[0].mfa_activated,!preparing)
-    const chromeCoreShard=resolveChromeCoreShard(process.env.CHROME_CORE_SHARD)
+    const chromeCoreCheckpoint=resolveChromeCoreCheckpoint(process.env.CHROME_CORE_CHECKPOINT)
     const rand=randomBytes(8).toString("hex"),auth=container.resolve("auth")
     const users=container.resolve("user"),foundation=container.resolve("dogruadresAccess")
     const native=container.resolve("seller")
@@ -495,8 +495,8 @@ export default async function({container}:any){
     Object.assign(q1q2Ctx, await runQ1PersonMobileAndStoreDraftSuite(q1q2Ctx))
     Object.assign(q1q2Ctx, await runQ1StaffProvisionAndPausedStoreSuite(q1q2Ctx))
     Object.assign(q1q2Ctx, await runQ1MemberDraftAccessAndPaginationSuite(q1q2Ctx))
-    if(chromeCoreShard==="q1"){
-      process.stdout.write("\nPASS Chrome Core shard q1 complete\n")
+    if(chromeCoreCheckpoint==="q1"){
+      process.stdout.write("\nPASS Chrome Core checkpoint q1 complete\n")
       return
     }
     Object.assign(q1q2Ctx, await runQ2BuyerPurchaseRegionsAndPricelistSuite(q1q2Ctx))
@@ -1108,8 +1108,8 @@ export default async function({container}:any){
       hookProbeCart, hookProbeOffer, redisEnv, redisKey, concurrentCart,
       betaSellerBlock,
     } = q2CrossOut
-    if(chromeCoreShard==="q2"){
-      process.stdout.write("\nPASS Chrome Core shard q2 complete\n")
+    if(chromeCoreCheckpoint==="q2"){
+      process.stdout.write("\nPASS Chrome Core checkpoint q2 complete\n")
       return
     }
 
@@ -1274,14 +1274,14 @@ export default async function({container}:any){
     }
     await runCr03RoleOnlyOwnerSuite(batchSuiteCtx)
     await runStoreMemberConnectionAndOwnerRemovalSuite(batchSuiteCtx)
-    if(chromeCoreShard==="q3"){
-      process.stdout.write("\nPASS Chrome Core shard q3 complete\n")
+    if(chromeCoreCheckpoint==="q3"){
+      process.stdout.write("\nPASS Chrome Core checkpoint q3 complete\n")
       return
     }
     const mfaSuiteOut = await runMfaRecoveryAndPolicyRacesSuite(batchSuiteCtx)
     await runApplicantDraftAndTaxCertificateSuite({ ...batchSuiteCtx, ...mfaSuiteOut })
-    if(chromeCoreShard==="q4"){
-      process.stdout.write("\nPASS Chrome Core shard q4 complete\n")
+    if(chromeCoreCheckpoint==="q4"){
+      process.stdout.write("\nPASS Chrome Core checkpoint q4 complete\n")
       return
     }
 

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "bun:test"
+import { describe, it, expect } from '../../../../../quality/testing/bun-test.mjs'
 import en from "../en.json"
 import tr from "../tr.json"
 

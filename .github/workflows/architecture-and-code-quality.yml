@@ -11,6 +11,13 @@ on:
       - 'quality/ast-grep/**'
       - 'quality/jscpd/**'
       - 'quality/knip/**'
+      - 'quality/testing/**'
+      - 'packages/api/integration-tests/**'
+      - '**/*.test.*'
+      - '**/*.spec.*'
+      - '**/__tests__/**'
+      - '**/test_*.py'
+      - '**/*_test.py'
       - '.github/workflows/architecture-and-code-quality.yml'
   workflow_dispatch:
   schedule:
@@ -53,11 +60,17 @@ jobs:
           chmod +x "$RUNNER_TEMP/bin/ast-grep"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      - name: Run ast-grep YAML fixture tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- ast-grep test --config "$GITHUB_WORKSPACE/quality/ast-grep/sgconfig.yml" --skip-snapshot-tests
+
       - name: Run ast-grep positive/negative rule assertions
         shell: bash
         run: |
           set -euo pipefail
-          node quality/ast-grep/verify-rules.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ast-grep/verify-rules.mjs
 
       - name: Scan repository with ast-grep rules
         shell: bash
@@ -83,14 +96,8 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
 
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-
       - name: Verify dependency-cruiser contract unit test
-        run: node --test quality/architecture/dependency-cruiser.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/architecture/dependency-cruiser.test.mjs
 
       - name: Install ephemeral quality CLIs in runner temp
         shell: bash
@@ -218,6 +225,14 @@ jobs:
           fi
           echo "PASS: jscpd detects duplicated fixture and accepts unique fixture"
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   knip-unused-inventory:
     name: Unused source & dependency inventory (Knip — advisory)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

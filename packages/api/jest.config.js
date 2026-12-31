@@ -1,3 +1,4 @@
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest config is synchronous CommonJS.
 const { loadEnv } = require("@medusajs/framework/utils");
 loadEnv("test", process.cwd());
 
@@ -6,7 +7,7 @@ module.exports = {
     "node_modules[\\\\/].*core-flows[\\\\/]dist[\\\\/](cart|order|payment)[\\\\/].*\\.js$":
       "@mercurjs/core/patches/jest-transformer",
     "^.+\\.[jt]s$": [
-      "@swc/jest",
+      "<rootDir>/../../quality/testing/jest-diagnostics-transformer.cjs",
       {
         jsc: {
           parser: { syntax: "typescript", decorators: true },
@@ -16,6 +17,8 @@ module.exports = {
     ],
   },
   testEnvironment: "node",
+  reporters: ["default", "<rootDir>/../../quality/testing/jest-diagnostics-reporter.cjs"],
+  setupFilesAfterEnv: ["<rootDir>/../../quality/testing/jest-diagnostics-setup.cjs"],
   transformIgnorePatterns: [
     "/node_modules/(?!.*core-flows[\\\\/]dist[\\\\/](cart|order|payment)[\\\\/]|(?:.*[\\\\/])?(htmlparser2|domhandler|domutils|domelementtype|dom-serializer|entities)[\\\\/]dist[\\\\/])",
   ],

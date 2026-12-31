@@ -11,33 +11,22 @@ export const PLAN_SCHEMA = "CI-IMPACT-PLAN-v1";
 export const TOOLCHAIN_FINGERPRINT = "node24.22.1-bun1.4.2-pg16.15-ubuntu24.04";
 export const DECISIONS = ["RUN", "REUSED", "NOT_APPLICABLE", "FULL_FALLBACK"];
 
-// CI plan check catalog. This intentionally includes risk-gated producer
-// jobs and observable provider statuses; it is broader than the branch ruleset.
-// Only RULESET_REQUIRED_CONTEXTS below are hard merge-blocking branch checks.
-export const RULESET_REQUIRED_CONTEXTS = Object.freeze([
-  "Foundation static checks",
-  "API backend build — test configuration",
-  "B22 browser acceptance and document scanner — Chrome and ClamAV",
-  "Analyze (javascript-typescript)",
-  "Analyze (actions)",
-  "PR Feedback Preflight — exact HEAD review, GAP & learning"
-]);
-
-// The four GitHub default CodeQL checks cannot be job-if skipped from this
-// repository, so the provider may report them independently of our planner.
-export const REQUIRED_CHECKS = [
-  { key: "foundation_static", context: "Foundation static checks", controllable: true },
-  { key: "api_build", context: "API backend build — test configuration", controllable: true },
-  { key: "codeql_js_ts", context: "CodeQL — JavaScript/TypeScript (local SARIF)", controllable: true },
-  { key: "r1_windows", context: "R1 Windows native Authz — synthetic token/ACL only", controllable: true },
-  { key: "mfa_postgres", context: "MFA migration and transaction — isolated PostgreSQL 16", controllable: true },
-  { key: "b22_browser", context: "B22 browser acceptance and document scanner — Chrome and ClamAV", controllable: true },
-  { key: "codeql_default_js", context: "Analyze (javascript-typescript)", controllable: false },
-  { key: "codeql_default_actions", context: "Analyze (actions)", controllable: false },
-  { key: "codeql_default_csharp", context: "Analyze (csharp)", controllable: false },
-  { key: "codeql_default_python", context: "Analyze (python)", controllable: false },
-  { key: "codecov_patch", context: "codecov/patch", controllable: false }
-];
+// All CI and branch-protection context names live in one reviewed catalog.
+// Required native checks and optional provider outputs (for example Codecov)
+// remain explicitly separated so provider availability cannot block delivery.
+const CHECK_CATALOG = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"));
+if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" ||
+    !Array.isArray(CHECK_CATALOG.branchRulesetRequiredContexts) ||
+    !Array.isArray(CHECK_CATALOG.plannerChecks) ||
+    !Array.isArray(CHECK_CATALOG.coverageRequiredChecks) ||
+    !Array.isArray(CHECK_CATALOG.advisoryProviderChecks)) {
+  throw new Error("INVALID_CI_CHECK_CATALOG");
+}
+export const RULESET_REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.branchRulesetRequiredContexts);
+export const RULESET_REQUIRED_CONTEXTS = Object.freeze(RULESET_REQUIRED_CHECKS.map(x => x.context));
+export const COVERAGE_REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.coverageRequiredChecks);
+export const ADVISORY_PROVIDER_CHECKS = Object.freeze(CHECK_CATALOG.advisoryProviderChecks);
+export const REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.plannerChecks);
 export const MANUAL_CHECKS = [{ key: "closure-20x", decision: "MANUAL_ONLY" }];
 
 // Approved workflow identity for REUSED proofs. Bound by workflow ID and path

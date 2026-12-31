@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { describe, it, expect } from "bun:test"
+import { describe, it, expect } from '../../../../../../quality/testing/bun-test.mjs'
 import { VehicleModals } from "../VehicleModals"
 import { VehiclesTable } from "../VehiclesTable"
 import { VehiclesHeader } from "../VehiclesHeader"

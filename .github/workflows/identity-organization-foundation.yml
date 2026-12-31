@@ -8,8 +8,8 @@ on:
         required: true
         type: choice
         options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, b22-ui, b22-audit, closure-20x]
-      chrome_core_shard:
-        description: Chrome Core execution shard (all, q1, q2, q3, q4)
+      chrome_core_checkpoint:
+        description: Chrome Core checkpoint selector (all, q1, q2, q3, q4)
         required: false
         type: choice
         default: all
@@ -109,7 +109,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=codeql_js_ts --proof-out="$RUNNER_TEMP/ci-proof-codeql_js_ts.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/ci-impact-plan.mjs --emit-proof=codeql_js_ts --proof-out="$RUNNER_TEMP/ci-proof-codeql_js_ts.json"
       - name: Upload CI proof artifact (codeql_js_ts)
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -219,7 +219,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=r1_windows --proof-out="$RUNNER_TEMP/ci-proof-r1_windows.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/ci-impact-plan.mjs --emit-proof=r1_windows --proof-out="$RUNNER_TEMP/ci-proof-r1_windows.json"
       - name: Upload CI proof artifact (r1_windows)
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -229,12 +229,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  static:
+  static-plan:
     # Required checks must execute even for drafts; a skipped required check can count as success.
     if: github.event_name != 'workflow_dispatch'
-    name: Foundation static checks
+    name: Foundation planning and diagnostic contracts
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Repository-wide classification and diagnostic-contract planning runs before fan-out.
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: read
@@ -244,6 +245,7 @@ jobs:
       actions: read
     outputs:
       docs_only: ${{ steps.docs_classify.outputs.docs_only }}
+      application_tests: ${{ steps.docs_classify.outputs.application_tests }}
       classification: ${{ steps.docs_classify.outputs.classification }}
       plan_mode: ${{ steps.docs_classify.outputs.plan_mode }}
       decision_foundation_static: ${{ steps.docs_classify.outputs.decision_foundation_static }}
@@ -387,6 +389,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Run trusted classifier contract tests on real Actions Node
+        # Keep protected-base trust tests outside the PR-provided runner/preload chain.
         if: ${{ hashFiles('.ci_trusted_base/quality/ci/docs-only-classifier.test.mjs') != '' || hashFiles('.ci_trusted_base/quality/ci/ci-impact-plan.test.mjs') != '' }}
         shell: bash
         run: |
@@ -408,10 +411,311 @@ jobs:
           git diff --check "$PR_BASE_SHA" "$GITHUB_SHA"
           echo 'Document-only: exact SHA/tree/patch checks, trusted Node negative tests, and Markdown diff whitespace passed. No Bun, Medusa, API build, Chrome, Windows or local CodeQL claimed.' >> "$GITHUB_STEP_SUMMARY"
       # Execute PR-authored JavaScript only after the protected-base classification and validation.
-      - name: Review and learning record unit contracts
-        run: node --test quality/automation/review-gate.test.mjs quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/task-completion-gate.test.mjs quality/automation/repo-pulse.test.mjs
+      - name: Enforce the diagnostic contract for changed tests
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/testing/check-test-diagnostics.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
+      - name: Audit scenario context across all tracked test files
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/testing/audit-test-scenario-coverage.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
+      - name: Enforce automatic diagnostics coverage for every test file
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT="${{ runner.temp }}/dogruadres-test-diagnostics/repo-scenario-audit.json"
+          test -s "$REPORT"
+          node --input-type=module - "$REPORT" <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const report = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+          const gaps = report.files.filter(file => file.grade !== 'FULL_AUTO');
+          const summary = report.summary;
+          console.log(JSON.stringify({
+            schema: report.schema,
+            baseTestFiles: summary.baseTestFiles,
+            headTestFiles: summary.headTestFiles,
+            testRegistrationsOrMethods: summary.testRegistrationsOrMethods,
+            explicitScenarioContexts: summary.explicitScenarioContexts,
+            testRegistrationsMissingExplicitScenarioContext: summary.testRegistrationsMissingExplicitScenarioContext,
+            completeDeclaredContextCases: summary.completeDeclaredContextCases,
+            completeDeclaredContextCoveragePercent: summary.completeDeclaredContextCoveragePercent,
+            automaticStructuredContextCases: summary.automaticStructuredContextCases,
+            automaticStructuredContextCoveragePercent: summary.automaticStructuredContextCoveragePercent,
+            fixtureStateCaptureCases: summary.fixtureStateCaptureCases,
+            fixtureStateCaptureCoveragePercent: summary.fixtureStateCaptureCoveragePercent,
+            sourceOnlyFixtureStateCases: summary.sourceOnlyFixtureStateCases,
+            sourceContextSupportedCases: summary.sourceContextSupportedCases,
+            sourceContextMatchedCases: summary.sourceContextMatchedCases,
+            sourceContextUnmatchedCases: summary.sourceContextUnmatchedCases,
+            sourceContextPartialCases: summary.sourceContextPartialCases,
+            sourceContextUnavailableCases: summary.sourceContextUnavailableCases,
+            sourceSetupHookFixtureCases: summary.sourceSetupHookFixtureCases,
+            javascriptTestCaseRegistrations: summary.javascriptTestCaseRegistrations,
+            sourceTestBodyEvidenceCases: summary.sourceTestBodyEvidenceCases,
+            sourceTestBodyUnmappedCases: summary.sourceTestBodyUnmappedCases,
+            sourceTestBodyEvidenceCoveragePercent: summary.sourceTestBodyEvidenceCoveragePercent,
+            sourceTransformPreviewCases: summary.sourceTransformPreviewCases,
+            sourceTransformPreviewCoveredCases: summary.sourceTransformPreviewCoveredCases,
+            sourceTransformPreviewUnresolvedCases: summary.sourceTransformPreviewUnresolvedCases,
+            sourceTransformPreviewCoveragePercent: summary.sourceTransformPreviewCoveragePercent,
+            setupHookTransformPreviewCases: summary.setupHookTransformPreviewCases,
+            setupHookTransformPreviewCapturedCases: summary.setupHookTransformPreviewCapturedCases,
+            setupHookTransformPreviewUnresolvedCases: summary.setupHookTransformPreviewUnresolvedCases,
+            setupHookTransformPreviewCoveragePercent: summary.setupHookTransformPreviewCoveragePercent,
+            sourceContextMetadataCoveragePercent: summary.sourceContextMetadataCoveragePercent,
+            filesWithSourceContextMetadata: summary.filesWithSourceContextMetadata,
+            fullAutomaticDiagnosticsFiles: summary.fullAutomaticDiagnosticsFiles,
+            partialDiagnosticsFiles: summary.partialDiagnosticsFiles,
+            unverifiedDiagnosticsFiles: summary.unverifiedDiagnosticsFiles,
+            coveragePercent: summary.coveragePercent,
+            gaps
+          }, null, 2));
+          if (gaps.length !== 0) {
+            console.error('Every tracked test file must resolve to a full automatic diagnostics adapter.');
+            process.exit(1);
+          }
+          if (summary.sourceContextUnavailableCases !== 0 || summary.sourceContextMetadataCoveragePercent !== 100) {
+            console.error('Every registered test case must resolve to source-derived scenario context metadata.');
+            process.exit(1);
+          }
+          if (summary.sourceTransformPreviewCoveragePercent !== 100 || summary.sourceTransformPreviewUnresolvedCases !== 0 ||
+              summary.setupHookTransformPreviewCoveragePercent !== 100 || summary.setupHookTransformPreviewUnresolvedCases !== 0) {
+            console.error('Every JavaScript test callback and supported beforeEach/beforeAll setup hook must have a complete source-transform preview.');
+            process.exit(1);
+          }
+          NODE
+      - name: Upload diagnostic contract and repository audit reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-contract
+          path: |
+            ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+            ${{ runner.temp }}/dogruadres-test-diagnostics/repo-scenario-audit.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Test the shared diagnostic adapters and schema
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/diagnostics.test.mjs quality/testing/scenario-context-transform.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs quality/testing/audit-test-scenario-coverage.test.mjs
+      - name: Upload Node diagnostic self-test artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-node-selftest
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Test the shared Python diagnostic assertion adapter
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 "$GITHUB_WORKSPACE/quality/testing/unittest-runner.py" -s quality/testing -p "test_*.py" -v
+      - name: Upload Python diagnostic self-test artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-python-selftest
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Setup pinned Bun for diagnostic adapter self-tests
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Test Bun diagnostic adapters and scenario transformer with LCOV coverage
+        run: |
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/diagnostics.bun.test.tsx --coverage --coverage-reporter=lcov --coverage-dir=coverage/bun-diagnostics-adapter
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/scenario-context-transform.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=coverage/bun-scenario-transform
+      - name: Upload Bun diagnostic self-test artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-bun-selftest
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload diagnostic adapter LCOV for downstream aggregation
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-foundation-coverage-${{ github.sha }}-diagnostics
+          path: |
+            coverage/bun-diagnostics-adapter/lcov.info
+            coverage/bun-scenario-transform/lcov.info
+          if-no-files-found: ignore
+          retention-days: 7
+
+  static-quality-contracts:
+    needs: static-plan
+    if: ${{ always() && !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' }}
+    name: Foundation quality and governance contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Checkout protected PR base for trusted classifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .ci_trusted_base
+          persist-credentials: false
+      # Three isolated diagnostic-runner processes execute independent test groups.
+      # The parent step joins every test process and fails if any test group fails.
+      - name: Review lifecycle, learning and PR quality orchestration tests
+        id: quality_contract_tests
+        shell: bash
+        run: |
+          set +e
+          # Give this test group an isolated diagnostic namespace so its JSONL
+          # and JUnit records can be uploaded immediately, before later long CI.
+          export DA_TEST_RUN_ID="${GITHUB_RUN_ID}-quality-contracts"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs > "$RUNNER_TEMP/review-lifecycle-tests.log" 2>&1 &
+          review_pid=$!
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs > "$RUNNER_TEMP/pr-quality-orchestration-tests.log" 2>&1 &
+          orchestration_pid=$!
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs > "$RUNNER_TEMP/governance-session-tests.log" 2>&1 &
+          governance_pid=$!
+
+          wait "$review_pid"; review_status=$?
+          wait "$orchestration_pid"; orchestration_status=$?
+          wait "$governance_pid"; governance_status=$?
+
+          print_failure_details() {
+            local group="$1" status="$2" log="$3"
+            [ "$status" -ne 0 ] || return 0
+            echo "===== Failed tests: $group ====="
+            if grep -Eq '^not ok [0-9]+ ' "$log"; then
+              # Emit failing TAP test names with bounded assertion/stack context.
+              awk '/^not ok [0-9]+ / { remaining=28; print; next }
+                   remaining > 0 { print; remaining-- }' "$log" | sed -n '1,220p'
+            else
+              tail -n 80 "$log"
+            fi
+          }
+          # Parse Node's TAP summary separately from the process exit status.
+          # A successful exit code is not a test count; missing or empty suites fail closed.
+          parse_test_metrics() {
+            local log_file="$1"
+            node --input-type=module - "$log_file" <<'NODE'
+          import { readFileSync } from 'node:fs'
+
+          const path = process.argv[2]
+          const raw = readFileSync(path, 'utf8')
+          const output = raw.replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
+          const metrics = {
+            tests: null,
+            pass: 0,
+            fail: 0,
+            skipped: 0,
+            cancelled: 0,
+            todo: 0
+          }
+
+          for (const line of output.split(/\r?\n/)) {
+            const match = line.match(/^\s*(?:ℹ|#)\s*(tests|pass|fail|skipped|cancelled|todo)\s+(\d+)\s*$/u)
+            if (match) metrics[match[1]] = Number(match[2])
+          }
+
+          if (metrics.tests === null || metrics.tests < 1 || metrics.pass < 1) {
+            console.error('Missing or empty TAP test summary or no passing test case in ' + path)
+            process.exit(2)
+          }
+
+          process.stdout.write([
+            metrics.tests,
+            metrics.pass,
+            metrics.fail,
+            metrics.skipped,
+            metrics.cancelled,
+            metrics.todo
+          ].join(' ') + '\n')
+          NODE
+          }
+
+          review_metrics=""
+          orchestration_metrics=""
+          governance_metrics=""
+          if ! review_metrics="$(parse_test_metrics "$RUNNER_TEMP/review-lifecycle-tests.log")"; then
+            review_status=1
+            review_metrics="0 0 1 0 0 0"
+          fi
+          if ! orchestration_metrics="$(parse_test_metrics "$RUNNER_TEMP/pr-quality-orchestration-tests.log")"; then
+            orchestration_status=1
+            orchestration_metrics="0 0 1 0 0 0"
+          fi
+          if ! governance_metrics="$(parse_test_metrics "$RUNNER_TEMP/governance-session-tests.log")"; then
+            governance_status=1
+            governance_metrics="0 0 1 0 0 0"
+          fi
+
+          read -r review_tests review_pass review_fail review_skipped review_cancelled review_todo <<< "$review_metrics"
+          read -r orchestration_tests orchestration_pass orchestration_fail orchestration_skipped orchestration_cancelled orchestration_todo <<< "$orchestration_metrics"
+          read -r governance_tests governance_pass governance_fail governance_skipped governance_cancelled governance_todo <<< "$governance_metrics"
+
+          # Guard against a runner that exits successfully without executing tests,
+          # and against a reporter/exit-status disagreement.
+          if [ "$review_tests" -lt 1 ] || [ "$review_fail" -gt 0 ] || [ "$review_cancelled" -gt 0 ]; then review_status=1; fi
+          if [ "$orchestration_tests" -lt 1 ] || [ "$orchestration_fail" -gt 0 ] || [ "$orchestration_cancelled" -gt 0 ]; then orchestration_status=1; fi
+          if [ "$governance_tests" -lt 1 ] || [ "$governance_fail" -gt 0 ] || [ "$governance_cancelled" -gt 0 ]; then governance_status=1; fi
+
+          print_failure_details "Review lifecycle and learning" "$review_status" "$RUNNER_TEMP/review-lifecycle-tests.log"
+          print_failure_details "PR quality orchestration and task completion" "$orchestration_status" "$RUNNER_TEMP/pr-quality-orchestration-tests.log"
+          print_failure_details "Governance, documentation and session contracts" "$governance_status" "$RUNNER_TEMP/governance-session-tests.log"
+
+          printf 'Review lifecycle: %s tests (%s pass, %s fail, %s skipped, %s todo); exit=%s\n' \
+            "$review_tests" "$review_pass" "$review_fail" "$review_skipped" "$review_todo" "$review_status"
+          printf 'Quality orchestration: %s tests (%s pass, %s fail, %s skipped, %s todo); exit=%s\n' \
+            "$orchestration_tests" "$orchestration_pass" "$orchestration_fail" "$orchestration_skipped" "$orchestration_todo" "$orchestration_status"
+          printf 'Governance: %s tests (%s pass, %s fail, %s skipped, %s todo); exit=%s\n' \
+            "$governance_tests" "$governance_pass" "$governance_fail" "$governance_skipped" "$governance_todo" "$governance_status"
+          {
+            echo "## Review lifecycle, quality orchestration and governance tests"
+            echo ""
+            echo "| Test group | Tests | Passed | Failed | Skipped | Cancelled | Todo | Exit code |"
+            echo "|---|---:|---:|---:|---:|---:|---:|---:|"
+            echo "| Review lifecycle and learning | $review_tests | $review_pass | $review_fail | $review_skipped | $review_cancelled | $review_todo | $review_status |"
+            echo "| PR quality orchestration and task completion | $orchestration_tests | $orchestration_pass | $orchestration_fail | $orchestration_skipped | $orchestration_cancelled | $orchestration_todo | $orchestration_status |"
+            echo "| Governance, documentation and session contracts | $governance_tests | $governance_pass | $governance_fail | $governance_skipped | $governance_cancelled | $governance_todo | $governance_status |"
+            echo ""
+            echo "The previous 'tests: 0' values were process exit codes, not test counts. This summary reports actual TAP case totals and fails closed when a suite is empty or has no parseable test summary."
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "review_status=$review_status"
+            echo "orchestration_status=$orchestration_status"
+            echo "governance_status=$governance_status"
+            echo "review_tests=$review_tests"
+            echo "orchestration_tests=$orchestration_tests"
+            echo "governance_tests=$governance_tests"
+            echo "review_todo=$review_todo"
+            echo "orchestration_todo=$orchestration_todo"
+            echo "governance_todo=$governance_todo"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$review_status" -ne 0 ] || [ "$orchestration_status" -ne 0 ] || [ "$governance_status" -ne 0 ]; then
+            echo "One or more Review, orchestration or governance test groups failed."
+            exit 1
+          fi
       - name: PR Gate GitHub App webhook security and invalidation contracts
-        run: node --test quality/pr-gate-app/pr-gate-app.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/pr-gate-app/pr-gate-app.test.mjs
       # coverage-completeness uses the repository-pinned TypeScript compiler AST.
       # Install from the lockfile only after trusted-base classification; skip
       # lifecycle scripts because this is an untrusted PR checkout.
@@ -442,9 +746,9 @@ jobs:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node quality/ci/coverage-baseline-required.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/coverage-baseline-required.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
-        run: node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/lcov-comment-normalizer.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/production-deploy-safety.test.mjs quality/ci/chrome-scenario-inventory.test.mjs quality/ci/chrome-core-shard.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/lcov-comment-normalizer.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/foundation-suite-inventory.test.mjs quality/ci/foundation-medusa-cli-scope.test.mjs quality/ci/dashboard-browser-consumer-contract.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/production-deploy-safety.test.mjs quality/ci/chrome-scenario-inventory.test.mjs quality/ci/chrome-core-checkpoint.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
@@ -452,6 +756,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           IS_DRAFT: ${{ github.event.pull_request.draft }}
         shell: bash
         run: |
@@ -470,7 +775,7 @@ jobs:
           rm -f "$pair_path" "$snapshot_path" "$feedback_path"
           for attempt in 1 2 3; do
             : > "$error_path"
-            if ! node quality/automation/review-gate.mjs snapshot-pair "$PR_NUMBER" > "$pair_path" 2>"$error_path"; then
+            if ! node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/review-gate.mjs snapshot-pair "$PR_NUMBER" > "$pair_path" 2>"$error_path"; then
               if grep -Fq 'PR evidence changed during check' "$error_path"; then
                 echo "PR evidence changed during paired snapshot read; retrying the complete pair ($attempt/3)." >&2
                 continue
@@ -487,7 +792,8 @@ jobs:
           validateSnapshotPair(pair.snapshot, pair.inventory, Number(process.env.PR_NUMBER), {
             head: process.env.EXPECTED_HEAD,
             base: process.env.EXPECTED_BASE,
-            draft: process.env.IS_DRAFT === 'true'
+            draft: process.env.IS_DRAFT === 'true',
+            headRepositoryFullName: process.env.EXPECTED_HEAD_REPOSITORY
           })
           writeFileSync(process.argv[3], JSON.stringify(pair.snapshot) + '\n')
           writeFileSync(process.argv[4], JSON.stringify(pair.inventory) + '\n')
@@ -510,38 +816,36 @@ jobs:
           path: ${{ runner.temp }}/pr-review-preflight/
           if-no-files-found: error
           retention-days: 3
-      - name: Setup Bun
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        id: setup_bun
-        continue-on-error: true
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Upload quality contract diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          bun-version: '1.4.2'
-          no-cache: true
-      # Fallback is only for GitHub release download errors. Never skip tests.
-      - name: Fallback to official pinned Bun from npm
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' && steps.setup_bun.outcome == 'failure' }}
-        run: npm install -g --no-audit --no-fund bun@1.4.2
-      - name: Verify exact Bun runtime
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        run: test "$(bun --version)" = "1.4.2"
-      - name: Cache Bun package store
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          name: da-test-diagnostics-${{ github.run_id }}-quality-contracts
+          path: |
+            ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+            ${{ runner.temp }}/review-lifecycle-tests.log
+            ${{ runner.temp }}/pr-quality-orchestration-tests.log
+            ${{ runner.temp }}/governance-session-tests.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  static-app-build:
+    needs: static-plan
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
+    name: Foundation application builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: ~/.bun/install/cache
-          key: bun-cache-${{ runner.os }}-1.4.2-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            bun-cache-${{ runner.os }}-1.4.2-
-      - name: Install locked dependencies
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
-        id: install
-        run: bun install --frozen-lockfile
-      # Reuse the existing required Foundation job for the approved #159 build
-      # repair and #309 Next.js security patch branches only.
-      # Never skip or suppress TypeScript, ESLint or Next production failures.
+          persist-credentials: false
+      - name: Setup application build environment
+        uses: ./.github/actions/setup-foundation-test-runtime
       - name: Storefront #159 type, lint and production build diagnostics
-        if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') }}
         timeout-minutes: 8
         working-directory: apps/storefront
         shell: bash
@@ -622,88 +926,20 @@ jobs:
           }
           echo "PASS: ESLint rejects deliberately invalid TypeScript syntax"
           # #159: focused native-price DTO and invalid-value regressions, using existing Bun.
-          bun test src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-price
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-price
           test "$type_status" -eq 0 && test "$lint_status" -eq 0 && test "$build_status" -eq 0
           if [ "$GITHUB_HEAD_REF" = "fix/storefront-image-allowlist-175" ]; then
-            bun test next.config.image.test.ts
-            node scripts/verify-image-optimizer.mjs
-            node scripts/verify-image-dev.mjs
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test next.config.image.test.ts
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/verify-image-optimizer.mjs
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/verify-image-dev.mjs
           fi
-      - name: Admin DogruAdres unit coverage (first CI execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/admin
-        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
-      - name: Vendor DogruAdres unit coverage (first CI execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/vendor
-        run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
-      - name: Storefront full unit coverage (all DogruAdres suites)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: bun test next.config.headers.test.ts next.config.image.test.ts 'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' 'src/app/[locale]/(auth)/register/__tests__/registration-flow.unit.spec.tsx' 'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen.unit.spec.tsx' src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx src/lib/auth/safe-workspace-return.test.ts src/lib/data/__tests__/cache-tags.unit.spec.ts src/lib/data/__tests__/cart-address-utils.unit.spec.ts src/lib/helpers/__tests__/compare-addresses.unit.spec.ts src/lib/helpers/__tests__/hreflang.unit.spec.ts src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts src/lib/helpers/__tests__/tracking-url.unit.spec.ts src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-all
-      - name: Storefront lock-screen redirect unit contract (isolated React hooks)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: bun test 'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen-redirect.unit.spec.tsx' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-lock-redirect
-      - name: Storefront locale navigation unit contract (isolated module mocks)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: bun test 'src/app/[locale]/(auth)/login/__tests__/locale-navigation.unit.spec.tsx' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-navigation
-      - name: Storefront ForgotPasswordForm navigation unit contract (isolated module mocks)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: bun test 'src/components/molecules/ForgotPasswordForm/__tests__/forgot-password-form.unit.spec.tsx' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-forgot
-      - name: Storefront password-reset server action unit contract (isolated SDK mock)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: bun test 'src/lib/data/__tests__/customer-password-reset.unit.spec.ts' --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-reset-action
-      - name: Storefront LoginForm navigation unit test (node)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: apps/storefront
-        run: node --test src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
-      - name: Recovered orphan governance/e2e unit contracts (inventory guard)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        run: node --test quality/governance/review-freshness-audit.test.mjs quality/e2e/foundation-enroll-exit.unit.test.mjs quality/e2e/foundation-divergence.unit.test.mjs quality/e2e/foundation-generated-crud.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/mfa-admin-contract.test.mjs quality/e2e/person-mfa-ui-negative.unit.test.mjs quality/e2e/returns-empty-line-negative.unit.test.mjs
-      - name: Dashboard CSP unit contract (inventory guard direct execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        run: node --test packages/api/scripts/dashboard-csp.unit.test.mjs
-      - name: Native SMTP HTTPS privacy negative regressions
-        id: asvs_smtp_http
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: |
-          node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs
-          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-smtp
-      # This focused Bun run emits a separate security/authz LCOV report.
-      # The full Jest unit suite still runs later; both executions are intentional.
-      - name: Focused security and authorization unit tests
-        id: asvs_authz_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: bun test ../../quality/ci/permission-effective-coverage.bun.test.mjs src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/__tests__/appearance-preferences.unit.spec.ts src/modules/dogruadres-access/__tests__/account-lifecycle.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/modules/dogruadres-access/commerce/job/__tests__/job-permission.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/permission-groups-operations.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts src/scripts/__tests__/realapp-seed.guard.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-security
-      # Company launcher tests deliberately run in a separate Bun process.
-      # They mock the canonical Job Board permission module; keeping them isolated
-      # prevents that module mock from leaking into job-permission.unit.spec.ts.
-      - name: Isolated Company launcher unit coverage
-        id: bun_company_launcher_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: bun test src/modules/dogruadres-access/__tests__/company-launcher.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-company-launcher
-      - name: Production HTTP secret guard regressions
-        id: asvs_secrets_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: bun test src/infrastructure/config/__tests__/production-secrets.unit.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-secrets
-      - name: API TypeScript check
-        # Runtime/PostgreSQL/browser evidence is collected separately; this is unit-only.
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        # Keep every TypeScript diagnostic active. This project-wide Medusa
-        # typecheck exceeds Node's default V8 call stack (RangeError) on
-        # current B22 source; provide bounded stack headroom, not --skipCheck.
-        run: node --stack-size=4096 ../../node_modules/typescript/bin/tsc --noEmit --incremental false -p tsconfig.json
+      # Independent app test suites have isolated runtimes and LCOV targets.
+      # Execute them in parallel; each invocation uses the shared runner and
+      # receives its own diagnostic JSONL/JUnit file.
+      # Focused Storefront suites remain separate Bun processes to preserve
+      # their module-mock isolation while sharing one bounded test group.
       - name: Admin dashboard TypeScript and Vite build
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+
         working-directory: apps/admin
         run: |
           bun run build
@@ -711,7 +947,7 @@ jobs:
           grep -Fq '/dashboard/assets/' dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
       - name: Vendor dashboard TypeScript and Vite build
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+
         working-directory: apps/vendor
         run: |
           bun run build
@@ -719,7 +955,7 @@ jobs:
           grep -Fq '/assets/' dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
       - name: Preserve exact-SHA Admin and Vendor dashboard assets
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: foundation-dashboards-${{ github.sha }}
@@ -728,66 +964,144 @@ jobs:
             apps/vendor/dist/
           if-no-files-found: error
           retention-days: 1
-      - name: Closed public front door unit contract
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
-      # This one TEST_TYPE=unit full-glob run executes every suite matched by
-      # packages/api/jest.config.js. Earlier named subsets duplicated suites
-      # and generated overlapping LCOV reports; they are intentionally removed.
-      # Keep separate Bun/Node, PG16 and Chrome contracts as independent layers.
-      # Authorization and session-policy .unit.spec.ts files also run in this
-      # full Jest glob; do not execute or upload parallel Bun subsets again.
-      - name: Full API unit coverage - all DogruAdres suites
-        id: api_unit_all
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
+      - name: Upload optional Storefront price coverage
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-foundation-coverage-${{ github.sha }}-app-build
+          path: coverage/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload application build diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-application-build
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+
+  static-test-suites:
+    needs: static-plan
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
+    name: Foundation tests — ${{ matrix.suite_name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 9
+      matrix:
+        include:
+          - suite: admin
+            suite_name: "Admin organization management and localization"
+          - suite: vendor
+            suite_name: "Vendor returns, vehicles and localization"
+          - suite: storefront
+            suite_name: "Storefront registration, checkout and order flows"
+          - suite: storefront-focused
+            suite_name: "Storefront authentication, navigation and account recovery"
+          - suite: api-unit-1
+            suite_name: "API domain unit tests — partition 1 of 2"
+          - suite: api-unit-2
+            suite_name: "API domain unit tests — partition 2 of 2"
+          - suite: api-security
+            suite_name: "API authorization, privacy and production-secret tests"
+          - suite: api-regressions
+            suite_name: "API regressions, governance and cross-module E2E contracts"
+          - suite: api-typecheck
+            suite_name: "API TypeScript type validation"
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Foundation test runtime
+        uses: ./.github/actions/setup-foundation-test-runtime
+      - name: Validate Foundation test runner syntax
+        run: bash -n quality/ci/run-foundation-static-suites.sh
+      - name: Run ${{ matrix.suite_name }}
         env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-all --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts'
-      - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14, #761 P-14/P-15 + GAP-03 guards)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: .
-        run: node --test quality/e2e/foundation-measured-observation.unit.test.mjs quality/e2e/foundation-ambiguous-mfa.unit.test.mjs quality/e2e/foundation-gap-packet.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/foundation-backup-guards.unit.test.mjs
-      - name: Buyer OrderGroup source isolation regression (#377)
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: .
-        run: node --test quality/e2e/commerce-same-person-two-org-order.unit.test.mjs
-      - name: Native HTTP test syntax only
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: node --check integration-tests/http/dogruadres-foundation.native.test.mjs
-      - name: CI timing, CDP lifecycle, diagnostics, and acceptance gate contracts
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        working-directory: packages/api
-        run: |
-          bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts integration-tests/helpers/__tests__/wait-regression.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
-          node --test ../../quality/ci/acceptance-gate.test.mjs
-      - name: Coverage inventory guard - no orphan DogruAdres unit suites
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
-        run: node --test quality/ci/coverage-inventory.test.mjs
-      # DogruAdres coverage: Jest reports (api, full src denominator) plus Bun
-      # reports (api + admin/vendor/storefront executed files) are normalized
-      # to repo-root-relative SF paths and uploaded in one Codecov call.
-      # Node --test (.mjs) suites have no lcov reporter in Node 24 (raw V8
-      # coverage only) and are intentionally not uploaded here; zero-coverage
-      # frontend integration/browser suites likewise stay out of this upload.
-      # fail_ci_if_error stays true so a missing/invalid CODECOV_TOKEN or a
-      # rejected upload is visible in this job's log instead of a silent pass.
-      # Every report a normal (non-docs-only) run produces is required here:
-      # a missing one fails the job instead of silently uploading a partial
-      # numerator. The single exception is bun-storefront-price, produced
-      # only by the branch-gated Storefront diagnostics step; the same
-      # get-product-price suite also runs unconditionally in
-      # bun-storefront-all, so that report is optional but included when present.
+          FOUNDATION_SUITE: ${{ matrix.suite }}
+        shell: bash
+        run: bash quality/ci/run-foundation-static-suites.sh
+      - name: Upload exact-SHA coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-foundation-coverage-${{ github.sha }}-${{ matrix.suite }}
+          path: |
+            coverage/
+            packages/api/coverage/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload Foundation test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ matrix.suite }}
+          path: |
+            ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+            ${{ runner.temp }}/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  static-coverage:
+    # The diagnostics Bun LCOV inputs are emitted by static-quality-contracts.
+    # Wait for that producer before downloading the wildcard artifact set.
+    needs: [static-plan, static-quality-contracts, static-app-build, static-test-suites]
+    if: ${{ always() && !cancelled() && needs['static-plan'].result == 'success' && needs['static-quality-contracts'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-app-build'].result == 'success' && needs['static-test-suites'].result == 'success' }}
+    name: Foundation exact-SHA coverage aggregation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout exact PR merge ref with full diff history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Setup pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Install locked dependencies for coverage AST contracts
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Download exact-SHA Foundation coverage reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: da-foundation-coverage-${{ github.sha }}-*
+          path: .
+          merge-multiple: true
       - name: Collect DogruAdres coverage reports for Codecov
         id: coverage_reports
-        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() }}
         shell: bash
         run: |
           set -euo pipefail
           files=""
           count=0
+          # download-artifact merges each producer's artifact-relative root into
+          # the workspace. The focused Bun artifacts therefore arrive as
+          # bun-*/lcov.info, not coverage/bun-*/lcov.info. Rehydrate the canonical
+          # coverage/ paths before the strict completeness checks below.
+          for name in bun-diagnostics-adapter bun-scenario-transform; do
+            expected="coverage/$name/lcov.info"
+            downloaded="$name/lcov.info"
+            if [ ! -s "$expected" ] && [ -s "$downloaded" ]; then
+              mkdir -p "coverage/$name"
+              cp -- "$downloaded" "$expected"
+            fi
+          done
           add_report() {
             report="$1"; required="$2"; shift 2
             if [ ! -s "$report" ]; then
@@ -805,13 +1119,29 @@ jobs:
           API_ABS='s|^SF:.*/packages/api/|SF:packages/api/|'
           API_SRC='s|^SF:src/|SF:packages/api/src/|'
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
-          # The complete Jest TEST_TYPE=unit glob is the sole API unit LCOV source.
-          add_report "packages/api/coverage/unit-all/lcov.info" required "$API_ABS" "$API_SRC"
+          # Both API unit-test partitions are required to represent the full TEST_TYPE=unit glob.
+          # Keep their LCOV files separate; downstream completeness and Codecov
+          # combine their line evidence across every required report.
+          for partition in 1 2; do
+            add_report "packages/api/coverage/unit-partition-${partition}/lcov.info" required "$API_ABS" "$API_SRC"
+          done
           # Focused ASVS/authz unit contracts produce their own LCOV; include it
           # in the single combined upload so changed service wiring reached by those
           # tests is not falsely reported as uncovered.
           for name in bun-api-smtp bun-api-secrets bun-api-helpers bun-api-security bun-api-company-launcher; do
             add_report "coverage/$name/lcov.info" required "$API_ABS" "$API_SRC" "$API_INTEG"
+          done
+          # These focused contracts directly exercise the changed shared test
+          # infrastructure; include their LCOV so Codecov sees those executions.
+          for name in bun-diagnostics-adapter bun-scenario-transform; do
+            add_report "coverage/$name/lcov.info" required 's|^SF:.*/quality/testing/|SF:quality/testing/|'
+          done
+          # Fail closed if a required helper is absent from both focused reports.
+          for source in quality/testing/scenario-context-transform.cjs quality/testing/bun-plugin-loader.mjs quality/testing/bun-test.mjs; do
+            if ! grep -h -q "^SF:$source$" coverage/bun-diagnostics-adapter/lcov.info coverage/bun-scenario-transform/lcov.info; then
+              echo "ERROR: focused test coverage did not include $source"
+              exit 1
+            fi
           done
           add_report "coverage/bun-storefront-price/lcov.info" optional 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
           for name in bun-storefront-all bun-storefront-navigation bun-storefront-forgot bun-storefront-reset-action bun-storefront-lock-redirect; do
@@ -841,25 +1171,25 @@ jobs:
       # The complete API unit-all report remains uploaded unchanged, and the
       # coverage-completeness guard still evaluates every changed source.
       - name: Normalize focused LCOV source ownership
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() }}
         run: |
-          node --test quality/ci/normalize-focused-lcov.test.mjs
-          node quality/ci/normalize-focused-lcov.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/normalize-focused-lcov.test.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/normalize-focused-lcov.mjs
       # Strip only comment/blank-only LCOV counters after focused-source ownership
       # has been verified. AST coverage completeness still checks executable code.
       - name: Normalize comment-only LCOV rows for Codecov
         id: coverage_normalize
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() && steps.coverage_reports.outputs.count != '0' }}
         shell: bash
         run: |
           set -euo pipefail
-          node quality/ci/lcov-comment-normalizer.mjs \
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/lcov-comment-normalizer.mjs \
             --reports "${{ steps.coverage_reports.outputs.files }}" \
             --output-dir "$RUNNER_TEMP/dogruadres-lcov-normalized"
       # Short-lived diagnostic copy of the exact normalized LCOV payload.
       # This is non-gating and contains coverage paths/counts, not source code.
       - name: Preserve normalized LCOV diagnostics (5 days)
-        if: ${{ always() && github.event_name == 'pull_request' && steps.coverage_normalize.outcome == 'success' && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ always() && steps.coverage_normalize.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -873,51 +1203,104 @@ jobs:
       # executable lines fail this job, preventing a silent partial upload.
       # Runs on pull_request events where base/head SHAs are available.
       - name: Verify coverage completeness for changed production files
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0'  && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0' }}
         shell: bash
         run: |
           # Fetch base and head SHAs so git diff can resolve merge-base in CI.
           git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
-          node quality/ci/coverage-completeness.mjs \
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/coverage-completeness.mjs \
             --base-sha ${{ github.event.pull_request.base.sha }} \
             --head-sha ${{ github.event.pull_request.head.sha }} \
             --lcov-reports ${{ steps.coverage_reports.outputs.files }}
       - name: Upload coverage reports to Codecov
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0'  && steps.docs_classify.outputs.application_tests == 'true' }}
+        if: ${{ success() && steps.coverage_reports.outputs.count != '0' && steps.coverage_normalize.outcome == 'success' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ steps.coverage_normalize.outputs.files }}
+          # Upload only the normalized reports; do not discover stale/raw workspace LCOV files.
+          disable_search: true
           flags: dogruadres
           name: dogruadres-full
-          fail_ci_if_error: true
+          # Codecov is optional; native tests above remain authoritative.
+          fail_ci_if_error: false
           version: v11.3.2
+      - name: Upload machine-readable coverage diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-foundation-coverage-diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
 
-      # Reuse executed suites. The summary identifies evidence candidates, NOT full ASVS compliance.
-      # An unsuccessful/skipped step remains visible; this step never overrides a failed job.
-      - name: Publish ASVS 5.0 existing-test evidence index (no extra scans)
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
+  static:
+    needs: [static-plan, static-quality-contracts, static-app-build, static-test-suites, static-coverage]
+    if: ${{ always() && !cancelled() && github.event_name != 'workflow_dispatch' }}
+    name: Foundation static checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      docs_only: ${{ needs['static-plan'].outputs.docs_only }}
+      application_tests: ${{ needs['static-plan'].outputs.application_tests }}
+      classification: ${{ needs['static-plan'].outputs.classification }}
+      plan_mode: ${{ needs['static-plan'].outputs.plan_mode }}
+      decision_foundation_static: ${{ needs['static-plan'].outputs.decision_foundation_static }}
+      decision_api_build: ${{ needs['static-plan'].outputs.decision_api_build }}
+      decision_codeql_js_ts: ${{ needs['static-plan'].outputs.decision_codeql_js_ts }}
+      decision_r1_windows: ${{ needs['static-plan'].outputs.decision_r1_windows }}
+      decision_mfa_postgres: ${{ needs['static-plan'].outputs.decision_mfa_postgres }}
+      decision_b22_browser: ${{ needs['static-plan'].outputs.decision_b22_browser }}
+    steps:
+      - name: Require all applicable Foundation test suites and coverage reports
         env:
-          ASVS_SMTP_HTTP: ${{ steps.asvs_smtp_http.outcome }}
-          ASVS_AUTHZ_UNIT: ${{ steps.api_unit_all.outcome }}
-          ASVS_SECRETS_UNIT: ${{ steps.asvs_secrets_unit.outcome }}
-          ASVS_SESSION_UNIT: ${{ steps.api_unit_all.outcome }}
-          ASVS_TOKEN_PRIVACY_UNIT: ${{ steps.api_unit_all.outcome }}
+          PLAN_RESULT: ${{ needs['static-plan'].result }}
+          QUALITY_RESULT: ${{ needs['static-quality-contracts'].result }}
+          APP_BUILD_RESULT: ${{ needs['static-app-build'].result }}
+          TEST_SUITES_RESULT: ${{ needs['static-test-suites'].result }}
+          COVERAGE_RESULT: ${{ needs['static-coverage'].result }}
+          DOCS_ONLY: ${{ needs['static-plan'].outputs.docs_only }}
+          APPLICATION_TESTS: ${{ needs['static-plan'].outputs.application_tests }}
+        shell: bash
         run: |
+          set -euo pipefail
           {
-            echo '### OWASP ASVS 5.0 — existing test evidence (partial, not compliance)'
-            echo '| Related ASVS area | Existing test step | Actual step outcome | Evidence limit |'
+            echo '### Foundation static check fan-out'
+            echo ''
+            echo '| Lane | Result |'
+            echo '|---|---|'
+            echo "| Plan and repository-wide diagnostic audit | ${PLAN_RESULT} |"
+            echo "| Review, learning and governance contracts | ${QUALITY_RESULT} |"
+            echo "| Application builds | ${APP_BUILD_RESULT} |"
+            echo "| Independent test suites (9) | ${TEST_SUITES_RESULT} |"
+            echo "| Exact-SHA coverage aggregation | ${COVERAGE_RESULT} |"
+            echo ''
+            echo "docs_only=${DOCS_ONLY}; application_tests=${APPLICATION_TESTS}"
+            echo ''
+            echo '### OWASP ASVS 5.0 — existing-test evidence (partial, not compliance)'
+            echo '| Related area | Existing test group | Aggregate result | Evidence limit |'
             echo '|---|---|---|---|'
-            echo "| V8.2 / V8.3 | Full API unit glob (includes authorization contracts) | ${ASVS_AUTHZ_UNIT} | Aggregate unit outcome; not full tenant HTTP proof |"
-            echo "| V7 | Full API unit glob (includes session policy/DTO contracts) | ${ASVS_SESSION_UNIT} | Aggregate unit outcome; not full session termination E2E |"
-            echo "| V13 | Production HTTP secret guard regressions | ${ASVS_SECRETS_UNIT} | Rejects weak secrets; does not establish secrets vault controls |"
-            echo "| V14 / V16 | Native SMTP HTTPS privacy negative regressions | ${ASVS_SMTP_HTTP} | Synthetic HTTP negative tests; not production egress verification |"
-            echo "| V14 | Full API unit glob (includes token privacy and SMTP suites) | ${ASVS_TOKEN_PRIVACY_UNIT} | Aggregate unit step; tests are not a standalone security verification |"
-            echo ''
-            echo 'Other pre-existing checks: CodeQL JS/TS (separate ready PR job), isolated PostgreSQL 16/Chrome (separate ready PR job), Governance Chromium (separate ready workflow). Inspect their actual runs; this summary does not infer their outcomes.'
-            echo ''
-            echo 'Step success is evidence that the named tests ran, **not** PASS for every ASVS requirement in that area. Uncovered, partial, and NOT TESTED requirements remain for risk-based manual review under AGENTS.md and the ASVS auditor skill.'
+            echo "| V8.2 / V8.3 | Complete API Jest unit suite (two partitions) | ${TEST_SUITES_RESULT} | Overall matrix result; inspect both API unit-test logs for exact cases. |"
+            echo "| V7 / V14 | API session, token and privacy contracts | ${TEST_SUITES_RESULT} | Overall matrix result; not full session-termination or production-egress proof. |"
+            echo "| V13 | Production HTTP secret-guard regressions | ${TEST_SUITES_RESULT} | Included in API authorization and production-secret tests; no vault-control claim. |"
+            echo "| V14 / V16 | SMTP HTTPS privacy negative regressions | ${TEST_SUITES_RESULT} | Included in API SMTP privacy tests; synthetic tests only. |"
           } >> "$GITHUB_STEP_SUMMARY"
+          test "$PLAN_RESULT" = "success"
+          test "$QUALITY_RESULT" = "success"
+          if [ "$DOCS_ONLY" != "true" ] && [ "$APPLICATION_TESTS" = "true" ]; then
+            test "$APP_BUILD_RESULT" = "success"
+            test "$TEST_SUITES_RESULT" = "success"
+            test "$COVERAGE_RESULT" = "success"
+          else
+            for result in "$APP_BUILD_RESULT" "$TEST_SUITES_RESULT" "$COVERAGE_RESULT"; do
+              case "$result" in
+                success|skipped) ;;
+                *) echo "Unexpected non-applicable Foundation lane result: $result"; exit 1 ;;
+              esac
+            done
+          fi
 
   build:
     # Required checks must execute even for drafts; a skipped required check can count as success.
@@ -1014,7 +1397,7 @@ jobs:
         run: node ../../node_modules/typescript/bin/tsc --noEmit --incremental false -p tsconfig.json
       - name: Verify production deployment build-before-migration contract
         if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
-        run: node --test quality/ci/deploy-pre-migration-build.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/deploy-pre-migration-build.test.mjs
       - name: Production Medusa CLI rejects scaffold JWT and cookie secrets (no database)
         if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: packages/api
@@ -1086,7 +1469,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=api_build --proof-out="$RUNNER_TEMP/ci-proof-api_build.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/ci-impact-plan.mjs --emit-proof=api_build --proof-out="$RUNNER_TEMP/ci-proof-api_build.json"
       - name: Upload CI proof artifact (api_build)
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1096,6 +1479,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   mfa-postgres16:
     # Preserve isolated workflow_dispatch even though static intentionally skips on dispatch.
     needs: static
@@ -1108,7 +1499,7 @@ jobs:
       actions: read
     services:
       postgres:
-        image: postgres:16.15
+        image: postgres:16.16
         env:
           POSTGRES_USER: mfa_test
           POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
@@ -1160,60 +1551,60 @@ jobs:
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
         run: |
-          bun integration-tests/postgres/mfa-persistence.pg16.test.ts
-          bun integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts
-          bun integration-tests/postgres/foundation-membership-transaction.pg16.test.ts
-          bun integration-tests/postgres/vehicle-policy-a-compensation.pg16.test.ts
-          bun integration-tests/postgres/quote-lifecycle.pg16.test.ts
-          bun integration-tests/postgres/rehber-service.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/mfa-persistence.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-membership-transaction.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/vehicle-policy-a-compensation.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/quote-lifecycle.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/rehber-service.pg16.test.ts
           # Focused B22 delivery-clock PG16 acceptance is independent of the
           # later, still-MANDATORY ClamAV/Chrome gates. An upstream APT mirror
           # outage must not erase the evidence for this isolated user risk.
-          bun integration-tests/postgres/platform-closing-email.pg16.test.ts
-          bun integration-tests/postgres/vehicle-lifecycle.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/platform-closing-email.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/vehicle-lifecycle.pg16.test.ts
           # KM-22 (#780): permission-group semantics on real PG16 (real
           # migration DDL + real service SQL; only the session proof seam
           # is stubbed — see the test header for the exact boundary).
-          bun integration-tests/postgres/permission-groups.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/permission-groups.pg16.test.ts
           # KM-17/KM-16 (#780 D7): staff-grant lifecycle + Person directory
           # on real PG16 (real staff() proof chain; bootstrap grant seeded
           # by SQL as external authority by design).
-          bun integration-tests/postgres/staff-grants.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/staff-grants.pg16.test.ts
           # DA-JOB: production migrations + transactional service, canonical
           # Organization approval, and durable audit-outbox acceptance on an
           # isolated child database of this PostgreSQL 16 service.
-          bun integration-tests/postgres/job-board.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/job-board.pg16.test.ts
           # DR-01 (#780): protected-Owner removal 10+20 process on real PG16
           # (initiate/object/execute/review with sole-owner guard).
-          bun integration-tests/postgres/owner-removals.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/owner-removals.pg16.test.ts
           # DR-04 (#780): account suspension/reactivation + deletion
           # assessment/anonymization on real PG16.
-          bun integration-tests/postgres/account-lifecycle.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/account-lifecycle.pg16.test.ts
           # DR-05 (#780): two-step email change on real PG16 (hash-only
           # pending token, collision fail-closed, apply consumes).
-          bun integration-tests/postgres/email-change-km22.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/email-change-km22.pg16.test.ts
           # DR-03 (#780): exceptional recovery two-proof flow on real PG16
           # (session proof + verified secondary binding + staff review).
-          bun integration-tests/postgres/exceptional-recovery-km22.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/exceptional-recovery-km22.pg16.test.ts
           # Personal appearance preferences (#780): canonical appearance preferences on real PG16
           # (server-authoritative; cookie is pre-login helper only).
-          bun integration-tests/postgres/appearance-preferences.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/appearance-preferences.pg16.test.ts
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
-          bun integration-tests/postgres/hr-employees.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/hr-employees.pg16.test.ts
           # REM-06 HR receipt SQL acceptance is introduced with the feature
           # test file. Run it on that exact PR ref; the source matrix requires
           # both the file and this real run command for the SQL source.
           if [ -f integration-tests/postgres/hr-notifications.pg16.test.ts ]; then
-            bun integration-tests/postgres/hr-notifications.pg16.test.ts
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/hr-notifications.pg16.test.ts
           fi
           # HR module (#778 successor): employment periods, compensation,
           # leave ledger and org isolation on real PG16 with DB exclusion
           # constraints (see test header for the doubled CRUD seam boundary).
-          bun integration-tests/postgres/hr-module.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/hr-module.pg16.test.ts
           # #779 G03: Organization official company profile (Owner gate,
           # audit+outbox atomicity, missing-field reporting) on real PG16.
-          bun integration-tests/postgres/organization-profile.pg16.test.ts
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/organization-profile.pg16.test.ts
       # KM-09 is a critical identity boundary: classifier-selected native PG16 proof is required on Draft as well as ready PRs.
       - name: KM-09 native personal registration and email ownership — HTTP/SMTP/Chrome/PG16
         if: github.event_name == 'pull_request'
@@ -1225,7 +1616,7 @@ jobs:
           PG_MFA_TEST_SCOPE: registration
         run: |
           set -o pipefail
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/km09-registration.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts --scope=registration | tee "$RUNNER_TEMP/km09-registration.log"
       # #761/GAP-FND-687-06: 12-state MFA real acceptance (Chrome/HTTPS/PG16).
       # Task-owned step on the ready-PR path only: the driver requires a real
       # pull_request event, the exact head branch and PR number from the
@@ -1251,7 +1642,7 @@ jobs:
           DA_EMRE370_PR: ${{ github.event.pull_request.number }}
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
-        run: bun integration-tests/postgres/mfa-12-state-native.accept.ts
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/mfa-12-state-native.accept.ts
       # #761 P-14/P-15 + GAP-03/GAP-04: executed operational proofs on the
       # same disposable PG16 service (ready-PR path). Synthetic-probe
       # backup/restore smoke (3-row table, NOT a full Foundation restore)
@@ -1268,11 +1659,11 @@ jobs:
           if ! command -v pg_dump >/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y postgresql-client-16
           fi
-          node scripts/foundation-pg-backup-restore-proof.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node scripts/foundation-pg-backup-restore-proof.mjs
       - name: SMTP send proof — loopback capture only (#761 P-15/GAP-04, external delivery NOT TESTED)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
         working-directory: packages/api
-        run: bun scripts/foundation-smtp-send-proof.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun scripts/foundation-smtp-send-proof.mjs
       - name: Foundation native Medusa module / ORM transaction on disposable PG16
         if: github.event_name != 'workflow_dispatch'
         working-directory: packages/api
@@ -1284,7 +1675,8 @@ jobs:
           DB_USERNAME: mfa_test
           DB_PASSWORD: ci-disposable-only-not-a-real-secret
           TEST_TYPE: integration:modules
-        run: bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/foundation-native.integration.spec.ts
+          NODE_OPTIONS: --experimental-vm-modules
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/foundation-native.integration.spec.ts --forceExit
       - name: DA-CAT PostgreSQL 16 migrations, advisory locks, and partial indexes
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
         working-directory: packages/api
@@ -1293,7 +1685,7 @@ jobs:
           CI: 'true'
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
-        run: bun integration-tests/postgres/da-cat-migrations.pg16.test.ts
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/da-cat-migrations.pg16.test.ts
       - name: B02-only native HTTP and SQL negatives
         if: github.event_name == 'workflow_dispatch' && inputs.scope == 'b02'
         working-directory: packages/api
@@ -1305,7 +1697,7 @@ jobs:
           PG_MFA_TEST_SCOPE: b02
         run: |
           set -o pipefail
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b02-evidence.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b02-evidence.log"
       - name: Preserve sanitized B02 execution evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b02'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1324,7 +1716,7 @@ jobs:
           PG_MFA_TEST_SCOPE: b04
         run: |
           set -o pipefail
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b04-evidence.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b04-evidence.log"
       - name: Preserve sanitized B04 execution evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b04'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1338,7 +1730,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=mfa_postgres --proof-out="$RUNNER_TEMP/ci-proof-mfa_postgres.json"
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/ci-impact-plan.mjs --emit-proof=mfa_postgres --proof-out="$RUNNER_TEMP/ci-proof-mfa_postgres.json"
       - name: Upload CI proof artifact (mfa_postgres)
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1348,6 +1740,14 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   b22-browser-core:
     # Dedicated parallel job for real Chrome, WCAG axe-core, ClamAV and UI acceptance.
     needs: static
@@ -1500,17 +1900,17 @@ jobs:
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
           B22_UI_DISPATCH_SCOPE: b22-ui
-          CHROME_CORE_SHARD: ${{ inputs.chrome_core_shard || 'all' }}
+          CHROME_CORE_CHECKPOINT: ${{ inputs.chrome_core_checkpoint || 'all' }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-core-provenance"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-core-provenance/b22-core.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-core-provenance/b22-core.log"
       - name: Record B22 core producer provenance
         if: github.event_name != 'workflow_dispatch'
         run: |
           GIT_HEAD_SHA="$(git rev-parse HEAD)"
           export GIT_HEAD_SHA
-          node quality/ci/produce-provenance.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/produce-provenance.mjs
         env:
           PRODUCER_JOB_ID: b22-browser-core
           PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-core-provenance
@@ -1541,7 +1941,7 @@ jobs:
         run: |
           set -o pipefail
           echo "B04-UI source HEAD=$(git rev-parse HEAD) event=$GITHUB_EVENT_NAME scope=$B04_UI_DISPATCH_SCOPE"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b04-ui-evidence.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b04-ui-evidence.log"
       - name: Preserve sanitized B04-UI execution evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b04-ui'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1562,7 +1962,7 @@ jobs:
         run: |
           set -o pipefail
           echo "B05-UI source HEAD=$(git rev-parse HEAD) event=$GITHUB_EVENT_NAME scope=$B05_UI_DISPATCH_SCOPE"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b05-ui-evidence.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b05-ui-evidence.log"
       - name: Preserve sanitized B05-UI execution evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b05-ui'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1592,7 +1992,7 @@ jobs:
         run: |
           set -o pipefail
           echo "B06-UI source HEAD=$(git rev-parse HEAD) event=$GITHUB_EVENT_NAME scope=$B06_UI_DISPATCH_SCOPE"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b06-ui-evidence.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b06-ui-evidence.log"
       - name: Preserve sanitized B06-only acceptance evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b06-ui'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1624,7 +2024,7 @@ jobs:
         run: |
           set -o pipefail
           echo "B07-UI source HEAD=$(git rev-parse HEAD) event=$GITHUB_EVENT_NAME scope=$B07_UI_DISPATCH_SCOPE"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b07-ui-evidence.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b07-ui-evidence.log"
       - name: Preserve sanitized B07-only acceptance evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b07-ui'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1656,7 +2056,7 @@ jobs:
         run: |
           set -o pipefail
           echo "B08-UI source HEAD=$(git rev-parse HEAD) event=$GITHUB_EVENT_NAME scope=$B08_UI_DISPATCH_SCOPE"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b08-ui-evidence.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b08-ui-evidence.log"
       - name: Preserve sanitized B08-only acceptance evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b08-ui'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1685,8 +2085,16 @@ jobs:
           command -v certutil
           command -v google-chrome
           set -o pipefail
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b19-ui-evidence.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b19-ui-evidence.log"
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   b22-audit-recovery:
     # Independent real PG16 + native Medusa recovery job; no Chrome/ClamAV/Redis.
     needs: static
@@ -1752,13 +2160,13 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-audit-recovery-provenance"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-audit-recovery-provenance/b22-audit-recovery.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-audit-recovery-provenance/b22-audit-recovery.log"
       - name: Record isolated B22 audit producer provenance
         if: github.event_name != 'workflow_dispatch'
         run: |
           GIT_HEAD_SHA="$(git rev-parse HEAD)"
           export GIT_HEAD_SHA
-          node quality/ci/produce-provenance.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/produce-provenance.mjs
         env:
           PRODUCER_JOB_ID: b22-audit-recovery
           PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-audit-recovery-provenance
@@ -1776,10 +2184,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   b22-browser-admin-vehicle-verify:
     # Parallel Chrome/PG16 job for Vehicle WCAG, Admin SMTP, and full verification.
     needs: static
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') }}
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && needs.static.result == 'success' && (needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') }}
     name: B22 Chrome — Vehicle, Admin SMTP & Verification
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -1854,7 +2270,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
-          bun integration-tests/postgres/vehicle-browser-axe.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/vehicle-axe.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/vehicle-browser-axe.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/vehicle-axe.log"
       - name: Download exact-SHA Admin and Vendor dashboard assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1887,7 +2303,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/admin-smtp.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/admin-smtp.log"
       - name: Report Admin SMTP browser evidence not executed
         if: ${{ always() && steps.admin_smtp_browser.outcome == 'skipped' }}
         run: echo 'Admin SMTP browser evidence NOT EXECUTED (producer skipped)' >> "$GITHUB_STEP_SUMMARY"
@@ -1910,7 +2326,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/verification.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/verification.log"
       - name: B19 real Chrome HTTPS and PostgreSQL 16 notification acceptance
         working-directory: packages/api
         timeout-minutes: 8
@@ -1923,12 +2339,12 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/b19-notifications.log"
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/b19-notifications.log"
       - name: Record Admin SMTP, Vehicle & Verification producer provenance
         run: |
           GIT_HEAD_SHA="$(git rev-parse HEAD)"
           export GIT_HEAD_SHA
-          node quality/ci/produce-provenance.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/produce-provenance.mjs
         env:
           PRODUCER_JOB_ID: b22-browser-admin-vehicle-verify
           PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-admin-vehicle-provenance
@@ -1945,6 +2361,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   b22-browser-acceptance:
     # Ruleset-required central fail-closed acceptance gate across all Foundation jobs and artifacts.
     needs:
@@ -2032,13 +2456,20 @@ jobs:
           ACTUAL_SHA="$(git rev-parse HEAD)"
           ACCEPTANCE_GATE_INPUT="$(node -e 'const d = JSON.parse(process.env.GATE_BASE_JSON); d.actualHeadSha = process.argv[1]; console.log(JSON.stringify(d))' "$ACTUAL_SHA")"
           export ACCEPTANCE_GATE_INPUT
-          node --test quality/ci/acceptance-gate.test.mjs
-          node quality/ci/acceptance-gate.mjs
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs
       # No b22_browser proof emission: the required context names this
       # aggregate job, whose draft-mode success cannot prove either actual
       # browser producer ran. B22 REUSED stays disabled until composite
       # producer evidence exists; relevant B22 always runs for real.
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   closure-20x-vehicle:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
     name: Closure 20x — Vehicle Browser & F23 Readiness
@@ -2065,7 +2496,7 @@ jobs:
           PASS=0
           for i in $(seq 1 20); do
             START_MS=$(date +%s%3N)
-            if bun integration-tests/postgres/vehicle-browser-axe.test.ts; then
+            if node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/vehicle-browser-axe.test.ts; then
               END_MS=$(date +%s%3N)
               echo "TRIAL $i/20 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=vehicle-browser-axe cleanup=ok"
               PASS=$((PASS+1))
@@ -2077,6 +2508,14 @@ jobs:
           done
           echo "VEHICLE_20X_PASS=$PASS/20"
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   closure-20x-b06:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
     name: Closure 20x — B06 Setup, Native Challenge & Org Selection (Batch ${{ matrix.batch }}/5)
@@ -2134,7 +2573,7 @@ jobs:
           for i in $(seq 1 4); do
             rm -rf "$B06_EVIDENCE_DIR" && mkdir -p "$B06_EVIDENCE_DIR"
             START_MS=$(date +%s%3N)
-            if bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
+            if node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
               END_MS=$(date +%s%3N)
               echo "B06_BATCH_${{ matrix.batch }}_TRIAL $i/4 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b06-ui cleanup=ok"
               PASS=$((PASS+1))
@@ -2146,6 +2585,14 @@ jobs:
           done
           echo "B06_BATCH_${{ matrix.batch }}_PASS=$PASS/4"
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   closure-20x-b19:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
     name: Closure 20x — B19 Notification Reload & Read Persistence (Batch ${{ matrix.batch }}/5)
@@ -2201,7 +2648,7 @@ jobs:
           PASS=0
           for i in $(seq 1 4); do
             START_MS=$(date +%s%3N)
-            if bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
+            if node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
               END_MS=$(date +%s%3N)
               echo "B19_BATCH_${{ matrix.batch }}_TRIAL $i/4 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b19-ui cleanup=ok"
               PASS=$((PASS+1))
@@ -2213,6 +2660,14 @@ jobs:
           done
           echo "B19_BATCH_${{ matrix.batch }}_PASS=$PASS/4"
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   closure-20x-b22:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
     name: Closure 20x — B22 Core (Batch ${{ matrix.batch }}/10)
@@ -2276,7 +2731,7 @@ jobs:
           PASS=0
           for i in $(seq 1 2); do
             START_MS=$(date +%s%3N)
-            if bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
+            if node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
               END_MS=$(date +%s%3N)
               echo "BATCH_${{ matrix.batch }}_TRIAL $i/2 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b22-ui cleanup=ok"
               PASS=$((PASS+1))
@@ -2287,4 +2742,113 @@ jobs:
             fi
           done
           echo "B22_BATCH_${{ matrix.batch }}_PASS=$PASS/2"
+
+
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+
+
+  b14-audit-timeline-pg16:
+    needs: static
+    # This integration suite was previously inventoried but never selected by
+    # the API Jest TEST_TYPE globs. Run it against a dedicated disposable DB.
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && needs.static.outputs.docs_only != 'true' }}
+    name: B14 Audit Timeline — isolated PostgreSQL 16
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: b14_user
+          POSTGRES_PASSWORD: ci-b14-disposable-only-not-a-secret
+          POSTGRES_DB: b14_test_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U b14_user -d b14_test_db"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Prepare isolated B14 runtime secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          DB_URL='postgres://b14_user:ci-b14-disposable-only-not-a-secret@127.0.0.1:5432/b14_test_db'
+          echo "::add-mask::$DB_URL"
+          {
+            echo "DATABASE_URL=$DB_URL"
+            echo "B14_DATABASE_URL=$DB_URL"
+            echo "NODE_ENV=test"
+            echo "CI=true"
+            echo "MERCUR_DISABLE_TELEMETRY=true"
+            echo "MERCUR_TELEMETRY_FORCE_ENABLED=false"
+            echo "DOGRUADRES_IDENTITY_ENABLED=false"
+            echo "MEDUSA_WORKER_MODE=shared"
+            echo "STORE_CORS=http://127.0.0.1:19040"
+            echo "ADMIN_CORS=http://127.0.0.1:19040"
+            echo "VENDOR_CORS=http://127.0.0.1:19040"
+            echo "AUTH_CORS=http://127.0.0.1:19040"
+            echo "FILE_BACKEND_URL=http://127.0.0.1:19040/static"
+            echo "STOREFRONT_URL=https://store.example.invalid"
+          } >> "$GITHUB_ENV"
+          for name in JWT_SECRET COOKIE_SECRET DOGRUADRES_INVITATION_SECRET DOGRUADRES_MFA_ENCRYPTION_KEY; do
+            value="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('base64url'))")"
+            echo "::add-mask::$value"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
+          done
+          cursor_key="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
+          echo "::add-mask::$cursor_key"
+          printf 'DOGRUADRES_AUDIT_CURSOR_KEY=%s\n' "$cursor_key" >> "$GITHUB_ENV"
+      - name: Migrate the task-owned disposable PostgreSQL 16 database
+        working-directory: packages/api
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          MIGRATION_LOG="$RUNNER_TEMP/b14-medusa-migrate.log"
+          if ! timeout 600s bunx medusa db:migrate --skip-links --skip-search --skip-scripts --all-or-nothing 2>&1 | tee "$MIGRATION_LOG"; then
+            echo "::error::B14 disposable PostgreSQL 16 migration failed."
+            exit 1
+          fi
+          echo "PASS: B14 migration completed on the disposable b14_test_db as b14_user."
+      - name: Run B14 audit timeline Jest integration suite with diagnostics
+        working-directory: packages/api
+        timeout-minutes: 8
+        env:
+          NODE_OPTIONS: --experimental-vm-modules
+        run: |
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest -- --runInBand --runTestsByPath integration-tests/session-vertical/audit-timeline.integration.test.ts --forceExit
+      - name: Upload B14 machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
 

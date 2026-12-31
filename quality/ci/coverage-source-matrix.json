@@ -384,10 +384,11 @@
       "requiredFiles": [
         "apps/admin/src/i18n/__tests__/resource-parity.unit.spec.ts"
       ],
-      "requiredWorkflowText": [
-        "name: Admin DogruAdres unit coverage (first CI execution)",
-        "src/i18n/__tests__/resource-parity.unit.spec.ts"
-      ]
+      "requiredWorkflowText": [],
+      "requiredFoundationSuite": {
+        "id": "admin",
+        "name": "Admin organization management and localization"
+      }
     },
     {
       "id": "vendor-i18n-json",
@@ -398,10 +399,11 @@
       "requiredFiles": [
         "apps/vendor/src/i18n/__tests__/resource-parity.unit.spec.ts"
       ],
-      "requiredWorkflowText": [
-        "name: Vendor DogruAdres unit coverage (first CI execution)",
-        "src/i18n/__tests__/resource-parity.unit.spec.ts"
-      ]
+      "requiredWorkflowText": [],
+      "requiredFoundationSuite": {
+        "id": "vendor",
+        "name": "Vendor returns, vehicles and localization"
+      }
     },
     {
       "id": "appearance-preferences-sql",
