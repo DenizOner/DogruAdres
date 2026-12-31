@@ -36,7 +36,7 @@ export function resolveTestFile({
 
     // Require a stack-frame boundary before an absolute path. This avoids
     // accidentally matching a slash embedded in a malformed file: URL.
-    const plainPath = line.match(/(?:^|[\\s(])((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):(\d+)/i);
+    const plainPath = line.match(/(?:^|[\s(])((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):(\d+)/i);
     if (plainPath) {
       return { testFile: resolve(plainPath[1]), line: Number(plainPath[2]) };
     }
