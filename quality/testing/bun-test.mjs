@@ -41,7 +41,7 @@ export function resolveTestLocation({
     }
     // Stack frames may contain a plain absolute/drive path after whitespace
     // or "(". Requiring that boundary prevents matching the "e:" in "file:".
-    const plain = line.match(/(?:^|[\\s(])((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
+    const plain = line.match(/(?:^|[ \t(])((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (plain) return { testFile: resolve(plain[1]), line: Number(plain[2]) };
   }
   return { testFile: importerPath, line: null };
