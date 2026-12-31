@@ -1,13 +1,26 @@
-import {assert, randomBytes, createRequire, Client, ApiLoader, expressLoader, spawn, getFreePort, waitForLoopback, killProcess, mkdirSync, cpSync, copyFileSync, symlinkSync, existsSync, openSync, readFileSync, writeFileSync, closeSync, join, dirname, tmpdir, plainServer, createRegionsWorkflow} from "./helpers"
+import type { NextFunction, Request, Response } from "express"
+import type { StoreRenameQuery } from "./helpers"
+import {assert, createRequire, ApiLoader, expressLoader, spawn, getFreePort, waitForLoopback, killProcess, mkdirSync, cpSync, copyFileSync, symlinkSync, existsSync, openSync, readFileSync, writeFileSync, closeSync, join, dirname, plainServer, createRegionsWorkflow} from "./helpers"
+
+type B22Container = Parameters<typeof createRegionsWorkflow>[0]
+type StoreRenameHistoryRow = {
+  old_name: string
+  old_handle: string
+  proposed_name: string
+  proposed_handle: string
+}
+type ScopedNativeRequest = Request & {
+  scope: ReturnType<B22Container["createScope"]>
+}
 
 export async function verifyRealNextStorefrontRenameUrls(
-  container:any,blockedOrigin:string,publishableKey:string,
+  container:B22Container,blockedOrigin:string,publishableKey:string,
   storeId:string,temporaryDirectory:string,
-  q:(sql:string,params?:any[])=>Promise<any[]>
+  q:StoreRenameQuery
 ):Promise<void>{
   const rows=await q("select old_name,old_handle,proposed_name,proposed_handle "+
     "from da_store_rename_request where seller_id=$1 and status='approved' "+
-    "order by approved_at desc,id desc",[storeId])
+    "order by approved_at desc,id desc",[storeId]) as StoreRenameHistoryRow[]
   assert.ok(rows.length>=2,
     "Native Storefront proof requires at least two preserved approved renames")
   // Repeated A->B->C->B->D is valid history, not a provenance conflict.
@@ -30,7 +43,7 @@ export async function verifyRealNextStorefrontRenameUrls(
   // Region only if this isolated PG16 run does not already contain Germany.
   const regionService=container.resolve("region")
   const regions=await regionService.listRegions({},{relations:["countries"]})
-  if(!regions.some((r:any)=>r.countries?.some((c:any)=>c.iso_2==="de"))){
+  if(!regions.some(region=>region.countries?.some(country=>country.iso_2==="de"))){
     const {result:[testRegion]}=await createRegionsWorkflow(container).run({
       input:{regions:[{name:"B22 task-only Next HTTP locale",
         currency_code:"eur",countries:["de"],
@@ -57,12 +70,12 @@ export async function verifyRealNextStorefrontRenameUrls(
   const express=requireFramework("express")
   const nativeApp=express()
   nativeApp.disable("x-powered-by")
-  nativeApp.use((req:any,res:any,next:any)=>{
+  nativeApp.use((req:Request,res:Response,next:NextFunction)=>{
     if(req.method!=="GET"||
        !/^\/store\/(sellers|offers|regions|product-categories)(?:\/|$)/.test(req.path)){
       res.status(404).end();return
     }
-    req.scope=container.createScope()
+    ;(req as ScopedNativeRequest).scope=container.createScope()
     next()
   })
   const nativeRuntime=await expressLoader({app:nativeApp,container})
@@ -176,7 +189,7 @@ export async function verifyRealNextStorefrontRenameUrls(
   try{
   const readSafeNextDiagnostics=(html="")=>{
     const log=readFileSync(logPath,"utf8")
-    const categories=[
+    const categories: readonly [string, RegExp][] = [
       ["dependency-resolution",/Cannot find module|Module not found/i],
       ["next-compilation",/Failed to compile|Compilation failed|Build failed/i],
       ["port-conflict",/EADDRINUSE/i],
@@ -190,7 +203,7 @@ export async function verifyRealNextStorefrontRenameUrls(
     const safeErrorLines=log.split(/\r?\n/)
       .filter(line=>/TypeError:|ReferenceError:|SyntaxError:|RangeError:|Error:|Failed to compile|Module not found|Cannot find module|No regions found|Region not found|Status code:/i.test(line))
       .map(line=>line
-        .replace(/\u001b\[[0-9;]*m/g,"")
+        .replaceAll("\u001b","")
         .replace(/https?:\/\/[^\s"'<>]+/g,"[URL]")
         .replace(/postgres(?:ql)?:\/\/[^\s"'<>]+/gi,"[DATABASE_URL]")
         .replace(/\bBearer\s+[^\s"'<>]+/gi,"Bearer [REDACTED]")
@@ -213,7 +226,7 @@ export async function verifyRealNextStorefrontRenameUrls(
           return response.status>=200
         }catch{return false}
       },90000,"B22 task-only actual Next.js startup")
-    }catch(error){
+    }catch{
       // Only a fixed non-sensitive error category is allowed out of this
       // ephemeral log. Do not expose request URLs, env, token or HTML.
       const diagnostics=readSafeNextDiagnostics()
