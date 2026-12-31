@@ -246,7 +246,7 @@ test('Node test adapter resolves source URLs, plain stack paths and safe fallbac
 
   const encodedUrl = new URL('./node adapter fixture.test.mjs', import.meta.url).href;
   const urlLocation = resolveTestFile({
-    stack: 'Error\\n    at register (' + encodedUrl + ':27:9)',
+    stack: 'Error\n    at register (' + encodedUrl + ':27:9)',
     env: {}
   });
   assert.equal(urlLocation.testFile, resolve(fileURLToPath(new URL(encodedUrl))));
@@ -257,27 +257,27 @@ test('Node test adapter resolves source URLs, plain stack paths and safe fallbac
       'Error',
       '    at malformed (file:///tmp/bad%ZZ.test.mjs:8:2)',
       '    at register (file:///tmp/valid%20fixture.test.mjs:11:7)'
-    ].join('\\n'),
+    ].join('\n'),
     env: {}
   });
   assert.equal(malformedThenValid.testFile, resolve(fileURLToPath(new URL('file:///tmp/valid%20fixture.test.mjs'))));
   assert.equal(malformedThenValid.line, 11);
 
   const plainLocation = resolveTestFile({
-    stack: 'Error\\n    at /tmp/plain-stack.test.mjs:41:6',
+    stack: 'Error\n    at /tmp/plain-stack.test.mjs:41:6',
     env: {}
   });
   assert.equal(plainLocation.testFile, resolve('/tmp/plain-stack.test.mjs'));
   assert.equal(plainLocation.line, 41);
 
   const configuredFallback = resolveTestFile({
-    stack: 'Error\\n    at adapter (/workspace/node-test.mjs:4:2)',
+    stack: 'Error\n    at adapter (/workspace/node-test.mjs:4:2)',
     env: { DA_TEST_FILE: '/tmp/configured-fallback.test.mjs' }
   });
   assert.equal(configuredFallback.testFile, '/tmp/configured-fallback.test.mjs');
   assert.equal(configuredFallback.line, null);
 
-  const unavailable = resolveTestFile({ stack: 'Error\\n    at native (node:internal/test_runner:1:1)', env: {} });
+  const unavailable = resolveTestFile({ stack: 'Error\n    at native (node:internal/test_runner:1:1)', env: {} });
   assert.deepEqual(unavailable, { testFile: null, line: null });
 });
 
