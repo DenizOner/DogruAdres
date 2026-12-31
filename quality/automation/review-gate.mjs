@@ -2376,7 +2376,8 @@ export function snapshotPayload(s, inventory = feedbackInventory(s)) {
   const reviewEvidence = reviewStateResult(s)
   const evaluation = evaluateWithReviewEvidence(s, {}, reviewEvidence)
   return {
-    pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
+    pr: s.pr, head: s.head, base: s.base,
+    headRepositoryFullName: s.headRepositoryFullName ?? null, baseRef: s.baseRef,
     main: s.main, behind: s.behind, state: s.state, mergeable: s.mergeable, draft: s.draft,
     evidenceVersion: evidenceVersion(s),
     feedbackVersion: inventory.feedbackVersion,
