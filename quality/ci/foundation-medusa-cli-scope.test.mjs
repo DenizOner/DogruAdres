@@ -26,7 +26,14 @@ test("an explicit registration scope overrides ambient scope without requiring U
   assert.ok(Object.isFrozen(result.trace))
 })
 
-test("unauthorized UI scope requests fail closed with the exact selected scope in diagnostics", () => {
+test("unauthorized UI scope requests fail closed with the exact selected scope in diagnostics", (t) => {
+  reportTestContext(t, {
+    initialState: { runtime: "pure PG16 scope resolver", externalServices: false },
+    inputData: { requestedScope: "b22-ui", eventName: "pull_request", matchingAuthorization: false },
+    intermediateGateResults: [],
+    expected: { accepted: false, reason: "missing event-specific authorization" },
+    actual: { status: "RUNNING" }
+  })
   assert.throws(
     () => resolveFoundationPg16Scope(["--scope=b22-ui"], baseEnv()),
     error => error instanceof Error &&
@@ -35,7 +42,14 @@ test("unauthorized UI scope requests fail closed with the exact selected scope i
   )
 })
 
-test("an approved pull-request UI scope requires its matching authorization", () => {
+test("an approved pull-request UI scope requires its matching authorization", (t) => {
+  reportTestContext(t, {
+    initialState: { runtime: "pure PG16 scope resolver", externalServices: false },
+    inputData: { requestedScope: "b22-ui", eventName: "pull_request", matchingAuthorization: true },
+    intermediateGateResults: [],
+    expected: { scope: "b22-ui", accepted: true },
+    actual: { status: "RUNNING" }
+  })
   const result = resolveFoundationPg16Scope(["--scope=b22-ui"], {
     ...baseEnv(),
     B22_UI_AUTO_SCOPE: "b22-ui"
@@ -43,7 +57,14 @@ test("an approved pull-request UI scope requires its matching authorization", ()
   assert.equal(result.scope, "b22-ui")
 })
 
-test("a manual UI run requires its matching dispatch authorization", () => {
+test("a manual UI run requires its matching dispatch authorization", (t) => {
+  reportTestContext(t, {
+    initialState: { runtime: "pure PG16 scope resolver", externalServices: false },
+    inputData: { requestedScope: "b22-ui", eventName: "workflow_dispatch", matchingAuthorization: true },
+    intermediateGateResults: [],
+    expected: { scope: "b22-ui", accepted: true },
+    actual: { status: "RUNNING" }
+  })
   const result = resolveFoundationPg16Scope(["--scope=b22-ui"], {
     ...baseEnv(),
     GITHUB_EVENT_NAME: "workflow_dispatch",
@@ -52,7 +73,14 @@ test("a manual UI run requires its matching dispatch authorization", () => {
   assert.equal(result.scope, "b22-ui")
 })
 
-test("audit and messaging scopes retain independent event-bound permissions", () => {
+test("audit and messaging scopes retain independent event-bound permissions", (t) => {
+  reportTestContext(t, {
+    initialState: { runtime: "pure PG16 scope resolver", externalServices: false },
+    inputData: { requestedScopes: ["b22-audit", "b19-ui"], eventName: "pull_request", authorizationIsScopeSpecific: true },
+    intermediateGateResults: [],
+    expected: { eachScopeRequiresItsOwnMatchingAuthorization: true },
+    actual: { status: "RUNNING" }
+  })
   assert.throws(
     () => resolveFoundationPg16Scope(["--scope=b22-audit"], baseEnv()),
     /task-owned B22 audit only/
@@ -69,7 +97,14 @@ test("audit and messaging scopes retain independent event-bound permissions", ()
   }).scope, "b19-ui")
 })
 
-test("restricted UI scopes remain workflow-dispatch-only", () => {
+test("restricted UI scopes remain workflow-dispatch-only", (t) => {
+  reportTestContext(t, {
+    initialState: { runtime: "pure PG16 scope resolver", externalServices: false },
+    inputData: { requestedScopes: ["b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui"], acceptedEvent: "workflow_dispatch" },
+    intermediateGateResults: [],
+    expected: { ordinaryPullRequestRequestsRejected: true, matchingDispatchRequestsAccepted: true },
+    actual: { status: "RUNNING" }
+  })
   for (const scope of ["b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui"]) {
     assert.throws(
       () => resolveFoundationPg16Scope(["--scope=" + scope], baseEnv()),
@@ -83,7 +118,14 @@ test("restricted UI scopes remain workflow-dispatch-only", () => {
   }
 })
 
-test("unknown scope values fail closed and the catalogue contains unique entries", () => {
+test("unknown scope values fail closed and the catalogue contains unique entries", (t) => {
+  reportTestContext(t, {
+    initialState: { runtime: "pure PG16 scope resolver", externalServices: false },
+    inputData: { requestedScope: "made-up", declaredScopes: FOUNDATION_PG16_ALLOWED_SCOPES },
+    intermediateGateResults: [],
+    expected: { unknownScopeRejected: true, catalogueUnique: true },
+    actual: { status: "RUNNING" }
+  })
   assert.throws(
     () => resolveFoundationPg16Scope(["--scope=made-up"], baseEnv()),
     /REFUSED: invalid PG_MFA_TEST_SCOPE/
