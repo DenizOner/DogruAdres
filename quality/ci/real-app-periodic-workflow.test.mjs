@@ -81,6 +81,25 @@ test("real-app DAST schedule remains passive and uses only disposable loopback r
     "localhost",
   ]) assert.ok(headerPreflight.includes(marker), "missing loopback API header contract: " + marker)
   assert.ok(dast.includes("zap-baseline.py"), "anonymous passive ZAP baseline is required")
+  const anonymousStart = dast.indexOf("- name: Anonymous passive baseline scan (OWASP ZAP)")
+  const authenticatedStart = dast.indexOf("- name: Test ZAP API client transport retry policy", anonymousStart)
+  assert.ok(anonymousStart >= 0 && authenticatedStart > anonymousStart,
+    "the anonymous baseline step must be isolated before authenticated scanning")
+  const anonymousStep = dast.slice(anonymousStart, authenticatedStart)
+  assert.match(anonymousStep, /for attempt in 1 2/,
+    "the anonymous scan permits only one bounded retry")
+  assert.match(anonymousStep, /scan_status=\\${PIPESTATUS\\[0\\]}/,
+    "the Docker scanner exit code must be preserved through tee")
+  assert.match(anonymousStep, /scan_status" -eq 3/,
+    "only the Automation Framework startup error may be considered for retry")
+  assert.match(anonymousStep, /Failed to access summary file \\/home\\/zap\\/zap_out\\.json/,
+    "retry must be restricted to the observed missing Automation Framework summary")
+  assert.match(anonymousStep, /\[ ! -s "\\$attempt_dir\\/zap-anon\\.json" \]/,
+    "a failed attempt without its required JSON report must never be accepted")
+  assert.match(anonymousStep, /exit "\\$scan_status"/,
+    "unrecognized ZAP errors and alert failures must retain their non-zero exit")
+  assert.match(anonymousStep, /test -s "\\$RUNNER_TEMP\\/zap-anon\\/zap-anon\\.json"/,
+    "a successful retry still requires the complete JSON report")
   assert.ok(dast.includes("python3 quality/dast/zap-authenticated-scan.py"),
     "authenticated passive ZAP check is required")
   assert.ok(dast.includes("network.localServers.mainProxy.address=127.0.0.1"),
