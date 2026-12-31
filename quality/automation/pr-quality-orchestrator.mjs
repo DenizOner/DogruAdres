@@ -17,11 +17,23 @@ const STAGES = new Set(['review', 'gap'])
 // Stable GitHub Actions App bot identity. Marker text alone never grants
 // control-comment authority: ordinary human feedback may contain copied HTML comments.
 const GITHUB_ACTIONS_BOT_ID = 41898282
+const TRUSTED_REPOSITORY = 'DenizOner/DogruAdres'
+
+/**
+ * The privileged orchestrator may act only on PRs whose head is in the
+ * protected repository. Same-repository feature branches remain supported;
+ * fork-origin PRs are rejected, including when their base is main.
+ */
+export function isTrustedPullRequestSource({ repository, headRepositoryFullName }) {
+  return repository === TRUSTED_REPOSITORY &&
+    headRepositoryFullName === TRUSTED_REPOSITORY
+}
 const sha40 = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const sha64 = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 
 export function isTrustedOrchestratorContext({
-  actions, repository, ref, workflowRef, eventName, pullRequestNumber, baseRef
+  actions, repository, ref, workflowRef, eventName, pullRequestNumber, baseRef,
+  headRepositoryFullName
 }) {
   const expectedWorkflowRef =
     'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
@@ -33,7 +45,8 @@ export function isTrustedOrchestratorContext({
   // the runner then re-reads its live baseRef and rejects non-main PRs.
   if (eventName === 'pull_request_target')
     return ref === 'refs/heads/main' && Number.isSafeInteger(pullRequestNumber) &&
-      pullRequestNumber > 0 && baseRef === 'main'
+      pullRequestNumber > 0 && baseRef === 'main' &&
+      isTrustedPullRequestSource({ repository, headRepositoryFullName })
   if (eventName === 'issue_comment')
     return ref === 'refs/heads/main' && Number.isSafeInteger(pullRequestNumber) &&
       pullRequestNumber > 0
@@ -44,7 +57,8 @@ export function isTrustedOrchestratorContext({
   // source is still loaded from main. Admit only the exact PR targeting main.
   if (['pull_request_review', 'pull_request_review_comment'].includes(eventName)) {
     return Number.isSafeInteger(pullRequestNumber) && pullRequestNumber > 0 &&
-      baseRef === 'main' && ref === 'refs/pull/' + pullRequestNumber + '/merge'
+      baseRef === 'main' && ref === 'refs/pull/' + pullRequestNumber + '/merge' &&
+      isTrustedPullRequestSource({ repository, headRepositoryFullName })
   }
 
   // Manual dispatch, fork events and unknown event types are denied.
