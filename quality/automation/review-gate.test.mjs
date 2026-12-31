@@ -5413,6 +5413,7 @@ test('snapshot command payload preserves the complete pair contract', () => {
     sha: 'c'.repeat(40),
   }]
 
+  s.headRepositoryFullName = 'DenizOner/DogruAdres'
   const payload = snapshotPayload(s)
   const inventory = feedbackInventory(s)
 
@@ -5420,6 +5421,7 @@ test('snapshot command payload preserves the complete pair contract', () => {
     pr: s.pr,
     head: s.head,
     base: s.base,
+    headRepositoryFullName: 'DenizOner/DogruAdres',
     baseRef: s.baseRef,
     main: s.main,
     behind: s.behind,
@@ -5430,6 +5432,7 @@ test('snapshot command payload preserves the complete pair contract', () => {
   assert.equal(payload.pr, s.pr)
   assert.equal(payload.head, s.head)
   assert.equal(payload.base, s.base)
+  assert.equal(payload.headRepositoryFullName, 'DenizOner/DogruAdres')
   assert.equal(payload.main, s.main)
   assert.equal(payload.baseRef, s.baseRef)
   assert.equal(payload.behind, s.behind)
