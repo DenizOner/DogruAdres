@@ -12,6 +12,12 @@
       "apps/vendor/src/",
       "apps/storefront/next.config.ts",
       "apps/storefront/src/",
+      "quality/testing/bun-test.mjs",
+      "quality/testing/scenario-context-transform.cjs",
+      "!*/__tests__/",
+      "!*/tests/",
+      "!*.test.*",
+      "!*.spec.*",
       "!packages/api/src/modules/dogruadres-quote/migrations/",
       "!packages/api/src/modules/dogruadres-hr/migrations/",
       "!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts",
@@ -48,6 +54,6 @@
     "missingBaseReport": "NO_SUBSTITUTION; require a report uploaded from the actual trusted main commit",
     "ignoreOrExclusionDirectives": false,
     "mergeRule": "All existing required status contexts remain required; this policy does not authorize removing or renaming any check",
-    "patchPathSemantics": "Codecov patch status measures LCOV/AST sources only. Alternative-evidence sources remain blocking through Foundation's source matrix and their named PG16, Chrome, Node or native checks."
+    "patchPathSemantics": "Codecov patch status measures only line-coverable LCOV/AST source files. Test implementation files (__tests__, *.test.*, *.spec.*) are excluded because measuring test code itself is not product coverage. The source-instrumented Bun and scenario-transform helpers remain in scope. Alternative-evidence sources remain blocking through the Foundation source matrix and named PG16, Chrome, Node or native checks."
   }
 }

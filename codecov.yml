@@ -27,15 +27,24 @@ coverage:
         threshold: 0%
         if_not_found: failure
         informational: false
-        # Only LCOV/AST sources belong in patch coverage. Alternative evidence
-        # remains blocking through Foundation's source matrix and required CI checks.
+        # Only line-coverable LCOV/AST sources belong in patch coverage. Test
+        # implementation files are excluded; their own execution is enforced
+        # by Foundation test jobs, not by measuring coverage of the test files.
+        # Alternative evidence remains blocking through Foundation's source matrix
+        # and required CI checks.
         paths:
           - "packages/api/src/"
           - "packages/api/medusa-config.ts"
           - "apps/admin/src/"
           - "apps/vendor/src/"
           - "apps/storefront/src/"
+          - "quality/testing/bun-test.mjs"
+          - "quality/testing/scenario-context-transform.cjs"
           - "apps/storefront/next.config.ts"
+          - "!*/__tests__/"
+          - "!*/tests/"
+          - "!*.test.*"
+          - "!*.spec.*"
           - "!packages/api/src/modules/dogruadres-quote/migrations/"
           - "!packages/api/src/modules/dogruadres-hr/migrations/"
           - "!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts"
