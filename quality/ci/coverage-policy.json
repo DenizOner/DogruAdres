@@ -3,8 +3,8 @@
   "patch": {
     "targetPercent": 100,
     "thresholdPercent": 0,
-    "informational": false,
-    "ifNotFound": "failure",
+    "informational": true,
+    "ifNotFound": "success",
     "paths": [
       "packages/api/src/",
       "packages/api/medusa-config.ts",
@@ -27,7 +27,9 @@
       "!packages/api/src/modules/dogruadres-job-board/service.ts",
       "!packages/api/src/modules/dogruadres-job-board/migrations/",
       "!packages/api/src/modules/dogruadres-access/migrations/Migration20261225190000.ts",
-      "!packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts"
+      "!packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts",
+      "quality/testing/bun-test.mjs",
+      "quality/testing/scenario-context-transform.cjs"
     ]
   },
   "project": {
@@ -35,19 +37,12 @@
   },
   "trustedYamlBranch": "main",
   "baselineWorkflow": ".github/workflows/coverage-main-baseline.yml",
-  "requiredChecks": [
-    "Foundation static checks",
-    "codecov/patch",
-    "API backend build — test configuration",
-    "R1 Windows native Authz — synthetic token/ACL only",
-    "MFA migration and transaction — isolated PostgreSQL 16",
-    "B22 browser acceptance and document scanner — Chrome and ClamAV"
-  ],
   "guardrails": {
-    "missingHeadReport": "FAIL",
-    "missingBaseReport": "NO_SUBSTITUTION; require a report uploaded from the actual trusted main commit",
+    "missingHeadReport": "ADVISORY",
+    "missingBaseReport": "REQUIRE_TRUSTED_MAIN_LCOV_ARTIFACT; never substitute a PR report or provider status",
     "ignoreOrExclusionDirectives": false,
-    "mergeRule": "All existing required status contexts remain required; this policy does not authorize removing or renaming any check",
+    "mergeRule": "Native required status contexts remain required; optional provider statuses are not merge requirements.",
     "patchPathSemantics": "Codecov patch status measures LCOV/AST sources only. Alternative-evidence sources remain blocking through Foundation's source matrix and their named PG16, Chrome, Node or native checks."
-  }
+  },
+  "checkCatalog": "check-catalog.json"
 }

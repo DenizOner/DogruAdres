@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { describe, it } from "node:test"
+import { describe } from "node:test"
+import { test as it, reportTestContext } from "../testing/node-test.mjs"
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
@@ -112,6 +113,108 @@ describe("workflow token resolution", () => {
     assert.ok(runText.includes("src/dash-a.unit.spec.ts"))
     assert.ok(runText.includes("src/dash-b.unit.spec.ts"))
     assert.ok(!runText.includes("env-not-run"))
+  })
+})
+
+describe("workflow shell dispatcher evidence", () => {
+  it("resolves run_suite paths and verifies API unit coverage in an external shell dispatcher", (t) => {
+    reportTestContext(t, {
+      scenario: {
+        name: "shell dispatcher execution inventory and API unit-test partitioning",
+        source: "temporary isolated repository fixture",
+      },
+      initialState: {
+        fixtureRoot: "not-created",
+        workflowDispatcher: "not-written",
+        shellInvocation: "not-executed",
+      },
+      inputData: {
+        testPaths: [
+          "apps/admin/src/routes/example/__tests__/example.unit.spec.tsx",
+          "apps/storefront/src/components/example/example.unit.test.mjs",
+        ],
+        apiSuiteValues: ["api-unit-1", "api-unit-2"],
+        expectedPartitionSelector: '--shard="${partition}/2"',
+      },
+      intermediateGateResults: [],
+      expected: {
+        adminAndStorefrontPathsResolved: true,
+        completeApiUnitDenominatorRecognized: true,
+        invalidPartitionSelectorRejected: true,
+        orphanSuites: [],
+      },
+      actual: { phase: "fixture-setup-before-assertions" },
+    })
+    const root = mkdtempSync(join(tmpdir(), "coverage-shell-dispatcher-"))
+    try {
+      const adminSuite = "apps/admin/src/routes/example/__tests__/example.unit.spec.tsx"
+      const storefrontSuite = "apps/storefront/src/components/example/example.unit.test.mjs"
+      for (const path of [adminSuite, storefrontSuite]) {
+        const full = join(root, path)
+        mkdirSync(dirname(full), { recursive: true })
+        writeFileSync(full, "test('fixture', () => {})\n")
+      }
+      mkdirSync(join(root, "packages/api"), { recursive: true })
+      writeFileSync(join(root, "packages/api/jest.config.js"), [
+        'if (process.env.TEST_TYPE === "integration:http") {}',
+        'else if (process.env.TEST_TYPE === "unit") {',
+        '  module.exports.testMatch = ["**/src/**/__tests__/**/*.unit.spec.[jt]s"]',
+        '}',
+      ].join("\n"))
+      mkdirSync(join(root, ".github/workflows"), { recursive: true })
+      mkdirSync(join(root, "quality/ci"), { recursive: true })
+      const workflow = [
+        "jobs:",
+        "  static-test-suites:",
+        "    steps:",
+        "      - name: Run API unit-test partition",
+        "        run: bash quality/ci/run-foundation-static-suites.sh",
+        "  static-coverage:",
+        "    steps:",
+        "      - name: Collect exact API unit-test partition reports",
+        "        run: |",
+        "          for partition in 1 2; do",
+        '            add_report "packages/api/coverage/unit-partition-${partition}/lcov.info" required',
+        "          done",
+      ].join("\n")
+      const script = [
+        "#!/usr/bin/env bash",
+        'case "$FOUNDATION_SUITE" in',
+        "  admin)",
+        '    cd "$ROOT/apps/admin"',
+        "    run_suite admin node runner.mjs -- bun test src/routes/example/__tests__/example.unit.spec.tsx",
+        "    ;;",
+        "  storefront)",
+        '    cd "$ROOT/apps/storefront"',
+        "    run_suite storefront node runner.mjs -- node --test src/components/example/example.unit.test.mjs",
+        "    ;;",
+        "  api-unit-1|api-unit-2)",
+        '    cd "$ROOT/packages/api"',
+        "    export TEST_TYPE=unit",
+        '    partition="${FOUNDATION_SUITE##*-}"',
+        '    run_suite api-domain-unit-tests-partition node runner.mjs -- bun run jest --runInBand --shard="${partition}/2" --coverage --coverageDirectory="coverage/unit-partition-${partition}" --collectCoverageFrom=\'src/**/*.{ts,tsx}\' --collectCoverageFrom=\'!src/**/__tests__/**\' --collectCoverageFrom=\'medusa-config.ts\'',
+        "    ;;",
+        "esac",
+      ].join("\n")
+      writeFileSync(join(root, ".github/workflows/identity-organization-foundation.yml"), workflow)
+      writeFileSync(join(root, "quality/ci/run-foundation-static-suites.sh"), script)
+
+      const executed = collectExecutedPaths(root)
+      assert.ok(executed.has(adminSuite), "admin suite must resolve under apps/admin")
+      assert.ok(executed.has(storefrontSuite), "storefront suite must resolve under apps/storefront")
+      assert.equal(hasFullApiUnitCoverageStep(root), true,
+        "the shell dispatcher must retain the complete two-partition API Jest denominator")
+      assert.deepEqual(findOrphans(root).orphans, [])
+
+      writeFileSync(
+        join(root, "quality/ci/run-foundation-static-suites.sh"),
+        script.replace('--shard="${partition}/2"', "--shard=1/2"),
+      )
+      assert.equal(hasFullApiUnitCoverageStep(root), false,
+        "an invalid dynamic selector must not earn full API coverage credit")
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 
@@ -250,6 +353,34 @@ describe("full API Jest unit-glob execution contract", () => {
       writeFileSync(join(root, workflow), fullRun)
       assert.equal(hasFullApiUnitCoverageStep(root), true)
       assert.deepEqual(findOrphans(root).orphans, [])
+
+      const completePartitions = [
+        "jobs:",
+        "  static:",
+        "    steps:",
+        "      - name: Full API unit-test coverage — both partitions",
+        "        working-directory: packages/api",
+        "        env:",
+        "          TEST_TYPE: unit",
+        "        run: |",
+        "          node runner.mjs -- bun run jest --runInBand --shard=1/2 --coverage",
+        "          node runner.mjs -- bun run jest --runInBand --shard=2/2 --coverage",
+      ].join("\n")
+      writeFileSync(join(root, workflow), completePartitions)
+      assert.equal(hasFullApiUnitCoverageStep(root), true,
+        "both Jest partitions must be present before the API unit suite receives full coverage credit")
+      assert.deepEqual(findOrphans(root).orphans, [])
+
+      // Missing, duplicate and inconsistent API unit-test partitions fail closed.
+      writeFileSync(join(root, workflow), completePartitions.replace(
+        "          node runner.mjs -- bun run jest --runInBand --shard=2/2 --coverage", ""))
+      assert.equal(hasFullApiUnitCoverageStep(root), false)
+      writeFileSync(join(root, workflow), completePartitions.replace(
+        "--shard=2/2", "--shard=1/2"))
+      assert.equal(hasFullApiUnitCoverageStep(root), false)
+      writeFileSync(join(root, workflow), completePartitions.replace(
+        "--shard=2/2", "--shard=2/3"))
+      assert.equal(hasFullApiUnitCoverageStep(root), false)
 
       writeFileSync(join(root, workflow), [
         "jobs:",

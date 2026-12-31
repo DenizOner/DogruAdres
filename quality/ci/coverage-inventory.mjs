@@ -155,6 +155,77 @@ export function runTextOf(text) {
   return out.join("\n")
 }
 
+function shellScriptReferences(workflowText, { stepAware }) {
+  const references = new Set()
+  const chunks = stepAware ? stepChunks(workflowText) : [workflowText]
+  for (const chunk of chunks) {
+    const wd = chunk.match(/working-directory:\s*(\S+)/)?.[1]?.replace(/['"]/g, "") ?? ""
+    const cwdPrefix = wd === "." ? "" : wd
+    const command = runTextOf(chunk)
+    for (const match of command.matchAll(/(?:^|\s)(?:bash|sh)\s+((?:\.\/)?[A-Za-z0-9_./-]+\.sh)\b/gm)) {
+      for (const path of resolveToken(match[1], cwdPrefix)) references.add(path)
+    }
+  }
+  return references
+}
+
+// Only explicit run_suite invocations count. Comments and echoed examples are
+// ignored. Relative paths are resolved against the latest preceding $ROOT cd.
+export function executedPathsFromShellScript(scriptText) {
+  const executed = new Set()
+  const lines = scriptText.replace(/\r\n/g, "\n").split("\n")
+  const script = lines.join("\n")
+  const cdPattern = /^\s*cd\s+["']?\$ROOT(?:\/([^"'\s]+))?["']?\s*$/gm
+
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*run_suite\s+/.test(lines[i])) continue
+    const start = i
+    const commandLines = [lines[i]]
+    while (commandLines[commandLines.length - 1].trimEnd().endsWith("\\") && i + 1 < lines.length) {
+      i += 1
+      commandLines.push(lines[i])
+    }
+    const offset = lines.slice(0, start).reduce((total, line) => total + line.length + 1, 0)
+    let cwdPrefix = ""
+    for (const match of script.matchAll(cdPattern)) {
+      if (match.index >= offset) break
+      cwdPrefix = match[1] ?? ""
+    }
+    for (const token of commandLines.join("\n").match(TOKEN_RE) ?? []) {
+      for (const path of resolveToken(token, cwdPrefix)) executed.add(path)
+    }
+  }
+  return executed
+}
+
+function hasFullApiUnitCoverageInShellScript(scriptText) {
+  const branch = scriptText.match(/^\s*api-unit-1\|api-unit-2\)([\s\S]*?)^\s*;;/m)?.[1]
+  if (!branch || !/^\s*export\s+TEST_TYPE=unit\s*$/m.test(branch)) return false
+  if (!/^\s*partition="\$\{FOUNDATION_SUITE##\*-\}"\s*$/m.test(branch)) return false
+
+  const lines = branch.split("\n")
+  const commands = []
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*run_suite\s+/.test(lines[i])) continue
+    const commandLines = [lines[i]]
+    while (commandLines[commandLines.length - 1].trimEnd().endsWith("\\") && i + 1 < lines.length) {
+      i += 1
+      commandLines.push(lines[i])
+    }
+    commands.push(commandLines.join("\n"))
+  }
+  const jest = commands.filter(command => /\bbun run jest\b/.test(command))
+  if (jest.length !== 1) return false
+  const command = jest[0]
+  const dynamicPartition = '--shard="' + "$" + "{partition}/2" + '"'
+  return command.includes(dynamicPartition) &&
+    command.includes('--coverageDirectory="coverage/unit-partition-${partition}"') &&
+    command.includes("--coverage") &&
+    command.includes("--collectCoverageFrom='src/**/*.{ts,tsx}'") &&
+    command.includes("--collectCoverageFrom='!src/**/__tests__/**'") &&
+    command.includes("--collectCoverageFrom='medusa-config.ts'")
+}
+
 export function executedPathsFromWorkflow(text, { stepAware }) {
   text = text.replace(/\r\n/g, "\n")
   const executed = new Set()
@@ -226,6 +297,15 @@ export function collectExecutedPaths(repoRoot) {
         if (workflowPathPatternMatches(pattern, suite)) commandReferences.add(suite)
       }
     }
+
+    // Include test paths delegated to a checked-in shell dispatcher. Only
+    // scripts invoked from an actual workflow run command are inspected.
+    for (const scriptPath of shellScriptReferences(text, { stepAware })) {
+      const absoluteScriptPath = join(repoRoot, scriptPath)
+      if (!existsSync(absoluteScriptPath)) continue
+      const scriptText = readFileSync(absoluteScriptPath, "utf8")
+      for (const path of executedPathsFromShellScript(scriptText)) commandReferences.add(path)
+    }
   }
   return commandReferences
 }
@@ -240,14 +320,48 @@ export function hasFullApiUnitCoverageStep(repoRoot) {
   if (!expectedUnitBranch.test(jestSource)) return false
 
   const text = readFileSync(workflow, "utf8")
-  return stepChunks(text).some((chunk) => {
+  const directWorkflowStep = stepChunks(text).some((chunk) => {
     const command = runTextOf(chunk)
-    return /working-directory:\s*packages\/api\s*$/m.test(chunk) &&
-      /^\s*TEST_TYPE:\s*unit\s*$/m.test(chunk) &&
-      /\bbun run jest\b/.test(command) &&
-      command.includes("--coverage") &&
-      !command.includes("--runTestsByPath")
+    if (!/working-directory:\s*packages\/api\s*$/m.test(chunk) ||
+        !/^\s*TEST_TYPE:\s*unit\s*$/m.test(chunk) ||
+        command.includes("--runTestsByPath")) return false
+
+    // Consider only actual Jest command lines, not comments or echoed examples.
+    const jestCommands = command.split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(line => !/^(?:#|echo\b|printf\b)/.test(line) &&
+        /\bbun run jest\b/.test(line))
+    if (!jestCommands.length || jestCommands.some(line => !line.includes("--coverage"))) return false
+
+    // Backward compatibility for the former single full-glob invocation.
+    if (jestCommands.length === 1 && !/--shard(?:=|\s+)\d+\/\d+\b/.test(jestCommands[0])) return true
+
+    // A partitioned full-glob is valid only when every partition appears exactly
+    // once and all commands agree on the same denominator.
+    const partitionMatches = jestCommands.map(line =>
+      line.match(/--shard(?:=|\s+)(\d+)\/(\d+)\b/))
+    if (partitionMatches.some(match => !match)) return false
+    const indices = partitionMatches.map(match => Number(match[1]))
+    const totals = partitionMatches.map(match => Number(match[2]))
+    const total = totals[0]
+    if (!Number.isSafeInteger(total) || total < 2 || total !== partitionMatches.length ||
+        totals.some(value => value !== total)) return false
+    return new Set(indices).size === total &&
+      indices.every(index => Number.isSafeInteger(index) && index >= 1 && index <= total)
   })
+  if (directWorkflowStep) return true
+
+  // The isolated-runner workflow moves the full TEST_TYPE=unit Jest
+  // denominator into a repository-owned shell dispatcher. Verify the suite
+  // selector, LCOV output directory, collector and include/exclude set.
+  const partitionCollector = /for partition in 1 2; do[\s\S]*?add_report "packages\/api\/coverage\/unit-partition-\$\{partition\}\/lcov\.info" required/m
+  if (!partitionCollector.test(text)) return false
+  for (const scriptPath of shellScriptReferences(text, { stepAware: true })) {
+    const absoluteScriptPath = join(repoRoot, scriptPath)
+    if (!existsSync(absoluteScriptPath)) continue
+    if (hasFullApiUnitCoverageInShellScript(readFileSync(absoluteScriptPath, "utf8"))) return true
+  }
+  return false
 }
 
 export function loadAllowlist(repoRoot) {

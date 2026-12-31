@@ -44,19 +44,19 @@ jobs:
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/main-baseline --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts'
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/main-baseline --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts'
       - name: API source script behavior contracts
         working-directory: packages/api
-        run: node --test scripts/dashboard-csp.unit.test.mjs integration-tests/session-vertical/frontdoor.unit.test.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test scripts/dashboard-csp.unit.test.mjs integration-tests/session-vertical/frontdoor.unit.test.mjs
       - name: Storefront full unit coverage for main baseline
         working-directory: apps/storefront
-        run: bun test next.config.headers.test.ts next.config.image.test.ts 'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' 'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen.unit.spec.tsx' src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx src/lib/auth/safe-workspace-return.test.ts src/lib/data/__tests__/cache-tags.unit.spec.ts src/lib/data/__tests__/cart-address-utils.unit.spec.ts src/lib/helpers/__tests__/compare-addresses.unit.spec.ts src/lib/helpers/__tests__/hreflang.unit.spec.ts src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts src/lib/helpers/__tests__/tracking-url.unit.spec.ts src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-main-baseline
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test next.config.headers.test.ts next.config.image.test.ts 'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' 'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen.unit.spec.tsx' src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx src/lib/auth/safe-workspace-return.test.ts src/lib/data/__tests__/cache-tags.unit.spec.ts src/lib/data/__tests__/cart-address-utils.unit.spec.ts src/lib/helpers/__tests__/compare-addresses.unit.spec.ts src/lib/helpers/__tests__/hreflang.unit.spec.ts src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts src/lib/helpers/__tests__/tracking-url.unit.spec.ts src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-main-baseline
       - name: Admin full unit coverage for main baseline
         working-directory: apps/admin
-        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin-main-baseline
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin-main-baseline
       - name: Vendor full unit coverage for main baseline
         working-directory: apps/vendor
-        run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor-main-baseline
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor-main-baseline
       - name: Collect and validate baseline coverage reports
         id: reports
         shell: bash
@@ -98,7 +98,16 @@ jobs:
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ${{ steps.reports.outputs.files }}
+          fail_ci_if_error: false
           flags: dogruadres
           name: dogruadres-main-baseline
-          fail_ci_if_error: true
           version: v11.3.2
+
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7

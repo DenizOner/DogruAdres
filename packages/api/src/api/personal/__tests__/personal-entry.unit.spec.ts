@@ -14,6 +14,29 @@ const response = () => {
   return res
 }
 
+type TestScenarioContext = {
+  scenario: { name: string; contract: string }
+  initialState: Record<string, unknown>
+  inputData: Record<string, unknown>
+  intermediateGateResults: Array<{
+    gate: string
+    expected: unknown
+    actual: unknown
+    status: "PASS" | "FAIL"
+  }>
+  expected: Record<string, unknown>
+  actual: Record<string, unknown>
+}
+
+// The API Jest setup installs the shared diagnostics adapter before each test.
+const reportTestContext = (
+  globalThis as typeof globalThis & {
+    __DA_TEST_DIAGNOSTICS__: {
+      reportTestContext: (testContext: unknown, details: TestScenarioContext) => void
+    }
+  }
+).__DA_TEST_DIAGNOSTICS__.reportTestContext
+
 describe("B20 personal workspace first-entry navigation", () => {
   beforeEach(() => {
     jest.resetAllMocks()
@@ -65,7 +88,7 @@ describe("B20 personal workspace first-entry navigation", () => {
     expect(html).not.toContain('id="personal-entry" hidden="false"')
     // No credential-form flash: login/register start hidden behind the
     // session-checking placeholder until the server session decision lands.
-    expect(html).toContain('<form id="login" hidden')
+    expect(html).toContain('<form id="login" method="post" hidden')
     expect(html).toContain('<details id="register-details" hidden')
     expect(html).toContain('id="da-session-loading"')
     expect(html.indexOf('id="da-session-loading"')).toBeLessThan(html.indexOf('<form id="login"'))
@@ -86,6 +109,56 @@ describe("B20 personal workspace first-entry navigation", () => {
     expect(html).toContain("orgTaxInvalidLegal:'Enter a 10-digit VKN for a legal company.'")
     expect(html).toContain('orgTaxInvalidIndiv:')
     expect(html).toContain("panel.dir=orgLang==='ar'?'rtl':'ltr'")
+  })
+
+  it("uses explicit POST fallback for all credential and MFA forms",async()=>{
+    // Jest's shared diagnostics resolver supplies the actual current test identity.
+    // Jest does not pass Node's TestContext callback parameter.
+    const t: unknown = null
+    const res=response()
+    await GET({} as any,res)
+    const html=String(res.send.mock.calls[0]?.[0]??'')
+    const formIds=["login","register","challenge","mfa-enroll-start","mfa-enroll-verify"]
+    const observed=formIds.map(id=>{
+      const start=html.indexOf('<form id="'+id+'"')
+      const end=start<0?-1:html.indexOf('>',start)
+      const tag=start>=0&&end>start?html.slice(start,end+1):""
+      return {id,method:tag.includes('method="post"')?"post":null}
+    })
+    reportTestContext(t,{
+      scenario:{
+        name:"Credential and MFA forms use POST as their browser-native fallback",
+        contract:"Credential and verification fields must not enter the URL when JavaScript is unavailable."
+      },
+      initialState:{
+        request:"GET /personal",
+        browserJavaScript:"not assumed",
+        responseRendered:true
+      },
+      inputData:{
+        checkedFormIds:formIds,
+        requiredMethod:"post",
+        formCount:formIds.length
+      },
+      intermediateGateResults:observed.map(({id,method})=>({
+        gate:"native-form-method:"+id,
+        expected:"post",
+        actual:method,
+        status:method==="post"?"PASS":"FAIL"
+      })),
+      expected:{
+        formCount:5,
+        allFormsExplicitlyPost:true
+      },
+      actual:{
+        formCount:observed.length,
+        forms:observed,
+        allFormsExplicitlyPost:observed.length===5&&observed.every(item=>item.method==="post")
+      }
+    })
+    for(const form of observed){
+      expect(form.method).toBe("post")
+    }
   })
 
   it("keeps appearance preferences server-authoritative and language metadata truthful",async()=>{

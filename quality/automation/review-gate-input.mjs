@@ -60,7 +60,11 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr, expectedTa
   if (!expectedTarget || typeof expectedTarget !== 'object' || Array.isArray(expectedTarget) ||
       (expectedTarget.head !== undefined && (!SHA40.test(expectedTarget.head ?? '') || snapshot.head !== expectedTarget.head)) ||
       (expectedTarget.base !== undefined && (!SHA40.test(expectedTarget.base ?? '') || snapshot.base !== expectedTarget.base)) ||
-      (expectedTarget.draft !== undefined && (typeof expectedTarget.draft !== 'boolean' || snapshot.draft !== expectedTarget.draft))) {
+      (expectedTarget.draft !== undefined && (typeof expectedTarget.draft !== 'boolean' || snapshot.draft !== expectedTarget.draft)) ||
+      (expectedTarget.headRepositoryFullName !== undefined &&
+        (typeof expectedTarget.headRepositoryFullName !== 'string' ||
+         !expectedTarget.headRepositoryFullName ||
+         snapshot.headRepositoryFullName !== expectedTarget.headRepositoryFullName))) {
     throw Error('Snapshot pair does not match the expected PR event HEAD/base/draft')
   }
   // Drafts must be marked not-ready. A GAP failure is not universal because

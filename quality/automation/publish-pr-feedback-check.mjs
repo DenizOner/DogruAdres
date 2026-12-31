@@ -63,6 +63,30 @@ export function buildCheckRunPayload({ repo, pr, head, conclusion, runId, runAtt
   }
 }
 
+export function buildOrchestratorCheckRunPayload({ repo, pr, head, status, runId,
+  runAttempt, phase, summary }) {
+  if (!SHA40.test(head ?? '') || !['in_progress', 'completed'].includes(status) ||
+      (status === 'completed' && phase !== 'COMPLETE') ||
+      (status === 'in_progress' && phase === 'COMPLETE') ||
+      !Number.isSafeInteger(pr) || pr < 1 ||
+      !Number.isSafeInteger(runId) || runId < 1 ||
+      !Number.isSafeInteger(runAttempt) || runAttempt < 1 ||
+      typeof phase !== 'string' || !phase)
+    throw Error('Invalid orchestrator check-run payload identity')
+  return {
+    name: PR_FEEDBACK_GATE_CONTEXT,
+    head_sha: head,
+    status,
+    ...(status === 'completed' ? { conclusion: 'success', completed_at: new Date().toISOString() } : {}),
+    external_id: 'orchestrator:' + runId + ':' + runAttempt + ':pr-' + pr + ':' + head + ':' + phase,
+    details_url: 'https://github.com/' + repo + '/actions/runs/' + runId,
+    output: {
+      title: status === 'completed' ? 'Exact-HEAD delivery gate passed' : 'Exact-HEAD delivery gate pending',
+      summary: String(summary ?? '').slice(0, 60000) || 'No gate summary was produced.'
+    }
+  }
+}
+
 function gh(args, input) {
   try {
     return JSON.parse(execFileSync('gh', args, {
@@ -129,7 +153,7 @@ function main() {
       if (prAfter.state === 'open' && prAfter.head?.sha === envelope.head &&
           prAfter.base?.sha === envelope.base && prAfter.base?.ref === defaultBranch) {
         conclusion = 'success'
-        summary = 'The trusted owner-dispatched main-branch gate re-read live GitHub state and verified exact-HEAD REVIEW-PROVENANCE-v2, TASK-GAP-AUDIT-v3, feedback inventory, settled CI evidence, protections and the learning checkpoint.\n\n' + sanitize(output)
+        summary = 'The trusted owner-dispatched main-branch gate re-read live GitHub state and verified exact-HEAD REVIEW-PROVENANCE-v3, TASK-GAP-AUDIT-v4, stable finding lifecycle, classified feedback inventory, catalogued branch and coverage checks, settled CI evidence, protections and the learning checkpoint.\n\n' + sanitize(output)
       } else {
         headForCheck = prAfter.head?.sha
         summary = 'The PR target changed while the final gate was being re-evaluated; this check fails closed on the current HEAD.'

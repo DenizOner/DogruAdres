@@ -1,9 +1,15 @@
-import { describe, it, expect } from "bun:test"
+import { describe, it, expect } from '../../../../../../../quality/testing/bun-test.mjs'
 import {
   getOrderCancelButtonState,
   CANCELLATION_DISABLED_DISCLAIMER,
 } from "../order-cancel-utils"
 
+type DiagnosticScenarioDetails = Record<string, unknown>;
+const reportTestContext = (details: DiagnosticScenarioDetails): void => {
+  const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+};
 describe("Storefront Order Cancel Button State & Guards (IR-09)", () => {
   it("disables cancellation when self-service cancellation is unavailable", () => {
     const state = getOrderCancelButtonState(2, false, true, false)
@@ -47,6 +53,22 @@ describe("Storefront Order Cancel Button State & Guards (IR-09)", () => {
   })
 
   it("verifies disclaimer directs users to contact seller directly when self-service is disabled", () => {
+    const observed = {
+      unavailableMessage: CANCELLATION_DISABLED_DISCLAIMER.includes("Self-service order cancellation is currently unavailable"),
+      sellerContactMessage: CANCELLATION_DISABLED_DISCLAIMER.includes("contact the seller directly"),
+    };
+    reportTestContext({
+      scenario: { name: "Order cancellation disabled disclaimer", contract: "seller-contact fallback copy" },
+      initialState: { selfServiceCancellationAvailable: false, cancellationHandlerConfigured: false },
+      inputData: { sourceConstant: "CANCELLATION_DISABLED_DISCLAIMER", requiredPhrases: ["Self-service order cancellation is currently unavailable", "contact the seller directly"] },
+      intermediateGateResults: [
+        { gate: "unavailable-state-explanation", expected: true, actual: observed.unavailableMessage, status: observed.unavailableMessage ? "PASS" : "FAIL" },
+        { gate: "seller-contact-fallback", expected: true, actual: observed.sellerContactMessage, status: observed.sellerContactMessage ? "PASS" : "FAIL" },
+      ],
+      expected: { unavailableMessage: true, sellerContactMessage: true },
+      actual: { disclaimer: CANCELLATION_DISABLED_DISCLAIMER, ...observed },
+    });
+
     expect(CANCELLATION_DISABLED_DISCLAIMER).toContain(
       "Self-service order cancellation is currently unavailable"
     )
@@ -109,7 +131,7 @@ describe("Storefront Order Cancel Submission & Error Handling (IR-09)", () => {
     await triggerCancel()
 
     expect(isSubmitting).toBe(false)
-    expect(errorMessage).toBe<string | null>("Order already packaged by seller.")
+    expect(errorMessage).toBe("Order already packaged by seller.")
   })
 
   it("handles missing handler by preventing fake success and surfacing error", async () => {
@@ -128,7 +150,7 @@ describe("Storefront Order Cancel Submission & Error Handling (IR-09)", () => {
     await triggerCancel()
 
     expect(isSubmitting).toBe(false)
-    expect(errorMessage).toBe<string | null>("Cancellation service is not configured. Please contact the seller directly.")
+    expect(errorMessage).toBe("Cancellation service is not configured. Please contact the seller directly.")
   })
 
   it("handles unexpected network exception without leaving user locked in submission state", async () => {
@@ -155,6 +177,6 @@ describe("Storefront Order Cancel Submission & Error Handling (IR-09)", () => {
     await triggerCancel()
 
     expect(isSubmitting).toBe(false)
-    expect(caughtError).toBe<string | null>("Network timeout: 504 Gateway Timeout")
+    expect(caughtError).toBe("Network timeout: 504 Gateway Timeout")
   })
 })

@@ -6,6 +6,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import assert from "node:assert/strict"
 import { verifyB22OwnedSellerConstraints } from "./ownership.pg16.test"
+import { resolveFoundationPg16Scope } from "./foundation-medusa-cli-scope.mjs"
 import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
 import { spawn, spawnSync } from "node:child_process"
@@ -25,36 +26,8 @@ if(process.env.CI!=="true" ||
 const SQL=(globalThis as any).Bun?.SQL
 if(typeof SQL!=="function")throw Error("Bun PostgreSQL driver unavailable")
 
-const scope = (process.env.PG_MFA_TEST_SCOPE ||
-  process.argv.slice(2).find(arg => arg.startsWith("--scope="))?.split("=")[1] ||
-  "all").toLowerCase()
-if (!["all", "mfa", "verification", "registration", "b22-ui", "b19-ui", "b02", "b04", "b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui", "b22-audit"].includes(scope))
-  throw Error(`REFUSED: invalid PG_MFA_TEST_SCOPE: "${scope}". Allowed: all, mfa, verification, registration, b22-ui, b22-audit, b19-ui, b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui`)
-if (scope === "b04-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B04_UI_DISPATCH_SCOPE !== "b04-ui"))
-  throw Error("REFUSED: B04-UI requires explicit workflow_dispatch scope=b04-ui")
-if (scope === "b05-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B05_UI_DISPATCH_SCOPE !== "b05-ui"))
-  throw Error("REFUSED: B05-UI requires explicit workflow_dispatch scope=b05-ui")
-if (scope === "b06-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B06_UI_DISPATCH_SCOPE !== "b06-ui"))
-  throw Error("REFUSED: B06-UI requires explicit workflow_dispatch scope=b06-ui")
-if (scope === "b07-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B07_UI_DISPATCH_SCOPE !== "b07-ui"))
-  throw Error("REFUSED: B07-UI requires explicit workflow_dispatch scope=b07-ui")
-if (scope === "b08-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B08_UI_DISPATCH_SCOPE !== "b08-ui"))
-  throw Error("REFUSED: B08-UI requires explicit workflow_dispatch scope=b08-ui")
-
-const isB22Auto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B22_UI_AUTO_SCOPE === "b22-ui"
-const isB22Dispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B22_UI_DISPATCH_SCOPE === "b22-ui"
-if (scope === "b22-ui" && !isB22Auto && !isB22Dispatch)
-  throw Error("REFUSED: task-owned B22 UI only from approved PR or workflow_dispatch")
-
-const isB22AuditAuto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B22_AUDIT_AUTO_SCOPE === "b22-audit"
-const isB22AuditDispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B22_AUDIT_DISPATCH_SCOPE === "b22-audit"
-if (scope === "b22-audit" && !isB22AuditAuto && !isB22AuditDispatch)
-  throw Error("REFUSED: task-owned B22 audit only from approved PR or workflow_dispatch")
-
-const isB19Auto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B19_UI_AUTO_SCOPE === "b19-ui"
-const isB19Dispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B19_UI_DISPATCH_SCOPE === "b19-ui"
-if (scope === "b19-ui" && !isB19Auto && !isB19Dispatch)
-  throw Error("REFUSED: task-owned B19 UI only from approved PR or workflow_dispatch")
+const pg16Scope = resolveFoundationPg16Scope(process.argv.slice(2), process.env)
+process.stdout.write("[PG16_TEST_SCOPE] " + JSON.stringify(pg16Scope.trace) + "\n")
 
 const admin=new SQL(adminUrl.toString())
 const dbName="mfa_cli_ci_"+randomBytes(8).toString("hex")
@@ -80,6 +53,9 @@ async function run(){
     created=true
     const env:NodeJS.ProcessEnv={
       ...process.env,
+      // Propagate the resolved scope, not an ambiguous ambient value, to
+      // nested Medusa CLI processes started by this disposable test harness.
+      PG_MFA_TEST_SCOPE:pg16Scope.scope,
       DATABASE_URL:dbUrl.toString(),
       NODE_ENV:"test",
       REDIS_URL:"redis://127.0.0.1:1",
@@ -95,11 +71,11 @@ async function run(){
       DOGRUADRES_MFA_RUNTIME_ENABLED:"false",
       DOGRUADRES_MFA_ENROLLMENT_ENABLED:"false",
       DOGRUADRES_MFA_SETTINGS_ENABLED:"false",
-      ...(scope==="b22-ui"?{DOGRUADRES_B22_PG_LOCK_TEST:"true"}:{}),
+      ...(pg16Scope.scope ==="b22-ui"?{DOGRUADRES_B22_PG_LOCK_TEST:"true"}:{}),
     }
     // The official Redis Workflow Engine needs its own migration in the
     // same disposable PG16 database. Native child will use this schema.
-    const migrationEnv=scope==="b22-ui"?{
+    const migrationEnv=pg16Scope.scope ==="b22-ui"?{
       ...env,
       DOGRUADRES_B22_REDIS_WORKFLOW_MIGRATION:"true",
       LOCKING_REDIS_URL:"redis://127.0.0.1:6379",
@@ -119,7 +95,7 @@ async function run(){
       assert.ok(rows[0].outbox,"Medusa CLI did not discover canonical outbox migration")
       assert.ok(rows[0].membership,"Medusa CLI did not discover Foundation membership migration")
       assert.ok(rows[0].legal_ownership,"Medusa CLI did not discover B22 legal ownership migration")
-      if(scope==="b22-ui"){
+      if(pg16Scope.scope ==="b22-ui"){
         const hrRepair=await target.unsafe(
           "select count(*)::int as n from mikro_orm_migrations where name='Migration20261217160000'"
         )
@@ -131,7 +107,7 @@ async function run(){
         assert.equal(Number(hrColumn[0]?.n),1,
           "HR linked_membership_id column missing after native Medusa CLI migration")
         process.stdout.write(
-          "PASS B22 HR migration ledger: unique HR repair recorded and linked_membership_id present on native PG16 child DB\\n"
+          "PASS B22 HR migration ledger: unique HR repair recorded and linked_membership_id present on native PG16 child DB\n"
         )
 
         const locks=await target.unsafe("select to_regclass('public.locking') as table_name")
@@ -163,7 +139,7 @@ async function run(){
           "Additive B22 migration collision repair was not recorded")
         process.stdout.write("PASS B22 PG16 Mercur 2.4.1 migration collision guard: native hashed invites + audited price group, unique repair ledger\n")
       }
-      if(scope==="b22-ui"){
+      if(pg16Scope.scope ==="b22-ui"){
         // Exercise the exact new migration SQL against a PostgreSQL TEMP table
         // shaped like Mercur 2.4.0, not any real invitation or protected data.
         // The same migration was already run by CLI above on the fresh native
@@ -207,11 +183,11 @@ async function run(){
           assert.equal(repeated[0].token_hash,expected,
             "A repeated repair must not double-hash the invitation")
         })
-        process.stdout.write("PASS B22 PG16 Mercur 2.4.0 legacy token hash repair: temp-only SHA-256 conversion, old index replaced, no double-hash\\n")
+        process.stdout.write("PASS B22 PG16 Mercur 2.4.0 legacy token hash repair: temp-only SHA-256 conversion, old index replaced, no double-hash\n")
       }
       const ledger=await target.unsafe("select count(*)::int as n from mikro_orm_migrations where name like 'Migration2026102%'")
       assert.ok(Number(ledger[0].n)>=1,"No Foundation migration history from Medusa CLI")
-      if(scope==="b22-ui"){
+      if(pg16Scope.scope ==="b22-ui"){
         // SQL-only acceptance before the long, unrelated native Chrome flow:
         // LIKE copies the ACTUAL migrated CHECK and defaults, but NOT foreign
         // keys. The task-owned scratch table never contains a real Person.
@@ -289,7 +265,7 @@ async function run(){
       // The harness readback session is a genuine foreign consumer to the child.
       await target.close()
 
-      if(scope==="b22-audit"){
+      if(pg16Scope.scope ==="b22-audit"){
         // Audit lease/recovery gets an independent database and native worker
         // process. No Chrome/Store UI suite state is shared with b22-browser-core.
         const auditEnv:NodeJS.ProcessEnv={
@@ -327,7 +303,7 @@ async function run(){
           "Missing required isolated audit proof: "+marker)
       }
 
-      if(scope==="b22-ui"){
+      if(pg16Scope.scope ==="b22-ui"){
         // R1 requires two primary identities, zero factors and an exclusive
         // clean latch. Another disposable child is mandatory because the
         // verification child has pre-existing SMTP/negative test fixtures.
@@ -598,10 +574,10 @@ async function run(){
           assert.ok(result.includes("PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200"))
           return
         }
-        const chromeShard=(process.env.CHROME_CORE_SHARD?.trim()||"all").toLowerCase()
-        if(chromeShard==="q1"||chromeShard==="q2"||chromeShard==="q3"||chromeShard==="q4"){
-          assert.ok(result.includes(`PASS Chrome Core shard ${chromeShard} complete`),
-            `Missing Chrome Core ${chromeShard} completion marker`)
+        const chromeCheckpoint=(process.env.CHROME_CORE_CHECKPOINT?.trim()||"all").toLowerCase()
+        if(chromeCheckpoint==="q1"||chromeCheckpoint==="q2"||chromeCheckpoint==="q3"||chromeCheckpoint==="q4"){
+          assert.ok(result.includes(`PASS Chrome Core checkpoint ${chromeCheckpoint} complete`),
+            `Missing Chrome Core ${chromeCheckpoint} completion marker`)
           return
         }
         for(const marker of [
@@ -885,7 +861,7 @@ async function run(){
         // in the separate b22-audit job with its own PostgreSQL 16 database.
       }
 
-      if (scope === "b02") {
+      if (pg16Scope.scope === "b02") {
         const b02=spawnSync(process.execPath,["run","medusa","exec",
           "./integration-tests/postgres/negatives.exec.ts"],{
           cwd:process.cwd(),env:nativeEnv,encoding:"utf8",timeout:120000,maxBuffer:2*1024*1024,
@@ -897,7 +873,7 @@ async function run(){
         assert.ok(output.includes("PASS B02 bounded HTTP/SQL execution"),"Missing B02 execution evidence")
       }
 
-      if (scope === "b04") {
+      if (pg16Scope.scope === "b04") {
         const b04=spawnSync(process.execPath,["run","medusa","exec",
           "./integration-tests/postgres/roles-and-access.exec.ts"],{
           cwd:process.cwd(),env:nativeEnv,encoding:"utf8",timeout:120000,maxBuffer:2*1024*1024,
@@ -908,7 +884,7 @@ async function run(){
         assert.ok(output.includes("PASS B04 bounded HTTP/SQL execution"),"Missing B04 execution evidence")
       }
 
-      if (scope === "b04-ui") {
+      if (pg16Scope.scope === "b04-ui") {
         const browser = spawnSync(process.execPath, ["run", "medusa", "exec",
           "./integration-tests/postgres/roles-and-access.exec.ts"], {
           cwd: process.cwd(), env: nativeEnv, encoding: "utf8", timeout: 240000, maxBuffer: 2*1024*1024,
@@ -919,7 +895,7 @@ async function run(){
         assert.ok(output.includes("PASS B04-UI real Chrome UI/HTTP/SQL"), "Missing B04-UI evidence")
       }
 
-      if (scope === "b05-ui") {
+      if (pg16Scope.scope === "b05-ui") {
         const browser = spawnSync(process.execPath, ["run", "medusa", "exec",
           "./integration-tests/postgres/memberships.exec.ts"], {
           cwd: process.cwd(), env: nativeEnv, encoding: "utf8", timeout: 300000, maxBuffer: 2*1024*1024,
@@ -930,7 +906,7 @@ async function run(){
         assert.ok(output.includes("PASS B05-UI real Chrome membership listing/refresh"), "Missing B05-UI evidence")
       }
 
-      if (scope === "b06-ui") {
+      if (pg16Scope.scope === "b06-ui") {
         const suffix=randomBytes(8).toString('hex')
         // B06 MFA/challenge stays within one native Medusa process; no Redis service is provisioned in this CI job.
         // Unlike non-interactive migration checks, live personal HTTP must not target the deliberate port-1 Redis sentinel.
@@ -952,7 +928,7 @@ async function run(){
         assert.ok(output.includes('PASS B06-UI real Chrome/native MFA/HTTP/SQL'))
       }
 
-      if (scope === "b07-ui") {
+      if (pg16Scope.scope === "b07-ui") {
         const suffix=randomBytes(8).toString('hex')
         // B07 MFA/challenge stays within one native Medusa process; no Redis service is provisioned in this CI job.
         // Unlike non-interactive migration checks, live personal HTTP must not target the deliberate port-1 Redis sentinel.
@@ -974,7 +950,7 @@ async function run(){
         assert.ok(output.includes('PASS B07-UI real Chrome/native MFA/HTTP/SQL'))
       }
 
-      if (scope === "b08-ui") {
+      if (pg16Scope.scope === "b08-ui") {
         const suffix=randomBytes(8).toString('hex')
         // B08 MFA/challenge stays within one native Medusa process; no Redis service is provisioned in this CI job.
         // Unlike non-interactive migration checks, live personal HTTP must not target the deliberate port-1 Redis sentinel.
@@ -996,7 +972,7 @@ async function run(){
         assert.ok(output.includes('PASS B08-UI real Chrome/native MFA/HTTP/SQL'))
       }
 
-      if (scope === "b19-ui") {
+      if (pg16Scope.scope === "b19-ui") {
         const b19Dir = mkdtempSync(join(tmpdir(), "dogruadres-b19-"))
         try {
           const b19Env = {
@@ -1039,7 +1015,7 @@ async function run(){
         }
       }
 
-      if (scope === "all" || scope === "mfa") {
+      if (pg16Scope.scope === "all" || pg16Scope.scope === "mfa") {
         // Reuse this already migrated disposable CI database; no additional DB/resource.
         const fixture=spawnSync("node",["-r","ts-node/register","./integration-tests/postgres/native-fixture-entry.pg16.ts"],{
           cwd:process.cwd(),env:nativeEnv,encoding:"utf8",timeout:120000,maxBuffer:2*1024*1024,
@@ -1075,7 +1051,7 @@ async function run(){
         process.stdout.write("PASS exact-DB Medusa native MFA: TOTP, recovery, native challenges and attempt cap\n")
       }
 
-      if (scope === "all" || scope === "verification" || scope === "registration") {
+      if (pg16Scope.scope === "all" || pg16Scope.scope === "verification" || pg16Scope.scope === "registration") {
         // Reuse this same disposable DB and real Medusa CLI boot for #241.
         // The certificate is a temporary test CA; production TLS verification stays on.
         const smtpTemp = mkdtempSync(join(tmpdir(), "dogruadres-smtp-ci-"))
@@ -1113,7 +1089,7 @@ async function run(){
         }
       }
 
-      if (scope === "verification") {
+      if (pg16Scope.scope === "verification") {
         const audit = new SQL(dbUrl.toString())
         try {
           const authIdentities = Number((await audit.unsafe("select count(*)::int as n from auth_identity"))[0].n)
@@ -1124,14 +1100,14 @@ async function run(){
         }
       }
 
-      if (scope === "all" || scope === "verification") {
+      if (pg16Scope.scope === "all" || pg16Scope.scope === "verification") {
         // Execute B22 against the exact native Medusa-migrated disposable DB,
         // after all existing MFA/SMTP fixtures; no new database or cleanup path.
         const legalDb = new SQL(dbUrl.toString())
         try { await verifyB22OwnedSellerConstraints(legalDb, dbName) }
         finally { await legalDb.close() }
       }
-      if (scope === "verification") {
+      if (pg16Scope.scope === "verification") {
         // B22 restricted negative-only integration. Reuses the current native
         // Medusa runtime and disposable database, after the exact-DB empty
         // domain attestation and physical schema tests. NEVER inserts a

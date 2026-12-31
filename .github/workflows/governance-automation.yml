@@ -128,12 +128,12 @@ jobs:
               test_files+=("$path")
             done
             if (("${#test_files[@]}")); then
-              node --test "${test_files[@]}"
+              node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test "${test_files[@]}"
             else
               echo "All automation contract suites are owned by Foundation for this PR."
             fi
           else
-            node --test quality/automation/*.test.mjs quality/governance/*.test.mjs
+            node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/*.test.mjs quality/governance/*.test.mjs
           fi
       - name: Setup Bun for locked storefront component dependencies
         if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
@@ -145,7 +145,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Bundle actual SellerHeading with synthetic child widgets
         if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
-        run: node quality/e2e/build_seller_heading_browser.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/e2e/build_seller_heading_browser.mjs
       - name: Install isolated free Playwright tooling
         if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
         run: |
@@ -158,10 +158,18 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
           BROWSER_TEST_BUNDLE: ${{ runner.temp }}/da-seller-heading-browser.js
         run: |
-          /tmp/da-playwright-venv/bin/python -m unittest discover -s quality/e2e -p 'test_*.py' -v
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- /tmp/da-playwright-venv/bin/python "$GITHUB_WORKSPACE/quality/testing/unittest-runner.py" -s quality/e2e -p "test_*.py" -v
           echo '### Chromium security: SellerHeading component and JSON-LD script escaping (NOT full Next.js E2E)' >> "$GITHUB_STEP_SUMMARY"
           echo 'SellerHeading uses a synthetic Seller with mocked unrelated children; JSON-LD uses synthetic script-parser inputs. No real Seller/Medusa API, Next.js SSR/hydration, HTTP, login, database or authorization journey is exercised.' >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
   pulse:
     name: GitHub project pulse (metadata only)
     if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'DenizOner/DogruAdres' }}
@@ -187,4 +195,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PULSE_ISSUE_NUMBER: '245'
-        run: node quality/automation/repo-pulse.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/repo-pulse.mjs

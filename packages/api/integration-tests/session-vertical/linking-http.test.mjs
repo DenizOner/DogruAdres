@@ -1,4 +1,4 @@
-import {test} from 'node:test'
+import { test, reportTestContext } from '../../../../quality/testing/node-test.mjs'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {request} from 'node:https'
@@ -21,6 +21,33 @@ async function begin(s,actor,type){const r=await call('/personal/links',{method:
 const finish=(s,p,actor)=>call('/personal/links',{method:'POST',s,body:{action:'complete',intent:p.intent,...(p.challenge_required?{code:totp(actor.secret)}:{})}})
 function native(cookie,type){const hash=createHash('sha256').update(cookie.slice('da_session='.length)).digest('hex'),value=sql(`select c.ciphertext from da_actor_credential c join da_verified_actor_binding b on b.id=c.binding_id where c.session_id='${hash}' and b.actor_type='${type}' and b.revoked_at is null and c.retired_at is null`),[iv,tag,data]=value.split('.').map(v=>Buffer.from(v,'base64url'));const d=createDecipheriv('aes-256-gcm',createHash('sha256').update('native-credential:'+process.env.COOKIE_SECRET).digest(),iv);d.setAuthTag(tag);return Buffer.concat([d.update(data),d.final()]).toString()}
 test('HTTPS dual ownership with real native providers and PostgreSQL',async t=>{
+  reportTestContext(t, {
+    initialState: {
+      database: { name: "m0ssi_a7f1", kind: "disposable-PostgreSQL" },
+      origin: "https://127.0.0.1:19102",
+      tls: { certificate: "synthetic dual-proof fixture certificate", trustSource: "test CA file; certificate bytes excluded" },
+      actors: "two independent synthetic Person fixtures",
+      session: "no authenticated sessions before login/MFA"
+    },
+    inputData: {
+      actorTypes: ["member", "customer"],
+      ownershipScenario: "two Persons racing to bind one initially unbound actor",
+      verification: ["native credentials", "MFA", "TLS cookie flags", "PostgreSQL canonical mapping", "single audit/outbox event"]
+    },
+    intermediateGateResults: [
+      { gate: "database-target", expected: "m0ssi_a7f1", actual: "m0ssi_a7f1", status: "PASS" },
+      { gate: "verified-HTTPS-origin", expected: "https://127.0.0.1:19102", actual: origin, status: origin === "https://127.0.0.1:19102" ? "PASS" : "FAIL" },
+      { gate: "fixture-file-name", expected: "dual-proof private fixture", actual: fixtureFile, status: /^dual-proof(?:-[a-z0-9]+)?\\.private\\.json$/.test(fixtureFile) ? "PASS" : "FAIL" }
+    ],
+    expected: {
+      oneCanonicalOwnerAfterRace: true,
+      actorCredentialsNeverReturnedToBrowser: true,
+      TLSCookieFlags: ["Secure", "HttpOnly", "SameSite=Strict"],
+      auditOutboxEvents: "exactly one for successful link"
+    },
+    actual: { status: "RUNNING" }
+  })
+
   assert.equal((await call('/health')).status,200,'Startup must succeed before any business or fixture assertion')
   let sa,sb,member,customer,bmember,old
   const persons=sql('select count(*) from da_person')

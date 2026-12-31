@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test"
+import { describe, expect, it } from '../../../../../../../../quality/testing/bun-test.mjs'
 import { evaluatePasswordStrength } from "../password-strength"
 
 // Canonical policy (DA-FOUNDATION-COMPLETE-02 §2.1; supersedes DR-02):

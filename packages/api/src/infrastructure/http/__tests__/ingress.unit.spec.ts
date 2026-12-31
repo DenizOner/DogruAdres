@@ -1,6 +1,7 @@
 import { applyApiResponseSecurityHeaders, nativeIngress, trustedOrigin } from "../security"
 import middlewareConfig from "../../../api/middlewares"
 import { GET as organizationsGet } from "../../../api/personal/organizations/route"
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- This unit test consumes the synchronous CommonJS route-contract fixture.
 const routeContracts = require("../../../../integration-tests/session-vertical/public-route-contract.js")
 describe("personal ingress (unit contract only)",()=>{
   beforeEach(()=>{process.env.DOGRUADRES_IDENTITY_ENABLED="true";process.env.DOGRUADRES_PUBLIC_ORIGIN="https://example.invalid"})
@@ -353,8 +354,9 @@ describe("personal ingress (unit contract only)",()=>{
 
   it("admits only dedicated Staff review GET/POST, rejecting unsafe methods and nested routes",async()=>{
     const path="/platform/store-closing-reviews"
-    for(const method of ["GET","POST"])
+    for(const method of ["GET","POST"]) {
       expect((await probe(path,method)).next).toHaveBeenCalledTimes(1)
+    }
     for(const [target,method] of [
       [path,"PUT"],[path,"PATCH"],[path,"DELETE"],[path,"OPTIONS"],
       [path+"/id","GET"],[path+"/id","POST"],

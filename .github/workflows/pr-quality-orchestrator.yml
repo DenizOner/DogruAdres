@@ -1,0 +1,126 @@
+name: PR Quality Orchestrator
+
+on:
+  # zizmor: ignore[dangerous-triggers]
+  # Intentional privileged flow: execute only github.workflow_sha from protected
+  # main; never check out or execute code from a PR head.
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited, closed]
+  # zizmor: ignore[dangerous-triggers]
+  # Comment payload is parsed as data by trusted main-branch JavaScript; no
+  # untrusted comment content is interpolated into shell commands.
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
+  check_run:
+    types: [completed]
+  # zizmor: ignore[dangerous-triggers]
+  # Wake-up only: never download upstream artifacts, checkout a PR head or
+  # execute upstream code. Correlate exact run.head_sha with live open PRs.
+  workflow_run:
+    workflows:
+      - "Identity Organization Foundation"
+      - "CI Workflow & Secret Hygiene"
+      - "Architecture & Code Quality"
+      - "Security Deep Audit"
+      - "Real Application DAST (OWASP ZAP)"
+      - "Mutation & Load Testing"
+      - "Real API Load (k6)"
+      - "Isolated release filesystem contract"
+      - "Medusa Redis Event Bus integration"
+      - "Redis ACL template integration"
+      - "Safe branch lifecycle inventory (NO DELETION)"
+      - "Governance automation and browser tooling"
+    types: [completed]
+  schedule:
+    - cron: '*/15 * * * *'
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+  checks: write
+  statuses: read
+  actions: read
+
+# One repository-wide serialization lane prevents task creation/check-run races
+# across issue_comment, review, check_run and workflow_run events. GitHub can retain only one
+# pending run per concurrency group; the 15-minute reconciliation sweep recovers
+# coalesced events by re-reading every open main-target PR. Requests/check updates
+# are idempotent, so recovery never creates a second task for the same identity.
+concurrency:
+  group: pr-quality-orchestrator-main
+  cancel-in-progress: false
+
+jobs:
+  orchestrate:
+    if: >-
+      ${{
+        github.repository == 'DenizOner/DogruAdres' &&
+        github.workflow_ref == 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main' &&
+        (
+          github.ref == 'refs/heads/main' ||
+          (
+            (github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment') &&
+            github.event.pull_request.base.ref == 'main'
+          )
+        )
+      }}
+    name: PR Quality Orchestrator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      checks: write
+      statuses: read
+      actions: read
+    steps:
+      # pull_request_target is privileged: only execute trusted base-branch code.
+      # Never checkout, install or execute code from the PR head.
+      - name: Checkout trusted workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify trusted checkout
+        env:
+          EXPECTED_WORKFLOW_SHA: ${{ github.workflow_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD)"
+          if [[ ! "$EXPECTED_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ || "$actual" != "$EXPECTED_WORKFLOW_SHA" ]]; then
+            echo "::error::Workflow code is not from the trusted event revision."
+            exit 1
+          fi
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Evaluate live PR evidence and advance one quality stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_ACTIONS: 'true'
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/automation/run-pr-quality-orchestrator.mjs
+
+      - name: Upload machine-readable test diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-test-diagnostics-${{ github.run_id }}-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
+          if-no-files-found: ignore
+          retention-days: 7

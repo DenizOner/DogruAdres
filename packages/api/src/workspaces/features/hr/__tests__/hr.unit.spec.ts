@@ -2,6 +2,12 @@ import { renderOrganizationConsole, renderPersonalConsole } from "../../../share
 import { htmlHrOrg } from "../html"
 import { scriptHr } from "../script"
 
+type DiagnosticScenarioDetails = Record<string, unknown>;
+const reportTestContext = (details: DiagnosticScenarioDetails): void => {
+  const diagnostics = (globalThis as typeof globalThis & { __DA_TEST_DIAGNOSTICS__?: { reportTestContext: (testContext: unknown, details: DiagnosticScenarioDetails) => unknown } }).__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+};
 describe("HR workspace UI composition", () => {
   it("organization console contains the HR panel, employee creation and permission-group management", () => {
     const html = renderOrganizationConsole("testnonce123456")
@@ -35,6 +41,27 @@ describe("HR workspace UI composition", () => {
   })
 
   it("HR script uses only session API calls, never renders server HTML", () => {
+    const observed = {
+      hrEndpoint: scriptHr.includes("/organization/hr"),
+      contactsEndpoint: scriptHr.includes("/organization/contacts?"),
+      cursorPagination: scriptHr.includes("next_cursor"),
+      permissionGroupsEndpoint: scriptHr.includes("/organization/permission-groups"),
+      documentMode: scriptHr.includes("mode=document"),
+      unsafeHtmlRendering: scriptHr.includes("innerHTML") || scriptHr.includes("document.write"),
+    };
+    const apiMarkersPresent = observed.hrEndpoint && observed.contactsEndpoint && observed.cursorPagination && observed.permissionGroupsEndpoint && observed.documentMode;
+    reportTestContext({
+      scenario: { name: "HR browser script uses session APIs without rendering server HTML", contract: "client-side API and DOM safety" },
+      initialState: { scriptSource: "scriptHr", sessionBasedApiRequired: true, unsafeHtmlRenderingForbidden: true },
+      inputData: { requiredMarkers: ["/organization/hr", "/organization/contacts?", "next_cursor", "/organization/permission-groups", "mode=document"], forbiddenMarkers: ["innerHTML", "document.write"] },
+      intermediateGateResults: [
+        { gate: "session-api-route-coverage", expected: true, actual: apiMarkersPresent, status: apiMarkersPresent ? "PASS" : "FAIL" },
+        { gate: "unsafe-html-rendering-absence", expected: false, actual: observed.unsafeHtmlRendering, status: !observed.unsafeHtmlRendering ? "PASS" : "FAIL" },
+      ],
+      expected: { sessionApiRoutesPresent: true, unsafeHtmlRenderingPresent: false },
+      actual: observed,
+    });
+
     expect(scriptHr).toContain("/organization/hr")
     expect(scriptHr).toContain("/organization/contacts?")
     expect(scriptHr).toContain("next_cursor")
@@ -53,6 +80,24 @@ describe("HR workspace UI composition", () => {
   })
 
   it("HR html fragment carries accessible status regions", () => {
+    const observed = {
+      statusRole: htmlHrOrg.includes('role="status"'),
+      politeLiveRegion: htmlHrOrg.includes('aria-live="polite"'),
+      jobBoardPermissionUiAbsent: !htmlHrOrg.includes("Yetki grupları (yalnız Owner yönetir)"),
+    };
+    reportTestContext({
+      scenario: { name: "HR organization HTML exposes accessible status regions", contract: "accessible status announcement and UI ownership" },
+      initialState: { statusRegionRequired: true, JobBoardPermissionUiMustRemainSeparate: true },
+      inputData: { requiredMarkers: ['role="status"', 'aria-live="polite"'], forbiddenCrossFeatureMarker: "Yetki grupları (yalnız Owner yönetir)" },
+      intermediateGateResults: [
+        { gate: "status-role", expected: true, actual: observed.statusRole, status: observed.statusRole ? "PASS" : "FAIL" },
+        { gate: "polite-live-region", expected: true, actual: observed.politeLiveRegion, status: observed.politeLiveRegion ? "PASS" : "FAIL" },
+        { gate: "feature-boundary", expected: true, actual: observed.jobBoardPermissionUiAbsent, status: observed.jobBoardPermissionUiAbsent ? "PASS" : "FAIL" },
+      ],
+      expected: { statusRole: true, politeLiveRegion: true, jobBoardPermissionUiPresent: false },
+      actual: observed,
+    });
+
     expect(htmlHrOrg).toContain('role="status"')
     expect(htmlHrOrg).toContain('aria-live="polite"')
     // Job Board owns the corresponding permission UI independently of HR.

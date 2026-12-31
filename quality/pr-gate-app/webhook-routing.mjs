@@ -1,6 +1,7 @@
 import {
   DEFAULT_BRANCH, FINAL_GATE_APP_ID, FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, MAX_PR_FANOUT, PREFLIGHT_WORKFLOW_PATH,
-  RELEVANT_EVENTS, REPOSITORY, SHA40
+  RELEVANT_EVENTS, REPOSITORY, SHA40, GITHUB_ACTIONS_BOT_LOGIN, GITHUB_ACTIONS_BOT_ID,
+  QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA
 } from './constants.mjs'
 
 
@@ -12,6 +13,28 @@ function uniqueNumbers(values) {
 
 function prNumbers(values) {
   return uniqueNumbers((Array.isArray(values) ? values : []).map(item => item?.number))
+}
+
+function isOrchestratorControlComment(comment, prNumber) {
+  if (comment?.user?.type !== 'Bot' ||
+      comment.user.login !== GITHUB_ACTIONS_BOT_LOGIN ||
+      comment.user.id !== GITHUB_ACTIONS_BOT_ID ||
+      !Number.isSafeInteger(prNumber) || prNumber < 1 ||
+      typeof comment.body !== 'string') return false
+  const lines = comment.body.split(/\r?\n/)
+  if (lines[0] === QUALITY_STATUS_MARKER) return true
+  const markers = lines.filter(line =>
+    line.startsWith(QUALITY_REQUEST_MARKER) && line.endsWith(' -->'))
+  if (markers.length !== 1) return false
+  try {
+    const meta = JSON.parse(markers[0].slice(QUALITY_REQUEST_MARKER.length, -4))
+    return meta?.schema === QUALITY_REQUEST_SCHEMA &&
+      meta.pr === prNumber && ['review','gap'].includes(meta.stage) &&
+      /^[a-f0-9]{40}$/.test(meta.head) && /^[a-f0-9]{40}$/.test(meta.base) &&
+      /^[a-f0-9]{64}$/.test(meta.requestKey) &&
+      Number.isSafeInteger(meta.attempt) && meta.attempt >= 1 && meta.attempt <= 2 &&
+      typeof meta.issuedAt === 'string' && Number.isFinite(Date.parse(meta.issuedAt))
+  } catch { return false }
 }
 
 export function routeWebhook({ event, payload, appId, appSlug, repository = REPOSITORY }) {
@@ -26,6 +49,8 @@ export function routeWebhook({ event, payload, appId, appSlug, repository = REPO
   }
   if (event === 'issue_comment') {
     if (!payload.issue?.pull_request) return { ignored: true, reason: 'issue_is_not_a_pull_request', prNumbers: [], commitSha: null }
+    if (isOrchestratorControlComment(payload.comment, Number(payload.issue.number)))
+      return { ignored: true, reason: 'orchestrator_control_comment', prNumbers: [], commitSha: null }
     return { ignored: false, reason: 'issue_comment_' + action, prNumbers: uniqueNumbers([payload.issue.number]), commitSha: null }
   }
   if (event === 'pull_request_review' || event === 'pull_request_review_comment' || event === 'pull_request_review_thread') {

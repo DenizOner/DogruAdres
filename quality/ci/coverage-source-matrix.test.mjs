@@ -1,15 +1,33 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { classifyCoverageSource, validateCoverageEvidence, getCoverageSourceMatrix, isCodecovPatchPathIncluded } from "./coverage-source-matrix.mjs"
+import { classifyCoverageSource, validateCoverageEvidence, getCoverageSourceMatrix, isCodecovPatchPathIncluded, validateFoundationSuiteEvidence } from "./coverage-source-matrix.mjs"
 
+function reportTestContext(details) {
+  const diagnostics = globalThis.__DA_TEST_DIAGNOSTICS__;
+  if (typeof diagnostics?.reportTestContext !== "function") throw new Error("Shared test diagnostics adapter is not installed.");
+  diagnostics.reportTestContext(null, details);
+}
 test("source evidence matrix is explicit, versioned and has unique IDs", () => {
   const matrix = getCoverageSourceMatrix()
   assert.equal(matrix.schemaVersion, 1)
   assert.ok(matrix.rules.length >= 7)
   const ids = matrix.rules.map((rule) => rule.id)
+  const observed = { schemaVersion: matrix.schemaVersion, ruleCount: matrix.rules.length, uniqueRuleCount: new Set(ids).size };
+  reportTestContext({
+    scenario: { name: "Coverage source evidence matrix is explicit, versioned and has unique IDs", contract: "coverage provenance matrix schema" },
+    initialState: { minimumRuleCount: 7, uniqueRuleIdsRequired: true },
+    inputData: { requiredFields: ["id", "match", "mode", "proof", "requiredCheck"], allowedModes: ["lcov-ast", "alternative"] },
+    intermediateGateResults: [
+      { gate: "schema-version", expected: 1, actual: observed.schemaVersion, status: observed.schemaVersion === 1 ? "PASS" : "FAIL" },
+      { gate: "minimum-rule-count", expected: 7, actual: observed.ruleCount, status: observed.ruleCount >= 7 ? "PASS" : "FAIL" },
+      { gate: "unique-rule-ids", expected: observed.ruleCount, actual: observed.uniqueRuleCount, status: observed.ruleCount === observed.uniqueRuleCount ? "PASS" : "FAIL" },
+    ],
+    expected: { schemaVersion: 1, minimumRuleCount: 7, allRuleIdsUnique: true },
+    actual: observed,
+  });
   assert.equal(new Set(ids).size, ids.length)
   for (const rule of matrix.rules) {
     assert.ok(rule.id && rule.match && rule.mode && rule.proof && rule.requiredCheck)
@@ -288,9 +306,54 @@ test("admin and vendor locale JSON use explicit parity evidence rather than blan
   assert.equal(vendor?.mode, "alternative")
   assert.ok(admin.requiredFiles.includes("apps/admin/src/i18n/__tests__/resource-parity.unit.spec.ts"))
   assert.ok(vendor.requiredFiles.includes("apps/vendor/src/i18n/__tests__/resource-parity.unit.spec.ts"))
-  assert.ok(vendor.requiredWorkflowText.includes("src/i18n/__tests__/resource-parity.unit.spec.ts"))
+  assert.deepEqual(admin.requiredFoundationSuite, {
+    id:"admin",
+    name:"Admin organization management and localization"
+  })
+  assert.deepEqual(vendor.requiredFoundationSuite, {
+    id:"vendor",
+    name:"Vendor returns, vehicles and localization"
+  })
+  assert.deepEqual(admin.requiredWorkflowText, [])
+  assert.deepEqual(vendor.requiredWorkflowText, [])
   assert.deepEqual(validateCoverageEvidence("apps/admin/src/i18n/en.json"), [])
   assert.deepEqual(validateCoverageEvidence("apps/vendor/src/i18n/tr.json"), [])
+})
+
+test("Admin and Vendor locale evidence follows the real matrix entry and shell test invocation", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8")
+  const suiteRunner = readFileSync(new URL("./run-foundation-static-suites.sh", import.meta.url), "utf8")
+  const matrix = getCoverageSourceMatrix()
+  const admin = matrix.rules.find(rule => rule.id === "admin-i18n-json")
+  const vendor = matrix.rules.find(rule => rule.id === "vendor-i18n-json")
+  const positive = {
+    admin:validateFoundationSuiteEvidence(workflow, suiteRunner, admin.requiredFoundationSuite, admin.requiredFiles),
+    vendor:validateFoundationSuiteEvidence(workflow, suiteRunner, vendor.requiredFoundationSuite, vendor.requiredFiles)
+  }
+
+  reportTestContext({
+    scenario:{name:"Admin and Vendor locale evidence follows the real Foundation matrix and test runner",contract:"coverage source -> Foundation matrix -> shell suite runner -> parity test"},
+    initialState:{workflow:".github/workflows/identity-organization-foundation.yml",runner:"quality/ci/run-foundation-static-suites.sh"},
+    inputData:{suites:["admin","vendor"],requiredParityTests:2},
+    intermediateGateResults:[
+      {gate:"admin-parity-invocation",expected:[],actual:positive.admin,status:positive.admin.length===0?"PASS":"FAIL"},
+      {gate:"vendor-parity-invocation",expected:[],actual:positive.vendor,status:positive.vendor.length===0?"PASS":"FAIL"}
+    ],
+    expected:{admin:[],vendor:[],removedAdminParity:"MISSING_FOUNDATION_SUITE_TEST_INVOCATION"},
+    actual:positive
+  })
+
+  assert.deepEqual(positive.admin, [])
+  assert.deepEqual(positive.vendor, [])
+  const brokenScript = suiteRunner.replace(
+    "src/i18n/__tests__/resource-parity.unit.spec.ts",
+    "src/i18n/__tests__/missing-resource-parity.unit.spec.ts"
+  )
+  const failures = validateFoundationSuiteEvidence(
+    workflow, brokenScript, admin.requiredFoundationSuite, admin.requiredFiles
+  )
+  assert.ok(failures.some(error => error.startsWith("MISSING_FOUNDATION_SUITE_TEST_INVOCATION:admin:")),
+    "coverage evidence must fail closed when the Admin suite runner stops executing its parity test")
 })
 
 test("unknown JSON under production source roots fails closed unless explicitly classified", () => {

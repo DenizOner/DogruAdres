@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it } from '../../../../../../quality/testing/bun-test.mjs';
 import compareAddresses, {
   ADDRESS_COMPARE_FIELDS,
   normalizeAddressValue,

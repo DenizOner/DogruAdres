@@ -1,12 +1,12 @@
-# Chrome Core 4-Shard Extraction Plan
+# Chrome Core 4-Checkpoint Extraction Plan
 
 The monolithic `packages/api/integration-tests/postgres/store-ui.exec.ts` (~11,172 lines, 134 direct markers) currently runs inside a single `Chrome Core — Store, Buyer, Seller & Document Scanner` job (~22–24 min).
 
 Because subsequent sections reuse in-memory state (`A`, `B`, `browser`, `staff`, `org`, `seller`) created earlier in the same function, extraction must proceed incrementally using reusable fixtures under `packages/api/integration-tests/postgres/fixtures/`. The line ranges below are navigation hints only; scenario markers and the actual execution boundary are authoritative when the file changes.
 
-## Target Semantic Shards
+## Candidate Independent Test Suites
 
-| Shard Job Name | Line Range (`store-ui.exec.ts`) | Primary Coverage |
+| Candidate Suite Name | Line Range (`store-ui.exec.ts`) | Primary Coverage |
 |---|---|---|
 | `chrome-store-onboarding` | `1–4499` | Primary identity/MFA/R1 activation, org & store applications, scheduled seller window |
 | `chrome-buyer-cart-orders` | `4500–5699` | Name transfer, staff race, buyer cart, order history, native seller order attribution |
@@ -30,7 +30,7 @@ All major suite-level calls inside `store-ui.exec.ts` are now extracted into reu
 
 ## Remaining Prerequisite Before Workflow Splitting
 
-The remaining inline sections of `store-ui.exec.ts` still share live in-memory browser, Person, Organization, Store, and Cart state. Before splitting `.github/workflows/identity-organization-foundation.yml` into 4 separate CI jobs (which would multiply PostgreSQL/Redis/Medusa/ClamAV startup overhead 4×), capture per-section timing evidence (`B22_SCENARIO_TIMING_REQUIRED`) and only extract standalone CI shard jobs that measurably reduce wall-clock runtime without duplicating full inline setup.
+The remaining inline sections of `store-ui.exec.ts` still share live in-memory browser, Person, Organization, Store, and Cart state. Before splitting `.github/workflows/identity-organization-foundation.yml` into 4 separate CI jobs (which would multiply PostgreSQL/Redis/Medusa/ClamAV startup overhead 4×), capture per-section timing evidence (`B22_SCENARIO_TIMING_REQUIRED`) and only extract standalone CI test-suite jobs that measurably reduce wall-clock runtime without duplicating full inline setup.
 
 ## Measured Baseline (`B22-SCENARIO-TIMING-v1`, Run `51780401866`)
 
@@ -47,18 +47,14 @@ The remaining inline sections of `store-ui.exec.ts` still share live in-memory b
   4. `56.4s` (`#107`) — `PASS B22 Chrome/HTTPS/PG16: two independent strong Staff Persons race`
   5. `51.4s` (`#23`) — `PASS B22 Chrome: same-name active Members`
 
-## Measured 50% Split Boundary (`CHROME_CORE_SHARD`)
+## Runtime Selector: Cumulative Checkpoints (not independent CI suites)
 
-- **Midpoint marker:** `PASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis` (`store-ui.exec.ts` line `5553`, `~11.0 min / 21.8 min`).
-- **Shard selector helper:** `packages/api/integration-tests/postgres/fixtures/chrome-core-shard.ts` (`resolveChromeCoreShard`), defaulting to `"all"` and failing closed on unknown values. Valid values: `all`, `q1-q2`, `q3-q4`.
-- **Runtime wiring:** `store-ui.exec.ts` validates `process.env.CHROME_CORE_SHARD` at startup via `resolveChromeCoreShard(...)` and returns cleanly (running full `finally` cleanup) right after the midpoint marker when `CHROME_CORE_SHARD=q1-q2`.
-- **Workflow input:** `.github/workflows/identity-organization-foundation.yml` includes `b22-ui` in `workflow_dispatch.inputs.scope` and exposes an optional `chrome_core_shard` choice (`all | q1-q2 | q3-q4`, default `all`), passing `CHROME_CORE_SHARD: ${{ inputs.chrome_core_shard || 'all' }}` only to the Chrome Core step (`if: github.event_name != 'workflow_dispatch' || inputs.scope == 'b22-ui'`). `foundation-medusa-cli.pg16.test.ts` checks the midpoint marker and returns cleanly when `CHROME_CORE_SHARD=q1-q2`. Automatic PR runs stay on `all` so existing `b22-core-provenance` and `b22-browser-acceptance` contracts remain intact with zero regression.
-- **Contract tests:** `quality/ci/chrome-core-shard.test.mjs` (`3/3 PASS`).
+- **Selector:** `packages/api/integration-tests/postgres/fixtures/chrome-core-checkpoint.ts` accepts `all`, `q1`, `q2`, `q3`, or `q4`, and fails closed on any other value.
+- **Execution semantics:** `store-ui.exec.ts` always starts from a clean B22 fixture and runs the scenario prefix in order. `q1` exits after the first checkpoint; `q2` reruns q1 and then exits after q2; `q3` reruns q1–q2 and exits after q3; `q4` runs the complete q1–q4 path. These are cumulative early-exit checkpoints, not four disjoint test subsets.
+- **State dependency:** later checkpoints consume the in-memory browser, Person, Organization, Store and Cart state established by earlier sections. Running q2/q3/q4 as independent jobs would either fail due to missing state or duplicate prerequisite work and PostgreSQL/Redis/Medusa/ClamAV startup.
+- **Automatic PR contract:** the normal PR workflow must continue to use `all`, preserving full B22 provenance and browser-acceptance evidence. The optional `workflow_dispatch` selector is an operator diagnostic/reproduction aid only; it is not required to complete a pull request and must never be invoked by the PR orchestrator.
+- **Safe future extraction gate:** do not turn these cumulative checkpoints into separate required jobs until each extracted suite has explicit fixture input/output contracts, isolated cleanup, independent scenario ownership/provenance, and repeated clean full-B22 equivalence evidence.
 
-## Contract Files to Update per Extracted Shard
+## Contract files to update per extracted suite
 
-1. `.github/workflows/identity-organization-foundation.yml` (add shard job + wire into aggregate job)
-2. `quality/ci/produce-provenance.mjs` (add shard producer definition + required markers)
-3. `quality/ci/chrome-scenario-manifest.json` (move extracted markers to new shard owner)
-4. `quality/ci/coverage-source-matrix.json` (update workflow job names)
-5. `quality/ci/ci-impact-plan.test.mjs` and `quality/ci/chrome-scenario-inventory.test.mjs`
+Only after the prerequisites above are met, update the workflow, provenance producer, scenario manifest, coverage source matrix, CI impact planner and corresponding contract tests together.

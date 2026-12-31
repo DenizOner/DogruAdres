@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, test } from '../../../../../quality/testing/bun-test.mjs'
 import { safeWorkspaceReturnTo } from "./safe-workspace-return"
 
 const origin = "https://workspace.example.invalid"

@@ -1,5 +1,5 @@
-import { describe, it, expect } from "bun:test"
-import type { VendorReturnRequest, ReturnFilters, ReturnStatus } from "../types"
+import { describe, it, expect } from '../../../../../../quality/testing/bun-test.mjs'
+import type { VendorReturnRequest, ReturnFilters } from "../types"
 import {
   filterReturns,
   validateRejectionReason,
