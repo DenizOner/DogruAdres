@@ -314,6 +314,27 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
   }
   assert.equal(parseCodecovPatchReport(clean).meetsTarget, true)
   assert.equal(codecovPatchCoverage({ ...base, comments:[clean] }).passed, true)
+
+  // This is the exact non-numeric success summary Codecov published on PR #960.
+  // It must be interpreted as complete coverage, while the malformed-report
+  // fixture above must remain blocking.
+  const fullyCovered = {
+    ...comment([
+      '## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/960) Report',
+      ':white_check_mark: All modified and coverable lines are covered by tests.'
+    ].join('\\n'), 506, done),
+    user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
+  }
+  assert.deepEqual(parseCodecovPatchReport(fullyCovered), {
+    patchPercent:100, missingLines:0, meetsTarget:true, parseable:true
+  })
+  const completeCoverage = codecovPatchCoverage({ ...base, comments:[fullyCovered] })
+  assert.equal(completeCoverage.present, true)
+  assert.equal(completeCoverage.required, true)
+  assert.equal(completeCoverage.passed, true)
+  assert.equal(completeCoverage.patchPercent, 100)
+  assert.equal(completeCoverage.missingLines, 0)
+  assert.equal(completeCoverage.commentId, 506)
 })
 
 test('deleted status webhook recovery preserves both exact Review and GAP receipt ledgers', t => {
