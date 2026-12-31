@@ -1,9 +1,9 @@
-import { test } from "node:test"
+import { test, reportTestContext } from "../testing/node-test.mjs"
 import assert from "node:assert/strict"
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { getCommentOnlyLines, normalizeLcovContent } from "./lcov-comment-normalizer.mjs"
+import { getCommentOnlyLines, normalizeLcovContent, preservedSharedTestHelperSourcesForReport } from "./lcov-comment-normalizer.mjs"
 
 test("comment-only line detection understands line/block comments and ignores comment-like strings", () => {
   const source = [
@@ -229,6 +229,74 @@ test("normalizer fails closed when the source file is missing or unsupported", (
   }
 })
 
+
+test("focused adapter reports retain only the shared helper they directly measure", (t) => {
+  reportTestContext(t, {
+    initialState: { runtime: "LCOV normalizer with an isolated temporary repository" },
+    inputData: { ownerReport: "bun-diagnostics-adapter/lcov.info", preservedSource: "quality/testing/bun-test.mjs" },
+    intermediateGateResults: [],
+    expected: { bunTestSourceRetained: true, incidentalDiagnosticsSourceRemoved: true },
+    actual: { status: "RUNNING" }
+  })
+  const dir = mkdtempSync(join(tmpdir(), "lcov-focused-helper-"))
+  try {
+    mkdirSync(join(dir, "quality", "testing"), { recursive: true })
+    writeFileSync(join(dir, "quality", "testing", "bun-test.mjs"), "export const adapter = true")
+    const lcov = [
+      "TN:focused-adapter",
+      "SF:quality/testing/bun-test.mjs",
+      "DA:1,1",
+      "LF:1",
+      "LH:1",
+      "end_of_record",
+      "SF:../../quality/testing/diagnostics.cjs",
+      "DA:1,0",
+      "LF:1",
+      "LH:0",
+      "end_of_record"
+    ].join("\\n")
+    const result = normalizeLcovContent(lcov, {
+      repoRoot: dir,
+      preserveSharedTestHelperSources: ["quality/testing/bun-test.mjs"]
+    })
+    assert.ok(result.content.includes("SF:quality/testing/bun-test.mjs"))
+    assert.ok(!result.content.includes("diagnostics.cjs"))
+    assert.deepEqual(result.ignoredTestInfrastructureSources, ["../../quality/testing/diagnostics.cjs"])
+    assert.deepEqual(result.preservedSharedTestHelperSources, ["quality/testing/bun-test.mjs"])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("focused helper preservation uses exact report owners and rejects unapproved sources", (t) => {
+  reportTestContext(t, {
+    initialState: { policy: "exact focused-report source ownership" },
+    inputData: { reports: ["bun-diagnostics-adapter/lcov.info", "bun-scenario-transform/lcov.info", "api-unit/lcov.info"] },
+    intermediateGateResults: [],
+    expected: { onlyOneApprovedHelperPerFocusedReport: true, missingOwnerFailsClosed: true },
+    actual: { status: "RUNNING" }
+  })
+  assert.deepEqual(preservedSharedTestHelperSourcesForReport("coverage/bun-diagnostics-adapter/lcov.info"), [
+    "quality/testing/bun-test.mjs"
+  ])
+  assert.deepEqual(preservedSharedTestHelperSourcesForReport("coverage/bun-scenario-transform/lcov.info"), [
+    "quality/testing/scenario-context-transform.cjs"
+  ])
+  assert.deepEqual(preservedSharedTestHelperSourcesForReport("coverage/api-unit-1/lcov.info"), [])
+  assert.throws(
+    () => normalizeLcovContent("SF:quality/testing/bun-test.mjs\\nDA:1,1\\nend_of_record\\n", {
+      preserveSharedTestHelperSources: ["packages/api/src/example.ts"]
+    }),
+    /UNAPPROVED_SHARED_TEST_HELPER_PRESERVATION/
+  )
+  assert.throws(
+    () => normalizeLcovContent("SF:quality/ci/lcov-comment-normalizer.mjs\\nDA:1,1\\nLF:1\\nLH:1\\nend_of_record\\n", {
+      repoRoot: process.cwd(),
+      preserveSharedTestHelperSources: ["quality/testing/bun-test.mjs"]
+    }),
+    /PRESERVED_SHARED_TEST_HELPER_SOURCE_NOT_FOUND/
+  )
+})
 
 test("Foundation workflow uploads the normalized LCOV output as its diagnostic artifact", () => {
   const workflow = readFileSync(

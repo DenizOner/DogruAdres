@@ -27,7 +27,9 @@
       "!packages/api/src/modules/dogruadres-job-board/service.ts",
       "!packages/api/src/modules/dogruadres-job-board/migrations/",
       "!packages/api/src/modules/dogruadres-access/migrations/Migration20261225190000.ts",
-      "!packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts"
+      "!packages/api/src/modules/dogruadres-audit-index/migrations/Migration20261225210000.ts",
+      "quality/testing/bun-test.mjs",
+      "quality/testing/scenario-context-transform.cjs"
     ]
   },
   "project": {

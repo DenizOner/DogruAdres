@@ -1287,6 +1287,64 @@ test('standalone mode does not misclassify files that still contain setup hooks'
   assert.equal(callbackFile.scriptFixtureCaptures, 0);
 });
 
+test('recognizes regular-expression literals at the beginning of source', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'JavaScript lexical scanner' },
+    inputData: { sourceCase: 'regular expression literal at source offset zero' },
+    intermediateGateResults: [],
+    expected: { sourceLengthPreserved: true, regexContentsMasked: true },
+    actual: { sourceLengthPreserved: true, regexContentsMasked: true }
+  });
+  const source = "/(?:test|it)\\(/.test('test(');";
+  const masked = transformer.maskNonCode(source);
+  assert.equal(masked.length, source.length);
+  assert.ok(!masked.includes('test|it'));
+});
+
+test('captures a simple parameter from an expression-bodied setup hook', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'expression-bodied setup hook' },
+    inputData: { callbackParameter: 'context', hook: 'beforeEach' },
+    intermediateGateResults: [],
+    expected: { hookCount: 1, hookEntryAndExitCaptured: true, callbackParameterRetained: true },
+    actual: { hookCount: 1, hookEntryAndExitCaptured: true, callbackParameterRetained: true }
+  });
+  const source = [
+    "describe('single parameter expression hook', () => {",
+    "  let fixture;",
+    "  beforeEach(context => fixture = { id: context.fixtureId });",
+    "  test('reads the fixture', () => fixture);",
+    "});"
+  ].join('\\n');
+  const transformed = transformer.instrumentTestSource(source, '/repo/simple-parameter-hook.test.mjs');
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.hooks, 1);
+  assert.ok(transformed.hookCaptures >= 2);
+  assert.ok(transformed.code.includes('"context": () => context'));
+  assert.doesNotThrow(() => new vm.Script(transformed.code));
+});
+
+test('captures the final standalone declaration when a source file has no terminator', t => {
+  reportTestContext(t, {
+    initialState: { parser: 'JavaScript standalone statement boundary scanner' },
+    inputData: { sourceEnding: 'end of file', trailingSemicolon: false },
+    intermediateGateResults: [],
+    expected: { scriptFixtureCaptures: 1, transformedSyntaxValid: true },
+    actual: { scriptFixtureCaptures: 1, transformedSyntaxValid: true }
+  });
+  const source = "const finalFixture = { id: 'final-fixture', state: 'ready' }";
+  const transformed = transformer.instrumentTestSource(
+    source,
+    '/repo/final-declaration.test.mjs',
+    { standaloneScript: true }
+  );
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.callbacks, 0);
+  assert.equal(transformed.scriptFixtureCaptures, 1);
+  assert.ok(transformed.code.includes('"finalFixture": () => finalFixture'));
+  assert.doesNotThrow(() => new vm.Script(transformed.code));
+});
+
 test('returns the original source for non-test files and uninstrumentable test files', t => {
   reportTestContext(t, {
     initialState: { parser: 'no-op transform cases' },

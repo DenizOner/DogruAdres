@@ -18,6 +18,20 @@ const SHARED_TEST_HELPER_PATHS = new Set([
   "quality/testing/scenario-context-transform.cjs",
 ])
 
+/** A focused LCOV report owns one shared helper; other imported helpers are incidental. */
+export const FOCUSED_SHARED_TEST_HELPER_COVERAGE_OWNERS = Object.freeze({
+  "bun-diagnostics-adapter/lcov.info": "quality/testing/bun-test.mjs",
+  "bun-scenario-transform/lcov.info": "quality/testing/scenario-context-transform.cjs",
+})
+
+export function preservedSharedTestHelperSourcesForReport(reportPath) {
+  const normalized = String(reportPath).replace(/\\/g, "/")
+  const key = normalized.split("/").slice(-2).join("/")
+  const owner = FOCUSED_SHARED_TEST_HELPER_COVERAGE_OWNERS[key]
+  return owner ? [owner] : []
+}
+
+
 // A Bun test may run from packages/api while importing shared diagnostics
 // from the repository root. Permit only these exact checked-in helper files;
 // all other paths outside the selected root remain a hard error.
@@ -211,6 +225,18 @@ function parseFunctionCoverage(lcovText) {
 // Remove comment/blank rows and zero-hit rows for a standalone closing brace.
 // Other executable DA counters and every FN/BRDA/summary record are preserved.
 export function normalizeLcovContent(lcovText, options = {}) {
+  if (!options || typeof options !== "object") {
+    throw new Error("LCOV_NORMALIZATION_OPTIONS_MUST_BE_AN_OBJECT")
+  }
+  const preserveRequested = options.preserveSharedTestHelperSources ?? []
+  if (!Array.isArray(preserveRequested) ||
+      preserveRequested.some(path => typeof path !== "string" || !SHARED_TEST_HELPER_PATHS.has(path)) ||
+      new Set(preserveRequested).size !== preserveRequested.length) {
+    throw new Error("UNAPPROVED_SHARED_TEST_HELPER_PRESERVATION")
+  }
+  const preserveSharedTestHelperSources = new Set(preserveRequested)
+  const preservedSharedTestHelperSources = new Set()
+
   const repoRoot = resolve(options.repoRoot ?? REPO_ROOT)
   const sourceCache = new Map()
   const commentLineCache = new Map()
@@ -258,15 +284,23 @@ export function normalizeLcovContent(lcovText, options = {}) {
       currentSf = line.slice(3).trim()
       if (!currentSf) throw new Error("EMPTY_SOURCE_PATH_IN_LCOV")
       const sharedHelperPath = getSharedTestHelperRepoPath(currentSf, repoRoot)
-      if (sharedHelperPath) {
+      const preserveSharedHelper = sharedHelperPath !== null &&
+        preserveSharedTestHelperSources.has(sharedHelperPath)
+      if (sharedHelperPath && !preserveSharedHelper) {
         skippingSharedTestHelper = true
         ignoredTestInfrastructureSources.push(currentSf)
         lineCoverage = null
         missingFunctionExitRowsAdded = false
         continue
       }
+      if (preserveSharedHelper) {
+        if (preservedSharedTestHelperSources.has(sharedHelperPath)) {
+          throw new Error("DUPLICATE_PRESERVED_SHARED_TEST_HELPER_SOURCE:" + sharedHelperPath)
+        }
+        preservedSharedTestHelperSources.add(sharedHelperPath)
+      }
       skippingSharedTestHelper = false
-      const normalized = currentSf.replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")
+      const normalized = (sharedHelperPath ?? currentSf).replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "")
       const marker = "/DogruAdres/"
       const markerIndex = normalized.lastIndexOf(marker)
       const repoPath = markerIndex >= 0
@@ -366,12 +400,18 @@ export function normalizeLcovContent(lcovText, options = {}) {
     output.push(line)
   }
 
+  const missingPreservedSources = [...preserveSharedTestHelperSources]
+    .filter(path => !preservedSharedTestHelperSources.has(path))
+  if (missingPreservedSources.length) {
+    throw new Error("PRESERVED_SHARED_TEST_HELPER_SOURCE_NOT_FOUND:" + missingPreservedSources.join(","))
+  }
   return {
-    content: output.join("\n").replace(/\n*$/, "\n"),
+    content: output.join("\\n").replace(/\\n*$/, "\\n"),
     removedRows,
     totalDaRows,
     sourceFiles: sourceCache.size,
     ignoredTestInfrastructureSources,
+    preservedSharedTestHelperSources: [...preservedSharedTestHelperSources],
   }
 }
 
@@ -401,7 +441,8 @@ function main() {
     const report = args.reports[index]
     const input = readFileSync(report, "utf8")
     if (!input.trim()) throw new Error("EMPTY_LCOV_REPORT:" + report)
-    const normalized = normalizeLcovContent(input)
+    const preserveSharedTestHelperSources = preservedSharedTestHelperSourcesForReport(report)
+    const normalized = normalizeLcovContent(input, { preserveSharedTestHelperSources })
     const output = join(outputDir, String(index + 1).padStart(2, "0") + "-" + basename(report).replace(/\.info$/i, "") + ".normalized.info")
     writeFileSync(output, normalized.content, "utf8")
     outputFiles.push(output)
