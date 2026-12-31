@@ -682,20 +682,20 @@ jobs:
           print_failure_details "PR quality orchestration and task completion" "$orchestration_status" "$RUNNER_TEMP/pr-quality-orchestration-tests.log"
           print_failure_details "Governance, documentation and session contracts" "$governance_status" "$RUNNER_TEMP/governance-session-tests.log"
 
-          printf 'Review lifecycle: %s tests (%s pass, %s fail, %s skipped); exit=%s\n' \
-            "$review_tests" "$review_pass" "$review_fail" "$review_skipped" "$review_status"
-          printf 'Quality orchestration: %s tests (%s pass, %s fail, %s skipped); exit=%s\n' \
-            "$orchestration_tests" "$orchestration_pass" "$orchestration_fail" "$orchestration_skipped" "$orchestration_status"
-          printf 'Governance: %s tests (%s pass, %s fail, %s skipped); exit=%s\n' \
-            "$governance_tests" "$governance_pass" "$governance_fail" "$governance_skipped" "$governance_status"
+          printf 'Review lifecycle: %s tests (%s pass, %s fail, %s skipped, %s todo); exit=%s\n' \
+            "$review_tests" "$review_pass" "$review_fail" "$review_skipped" "$review_todo" "$review_status"
+          printf 'Quality orchestration: %s tests (%s pass, %s fail, %s skipped, %s todo); exit=%s\n' \
+            "$orchestration_tests" "$orchestration_pass" "$orchestration_fail" "$orchestration_skipped" "$orchestration_todo" "$orchestration_status"
+          printf 'Governance: %s tests (%s pass, %s fail, %s skipped, %s todo); exit=%s\n' \
+            "$governance_tests" "$governance_pass" "$governance_fail" "$governance_skipped" "$governance_todo" "$governance_status"
           {
             echo "## Review lifecycle, quality orchestration and governance tests"
             echo ""
-            echo "| Test group | Tests | Passed | Failed | Skipped | Cancelled | Exit code |"
-            echo "|---|---:|---:|---:|---:|---:|---:|"
-            echo "| Review lifecycle and learning | $review_tests | $review_pass | $review_fail | $review_skipped | $review_cancelled | $review_status |"
-            echo "| PR quality orchestration and task completion | $orchestration_tests | $orchestration_pass | $orchestration_fail | $orchestration_skipped | $orchestration_cancelled | $orchestration_status |"
-            echo "| Governance, documentation and session contracts | $governance_tests | $governance_pass | $governance_fail | $governance_skipped | $governance_cancelled | $governance_status |"
+            echo "| Test group | Tests | Passed | Failed | Skipped | Cancelled | Todo | Exit code |"
+            echo "|---|---:|---:|---:|---:|---:|---:|---:|"
+            echo "| Review lifecycle and learning | $review_tests | $review_pass | $review_fail | $review_skipped | $review_cancelled | $review_todo | $review_status |"
+            echo "| PR quality orchestration and task completion | $orchestration_tests | $orchestration_pass | $orchestration_fail | $orchestration_skipped | $orchestration_cancelled | $orchestration_todo | $orchestration_status |"
+            echo "| Governance, documentation and session contracts | $governance_tests | $governance_pass | $governance_fail | $governance_skipped | $governance_cancelled | $governance_todo | $governance_status |"
             echo ""
             echo "The previous 'tests: 0' values were process exit codes, not test counts. This summary reports actual TAP case totals and fails closed when a suite is empty or has no parseable test summary."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -706,6 +706,9 @@ jobs:
             echo "review_tests=$review_tests"
             echo "orchestration_tests=$orchestration_tests"
             echo "governance_tests=$governance_tests"
+            echo "review_todo=$review_todo"
+            echo "orchestration_todo=$orchestration_todo"
+            echo "governance_todo=$governance_todo"
           } >> "$GITHUB_OUTPUT"
           if [ "$review_status" -ne 0 ] || [ "$orchestration_status" -ne 0 ] || [ "$governance_status" -ne 0 ]; then
             echo "One or more Review, orchestration or governance test groups failed."
