@@ -345,7 +345,7 @@ function runForPullRequest(pr, deletedStatusRecoverySeed = null) {
     process.stdout.write(JSON.stringify({
       pr, head:snapshot.head, base:snapshot.base, action:'SKIP',
       reason:'FORK_OR_UNKNOWN_SOURCE_REPOSITORY'
-    }) + '\\n')
+    }) + '\n')
     return
   }
   // issue_comment fires from the default branch for any PR in the repository.
