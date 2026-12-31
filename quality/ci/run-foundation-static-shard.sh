@@ -16,12 +16,35 @@ run_suite() {
   local label="$1"
   shift
   local log="$RUNNER_TEMP/${label}.log"
+  local started_ms finished_ms duration_ms log_bytes log_lines test_summary
+  started_ms="$(date +%s%3N)"
   echo "===== START ${label} ====="
+  printf '===== COMMAND %s =====\n' "$*"
   "$@" > "$log" 2>&1
   local status=$?
-  echo "===== ${label}: exit=${status} ====="
+  finished_ms="$(date +%s%3N)"
+  duration_ms=$((finished_ms-started_ms))
+  log_bytes=0
+  log_lines=0
+  test_summary=""
+  if [ -f "$log" ]; then
+    log_bytes="$(wc -c < "$log" | tr -d ' ')"
+    log_lines="$(wc -l < "$log" | tr -d ' ')"
+    test_summary="$(grep -E '^[[:space:]]*(# )?(tests|pass|fail|cancelled|skipped|todo)[[:space:]]|^[[:space:]]*[0-9]+ (pass|fail|skip)|^Ran [0-9]+ tests' "$log" | tail -n 12 | tr '\n' ';' || true)"
+  fi
+  printf '===== RESULT %s: exit=%s duration_ms=%s log_bytes=%s log_lines=%s =====\n' \
+    "$label" "$status" "$duration_ms" "$log_bytes" "$log_lines"
+  if [ -n "$test_summary" ]; then
+    printf '===== TEST SUMMARY %s: %s =====\n' "$label" "$test_summary"
+  fi
+  if [ "$status" -ne 0 ]; then
+    echo "===== FAILURE CLASSIFICATION ${label} ====="
+    grep -nE 'DA_DIAGNOSTIC_AGGREGATION_ERROR|DA_JSONL_RECOVERY|JUNIT_DIAGNOSTIC_ERROR|RUN_FIXTURE_CAPTURE_FAIL|not ok [0-9]+|AssertionError|TypeError:|ReferenceError:|SyntaxError:|ERR_[A-Z_]+' "$log" | tail -n 100 || true
+    echo "===== FAILURE LOG TAIL ${label} ====="
+    tail -n 100 "$log" || true
+    failed=1
+  fi
   if [ -f "$log" ]; then cat "$log"; fi
-  if [ "$status" -ne 0 ]; then failed=1; fi
 }
 
 case "$FOUNDATION_SUITE" in
@@ -124,7 +147,6 @@ case "$FOUNDATION_SUITE" in
       quality/e2e/foundation-measured-observation.unit.test.mjs \
       quality/e2e/foundation-ambiguous-mfa.unit.test.mjs \
       quality/e2e/foundation-gap-packet.unit.test.mjs \
-      quality/e2e/foundation-proof.unit.test.mjs \
       quality/e2e/foundation-backup-guards.unit.test.mjs
     run_suite buyer-ordergroup-isolation node "$RUNNER" -- node --test \
       quality/e2e/commerce-same-person-two-org-order.unit.test.mjs
@@ -140,8 +162,6 @@ case "$FOUNDATION_SUITE" in
       integration-tests/helpers/__tests__/chrome-cdp.test.ts \
       integration-tests/helpers/__tests__/wait-regression.test.ts \
       --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
-    run_suite acceptance-gate-contract node "$RUNNER" -- node --test \
-      ../../quality/ci/acceptance-gate.test.mjs
     ;;
   api-typecheck)
     cd "$ROOT/packages/api"

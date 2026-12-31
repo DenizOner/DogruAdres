@@ -8,53 +8,79 @@ import { describe, beforeEach } from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
-import { waitForJsonlRecordCompletion } from './jsonl-sink.mjs';
+import { collectDiagnosticEvidence } from './diagnostic-collector.mjs';
 import scenarioTransformer from './scenario-context-transform.cjs';
 import nodeImportRewriter from './node-import-rewriter.cjs';
-test('JSONL aggregation waits for the incomplete row newline from a concurrent fixture writer', async t => {
+test('diagnostic aggregation recovers multiple consecutive incomplete JSONL rows', async t => {
   reportTestContext(t, {
-    initialState: { fixture:'shared append-only diagnostic sink' },
-    inputData: { scenario:'a worker appends the remainder of a large JSONL fixture after the parent observes an incomplete row' },
+    initialState: { fixture:'shared append-only diagnostic sink with delayed writers' },
+    inputData: { scenario:'multiple large records become visible one at a time while aggregation is already running' },
     intermediateGateResults: [],
-    expected: { recordCompletesOnlyAfterNewline:true, invalidCompletedRecordRejected:true },
+    expected: { recoveredRows:3, gateEvidenceCount:3, invalidCompletedRecordRejected:true },
     actual: { status:'RUNNING' }
   });
 
   const root = mkdtempSync(join(tmpdir(), 'dogruadres-jsonl-sink-'));
   const filePath = join(root, 'diagnostics.jsonl');
-  let writer;
+  const makeRow = index => JSON.stringify({
+    event:'GATE_RESULT',
+    gate:'synthetic-concurrent-writer-'+index,
+    status:'PASS',
+    expected:{payloadLength:16000},
+    actual:{payload:'x'.repeat(16000)}
+  }) + String.fromCharCode(10);
+  const rows = [makeRow(1),makeRow(2),makeRow(3)];
+  const splitAt = rows.map(row => Math.floor(row.length / 2));
+  const timers = [];
+
   try {
-    const partial = '{"event":"TEST_FIXTURE_BINDINGS","value":"partial'
-    writeFileSync(filePath, partial)
-    const startOffset = 0
-    writer = setTimeout(() => {
-      appendFileSync(filePath, '-fixture"}' + String.fromCharCode(10))
-    }, 60)
+    writeFileSync(filePath, rows[0].slice(0, splitAt[0]));
 
-    const completion = await waitForJsonlRecordCompletion(filePath, startOffset, {
-      pollIntervalMs:10,
-      timeoutMs:1500
-    })
+    // Complete row 1 while starting row 2, then repeat for row 3. The collector
+    // must recover each EOF boundary instead of allowing only one retry.
+    timers.push(setTimeout(() => {
+      appendFileSync(filePath, rows[0].slice(splitAt[0]) + rows[1].slice(0, splitAt[1]));
+    }, 60));
+    timers.push(setTimeout(() => {
+      appendFileSync(filePath, rows[1].slice(splitAt[1]) + rows[2].slice(0, splitAt[2]));
+    }, 130));
+    timers.push(setTimeout(() => {
+      appendFileSync(filePath, rows[2].slice(splitAt[2]));
+    }, 200));
 
-    assert.equal(completion.complete, true)
-    assert.equal(completion.startOffset, 0)
-    assert.deepEqual(JSON.parse(readFileSync(filePath, 'utf8').trim()), {
-      event:'TEST_FIXTURE_BINDINGS', value:'partial-fixture'
-    })
+    const result = await collectDiagnosticEvidence(filePath, 'synthetic-multi-writer', {
+      maxRecoveryAttempts:5,
+      recoveryTimeoutMs:3000,
+      pollIntervalMs:5,
+      stableForMs:15,
+      maxRecordBytes:64*1024
+    });
 
-    const invalidPath = join(root, 'invalid.jsonl')
-    writeFileSync(invalidPath, '{"event":')
-    appendFileSync(invalidPath, String.fromCharCode(10))
+    assert.equal(result.gateEvidenceCount, 3);
+    assert.equal(result.failedGateCount, 0);
+    assert.equal(result.aggregation.recoveredRows, 3);
+    assert.equal(result.aggregation.totalRecords, 3);
+    assert.deepEqual(result.gateEvidence.map(item => item.gate), [
+      'synthetic-concurrent-writer-1',
+      'synthetic-concurrent-writer-2',
+      'synthetic-concurrent-writer-3'
+    ]);
+
+    const invalidPath = join(root, 'invalid.jsonl');
+    writeFileSync(invalidPath, '{"event":}' + String.fromCharCode(10));
     await assert.rejects(
-      () => waitForJsonlRecordCompletion(invalidPath, 0, { timeoutMs:500 }),
-      /received a newline but is still invalid JSON/,
+      () => collectDiagnosticEvidence(invalidPath, 'synthetic-invalid', {
+        recoveryTimeoutMs:500,
+        stableForMs:10
+      }),
+      error => error.code === 'DA_JSONL_CORRUPT',
       'a complete newline-terminated malformed record must remain a hard failure'
-    )
+    );
   } finally {
-    clearTimeout(writer)
-    rmSync(root, { recursive:true, force:true })
+    for (const timer of timers) clearTimeout(timer);
+    rmSync(root, { recursive:true, force:true });
   }
-})
+});
 
 test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
  const input={organizationId:'synthetic-org-1',password:'never-write-this',nested:{authorization:'Bearer placeholder-value'},long:'x'.repeat(5000)};

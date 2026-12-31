@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+
+const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
+const workflowPath = resolve(repositoryRoot, '.github/workflows/identity-organization-foundation.yml')
+const shardPath = resolve(repositoryRoot, 'quality/ci/run-foundation-static-shard.sh')
+const workflow = readFileSync(workflowPath, 'utf8')
+const shard = readFileSync(shardPath, 'utf8')
+
+function extractTestPaths(source) {
+  const expression = /(?:\.\.\/)*(?:quality|packages\/api|integration-tests)\/[A-Za-z0-9_./()[\]-]+\.(?:test|spec)\.[cm]?[jt]sx?/g
+  return [...source.matchAll(expression)].map(match => match[0])
+}
+
+function normalizePath(value, workingDirectory = repositoryRoot) {
+  return resolve(workingDirectory, value.replace(/^(?:\.\.\/)+/, prefix => prefix))
+}
+
+test('Foundation quality contracts and API regressions own disjoint test files', () => {
+  const qualityStart = workflow.indexOf('  static-quality-contracts:')
+  const qualityEnd = workflow.indexOf('\n  static-app-build:', qualityStart)
+  assert.ok(qualityStart >= 0 && qualityEnd > qualityStart, 'static quality job boundaries must remain discoverable')
+  const qualityJob = workflow.slice(qualityStart, qualityEnd)
+
+  const apiStart = shard.indexOf('  api-regressions)')
+  const apiEnd = shard.indexOf('  api-typecheck)', apiStart)
+  assert.ok(apiStart >= 0 && apiEnd > apiStart, 'API regression suite boundaries must remain discoverable')
+  const apiSuite = shard.slice(apiStart, apiEnd)
+
+  const qualityFiles = new Set(extractTestPaths(qualityJob).map(path => normalizePath(path)))
+  const apiOccurrences = extractTestPaths(apiSuite).map(path => {
+    const fromApiPackage = path.startsWith('integration-tests/') || path.startsWith('../../')
+    return normalizePath(path, fromApiPackage ? resolve(repositoryRoot, 'packages/api') : repositoryRoot)
+  })
+  const apiFiles = new Set(apiOccurrences)
+
+  const repeatedApiFiles = apiOccurrences.filter((path, index) => apiOccurrences.indexOf(path) !== index)
+  const overlaps = [...apiFiles].filter(path => qualityFiles.has(path))
+
+  assert.deepEqual(repeatedApiFiles, [], 'the API regression suite must not execute the same test file more than once')
+  assert.deepEqual(overlaps, [], 'the static quality job and API regression suite must have disjoint test-file ownership')
+  assert.ok(qualityFiles.has(resolve(repositoryRoot, 'quality/ci/acceptance-gate.test.mjs')),
+    'the acceptance-gate contract must retain one authoritative owner in static quality contracts')
+  assert.ok(!apiFiles.has(resolve(repositoryRoot, 'quality/ci/acceptance-gate.test.mjs')),
+    'the API regression job must not repeat the static acceptance-gate contract')
+  assert.equal(apiOccurrences.filter(path => path === resolve(repositoryRoot, 'quality/e2e/foundation-proof.unit.test.mjs')).length, 1,
+    'foundation-proof must run only once in the API regression suite')
+})

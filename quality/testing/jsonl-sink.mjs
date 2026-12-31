@@ -80,3 +80,65 @@ export async function waitForJsonlRecordCompletion(filePath, startOffset, {
     await handle.close()
   }
 }
+
+/**
+ * Wait until the append-only diagnostic file has the same size and mtime for
+ * a bounded stability window. A stable window is followed by a second stat
+ * in the collector so writes that overlap parsing are detected as well.
+ */
+export async function waitForJsonlSinkIdle(filePath, {
+  pollIntervalMs = 25,
+  stableForMs = 200,
+  timeoutMs = 15000
+} = {}) {
+  if (typeof filePath !== 'string' || !filePath.trim() ||
+      !Number.isFinite(pollIntervalMs) || pollIntervalMs < 1 ||
+      !Number.isFinite(stableForMs) || stableForMs < 1 ||
+      !Number.isFinite(timeoutMs) || timeoutMs < stableForMs)
+    throw new TypeError('Invalid JSONL sink idle options')
+
+  const startedAt = Date.now()
+  let previousFingerprint = null
+  let stableSince = null
+  let previousStat = null
+
+  while (Date.now() - startedAt < timeoutMs) {
+    let current
+    try {
+      current = await stat(filePath)
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+      await sleep(pollIntervalMs)
+      continue
+    }
+
+    const fingerprint = String(current.size) + ':' + String(current.mtimeMs)
+    if (fingerprint === previousFingerprint) {
+      stableSince ??= Date.now()
+      if (Date.now() - stableSince >= stableForMs) {
+        return {
+          stable:true,
+          sizeBytes:current.size,
+          modifiedAtMs:current.mtimeMs,
+          stableDurationMs:Date.now() - stableSince
+        }
+      }
+    } else {
+      previousFingerprint = fingerprint
+      previousStat = current
+      stableSince = Date.now()
+    }
+
+    await sleep(pollIntervalMs)
+  }
+
+  const error = new Error('JSONL diagnostic sink did not become idle before timeout')
+  error.code = 'DA_JSONL_SINK_IDLE_TIMEOUT'
+  error.details = {
+    previousSizeBytes:previousStat?.size ?? null,
+    previousModifiedAtMs:previousStat?.mtimeMs ?? null,
+    observedForMs:Date.now() - startedAt,
+    stableForMs
+  }
+  throw error
+}

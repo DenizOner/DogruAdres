@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync,createReadStream}from'node:fs';import{tmpdir}from'node:os';
-import{createInterface}from'node:readline';
-import{waitForJsonlRecordCompletion}from'./jsonl-sink.mjs';
+import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync}from'node:fs';import{tmpdir}from'node:os';
+import{collectDiagnosticEvidence}from'./diagnostic-collector.mjs';
 import{basename,dirname,join,resolve}from'node:path';import{fileURLToPath}from'node:url';import{createHash,randomUUID}from'node:crypto';
 import d from'./diagnostics.cjs';import{recordJUnit}from'./junit.mjs';
 const raw=process.argv.slice(2),command=raw[0]==='--'?raw.slice(1):raw;
@@ -9,70 +8,6 @@ if(!command.length){process.stderr.write('Usage: node quality/testing/runner.mjs
 const runId=process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+randomUUID()),dir=join(process.env.RUNNER_TEMP||process.env.TMPDIR||tmpdir(),'dogruadres-test-diagnostics');
 mkdirSync(dir,{recursive:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-'),safe=runId.replace(/[^A-Za-z0-9_.-]/g,'_');
 const outputFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.jsonl'),junitFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.junit.xml');
-async function collectDiagnosticEvidence(filePath,testId,allowIncompleteWriteRetry=true) {
- const gateEvidence=[];
- let gateEvidenceCount=0,failedGateCount=0,scriptFixtureCapturePoints=0,childRuntime=null;
- const scriptFixtureBindings={},scriptFixtureCheckpoints=[];
- const lines=createInterface({input:createReadStream(filePath,{encoding:'utf8'}),crlfDelay:Infinity});
- let lineNumber=0,byteOffset=0,incompleteWriteOffset=null;
- let incompleteWriteError=null;
- try {
-  for await (const line of lines) {
-   lineNumber++;
-   const currentLineOffset=byteOffset;
-   byteOffset+=Buffer.byteLength(line,'utf8')+1;
-   if(!line.trim())continue;
-   let record;
-   try { record=JSON.parse(line); }
-   catch(error) {
-    incompleteWriteOffset=currentLineOffset;
-    incompleteWriteError=Object.assign(
-     new Error('Malformed test diagnostic JSONL at line '+lineNumber,{cause:error}),
-     {code:'DA_DIAGNOSTIC_JSONL_INCOMPLETE'}
-    );
-    break;
-   }
-   if(record.event==='GATE_RESULT') {
-    gateEvidenceCount++;
-    if(record.status==='FAIL')failedGateCount++;
-    gateEvidence.push(record);
-    if(gateEvidence.length>500)gateEvidence.shift();
-   } else if(record.event==='TEST_FIXTURE_BINDINGS'&&
-             record.testId===testId&&record.phase==='SCRIPT_FIXTURE_DECLARATION') {
-    scriptFixtureCapturePoints++;
-    for(const [name,binding] of Object.entries(record.capturedBindings||{})) {
-     if(binding&&binding.available===true)scriptFixtureBindings[name]=binding;
-    }
-    scriptFixtureCheckpoints.push({
-     sourceLine:record.sourceLine??null,
-     captureId:record.captureId??null,
-     capturedBindings:record.capturedBindings||{},
-     unavailableBindings:record.unavailableBindings||[]
-    });
-    if(scriptFixtureCheckpoints.length>100)scriptFixtureCheckpoints.shift();
-   } else if(record.event==='BUN_RUNTIME_START'&&record.runtime) {
-    childRuntime=record.runtime;
-   } else if(record.event==='RUN_START'&&!childRuntime) {
-    childRuntime=record.initialState??null;
-   }
-  }
- } finally {
-  lines.close();
- }
- if (incompleteWriteError) {
-  if (!allowIncompleteWriteRetry) throw incompleteWriteError;
-  await waitForJsonlRecordCompletion(filePath,incompleteWriteOffset,{
-   pollIntervalMs:25,timeoutMs:15000,maxRecordBytes:512*1024
-  });
-  return collectDiagnosticEvidence(filePath,testId,false);
- }
- return {
-  gateEvidence,gateEvidenceCount,failedGateCount,
-  scriptFixtureCapturePoints,scriptFixtureBindings,scriptFixtureCheckpoints,
-  childRuntime
- };
-}
-
 function safeArgs(items){const out=[];let mask=false;for(const rawArg of items){const v=String(rawArg);if(mask){out.push('[REDACTED]');mask=false;continue;}
  if(/^--?(?:password|passwd|secret|token|api-key|db-url|database-url|dsn|connection-string|authorization|cookie|credential)(?:$|=)/i.test(v)){const i=v.indexOf('=');if(i>=0)out.push(v.slice(0,i+1)+'[REDACTED]');else{out.push(v);mask=true;}}
  else out.push(d.redactString(v));}return out;}
@@ -190,10 +125,24 @@ child.on('close',async (code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');
  };
  try {
   diagnosticEvidence=await collectDiagnosticEvidence(outputFile,process.env.DA_TEST_CASE_ID);
+  if(diagnosticEvidence.aggregation?.recoveredRows>0){
+   process.stderr.write('[DA_JSONL_RECOVERY_SUMMARY] '+JSON.stringify({
+    runId,command:label,diagnosticFile:basename(outputFile),
+    ...diagnosticEvidence.aggregation
+   })+'\n');
+  }
  } catch(error) {
   diagnosticAggregationError=error;
+  const serializedError=d.serializeError(error);
+  const diagnosticFailure={
+   runId,command:label,diagnosticFile:basename(outputFile),
+   code:error?.code??null,message:d.redactString(error?.message||String(error)),
+   details:error?.details??null,cause:error?.cause?d.serializeError(error.cause):null,
+   error:serializedError
+  };
+  process.stderr.write('[DA_DIAGNOSTIC_AGGREGATION_ERROR] '+JSON.stringify(diagnosticFailure)+'\n');
   d.appendRecord('DIAGNOSTIC_AGGREGATION_ERROR',{
-   status:'FAIL',error:d.serializeError(error),diagnosticFile:outputFile
+   status:'FAIL',error:serializedError,details:error?.details??null,diagnosticFile:outputFile
   });
   if(finalCode===0)finalCode=1;
  }
@@ -265,6 +214,7 @@ child.on('close',async (code,signal)=>{if(outBuffer)inspect(outBuffer,'stdout');
    exitCode:finalCode,originalExitCode:code,signal,
    junitDiagnosticError:junitError?d.serializeError(junitError):null,
    assertionGateCount:gateEvidenceCount,failedGateCount,
+   diagnosticAggregation:diagnosticEvidence.aggregation??null,
    ...(fixtureCaptureRequired?{fixtureCaptureStatus,scriptFixtureBindingCount,scriptFixtureCapturePoints:scriptFixtureCapturePoints}:{})
   },
   ...(fixtureCaptureRequired?{
