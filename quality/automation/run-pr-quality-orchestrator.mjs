@@ -10,7 +10,7 @@ import {
   codecovPatchCoverage
 } from './review-gate.mjs'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, reconcilePullRequests,
+  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
   planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
@@ -336,6 +336,18 @@ function eventPullRequests(eventName, event) {
 
 function runForPullRequest(pr, deletedStatusRecoverySeed = null) {
   let snapshot = gates.load(pr, { includeCi: true })
+  // All events, including schedule and issue_comment, re-read the live PR
+  // source repository. Fail closed when the head repository is a fork or
+  // GitHub no longer exposes the source repository (for example, deleted fork).
+  if (!isTrustedPullRequestSource({
+    repository:REPO, headRepositoryFullName:snapshot.headRepositoryFullName
+  })) {
+    process.stdout.write(JSON.stringify({
+      pr, head:snapshot.head, base:snapshot.base, action:'SKIP',
+      reason:'FORK_OR_UNKNOWN_SOURCE_REPOSITORY'
+    }) + '\\n')
+    return
+  }
   // issue_comment fires from the default branch for any PR in the repository.
   // Never publish status, checks, learning writes or auto-merge for a PR whose
   // live base is not main, even if its comment was a valid wake-up signal.
@@ -441,7 +453,8 @@ function main() {
     workflowRef: process.env.GITHUB_WORKFLOW_REF,
     eventName,
     pullRequestNumber: eventPrNumber,
-    baseRef: event.pull_request?.base?.ref
+    baseRef: event.pull_request?.base?.ref,
+    headRepositoryFullName: event.pull_request?.head?.repo?.full_name
   })) {
     throw Error('Untrusted event or workflow context; refusing to mutate the PR')
   }
