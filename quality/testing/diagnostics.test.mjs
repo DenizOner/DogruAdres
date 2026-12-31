@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -249,7 +249,7 @@ test('Node test adapter resolves source URLs, plain stack paths and safe fallbac
     stack: 'Error\\n    at register (' + encodedUrl + ':27:9)',
     env: {}
   });
-  assert.ok(urlLocation.testFile.endsWith('/node adapter fixture.test.mjs'));
+  assert.equal(urlLocation.testFile, resolve(fileURLToPath(new URL(encodedUrl))));
   assert.equal(urlLocation.line, 27);
 
   const malformedThenValid = resolveTestFile({
@@ -260,14 +260,14 @@ test('Node test adapter resolves source URLs, plain stack paths and safe fallbac
     ].join('\\n'),
     env: {}
   });
-  assert.ok(malformedThenValid.testFile.endsWith('/valid fixture.test.mjs'));
+  assert.equal(malformedThenValid.testFile, resolve(fileURLToPath(new URL('file:///tmp/valid%20fixture.test.mjs'))));
   assert.equal(malformedThenValid.line, 11);
 
   const plainLocation = resolveTestFile({
-    stack: 'Error\\n    at register (/tmp/plain-stack.test.mjs:41:6)',
+    stack: 'Error\\n    at /tmp/plain-stack.test.mjs:41:6',
     env: {}
   });
-  assert.ok(plainLocation.testFile.endsWith('/tmp/plain-stack.test.mjs'));
+  assert.equal(plainLocation.testFile, resolve('/tmp/plain-stack.test.mjs'));
   assert.equal(plainLocation.line, 41);
 
   const configuredFallback = resolveTestFile({
