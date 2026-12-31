@@ -7,7 +7,7 @@ const baseEnv = () => ({
   PG_MFA_TEST_SCOPE: "registration"
 })
 
-test("an explicit registration scope overrides ambient B22 scope and bypasses B22-only authorization", (t) => {
+test("an explicit registration scope overrides ambient scope without requiring UI authorization", (t) => {
   reportTestContext(t, {
     initialState: { runtime: "pure PG16 scope resolver", externalServices: false },
     inputData: { argv: ["--scope=registration"], environmentScope: "b22-ui", eventName: "pull_request" },
@@ -26,7 +26,7 @@ test("an explicit registration scope overrides ambient B22 scope and bypasses B2
   assert.ok(Object.isFrozen(result.trace))
 })
 
-test("an unapproved B22 UI scope fails closed with the exact selected scope in diagnostics", () => {
+test("unauthorized UI scope requests fail closed with the exact selected scope in diagnostics", () => {
   assert.throws(
     () => resolveFoundationPg16Scope(["--scope=b22-ui"], baseEnv()),
     error => error instanceof Error &&
@@ -35,7 +35,7 @@ test("an unapproved B22 UI scope fails closed with the exact selected scope in d
   )
 })
 
-test("B22 UI scope is allowed only with its matching PR authorization", () => {
+test("an approved pull-request UI scope requires its matching authorization", () => {
   const result = resolveFoundationPg16Scope(["--scope=b22-ui"], {
     ...baseEnv(),
     B22_UI_AUTO_SCOPE: "b22-ui"
@@ -43,7 +43,7 @@ test("B22 UI scope is allowed only with its matching PR authorization", () => {
   assert.equal(result.scope, "b22-ui")
 })
 
-test("B22 UI scope is allowed only with its matching workflow-dispatch authorization", () => {
+test("a manual UI run requires its matching dispatch authorization", () => {
   const result = resolveFoundationPg16Scope(["--scope=b22-ui"], {
     ...baseEnv(),
     GITHUB_EVENT_NAME: "workflow_dispatch",
@@ -52,7 +52,7 @@ test("B22 UI scope is allowed only with its matching workflow-dispatch authoriza
   assert.equal(result.scope, "b22-ui")
 })
 
-test("B22 audit and B19 UI remain bound to their own event-specific authorization", () => {
+test("audit and messaging scopes retain independent event-bound permissions", () => {
   assert.throws(
     () => resolveFoundationPg16Scope(["--scope=b22-audit"], baseEnv()),
     /task-owned B22 audit only/
@@ -69,7 +69,7 @@ test("B22 audit and B19 UI remain bound to their own event-specific authorizatio
   }).scope, "b19-ui")
 })
 
-test("B04 through B08 UI scopes remain workflow-dispatch-only", () => {
+test("restricted UI scopes remain workflow-dispatch-only", () => {
   for (const scope of ["b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui"]) {
     assert.throws(
       () => resolveFoundationPg16Scope(["--scope=" + scope], baseEnv()),
@@ -83,7 +83,7 @@ test("B04 through B08 UI scopes remain workflow-dispatch-only", () => {
   }
 })
 
-test("invalid scopes fail closed and the declared scope catalogue is explicit", () => {
+test("unknown scope values fail closed and the catalogue contains unique entries", () => {
   assert.throws(
     () => resolveFoundationPg16Scope(["--scope=made-up"], baseEnv()),
     /REFUSED: invalid PG_MFA_TEST_SCOPE/
