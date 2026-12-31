@@ -121,6 +121,29 @@ test('standalone fixture capability follows the collector module after runner re
     ...sources,
     diagnosticCollector:'record.phase === "SOME_OTHER_PHASE"'
   });
+
+  reportTestContext(t, {
+    initialState: { audit:'standalone fixture adapter contract', collector:'diagnostic-collector.mjs' },
+    inputData: {
+      loaderInstrumentation:'Bun onLoad',
+      runtimeAdapter:'bun-preload.mjs',
+      evidenceConsumer:'diagnostic-collector.mjs',
+      terminalReporter:'runner.mjs'
+    },
+    intermediateGateResults: [
+      { gate:'fixture-collector-contract', expected:true, actual:supported.standaloneFixtureCapture, status:supported.standaloneFixtureCapture?'PASS':'FAIL' }
+    ],
+    expected: {
+      standaloneFixtureCapture:true,
+      missingCollectorBindingAccepted:false
+    },
+    actual: {
+      standaloneFixtureCapture:supported.standaloneFixtureCapture,
+      missingCollectorBindingAccepted:missingCollectorBinding.standaloneFixtureCapture
+    }
+  });
+
+  assert.equal(supported.standaloneFixtureCapture, true);
   assert.equal(missingCollectorBinding.standaloneFixtureCapture, false,
     'standalone fixture capability must fail closed when the collector no longer reads the script fixture phase');
 });
