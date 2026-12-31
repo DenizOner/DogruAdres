@@ -112,6 +112,9 @@ describe("B20 personal workspace first-entry navigation", () => {
   })
 
   it("uses explicit POST fallback for all credential and MFA forms",async()=>{
+    // Jest's shared diagnostics resolver supplies the actual current test identity.
+    // Jest does not pass Node's TestContext callback parameter.
+    const t: unknown = null
     const res=response()
     await GET({} as any,res)
     const html=String(res.send.mock.calls[0]?.[0]??'')
@@ -122,7 +125,7 @@ describe("B20 personal workspace first-entry navigation", () => {
       const tag=start>=0&&end>start?html.slice(start,end+1):""
       return {id,method:tag.includes('method="post"')?"post":null}
     })
-    reportTestContext(null,{
+    reportTestContext(t,{
       scenario:{
         name:"Credential and MFA forms use POST as their browser-native fallback",
         contract:"Credential and verification fields must not enter the URL when JavaScript is unavailable."
