@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -7,8 +7,43 @@ import { describe, beforeEach } from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
 import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
+import { waitForJsonlSinkIdle } from './jsonl-sink.mjs';
 import scenarioTransformer from './scenario-context-transform.cjs';
 import nodeImportRewriter from './node-import-rewriter.cjs';
+test('JSONL aggregation waits for a concurrent fixture writer to finish its append', async t => {
+  reportTestContext(t, {
+    initialState: { fixture:'shared append-only diagnostic sink' },
+    inputData: { scenario:'a worker appends the rest of one JSON record after the parent begins its terminal read' },
+    intermediateGateResults: [],
+    expected: { jsonlRecordValid:true, sinkStable:true },
+    actual: { status:'RUNNING' }
+  });
+
+  const root = mkdtempSync(join(tmpdir(), 'dogruadres-jsonl-sink-'));
+  const filePath = join(root, 'diagnostics.jsonl');
+  let writer;
+  try {
+    writeFileSync(filePath, '{"event":"TEST_FIXTURE_BINDINGS","value":"partial')
+    writer = setTimeout(() => {
+      appendFileSync(filePath, '-fixture"}' + String.fromCharCode(10))
+    }, 60)
+
+    const stability = await waitForJsonlSinkIdle(filePath, {
+      pollIntervalMs: 10,
+      stableForMs: 80,
+      timeoutMs: 1500
+    })
+
+    assert.equal(stability.stable, true)
+    assert.deepEqual(JSON.parse(readFileSync(filePath, 'utf8').trim()), {
+      event:'TEST_FIXTURE_BINDINGS', value:'partial-fixture'
+    })
+  } finally {
+    clearTimeout(writer)
+    rmSync(root, { recursive:true, force:true })
+  }
+})
+
 test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
  const input={organizationId:'synthetic-org-1',password:'never-write-this',nested:{authorization:'Bearer placeholder-value'},long:'x'.repeat(5000)};
  reportTestContext(t,{initialState:{fixture:'isolated',database:'disposable'},inputData:input,

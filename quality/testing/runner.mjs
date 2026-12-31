@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import{spawn}from'node:child_process';import{mkdirSync,readFileSync,existsSync,createReadStream}from'node:fs';import{tmpdir}from'node:os';
 import{createInterface}from'node:readline';
+import{waitForJsonlSinkIdle}from'./jsonl-sink.mjs';
 import{basename,dirname,join,resolve}from'node:path';import{fileURLToPath}from'node:url';import{createHash,randomUUID}from'node:crypto';
 import d from'./diagnostics.cjs';import{recordJUnit}from'./junit.mjs';
 const raw=process.argv.slice(2),command=raw[0]==='--'?raw.slice(1):raw;
@@ -8,12 +9,13 @@ if(!command.length){process.stderr.write('Usage: node quality/testing/runner.mjs
 const runId=process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+randomUUID()),dir=join(process.env.RUNNER_TEMP||process.env.TMPDIR||tmpdir(),'dogruadres-test-diagnostics');
 mkdirSync(dir,{recursive:true});const stamp=new Date().toISOString().replace(/[:.]/g,'-'),safe=runId.replace(/[^A-Za-z0-9_.-]/g,'_');
 const outputFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.jsonl'),junitFile=join(dir,safe+'-'+stamp+'-'+process.pid+'.junit.xml');
-async function collectDiagnosticEvidence(filePath,testId) {
+async function collectDiagnosticEvidence(filePath,testId,allowIncompleteWriteRetry=true) {
  const gateEvidence=[];
  let gateEvidenceCount=0,failedGateCount=0,scriptFixtureCapturePoints=0,childRuntime=null;
  const scriptFixtureBindings={},scriptFixtureCheckpoints=[];
  const lines=createInterface({input:createReadStream(filePath,{encoding:'utf8'}),crlfDelay:Infinity});
  let lineNumber=0;
+ let incompleteWriteError=null;
  try {
   for await (const line of lines) {
    lineNumber++;
@@ -21,7 +23,11 @@ async function collectDiagnosticEvidence(filePath,testId) {
    let record;
    try { record=JSON.parse(line); }
    catch(error) {
-    throw new Error('Malformed test diagnostic JSONL at line '+lineNumber,{cause:error});
+    incompleteWriteError=Object.assign(
+     new Error('Malformed test diagnostic JSONL at line '+lineNumber,{cause:error}),
+     {code:'DA_DIAGNOSTIC_JSONL_INCOMPLETE'}
+    );
+    break;
    }
    if(record.event==='GATE_RESULT') {
     gateEvidenceCount++;
@@ -49,6 +55,11 @@ async function collectDiagnosticEvidence(filePath,testId) {
   }
  } finally {
   lines.close();
+ }
+ if (incompleteWriteError) {
+  if (!allowIncompleteWriteRetry) throw incompleteWriteError;
+  await waitForJsonlSinkIdle(filePath,{pollIntervalMs:25,stableForMs:500,timeoutMs:8000});
+  return collectDiagnosticEvidence(filePath,testId,false);
  }
  return {
   gateEvidence,gateEvidenceCount,failedGateCount,
