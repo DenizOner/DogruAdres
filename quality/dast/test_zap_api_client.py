@@ -147,9 +147,9 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
             gate_results=gate_results,
             expected=expected,
             actual=actual,
-            scenario={
-                "name": name,
-                "source": "authenticated ZAP passive scan classification",
+            context={
+                "captureSource": "authenticated-zap-passive-scan-classification",
+                "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
                 "contract": "Only the exact, low-confidence ZAP HTML-form heuristic with verified server-side controls may be classified as mitigated; raw findings remain preserved.",
             },
         )
