@@ -59,7 +59,7 @@ test('Foundation quality contracts and API regressions own disjoint test files',
     actual: {
       repeatedApiFiles:repeatedApiFiles.length,
       crossJobOverlaps:overlaps.length,
-      acceptanceGateTestOccurrences,
+      acceptanceGateTestOccurrences:acceptanceTestOccurrences,
       finalAggregateGateExecutesRealCli:workflow.includes('node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs')
     }
   })
