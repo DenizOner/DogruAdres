@@ -322,7 +322,7 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
     ...comment([
       '## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/960) Report',
       ':white_check_mark: All modified and coverable lines are covered by tests.'
-    ].join('\\n'), 506, done),
+    ].join('\n'), 506, done),
     user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
   }
   assert.deepEqual(parseCodecovPatchReport(fullyCovered), {
