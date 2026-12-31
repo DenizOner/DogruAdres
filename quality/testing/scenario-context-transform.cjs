@@ -299,10 +299,6 @@ function declarationBindingNames(masked, body, includeAll = false) {
   for (const match of masked.slice(0, body.end).matchAll(pattern)) {
     const start = match.index;
     if (start <= body.start || start >= body.end) continue;
-    // Standalone commands represent one script-level scenario. Capturing a
-    // declaration nested in a helper, callback, branch or loop would run every
-    // time that code executes and can flood diagnostics with repeated fixtures.
-    if (topLevelOnly && !isTopLevelDeclaration(masked, body, start)) continue;
     const patternStart = start + match[0].length;
     const declarationEnd = statementEnd(masked, start, body.end);
     if (!isTopLevelDeclaration(masked, body, start)) {
@@ -462,6 +458,9 @@ function localDeclarations(masked, body, { topLevelOnly = false } = {}) {
       continue;
     }
     if (start <= body.start || start >= body.end) continue;
+    // A standalone command is one script-level scenario. Do not capture
+    // helper, callback, branch or loop locals as repeated fixture records.
+    if (topLevelOnly && !isTopLevelDeclaration(masked, body, start)) continue;
     const patternStart = start + match[0].length;
     const end = statementEnd(masked, start, body.end);
     const names = [];
