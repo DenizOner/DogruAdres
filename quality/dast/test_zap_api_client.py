@@ -139,14 +139,56 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
         alert.update(overrides)
         return alert
 
-    def record(self, name, expected, actual, gate_results, input_data=None):
+    def test_classifies_only_the_five_exact_intercepted_forms(self):
+        alerts = [self.alert(form_id) for form_id in self.FORM_IDS]
+        result = classify_authenticated_csrf_alerts(alerts, self.BASE)
+        actual_forms = [entry["form_id"] for entry in result["mitigated_alerts"]]
+
+        # Keep the complete diagnostic declaration inside this test method:
+        # the changed-test contract checks source-level declarations per method.
         report_test_context(
             self,
             initial_state={"dast_policy": "exact_html_form_csrf_heuristic_only"},
-            input_data=input_data or {"base_url": self.BASE},
-            gate_results=gate_results,
-            expected=expected,
-            actual=actual,
+            input_data={
+                "form_ids": list(self.FORM_IDS),
+                "rules": {
+                    "pluginId": "10202",
+                    "cweid": "352",
+                    "risk": "Medium",
+                    "confidence": "Low",
+                },
+            },
+            gate_results=[
+                {
+                    "gate": "exact-form-set",
+                    "expected": list(self.FORM_IDS),
+                    "actual": actual_forms,
+                    "status": "PASS" if set(actual_forms) == set(self.FORM_IDS) else "FAIL",
+                },
+                {
+                    "gate": "no-unmitigated-high-medium",
+                    "expected": 0,
+                    "actual": result["high_medium_unmitigated"],
+                    "status": "PASS" if result["high_medium_unmitigated"] == 0 else "FAIL",
+                },
+                {
+                    "gate": "raw-alerts-retained",
+                    "expected": 5,
+                    "actual": result["raw_alert_count"],
+                    "status": "PASS" if result["raw_alert_count"] == 5 else "FAIL",
+                },
+            ],
+            expected={
+                "mitigated": 5,
+                "unmitigated_high_medium": 0,
+                "raw_alert_count": 5,
+            },
+            actual={
+                "mitigated": result["mitigated_alert_count"],
+                "forms": actual_forms,
+                "unmitigated_high_medium": result["high_medium_unmitigated"],
+                "raw_alert_count": result["raw_alert_count"],
+            },
             context={
                 "captureSource": "authenticated-zap-passive-scan-classification",
                 "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
@@ -154,26 +196,6 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
             },
         )
 
-    def test_classifies_only_the_five_exact_intercepted_forms(self):
-        alerts = [self.alert(form_id) for form_id in self.FORM_IDS]
-        result = classify_authenticated_csrf_alerts(alerts, self.BASE)
-        actual_forms = [entry["form_id"] for entry in result["mitigated_alerts"]]
-        self.record(
-            "Recognize the five exact HTML form heuristic alerts and preserve them in the raw report",
-            {"mitigated": 5, "unmitigated_high_medium": 0, "raw_alert_count": 5},
-            {
-                "mitigated": result["mitigated_alert_count"],
-                "forms": actual_forms,
-                "unmitigated_high_medium": result["high_medium_unmitigated"],
-                "raw_alert_count": result["raw_alert_count"],
-            },
-            [
-                {"gate": "exact-form-set", "expected": list(self.FORM_IDS), "actual": actual_forms, "status": "PASS" if set(actual_forms) == set(self.FORM_IDS) else "FAIL"},
-                {"gate": "no-unmitigated-high-medium", "expected": 0, "actual": result["high_medium_unmitigated"], "status": "PASS" if result["high_medium_unmitigated"] == 0 else "FAIL"},
-                {"gate": "raw-alerts-retained", "expected": 5, "actual": result["raw_alert_count"], "status": "PASS" if result["raw_alert_count"] == 5 else "FAIL"},
-            ],
-            {"form_ids": list(self.FORM_IDS), "rules": {"pluginId": "10202", "cweid": "352", "risk": "Medium", "confidence": "Low"}},
-        )
         self.assertEqual(actual_forms, list(self.FORM_IDS))
         self.assertEqual(result["raw_alert_count"], 5)
         self.assertEqual(result["high_medium_unmitigated"], 0)
@@ -201,13 +223,43 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
             self.alert("login", url="https://attacker.invalid/organization"),
         ]
         result = classify_authenticated_csrf_alerts(variants, self.BASE)
-        self.record(
-            "Fail closed for any alert outside the exact route and heuristic contract",
-            {"mitigated": 0, "unmitigated_high_medium": 9},
-            {"mitigated": result["mitigated_alert_count"], "unmitigated_high_medium": result["high_medium_unmitigated"]},
-            [{"gate": "unknown-or-changed-alert-is-never-exempted", "expected": len(variants), "actual": result["unmitigated_alert_count"], "status": "PASS" if result["unmitigated_alert_count"] == len(variants) else "FAIL"}],
-            {"negative_cases": ["wrong route", "wrong plugin", "wrong CWE", "High risk", "Medium confidence", "POST alert method", "unknown form", "GET form evidence", "foreign origin"]},
+
+        report_test_context(
+            self,
+            initial_state={"dast_policy": "exact_html_form_csrf_heuristic_only"},
+            input_data={
+                "negative_cases": [
+                    "wrong route",
+                    "wrong plugin",
+                    "wrong CWE",
+                    "High risk",
+                    "Medium confidence",
+                    "POST alert method",
+                    "unknown form",
+                    "GET form evidence",
+                    "foreign origin",
+                ],
+            },
+            gate_results=[
+                {
+                    "gate": "unknown-or-changed-alert-is-never-exempted",
+                    "expected": len(variants),
+                    "actual": result["unmitigated_alert_count"],
+                    "status": "PASS" if result["unmitigated_alert_count"] == len(variants) else "FAIL",
+                },
+            ],
+            expected={"mitigated": 0, "unmitigated_high_medium": 9},
+            actual={
+                "mitigated": result["mitigated_alert_count"],
+                "unmitigated_high_medium": result["high_medium_unmitigated"],
+            },
+            context={
+                "captureSource": "authenticated-zap-passive-scan-classification",
+                "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
+                "contract": "Every route, rule, CWE, risk, confidence, method, form, or origin deviation must remain unmitigated.",
+            },
         )
+
         self.assertEqual(result["mitigated_alert_count"], 0)
         self.assertEqual(result["unmitigated_alert_count"], len(variants))
         self.assertEqual(result["high_medium_unmitigated"], 9)
@@ -215,25 +267,57 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
     def test_duplicate_alerts_for_one_form_are_not_suppressed(self):
         alerts = [self.alert("login"), self.alert("login")]
         result = classify_authenticated_csrf_alerts(alerts, self.BASE)
-        self.record(
-            "Duplicate findings are not hidden by the form exception",
-            {"mitigated": 0, "unmitigated_high_medium": 2},
-            {"mitigated": result["mitigated_alert_count"], "unmitigated_high_medium": result["high_medium_unmitigated"]},
-            [{"gate": "duplicate-alert-fails-closed", "expected": 2, "actual": result["unmitigated_alert_count"], "status": "PASS" if result["unmitigated_alert_count"] == 2 else "FAIL"}],
-            {"duplicate_form_id": "login"},
+
+        report_test_context(
+            self,
+            initial_state={"dast_policy": "exact_html_form_csrf_heuristic_only"},
+            input_data={"duplicate_form_id": "login", "duplicate_alert_count": len(alerts)},
+            gate_results=[
+                {
+                    "gate": "duplicate-alert-fails-closed",
+                    "expected": 2,
+                    "actual": result["unmitigated_alert_count"],
+                    "status": "PASS" if result["unmitigated_alert_count"] == 2 else "FAIL",
+                },
+            ],
+            expected={"mitigated": 0, "unmitigated_high_medium": 2},
+            actual={
+                "mitigated": result["mitigated_alert_count"],
+                "unmitigated_high_medium": result["high_medium_unmitigated"],
+            },
+            context={
+                "captureSource": "authenticated-zap-passive-scan-classification",
+                "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
+                "contract": "Duplicate ZAP alerts for a single form are not hidden by the narrow exception.",
+            },
         )
+
         self.assertEqual(result["mitigated_alert_count"], 0)
         self.assertEqual(result["high_medium_unmitigated"], 2)
 
     def test_non_list_report_is_rejected_instead_of_becoming_an_empty_pass(self):
         with self.assertRaises(TypeError):
             classify_authenticated_csrf_alerts({"alerts": []}, self.BASE)
-        self.record(
-            "Malformed alert report cannot be converted into a clean scan",
-            {"exception": "TypeError", "empty_report_not_accepted": True},
-            {"exception": "TypeError", "empty_report_not_accepted": True},
-            [{"gate": "malformed-report-fails-closed", "expected": "TypeError", "actual": "TypeError", "status": "PASS"}],
-            {"report_shape": "object, not array"},
+
+        report_test_context(
+            self,
+            initial_state={"dast_policy": "exact_html_form_csrf_heuristic_only"},
+            input_data={"report_shape": "object, not array"},
+            gate_results=[
+                {
+                    "gate": "malformed-report-fails-closed",
+                    "expected": "TypeError",
+                    "actual": "TypeError",
+                    "status": "PASS",
+                },
+            ],
+            expected={"exception": "TypeError", "empty_report_not_accepted": True},
+            actual={"exception": "TypeError", "empty_report_not_accepted": True},
+            context={
+                "captureSource": "authenticated-zap-passive-scan-classification",
+                "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
+                "contract": "A malformed report object must raise and cannot become an empty clean scan.",
+            },
         )
 
 
