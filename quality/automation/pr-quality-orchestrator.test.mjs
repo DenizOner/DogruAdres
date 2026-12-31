@@ -2,7 +2,7 @@ import { test, reportTestContext } from '../testing/node-test.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, reconcilePullRequests,
+  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
   planQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
   CODEX_REVIEW_BOT_ID, CI_WORKFLOW_RUN_NAMES
 } from './pr-quality-orchestrator.mjs'
@@ -513,7 +513,7 @@ test('trusted workflow context admits exact main-target review events and reject
   })
 
   const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-quality-orchestrator.yml@refs/heads/main'
-  const common = { actions:'true', repository:'DenizOner/DogruAdres', workflowRef }
+  const common = { actions:'true', repository:'DenizOner/DogruAdres', headRepositoryFullName:'DenizOner/DogruAdres', workflowRef }
 
   for (const eventName of ['check_run', 'workflow_run', 'schedule']) {
     assert.equal(isTrustedOrchestratorContext({
@@ -527,6 +527,24 @@ test('trusted workflow context admits exact main-target review events and reject
     ...common, eventName:'pull_request_target', ref:'refs/heads/main',
     pullRequestNumber:955, baseRef:'main'
   }), true)
+
+  assert.equal(isTrustedPullRequestSource({
+    repository:'DenizOner/DogruAdres', headRepositoryFullName:'DenizOner/DogruAdres'
+  }), true, 'same-repository feature branches remain eligible')
+  assert.equal(isTrustedPullRequestSource({
+    repository:'DenizOner/DogruAdres', headRepositoryFullName:'contributor/DogruAdres'
+  }), false, 'fork-origin PRs are not eligible for privileged automation')
+  assert.equal(isTrustedPullRequestSource({
+    repository:'DenizOner/DogruAdres', headRepositoryFullName:null
+  }), false, 'unknown or deleted source repositories fail closed')
+  assert.equal(isTrustedPullRequestSource({
+    repository:'untrusted/OtherRepo', headRepositoryFullName:'untrusted/OtherRepo'
+  }), false, 'a matching but untrusted repository cannot impersonate the target')
+
+  assert.equal(isTrustedOrchestratorContext({
+    ...common, eventName:'pull_request_target', ref:'refs/heads/main',
+    pullRequestNumber:955, baseRef:'main', headRepositoryFullName:'contributor/DogruAdres'
+  }), false, 'pull_request_target must reject fork-origin PRs before the runner starts')
   assert.equal(isTrustedOrchestratorContext({
     ...common, eventName:'pull_request_target', ref:'refs/heads/feature',
     pullRequestNumber:955, baseRef:'feature'
@@ -547,6 +565,10 @@ test('trusted workflow context admits exact main-target review events and reject
       ...common, eventName, ref:'refs/pull/955/merge',
       pullRequestNumber:955, baseRef:'main'
     }), true)
+    assert.equal(isTrustedOrchestratorContext({
+      ...common, eventName, ref:'refs/pull/955/merge',
+      pullRequestNumber:955, baseRef:'main', headRepositoryFullName:'contributor/DogruAdres'
+    }), false, 'review events from forks must never invoke the privileged orchestrator')
     assert.equal(isTrustedOrchestratorContext({
       ...common, eventName, ref:'refs/pull/956/merge',
       pullRequestNumber:955, baseRef:'main'
