@@ -525,8 +525,7 @@ test('Independent Review and GAP keep separate report comments and stage-specifi
   }, 901, afterRequest(reissuedReviewChangedAuthor, 'review', changedAuthorReviewKey))
   changedAuthorReply.user = { login:'replacement-maintainer', type:'User', id:456790 }
   changedAuthorReply.author_association = 'MEMBER'
-  const changedAuthorReplyIndex = reissuedReviewChangedAuthor.comments.findIndex(comment => comment.id === 901)
-  reissuedReviewChangedAuthor.comments[changedAuthorReplyIndex] = changedAuthorReply
+  replaceConversationCommentInPlace(reissuedReviewChangedAuthor, changedAuthorReply)
   const changedAuthorReplyStatus = refreshQualityStatusRequest(
     reissuedReviewChangedAuthor, 'review', changedAuthorWaitingStatus)
   assert.equal(changedAuthorReplyStatus.activeReceipts.review.taskRequestKey, null,

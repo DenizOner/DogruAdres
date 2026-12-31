@@ -273,9 +273,15 @@ function reportWasPublishedForTask(comment, request, requestTime) {
   // task is represented by its authenticated immutable active receipt. That
   // ledger binding is stronger than a timestamp: require the exact live
   // comment ID AND the exact ID/timestamp/body version captured in the ledger.
+  const sameGitHubAuthor = (expected, candidate) => Boolean(expected) &&
+    expected.login === (candidate.user?.login ?? null) &&
+    expected.type === (candidate.user?.type ?? null) &&
+    expected.id === (Number.isSafeInteger(candidate.user?.id) ? candidate.user.id : null) &&
+    expected.association === (candidate.author_association ?? null)
   const activeReceipt = request.activeReceipt === true &&
     request.reportCommentId === comment.id &&
-    request.activeReceiptVersion === version(comment)
+    request.activeReceiptVersion === version(comment) &&
+    sameGitHubAuthor(request.author, comment)
   if (activeReceipt) return true
 
   // An in-place PATCH changes the immutable receipt version but preserves the
@@ -290,13 +296,7 @@ function reportWasPublishedForTask(comment, request, requestTime) {
     const receiptAt = Date.parse(request.issuedAt ?? request.updatedAt ?? '')
     const createdAt = Date.parse(createdTimestamp(comment))
     const updatedAt = Date.parse(timestamp(comment))
-    const author = request.author
-    const sameAuthor = !author || (
-      author.login === (comment.user?.login ?? null) &&
-      author.type === (comment.user?.type ?? null) &&
-      author.id === (Number.isSafeInteger(comment.user?.id) ? comment.user.id : null) &&
-      author.association === (comment.author_association ?? null)
-    )
+    const sameAuthor = sameGitHubAuthor(request.author, comment)
     if (sameAuthor && Number.isFinite(receiptAt) && Number.isFinite(createdAt) &&
         Number.isFinite(updatedAt) && createdAt <= receiptAt && updatedAt > receiptAt)
       return true
@@ -325,12 +325,7 @@ function reportWasPublishedForTask(comment, request, requestTime) {
   // ID, but incomplete/untrusted snapshots must remain unbound and fail closed.
   const receiptAuthor = activeStageReceipt && activeStageReceipt.commentId === comment.id
     ? activeStageReceipt.author : null
-  const sameReceiptAuthor = !receiptAuthor || (
-    receiptAuthor.login === (comment.user?.login ?? null) &&
-    receiptAuthor.type === (comment.user?.type ?? null) &&
-    receiptAuthor.id === (Number.isSafeInteger(comment.user?.id) ? comment.user.id : null) &&
-    receiptAuthor.association === (comment.author_association ?? null)
-  )
+  const sameReceiptAuthor = sameGitHubAuthor(receiptAuthor, comment)
   const editedExpectedComment = request.reportCommentId != null &&
     comment.id === request.reportCommentId && sameReceiptAuthor &&
     Number.isFinite(updatedAt) && updatedAt > requestTime
@@ -855,6 +850,7 @@ export function activeQualityRequest(s, stage) {
   const active = ledger.activeReceipts?.[stage]
   const report = active?.report
   if (active && report &&
+      active.taskRequestKey === requestKey &&
       active.requestKey === requestKey &&
       report.request_key === requestKey &&
       report.HEAD_SHA === s.head &&
@@ -867,6 +863,7 @@ export function activeQualityRequest(s, stage) {
       schema:QUALITY_REQUEST_SCHEMA, stage, pr:s.pr, head:s.head, base:s.base,
       requestKey:active.requestKey, reportCommentId:active.commentId,
       activeReceiptVersion:active.version,
+      author:active.author,
       feedbackVersion:report.feedbackVersion, issuedAt:active.updatedAt,
       requestCommentId:ledger.requestComment?.id ?? null,
       activeReceipt:true
@@ -2074,7 +2071,7 @@ export function buildQualityRequestComment(s, stage, previousRequest = null, ser
   // Always refresh both stage ledgers, including when Review advances directly
   // to GAP in one workflow execution without an intermediate status-comment edit.
   const latestReport = auditStage => (s.comments ?? [])
-    .filter(c => trustedAuditAuthor(c) && (auditStage === 'review' ? reportLike(c) : gapLike(c)))
+    .filter(c => auditStage === 'review' ? reportLike(c) : gapLike(c))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
   const auditReceipts = [...(previousRequest?.auditReceipts ?? [])]
   const activeReceipts = {
