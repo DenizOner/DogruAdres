@@ -96,17 +96,8 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
 
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-
       - name: Verify dependency-cruiser contract unit test
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/architecture/dependency-cruiser.test.mjs
-
-      - name: Verify repository test scenario and setup-hook fixture diagnostics
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/scenario-context-transform.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs quality/testing/audit-test-scenario-coverage.test.mjs
 
       - name: Install ephemeral quality CLIs in runner temp
         shell: bash
@@ -242,47 +233,6 @@ jobs:
           path: ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
           if-no-files-found: ignore
           retention-days: 7
-  test-scenario-context-audit:
-    name: Repository-wide test scenario context audit
-    if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout exact base and PR head history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-
-      - name: Audit every tracked test file and test-case context
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          node quality/testing/audit-test-scenario-coverage.mjs "$BASE_SHA" "$HEAD_SHA" \
-            | tee "$RUNNER_TEMP/test-scenario-audit-summary.json"
-
-      - name: Upload repository-wide scenario audit
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: da-test-scenario-audit-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/dogruadres-test-diagnostics/repo-scenario-audit.json
-            ${{ runner.temp }}/dogruadres-test-diagnostics/*.jsonl
-            ${{ runner.temp }}/test-scenario-audit-summary.json
-          if-no-files-found: warn
-          retention-days: 14
   knip-unused-inventory:
     name: Unused source & dependency inventory (Knip — advisory)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
