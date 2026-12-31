@@ -23,8 +23,7 @@ export function resolveTestLocation({
     })()
     : (env.DA_TEST_FILE ? resolve(env.DA_TEST_FILE) : null);
 
-  // Prefer the real registration callsite. The adapter module's own frames
-  // are skipped so duplicate titles can still be disambiguated by line.
+  /* Prefer the real registration callsite. The adapter module's own frames are skipped so duplicate titles can still be disambiguated by line. */
   const stackLines = String(stack).split(/\r?\n/);
   for (const line of stackLines) {
     if (/bun-test\.mjs|diagnostics\.cjs/.test(line)) continue;
@@ -39,8 +38,7 @@ export function resolveTestLocation({
         return { testFile: resolve(rawPath), line: Number(match[2]) };
       }
     }
-    // Stack frames may contain a plain absolute/drive path after whitespace
-    // or "(". Requiring that boundary prevents matching the "e:" in "file:".
+    /* Stack frames may contain a plain absolute/drive path after whitespace or "("; requiring that boundary prevents matching the "e:" in "file:". */
     const plain = line.match(/(?:^|[ \t(])((?:[A-Za-z]:)?[\\/].*?\.(?:test|spec)\.[cm]?[jt]sx?):(\d+):\d+/i);
     if (plain) return { testFile: resolve(plain[1]), line: Number(plain[2]) };
   }
@@ -60,7 +58,7 @@ export const expect = diagnostics.createDiagnosticExpect(nativeExpect, {
   runner: 'bun:test',
   resolveContext: resolveTestLocation
 });
-// Vitest-style shorthand used by a small existing Admin suite; Bun's mock factory has the same fn() role.
+/* Vitest-style shorthand used by a small existing Admin suite; Bun's mock factory has the same fn() role. */
 export const vi = Object.freeze({ fn: mock });
 export const reportTestContext = diagnostics.reportTestContext;
 export const reportGateResult = diagnostics.reportGateResult;
