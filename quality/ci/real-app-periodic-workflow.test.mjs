@@ -88,6 +88,8 @@ test("real-app DAST schedule remains passive and uses only disposable loopback r
   const anonymousStep = dast.slice(anonymousStart, authenticatedStart)
   assert.match(anonymousStep, /for attempt in 1 2/,
     "the anonymous scan permits only one bounded retry")
+  assert.ok(anonymousStep.includes('echo "--- generated Automation Framework plan ---"'),
+    "ZAP failure diagnostics must remain valid shell syntax")
   assert.ok(anonymousStep.includes('scan_status=${PIPESTATUS[0]}'),
     "the Docker scanner exit code must be preserved through tee")
   assert.ok(anonymousStep.includes('scan_status" -eq 3'),
