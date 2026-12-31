@@ -554,7 +554,7 @@ jobs:
     if: ${{ always() && !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' }}
     name: Foundation quality and governance contracts
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: read
@@ -815,7 +815,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Upload quality contract diagnostics
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: da-test-diagnostics-${{ github.run_id }}-quality-contracts
