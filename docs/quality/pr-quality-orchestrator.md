@@ -22,6 +22,8 @@ Bu PR'nin hedefi bağımsız denetim aşamasına kadar güvenilir biçimde ilerl
 
 Her yeni oturumda PR, branch ve main'in güncel SHA'larını GitHub'dan yeniden oku. PR HEAD, base SHA, main SHA, diff, CI, tüm comments/reviews ve review thread listesini canlı olarak doğrula. Bu belgede veya eski raporlarda görülen SHA'lar güncel kabul edilmez. HEAD/base/feedback değiştiyse eski rapor ve görev anahtarları otomatik olarak taşınmaz.
 
+**Kaynak repository güven sınırı:** Orkestratör yalnızca `DenizOner/DogruAdres` deposunda açılmış PR head'leri üzerinde yetkilidir. Aynı `main` dalına açılmış olsa bile fork kaynaklı PR'lar; `pull_request_target` / review event payload'ında ve her canlı PR okumasında `head.repo.full_name` kontrol edilerek reddedilir. Kaynak repo alanı yoksa veya GitHub'da artık çözümlenemiyorsa karar fail-closed `SKIP` olur. Aynı depodaki feature branch'ler bu kuraldan etkilenmez. Event payload'ı yalnız erken filtreleme içindir; schedule ve issue-comment akışları da aynı canlı kaynak-repo kontrolünden geçer.
+
 ## 3. Sorumluluklar
 
 **Coder / Task Lead:** Kaynak ve test düzeltmeleri; her geri bildirimi değerlendirme; CI ve güvenlik kanıtını doğrulama; öğrenme kaydının doğruluğu; inceleme talebinin doğru SHA'ya bağlanması. Kod yazarı, aynı değişiklik için bağımsız denetçi olamaz.
