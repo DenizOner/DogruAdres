@@ -792,12 +792,12 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
   // The Ready-for-review GraphQL mutation requires contents:write even though
   // the workflow does not modify repository files. Keep that extra authority
   // confined to this one privileged job, not the workflow-wide token scope.
-  const orchestratorJob = workflow.split('  orchestrate:\\n')[1]?.split('\\n  [a-zA-Z0-9_-]+:\\n')[0] ?? ''
-  const jobPermissions = orchestratorJob.split('    permissions:\\n')[1]?.split('\\n    steps:\\n')[0] ?? ''
-  assert.match(jobPermissions, /^\\s+contents:\\s+write\\s*$/m,
+  const orchestratorJob = workflow.split('  orchestrate:\n')[1] ?? ''
+  const jobPermissions = orchestratorJob.split('    permissions:\n')[1]?.split('\n    steps:\n')[0] ?? ''
+  assert.match(jobPermissions, /^\s+contents:\s+write\s*$/m,
     'the Ready-for-review GraphQL transition requires job-scoped contents:write')
-  const workflowPermissions = workflow.split('\\npermissions:\\n')[1]?.split('\\n\\n')[0] ?? ''
-  assert.match(workflowPermissions, /^\\s+contents:\\s+read\\s*$/m,
+  const workflowPermissions = workflow.split('\npermissions:\n')[1]?.split('\n\n')[0] ?? ''
+  assert.match(workflowPermissions, /^\s+contents:\s+read\s*$/m,
     'contents:write must not be elevated to the workflow-wide token')
   for (const event of ['pull_request_target:', 'issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'workflow_run:', 'schedule:']) {
     assert.ok(workflow.includes(event), 'automatic wake-up event is missing: ' + event)
