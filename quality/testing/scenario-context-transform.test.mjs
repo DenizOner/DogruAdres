@@ -228,7 +228,7 @@ test('standalone fixture capture excludes repeatedly executed helper and loop lo
   );
 
   assert.equal(transformed.changed, true);
-  assert.equal(transformed.scriptFixtureCaptures, 3,
+  assert.equal(transformed.scriptFixtureCaptures, 2,
     'only the module-level fixture and final result are captured');
   const captures = [];
   const sandbox = {
@@ -255,7 +255,7 @@ test('standalone fixture capture excludes repeatedly executed helper and loop lo
   assert.deepEqual(JSON.parse(JSON.stringify(captures[0].bindings.fixture)), {
     id: 'module-fixture-955', state: 'ready'
   });
-  assert.deepEqual(JSON.parse(JSON.stringify(captures[2].bindings.result)), {
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.result)), {
     helperState: { ready: true },
     rows: [{ id: 0 }, { id: 1 }, { id: 2 }]
   });
@@ -266,7 +266,7 @@ test('standalone fixture capture instruments one exported scenario entry without
     initialState: { purpose: 'an imported standalone scenario function owns the runtime fixture scope' },
     inputData: { scenario: 'capture direct entry fixtures but never helper or loop locals' },
     intermediateGateResults: [],
-    expected: { scriptFixtureCaptures: 2, helperCaptureEvents: 0 },
+    expected: { scriptFixtureCaptures: 3, helperCaptureEvents: 0 },
     actual: { status: 'RUNNING' }
   });
 
@@ -293,7 +293,7 @@ test('standalone fixture capture instruments one exported scenario entry without
   );
 
   assert.equal(transformed.changed, true);
-  assert.equal(transformed.scriptFixtureCaptures, 2,
+  assert.equal(transformed.scriptFixtureCaptures, 3,
     'the exported one-shot scenario contributes its two direct fixture declarations');
   const captures = [];
   const sandbox = {
@@ -325,7 +325,7 @@ test('standalone fixture capture instruments one exported scenario entry without
   assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.fixture)), {
     id: 'entry-fixture-955', state: 'ready'
   });
-  assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.result)), {
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[2].bindings.result)), {
     helperState: { ready: true },
     rows: [{ id: 0 }, { id: 1 }, { id: 2 }]
   });

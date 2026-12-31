@@ -713,7 +713,7 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js', options 
         sourceLine: masked.slice(0, declaration.start).split(String.fromCharCode(10)).length,
         registrationOffset: declaration.start,
         suiteScopeIds: [declaration.scope.name],
-        callbackParameterNames: [],
+        callbackParameterNames: declaration.scope.parameters || [],
         scriptDeclarationIndex: index,
         captureSource: declaration.scope.source
       };
