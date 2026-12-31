@@ -261,6 +261,77 @@ test('standalone fixture capture excludes repeatedly executed helper and loop lo
   });
 });
 
+test('standalone fixture capture instruments one exported scenario entry without helper-loop noise', async t => {
+  reportTestContext(t, {
+    initialState: { purpose: 'an imported standalone scenario function owns the runtime fixture scope' },
+    inputData: { scenario: 'capture direct entry fixtures but never helper or loop locals' },
+    intermediateGateResults: [],
+    expected: { scriptFixtureCaptures: 2, helperCaptureEvents: 0 },
+    actual: { status: 'RUNNING' }
+  });
+
+  const source = [
+    "export async function verifyConstraints() {",
+    "  const fixture = { id: 'entry-fixture-955', state: 'ready' };",
+    "  function buildRows() {",
+    "    const helperState = { ready: true };",
+    "    const rows = [];",
+    "    for (let index = 0; index < 3; index++) {",
+    "      const row = { id: index };",
+    "      rows.push(row);",
+    "    }",
+    "    return { helperState, rows };",
+    "  }",
+    "  const result = buildRows();",
+    "  return { fixture, result };",
+    "}"
+  ].join(String.fromCharCode(10));
+  const transformed = transformer.instrumentTestSource(
+    source,
+    '/repo/ownership.pg16.test.ts',
+    { standaloneScript: true }
+  );
+
+  assert.equal(transformed.changed, true);
+  assert.equal(transformed.scriptFixtureCaptures, 2,
+    'the exported one-shot scenario contributes its two direct fixture declarations');
+  const captures = [];
+  const sandbox = {
+    globalThis: null,
+    __DA_TEST_DIAGNOSTICS__: {
+      captureScenarioBindings(metadata, getters) {
+        const bindings = {};
+        for (const [name, getter] of Object.entries(getters)) {
+          try { bindings[name] = getter(); }
+          catch (error) { bindings[name] = { unavailable: error.name }; }
+        }
+        captures.push({ metadata, bindings });
+      }
+    }
+  };
+  sandbox.globalThis = sandbox;
+  const executable = transformed.code.replace('export async function', 'async function');
+  vm.runInNewContext(executable, sandbox, { filename: '/repo/ownership.pg16.test.ts' });
+  const result = await sandbox.verifyConstraints();
+
+  assert.equal(captures.length, 2);
+  assert.deepEqual(captures.map(item => item.metadata.captureSource), [
+    'standalone-entry-function-fixture',
+    'standalone-entry-function-fixture'
+  ]);
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[0].bindings.fixture)), {
+    id: 'entry-fixture-955', state: 'ready'
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(captures[1].bindings.result)), {
+    helperState: { ready: true },
+    rows: [{ id: 0 }, { id: 1 }, { id: 2 }]
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+    fixture: { id: 'entry-fixture-955', state: 'ready' },
+    result: { helperState: { ready: true }, rows: [{ id: 0 }, { id: 1 }, { id: 2 }] }
+  });
+});
+
 test('records real parameterized test data as callback input', async t => {
   reportTestContext(t, {
     initialState: { parameterRows: [{ id: 'case-955', expected: true }] },

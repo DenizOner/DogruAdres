@@ -477,6 +477,49 @@ function localDeclarations(masked, body, { topLevelOnly = false } = {}) {
   return output;
 }
 
+function standaloneEntryBodies(masked) {
+  const topLevel = { start: -1, end: masked.length };
+  const findFunctions = pattern => {
+    const results = [];
+    for (const match of masked.matchAll(pattern)) {
+      const declarationStart = match.index;
+      if (!isTopLevelDeclaration(masked, topLevel, declarationStart)) continue;
+      const open = masked.indexOf('(', declarationStart + match[0].lastIndexOf('function'));
+      if (open < 0) continue;
+      const close = findMatching(masked, open, '(', ')');
+      if (close < 0) continue;
+      // TypeScript return annotations may appear between ')' and the body.
+      // The first following code block is the function body; signatures are
+      // still guarded by matching braces and top-level declaration identity.
+      const bodyStart = masked.indexOf('{', close + 1);
+      if (bodyStart < 0) continue;
+      const bodyEnd = findMatching(masked, bodyStart, '{', '}');
+      if (bodyEnd < 0) continue;
+      results.push({
+        name: match[1] || 'anonymous',
+        declarationStart,
+        body: { start: bodyStart, end: bodyEnd }
+      });
+    }
+    return results;
+  };
+
+  // Prefer a single exported function: test harnesses often import and call it
+  // from an outer script, so it is the actual one-shot scenario entry point.
+  const exported = findFunctions(/\\bexport\\s+(?:default\\s+)?(?:async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(/g);
+  if (exported.length === 1) return exported;
+
+  // Conventional standalone scripts may instead declare a single main().
+  if (exported.length === 0) {
+    const mains = findFunctions(/\\b(?:async\\s+)?function\\s+(main)\\s*\\(/g);
+    if (mains.length === 1) return mains;
+  }
+
+  // Multiple exported entry points are ambiguous. Do not guess which function
+  // represents the executed scenario; module-scope captures remain available.
+  return [];
+}
+
 function captureCall(names, metadata, phase, index) {
   const getters = names.map(name => JSON.stringify(name) + ': () => ' + name).join(',');
   const captureId = crypto.createHash('sha1')
@@ -629,18 +672,34 @@ function instrumentTestSource(sourceText, testFile = 'unknown.test.js', options 
 
   if (standaloneScript) {
     // Standalone acceptance scripts have no test() callback to instrument.
-    // Capture each initialized fixture binding from its active lexical scope.
-    const declarations = localDeclarations(masked, { start: -1, end: masked.length }, { topLevelOnly: true });
+    // Capture module-level fixtures plus the one unambiguous scenario entry
+    // function when a harness imports and executes that function separately.
+    // All captures are limited to that scope's direct declarations: nested
+    // helpers, loop variables and branch-local temporaries are never repeated.
+    const moduleBody = { start: -1, end: masked.length };
+    const scopes = [
+      { body: moduleBody, name: '__standalone_script__', source: 'standalone-script-runtime-fixture' },
+      ...standaloneEntryBodies(masked).map(entry => ({
+        body: entry.body,
+        name: entry.name,
+        source: 'standalone-entry-function-fixture'
+      }))
+    ];
+    const declarations = scopes.flatMap(scope =>
+      localDeclarations(masked, scope.body, { topLevelOnly: true })
+        .map(declaration => ({ ...declaration, scope }))
+    ).sort((left, right) => left.start - right.start);
+
     for (let index = 0; index < declarations.length; index++) {
       const declaration = declarations[index];
       const metadata = {
         testFile: path.resolve(testFile),
         sourceLine: masked.slice(0, declaration.start).split(String.fromCharCode(10)).length,
         registrationOffset: declaration.start,
-        suiteScopeIds: ['__standalone_script__'],
+        suiteScopeIds: [declaration.scope.name],
         callbackParameterNames: [],
         scriptDeclarationIndex: index,
-        captureSource: 'standalone-script-runtime-fixture'
+        captureSource: declaration.scope.source
       };
       insertions.push({
         offset: declaration.end,
