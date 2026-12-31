@@ -9,6 +9,14 @@ type StoreRenameHistoryRow = {
   proposed_name: string
   proposed_handle: string
 }
+type NativeSellerRecord = {
+  id: string
+  handle: string
+  name: string
+}
+type NativeSellerService = {
+  listSellers(query: { id: string }): Promise<NativeSellerRecord[]>
+}
 type ScopedNativeRequest = {
   method: string
   path: string
@@ -39,7 +47,11 @@ export async function verifyRealNextStorefrontRenameUrls(
       "Every newer approved URL must descend from the preceding historical URL")
   }
   const rename=rows[0]
-  const original=(await container.resolve("seller").listSellers({id:storeId}))[0]
+  // MedusaContainer.resolve is intentionally generic and returns unknown when
+  // the registration token is a string; assert only the native API this test
+  // actually consumes instead of widening the container type.
+  const sellerService=container.resolve("seller") as NativeSellerService
+  const original=(await sellerService.listSellers({id:storeId}))[0]
   assert.equal(original.id,storeId)
   assert.equal(original.handle,rename.proposed_handle)
   assert.equal(original.name,rename.proposed_name)
@@ -291,7 +303,7 @@ export async function verifyRealNextStorefrontRenameUrls(
     assert.match(current.contentType??"",/^text\/html/)
     assert.ok(current.html.includes(rename.proposed_name),
       "The currently approved Seller must render its actual name")
-    const persisted=(await container.resolve("seller").listSellers({id:storeId}))[0]
+    const persisted=(await sellerService.listSellers({id:storeId}))[0]
     assert.equal(persisted.id,nativeNew[0].id)
     assert.equal(persisted.handle,rename.proposed_handle)
     process.stdout.write("PASS B22 isolated Next.js/native Mercur HTTP/PG16: ingress 401 preserved; old handle 404 no redirect; new handle 200 same Seller ID\n")
