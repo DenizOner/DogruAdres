@@ -756,6 +756,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           IS_DRAFT: ${{ github.event.pull_request.draft }}
         shell: bash
         run: |
@@ -791,7 +792,8 @@ jobs:
           validateSnapshotPair(pair.snapshot, pair.inventory, Number(process.env.PR_NUMBER), {
             head: process.env.EXPECTED_HEAD,
             base: process.env.EXPECTED_BASE,
-            draft: process.env.IS_DRAFT === 'true'
+            draft: process.env.IS_DRAFT === 'true',
+            headRepositoryFullName: process.env.EXPECTED_HEAD_REPOSITORY
           })
           writeFileSync(process.argv[3], JSON.stringify(pair.snapshot) + '\n')
           writeFileSync(process.argv[4], JSON.stringify(pair.inventory) + '\n')
