@@ -5449,7 +5449,20 @@ test('snapshot command payload preserves the complete pair contract', () => {
   assert.equal(payload.mergeable, s.mergeable)
   assert.equal(payload.draft, s.draft)
   assert.equal(payload.feedbackVersion, inventory.feedbackVersion)
-  assert.equal(validateSnapshotPair(payload, inventory, s.pr), true)
+  assert.equal(validateSnapshotPair(payload, inventory, s.pr, {
+    head: s.head,
+    base: s.base,
+    draft: s.draft,
+    headRepositoryFullName: 'DenizOner/DogruAdres'
+  }), true)
+  assert.throws(() => validateSnapshotPair(payload, inventory, s.pr, {
+    headRepositoryFullName: 'contributor/DogruAdres'
+  }), /expected PR event HEAD\/base\/draft/)
+  assert.throws(() => validateSnapshotPair({
+    ...payload, headRepositoryFullName: null
+  }, inventory, s.pr, {
+    headRepositoryFullName: 'DenizOner/DogruAdres'
+  }), /expected PR event HEAD\/base\/draft/)
 })
 
 test('snapshot workflow publishes only a validated pair and never exposes raw mismatched input', () => {
