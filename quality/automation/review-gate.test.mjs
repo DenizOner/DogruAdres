@@ -3128,7 +3128,7 @@ function fixture(options = {}) {
     const path = args.at(-1)
     if (path.endsWith('/rulesets')) return [{id:1,name:'main rules',target:'branch',enforcement:'active'}]
     if (path.includes('/rulesets/')) return {rules:[{type:'required_status_checks',parameters:{required_status_checks:RULESET_REQUIRED_CHECKS.map(r=>({context:r.context,integration_id:r.integrationId}))}}]}
-    if (path.endsWith('/pulls/1')) return {merge_commit_sha:'e'.repeat(40)}
+    if (path.endsWith('/pulls/1')) return {merge_commit_sha:'e'.repeat(40),head:{repo:{full_name:'DenizOner/DogruAdres'}}}
     if (path.includes('/actions/artifacts?name=')) return {artifacts:[{id:77,name:'ci-impact-plan-'+'e'.repeat(40),expired:false}]}
     if (path.includes('/check-runs?')) {
       // Generate the same exact check-run inventory used by ciFixture().
@@ -3175,6 +3175,8 @@ function fixture(options = {}) {
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
   const f = fixture({ noGap: true })
   const loaded = f.c.load(1, { includeCi: false })
+  assert.equal(loaded.headRepositoryFullName, 'DenizOner/DogruAdres',
+    'the source-only snapshot must retain the repository resolved from the live PR API')
   assert.equal(loaded.ci, null)
   const inventory = feedbackInventory(loaded)
   const assessment = {
@@ -3223,6 +3225,8 @@ test('source-only preflight still loads CI when a trusted GAP receipt needs its 
 test('CLI adapter fetches full CI evidence only on the returned stable read', () => {
   const f = fixture()
   const loaded = f.c.load(1)
+  assert.equal(loaded.headRepositoryFullName, 'DenizOner/DogruAdres',
+    'the CI snapshot must retain the same live source repository identity')
   assert.ok(loaded.ci, 'the returned snapshot must retain full CI evidence')
   assert.equal(f.calls.filter(args => args[0] === 'pr').length, 2,
     'source evidence is still read twice to detect concurrent feedback drift')
