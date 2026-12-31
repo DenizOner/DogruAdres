@@ -52,7 +52,7 @@
     },
     {
       "path": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
-      "gitBlobSha": "65736ccc967dd2c2c2a30abb8571b3c6114b3b6f",
+      "gitBlobSha": "5b4e8d9028546b3e5651d7176fdc049a7ca3934f",
       "markerCount": 6,
       "role": "task-owned-pg16-harness"
     },
@@ -381,9 +381,9 @@
       "splitStatus": "NOT_EXTRACTED"
     },
     {
-      "id": "B22-fc42febcddd9fc62",
+      "id": "B22-66943fb5f30b10f4",
       "sourcePath": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
-      "marker": "PASS B22 HR migration ledger: unique HR repair recorded and linked_membership_id present on native PG16 child DB\\n",
+      "marker": "PASS B22 HR migration ledger: unique HR repair recorded and linked_membership_id present on native PG16 child DB",
       "markerKind": "PASS",
       "analysisTags": [
         "cross-domain"
@@ -395,9 +395,9 @@
       "splitStatus": "NOT_EXTRACTED"
     },
     {
-      "id": "B22-ceda8225b87f7375",
+      "id": "B22-d1430d8019291d9f",
       "sourcePath": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
-      "marker": "PASS B22 PG16 Mercur 2.4.0 legacy token hash repair: temp-only SHA-256 conversion, old index replaced, no double-hash\\n",
+      "marker": "PASS B22 PG16 Mercur 2.4.0 legacy token hash repair: temp-only SHA-256 conversion, old index replaced, no double-hash",
       "markerKind": "PASS",
       "analysisTags": [
         "cross-domain"
