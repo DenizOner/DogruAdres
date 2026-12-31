@@ -1671,7 +1671,7 @@ jobs:
           DB_USERNAME: mfa_test
           DB_PASSWORD: ci-disposable-only-not-a-real-secret
           TEST_TYPE: integration:modules
-        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/foundation-native.integration.spec.ts
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run test:integration:modules -- --runTestsByPath src/modules/dogruadres-access/__tests__/foundation-native.integration.spec.ts
       - name: DA-CAT PostgreSQL 16 migrations, advisory locks, and partial indexes
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft == false }}
         working-directory: packages/api
@@ -2837,7 +2837,7 @@ jobs:
         env:
           NODE_OPTIONS: --experimental-vm-modules
         run: |
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --runTestsByPath integration-tests/session-vertical/audit-timeline.integration.test.ts --forceExit
+          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest -- --runInBand --runTestsByPath integration-tests/session-vertical/audit-timeline.integration.test.ts --forceExit
       - name: Upload B14 machine-readable test diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
