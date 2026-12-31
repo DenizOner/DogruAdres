@@ -1,7 +1,7 @@
 // Kişisel konsol HTML parçası: auth.ts (DoğruAdres kurumsal tasarım)
 export const htmlAuth: string = `
   <p id="da-session-loading" role="status" style="max-width:28rem;margin:1.25rem auto;text-align:center;font-size:.9375rem;color:var(--da-ink-muted)">Oturum durumu kontrol ediliyor…</p>
-  <form id="login" hidden style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
+  <form id="login" method="post" hidden style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
     <div style="margin-bottom:1.5rem">
       <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal AI4B Oturumu</span>
       <h2 style="margin:.25rem 0 .375rem;font-size:1.5rem;font-weight:700;color:var(--da-ink)">Giriş Yap</h2>
@@ -21,7 +21,7 @@ export const htmlAuth: string = `
     </summary>
     <div style="padding:0 1.25rem 1.5rem">
       <p style="margin:.5rem 0 1rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Tek kişisel hesap oluşturun. İşletme ve mağaza yetkileri kayıtla birlikte verilmez; cep telefonu numaranızın sahipliği henüz doğrulanmaz.</p>
-      <form id="register">
+      <form id="register" method="post">
         <label>Ad<input name="first_name" autocomplete="given-name" maxlength="50" required placeholder="Adınız"></label>
         <label>Soyad<input name="last_name" autocomplete="family-name" maxlength="50" required placeholder="Soyadınız"></label>
         <label>E-posta<input name="email" type="email" autocomplete="email" maxlength="254" required placeholder="ornek@sirketiniz.com"></label>
@@ -32,7 +32,7 @@ export const htmlAuth: string = `
       <p id="register-status" role="status" aria-live="polite" style="margin-top:.75rem;font-size:.8125rem;min-height:1.25rem"></p>
     </div>
   </details>
-  <form id="challenge" hidden aria-labelledby="challenge-heading" style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
+  <form id="challenge" method="post" hidden aria-labelledby="challenge-heading" style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
     <div style="margin-bottom:1.5rem">
       <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal AI4B Oturumu</span>
       <h2 id="challenge-heading" style="margin:.25rem 0 .375rem;font-size:1.5rem;font-weight:700;color:var(--da-ink)">İki Faktörlü Doğrulama</h2>
@@ -54,7 +54,7 @@ export const htmlAuth: string = `
       <h2 id="mfa-enrollment-heading" style="margin:.25rem 0 .375rem;font-size:1.5rem;font-weight:700;color:var(--da-ink)">MFA İlk Kurulumu</h2>
       <p style="margin:0;font-size:.875rem;color:var(--da-ink-muted);line-height:1.6">Kurulum için mevcut hesabınızın parolasını yeniden doğrulayın. Daha önce başlanmış kurulum, aynı kimlik doğrulama uygulamasındaki kodla sürdürülebilir.</p>
     </div>
-    <form id="mfa-enroll-start">
+    <form id="mfa-enroll-start" method="post">
       <label>Kurulum işlemi<select name="setup_action">
         <option value="start">Yeni TOTP kurulumu</option>
         <option value="resume">Yarım kalan TOTP kurulumuna devam</option>
@@ -72,7 +72,7 @@ export const htmlAuth: string = `
         <button id="mfa-seed-toggle" type="button" style="flex-shrink:0;white-space:nowrap">Anahtarı göster veya gizle</button>
       </div>
     </label>
-    <form id="mfa-enroll-verify" hidden style="margin-top:1.25rem;padding-top:1.25rem;border-top:1px solid var(--da-line-light)">
+    <form id="mfa-enroll-verify" method="post" hidden style="margin-top:1.25rem;padding-top:1.25rem;border-top:1px solid var(--da-line-light)">
       <label>Kimlik doğrulama uygulamasındaki 6 haneli kod
         <input name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required placeholder="123456">
       </label>

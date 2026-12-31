@@ -615,7 +615,7 @@ test("Foundation product suites are conditional on trusted protected-base applic
     "product suites must follow the trusted protected-base application-test decision");
   assert.ok(testJob.includes("name: Foundation tests — ") && testJob.includes("matrix.suite_name"));
   assert.ok(testJob.includes("FOUNDATION_SUITE: ") && testJob.includes("matrix.suite"));
-  assert.ok(testJob.includes("run: bash quality/ci/run-foundation-static-shard.sh"));
+  assert.ok(testJob.includes("run: bash quality/ci/run-foundation-static-suites.sh"));
   for (const suite of observedSuites) {
     assert.equal(suite.present, true, "missing Foundation matrix suite: " + suite.id);
   }

@@ -474,6 +474,20 @@ test('check-run lifecycle updates the existing pending run and avoids duplicate 
     'A different PR check-run must never be reused as this PR evidence')
   assert.equal(selectQualityCheckRun([{...ownRun,externalId:'700:1:pr-955:'+exactHead}],identity),null,
     'A legacy or unbound check-run must not be attributed to this PR')
+  assert.equal(selectQualityCheckRun(null,identity),null,
+    'Missing check collections fail closed')
+  assert.equal(selectQualityCheckRun([ownRun],{...identity,pr:0}),null,
+    'Invalid PR identity fails closed')
+  assert.equal(selectQualityCheckRun([ownRun],{...identity,appId:0}),null,
+    'Invalid publisher identity fails closed')
+  assert.equal(selectQualityCheckRun([{...ownRun,headSha:'f'.repeat(40)}],identity),null,
+    'A different head cannot be reused')
+  assert.equal(selectQualityCheckRun([{...ownRun,name:'another context'}],identity),null,
+    'A different check context cannot be reused')
+  const earlierPhase={...ownRun,id:40,started:'2026-12-31T09:00:00Z',
+    externalId:'orchestrator:699:1:pr-955:'+exactHead+':WAITING_FOR_CI'}
+  assert.equal(selectQualityCheckRun([earlierPhase,ownRun],identity)?.id,41,
+    'The latest check-run for this PR is selected across phase transitions')
 })
 
 test('GitHub per-PR auto-merge is activated only after both independent audits and all gates pass', (t) => {

@@ -65,7 +65,7 @@ describe("B20 personal workspace first-entry navigation", () => {
     expect(html).not.toContain('id="personal-entry" hidden="false"')
     // No credential-form flash: login/register start hidden behind the
     // session-checking placeholder until the server session decision lands.
-    expect(html).toContain('<form id="login" hidden')
+    expect(html).toContain('<form id="login" method="post" hidden')
     expect(html).toContain('<details id="register-details" hidden')
     expect(html).toContain('id="da-session-loading"')
     expect(html.indexOf('id="da-session-loading"')).toBeLessThan(html.indexOf('<form id="login"'))
@@ -86,6 +86,19 @@ describe("B20 personal workspace first-entry navigation", () => {
     expect(html).toContain("orgTaxInvalidLegal:'Enter a 10-digit VKN for a legal company.'")
     expect(html).toContain('orgTaxInvalidIndiv:')
     expect(html).toContain("panel.dir=orgLang==='ar'?'rtl':'ltr'")
+  })
+
+  it("uses explicit POST fallback for all credential and MFA forms",async()=>{
+    const res=response()
+    await GET({} as any,res)
+    const html=String(res.send.mock.calls[0]?.[0]??'')
+    for(const id of ["login","register","challenge","mfa-enroll-start","mfa-enroll-verify"]){
+      const start=html.indexOf('<form id="'+id+'"')
+      expect(start).toBeGreaterThan(-1)
+      const end=html.indexOf('>',start)
+      expect(end).toBeGreaterThan(start)
+      expect(html.slice(start,end+1)).toContain('method="post"')
+    }
   })
 
   it("keeps appearance preferences server-authoritative and language metadata truthful",async()=>{

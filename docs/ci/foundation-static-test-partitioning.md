@@ -35,7 +35,7 @@ Requirements preserved:
 
 ## Chrome Core remains deliberately stateful
 
-CHROME_CORE_SHARD=q1|q2|q3|q4 represents cumulative checkpoints in one stateful B22 execution, not disjoint partitions: later checkpoints reuse browser/domain state created earlier. Splitting those stages into independent runners would lose required state or duplicate expensive infrastructure without proving equivalent acceptance coverage. The normal PR workflow therefore continues to execute the complete B22 path; the optional workflow_dispatch selector remains a diagnostic/reproduction control only.
+CHROME_CORE_CHECKPOINT=q1|q2|q3|q4 represents cumulative checkpoints in one stateful B22 execution, not disjoint test partitions: later checkpoints reuse browser/domain state created earlier. Splitting those stages into independent runners would lose required state or duplicate expensive infrastructure without proving equivalent acceptance coverage. The normal PR workflow therefore continues to execute the complete B22 path; the optional workflow_dispatch selector remains a diagnostic/reproduction control only.
 
 ## Failure and retry semantics
 

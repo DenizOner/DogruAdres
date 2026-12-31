@@ -843,7 +843,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup application build environment
-        uses: ./.github/actions/setup-foundation-shard
+        uses: ./.github/actions/setup-foundation-test-runtime
       - name: Storefront #159 type, lint and production build diagnostics
         if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') }}
         timeout-minutes: 8
@@ -1018,14 +1018,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Foundation test runtime
-        uses: ./.github/actions/setup-foundation-shard
+        uses: ./.github/actions/setup-foundation-test-runtime
       - name: Validate Foundation test runner syntax
-        run: bash -n quality/ci/run-foundation-static-shard.sh
+        run: bash -n quality/ci/run-foundation-static-suites.sh
       - name: Run ${{ matrix.suite_name }}
         env:
           FOUNDATION_SUITE: ${{ matrix.suite }}
         shell: bash
-        run: bash quality/ci/run-foundation-static-shard.sh
+        run: bash quality/ci/run-foundation-static-suites.sh
       - name: Upload exact-SHA coverage reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

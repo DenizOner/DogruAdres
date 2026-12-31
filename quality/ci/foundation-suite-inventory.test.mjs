@@ -7,9 +7,9 @@ import { reportTestContext } from '../testing/node-test.mjs'
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const workflowPath = resolve(repositoryRoot, '.github/workflows/identity-organization-foundation.yml')
-const shardPath = resolve(repositoryRoot, 'quality/ci/run-foundation-static-shard.sh')
+const suiteRunnerPath = resolve(repositoryRoot, 'quality/ci/run-foundation-static-suites.sh')
 const workflow = readFileSync(workflowPath, 'utf8')
-const shard = readFileSync(shardPath, 'utf8')
+const suiteRunner = readFileSync(suiteRunnerPath, 'utf8')
 
 function extractTestPaths(source) {
   const expression = /(?:\.\.\/)*(?:quality|packages\/api|integration-tests)\/[A-Za-z0-9_./()-]+\.(?:test|spec)\.[cm]?[jt]sx?/g
@@ -26,10 +26,10 @@ test('Foundation quality contracts and API regressions own disjoint test files',
   assert.ok(qualityStart >= 0 && qualityEnd > qualityStart, 'static quality job boundaries must remain discoverable')
   const qualityJob = workflow.slice(qualityStart, qualityEnd)
 
-  const apiStart = shard.indexOf('  api-regressions)')
-  const apiEnd = shard.indexOf('  api-typecheck)', apiStart)
+  const apiStart = suiteRunner.indexOf('  api-regressions)')
+  const apiEnd = suiteRunner.indexOf('  api-typecheck)', apiStart)
   assert.ok(apiStart >= 0 && apiEnd > apiStart, 'API regression suite boundaries must remain discoverable')
-  const apiSuite = shard.slice(apiStart, apiEnd)
+  const apiSuite = suiteRunner.slice(apiStart, apiEnd)
 
   const qualityFiles = new Set(extractTestPaths(qualityJob).map(path => normalizePath(path)))
   const apiOccurrences = extractTestPaths(apiSuite).map(path => {
@@ -50,7 +50,7 @@ test('Foundation quality contracts and API regressions own disjoint test files',
   const nativeMfaExpectedCommand = 'run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/foundation-native.integration.spec.ts --forceExit'
 
   reportTestContext(t, {
-    initialState: { repositoryRoot, workflowPath, shardPath },
+    initialState: { repositoryRoot, workflowPath, suiteRunnerPath },
     inputData: {
       staticQualityTestFiles:qualityFiles.size,
       apiRegressionTestInvocations:apiOccurrences.length,

@@ -131,7 +131,7 @@ function extractWorkflowJob(workflow, jobId) {
   return lines.slice(start, end < 0 ? lines.length : end).join("\n")
 }
 
-export function validateFoundationSuiteEvidence(workflow, shardScript, suite, requiredFiles) {
+export function validateFoundationSuiteEvidence(workflow, suiteRunnerScript, suite, requiredFiles) {
   const failures = []
   const suiteId = suite?.id
   const suiteName = suite?.name
@@ -148,8 +148,8 @@ export function validateFoundationSuiteEvidence(workflow, shardScript, suite, re
     failures.push("FOUNDATION_STATIC_TEST_SUITE_NOT_GATED_BY_TRUSTED_IMPACT_PLAN")
   }
   if (!job.includes("FOUNDATION_SUITE: ${{ matrix.suite }}") ||
-      !job.includes("run: bash quality/ci/run-foundation-static-shard.sh")) {
-    failures.push("FOUNDATION_SUITE_MATRIX_NOT_CONNECTED_TO_SHARD_RUNNER")
+      !job.includes("run: bash quality/ci/run-foundation-static-suites.sh")) {
+    failures.push("FOUNDATION_SUITE_MATRIX_NOT_CONNECTED_TO_SUITE_RUNNER")
   }
 
   const matrixLines = job.split(/\r?\n/)
@@ -158,7 +158,7 @@ export function validateFoundationSuiteEvidence(workflow, shardScript, suite, re
     failures.push("MISSING_FOUNDATION_SUITE_MATRIX_ENTRY:" + suiteId + ":" + suiteName)
   }
 
-  const scriptLines = String(shardScript).replace(/\r\n/g, "\n").split("\n")
+  const scriptLines = String(suiteRunnerScript).replace(/\r\n/g, "\n").split("\n")
   const branchStart = scriptLines.findIndex(line => line.trim() === suiteId + ")")
   const branchEnd = scriptLines.findIndex((line, index) =>
     index > branchStart && /^  [A-Za-z0-9_-]+\)$/.test(line)
@@ -166,7 +166,7 @@ export function validateFoundationSuiteEvidence(workflow, shardScript, suite, re
   const branch = branchStart < 0 ? "" :
     scriptLines.slice(branchStart, branchEnd < 0 ? scriptLines.length : branchEnd).join("\n")
   if (!branch) {
-    failures.push("MISSING_FOUNDATION_SHARD_CASE:" + suiteId)
+    failures.push("MISSING_FOUNDATION_SUITE_CASE:" + suiteId)
     return failures
   }
 
@@ -268,13 +268,13 @@ export function validateCoverageEvidence(relativePath, repositoryRoot = process.
       }
     }
     if (classification.requiredFoundationSuite) {
-      const shardPath = resolve(repositoryRoot, "quality/ci/run-foundation-static-shard.sh")
-      if (!existsSync(shardPath)) {
-        failures.push("MISSING_FOUNDATION_SHARD_RUNNER:quality/ci/run-foundation-static-shard.sh")
+      const suiteRunnerPath = resolve(repositoryRoot, "quality/ci/run-foundation-static-suites.sh")
+      if (!existsSync(suiteRunnerPath)) {
+        failures.push("MISSING_FOUNDATION_SUITE_RUNNER:quality/ci/run-foundation-static-suites.sh")
       } else {
         failures.push(...validateFoundationSuiteEvidence(
           workflow,
-          readFileSync(shardPath, "utf8"),
+          readFileSync(suiteRunnerPath, "utf8"),
           classification.requiredFoundationSuite,
           classification.requiredFiles ?? []
         ))

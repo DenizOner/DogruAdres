@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run one exact Foundation static-test partition.
+# Run one exact Foundation static-test suite or API unit-test partition.
 # Every suite gets a separate log and diagnostic-runner invocation. A failure
 # is recorded, but does not prevent later suites in the same test group from running.
 set -uo pipefail

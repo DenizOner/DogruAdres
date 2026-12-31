@@ -322,18 +322,18 @@ test("admin and vendor locale JSON use explicit parity evidence rather than blan
 
 test("Admin and Vendor locale evidence follows the real matrix entry and shell test invocation", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8")
-  const shard = readFileSync(new URL("./run-foundation-static-shard.sh", import.meta.url), "utf8")
+  const suiteRunner = readFileSync(new URL("./run-foundation-static-suites.sh", import.meta.url), "utf8")
   const matrix = getCoverageSourceMatrix()
   const admin = matrix.rules.find(rule => rule.id === "admin-i18n-json")
   const vendor = matrix.rules.find(rule => rule.id === "vendor-i18n-json")
   const positive = {
-    admin:validateFoundationSuiteEvidence(workflow, shard, admin.requiredFoundationSuite, admin.requiredFiles),
-    vendor:validateFoundationSuiteEvidence(workflow, shard, vendor.requiredFoundationSuite, vendor.requiredFiles)
+    admin:validateFoundationSuiteEvidence(workflow, suiteRunner, admin.requiredFoundationSuite, admin.requiredFiles),
+    vendor:validateFoundationSuiteEvidence(workflow, suiteRunner, vendor.requiredFoundationSuite, vendor.requiredFiles)
   }
 
   reportTestContext({
-    scenario:{name:"Admin and Vendor locale evidence follows the real Foundation matrix and test runner",contract:"coverage source -> Foundation matrix -> shell shard -> parity test"},
-    initialState:{workflow:".github/workflows/identity-organization-foundation.yml",runner:"quality/ci/run-foundation-static-shard.sh"},
+    scenario:{name:"Admin and Vendor locale evidence follows the real Foundation matrix and test runner",contract:"coverage source -> Foundation matrix -> shell suite runner -> parity test"},
+    initialState:{workflow:".github/workflows/identity-organization-foundation.yml",runner:"quality/ci/run-foundation-static-suites.sh"},
     inputData:{suites:["admin","vendor"],requiredParityTests:2},
     intermediateGateResults:[
       {gate:"admin-parity-invocation",expected:[],actual:positive.admin,status:positive.admin.length===0?"PASS":"FAIL"},
@@ -345,7 +345,7 @@ test("Admin and Vendor locale evidence follows the real matrix entry and shell t
 
   assert.deepEqual(positive.admin, [])
   assert.deepEqual(positive.vendor, [])
-  const brokenScript = shard.replace(
+  const brokenScript = suiteRunner.replace(
     "src/i18n/__tests__/resource-parity.unit.spec.ts",
     "src/i18n/__tests__/missing-resource-parity.unit.spec.ts"
   )
@@ -353,7 +353,7 @@ test("Admin and Vendor locale evidence follows the real matrix entry and shell t
     workflow, brokenScript, admin.requiredFoundationSuite, admin.requiredFiles
   )
   assert.ok(failures.some(error => error.startsWith("MISSING_FOUNDATION_SUITE_TEST_INVOCATION:admin:")),
-    "coverage evidence must fail closed when the Admin shard stops executing its parity test")
+    "coverage evidence must fail closed when the Admin suite runner stops executing its parity test")
 })
 
 test("unknown JSON under production source roots fails closed unless explicitly classified", () => {

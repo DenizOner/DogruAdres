@@ -168,7 +168,7 @@ describe("workflow shell dispatcher evidence", () => {
         "  static-test-suites:",
         "    steps:",
         "      - name: Run API unit-test partition",
-        "        run: bash quality/ci/run-foundation-static-shard.sh",
+        "        run: bash quality/ci/run-foundation-static-suites.sh",
         "  static-coverage:",
         "    steps:",
         "      - name: Collect exact API unit-test partition reports",
@@ -197,7 +197,7 @@ describe("workflow shell dispatcher evidence", () => {
         "esac",
       ].join("\n")
       writeFileSync(join(root, ".github/workflows/identity-organization-foundation.yml"), workflow)
-      writeFileSync(join(root, "quality/ci/run-foundation-static-shard.sh"), script)
+      writeFileSync(join(root, "quality/ci/run-foundation-static-suites.sh"), script)
 
       const executed = collectExecutedPaths(root)
       assert.ok(executed.has(adminSuite), "admin suite must resolve under apps/admin")
@@ -207,7 +207,7 @@ describe("workflow shell dispatcher evidence", () => {
       assert.deepEqual(findOrphans(root).orphans, [])
 
       writeFileSync(
-        join(root, "quality/ci/run-foundation-static-shard.sh"),
+        join(root, "quality/ci/run-foundation-static-suites.sh"),
         script.replace('--shard="${partition}/2"', "--shard=1/2"),
       )
       assert.equal(hasFullApiUnitCoverageStep(root), false,
