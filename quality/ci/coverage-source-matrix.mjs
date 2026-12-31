@@ -121,6 +121,72 @@ function hasWorkflowEvidence(workflow, requiredText) {
   return extractWorkflowRunText(workflow).includes(expected)
 }
 
+function extractWorkflowJob(workflow, jobId) {
+  const lines = String(workflow).replace(/\r\n/g, "\n").split("\n")
+  const start = lines.findIndex(line => line === "  " + jobId + ":")
+  if (start < 0) return ""
+  const end = lines.findIndex((line, index) =>
+    index > start && /^  [A-Za-z0-9_-]+:\\s*$/.test(line)
+  )
+  return lines.slice(start, end < 0 ? lines.length : end).join("\n")
+}
+
+export function validateFoundationSuiteEvidence(workflow, shardScript, suite, requiredFiles) {
+  const failures = []
+  const suiteId = suite?.id
+  const suiteName = suite?.name
+  if (typeof suiteId !== "string" || !/^[a-z][a-z0-9-]*$/.test(suiteId) ||
+      typeof suiteName !== "string" || !suiteName.trim() ||
+      !Array.isArray(requiredFiles) || requiredFiles.length === 0) {
+    return ["INVALID_FOUNDATION_SUITE_EVIDENCE_DESCRIPTOR"]
+  }
+
+  const job = extractWorkflowJob(workflow, "static-test-suites")
+  if (!job) failures.push("MISSING_FOUNDATION_STATIC_TEST_SUITE_JOB")
+  if (!job.includes("needs: static-plan") ||
+      !job.includes("outputs.application_tests == 'true'")) {
+    failures.push("FOUNDATION_STATIC_TEST_SUITE_NOT_GATED_BY_TRUSTED_IMPACT_PLAN")
+  }
+  if (!job.includes("FOUNDATION_SUITE: ${{ matrix.suite }}") ||
+      !job.includes("run: bash quality/ci/run-foundation-static-shard.sh")) {
+    failures.push("FOUNDATION_SUITE_MATRIX_NOT_CONNECTED_TO_SHARD_RUNNER")
+  }
+
+  const matrixLines = job.split(/\r?\n/)
+  const suiteIndex = matrixLines.findIndex(line => line.trim() === "- suite: " + suiteId)
+  if (suiteIndex < 0 || matrixLines[suiteIndex + 1]?.trim() !== 'suite_name: "' + suiteName + '"') {
+    failures.push("MISSING_FOUNDATION_SUITE_MATRIX_ENTRY:" + suiteId + ":" + suiteName)
+  }
+
+  const scriptLines = String(shardScript).replace(/\r\n/g, "\n").split("\n")
+  const branchStart = scriptLines.findIndex(line => line.trim() === suiteId + ")")
+  const branchEnd = scriptLines.findIndex((line, index) =>
+    index > branchStart && /^  [A-Za-z0-9_-]+\)$/.test(line)
+  )
+  const branch = branchStart < 0 ? "" :
+    scriptLines.slice(branchStart, branchEnd < 0 ? scriptLines.length : branchEnd).join("\n")
+  if (!branch) {
+    failures.push("MISSING_FOUNDATION_SHARD_CASE:" + suiteId)
+    return failures
+  }
+
+  for (const requiredFile of requiredFiles) {
+    const prefix = "apps/" + suiteId + "/"
+    const testPath = requiredFile.startsWith(prefix) ? requiredFile.slice(prefix.length) : requiredFile
+    const pathIndex = branch.indexOf(testPath)
+    if (pathIndex < 0) {
+      failures.push("MISSING_FOUNDATION_SUITE_TEST_INVOCATION:" + suiteId + ":" + requiredFile)
+      continue
+    }
+    const commandStart = branch.lastIndexOf("run_suite ", pathIndex)
+    const command = commandStart < 0 ? "" : branch.slice(commandStart, pathIndex)
+    if (!command.includes("bun test")) {
+      failures.push("FOUNDATION_SUITE_TEST_NOT_RUN_BY_BUN:" + suiteId + ":" + requiredFile)
+    }
+  }
+  return failures
+}
+
 function validateMigrationExecution(relativePath, classification, repositoryRoot, workflow) {
   const className = basename(relativePath).replace(/\.ts$/, "")
   if (!/^Migration[A-Za-z0-9_]+$/.test(className)) return []
@@ -186,7 +252,8 @@ export function validateCoverageEvidence(relativePath, repositoryRoot = process.
   }
 
   const migrationPath = /\/migrations\/Migration[^/]+\.ts$/.test("/" + normalizePath(relativePath))
-  const needsWorkflow = (classification.requiredWorkflowText ?? []).length > 0 || migrationPath
+  const needsWorkflow = (classification.requiredWorkflowText ?? []).length > 0 ||
+    migrationPath || Boolean(classification.requiredFoundationSuite)
   let workflow = ""
   if (needsWorkflow) {
     const workflowPath = resolve(repositoryRoot, MATRIX.workflow)
@@ -198,6 +265,19 @@ export function validateCoverageEvidence(relativePath, repositoryRoot = process.
     for (const requiredText of classification.requiredWorkflowText ?? []) {
       if (!hasWorkflowEvidence(workflow, requiredText)) {
         failures.push("MISSING_REQUIRED_WORKFLOW_EVIDENCE:" + requiredText + " (source " + relativePath + ")")
+      }
+    }
+    if (classification.requiredFoundationSuite) {
+      const shardPath = resolve(repositoryRoot, "quality/ci/run-foundation-static-shard.sh")
+      if (!existsSync(shardPath)) {
+        failures.push("MISSING_FOUNDATION_SHARD_RUNNER:quality/ci/run-foundation-static-shard.sh")
+      } else {
+        failures.push(...validateFoundationSuiteEvidence(
+          workflow,
+          readFileSync(shardPath, "utf8"),
+          classification.requiredFoundationSuite,
+          classification.requiredFiles ?? []
+        ))
       }
     }
   }

@@ -20,7 +20,7 @@ function normalizePath(value, workingDirectory = repositoryRoot) {
   return resolve(workingDirectory, value)
 }
 
-test('Foundation quality contracts and API regressions own disjoint test files', () => {
+test('Foundation quality contracts and API regressions own disjoint test files', (t) => {
   const qualityStart = workflow.indexOf('  static-quality-contracts:')
   const qualityEnd = workflow.indexOf('\n  static-app-build:', qualityStart)
   assert.ok(qualityStart >= 0 && qualityEnd > qualityStart, 'static quality job boundaries must remain discoverable')
