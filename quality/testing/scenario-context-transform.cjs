@@ -506,12 +506,12 @@ function standaloneEntryBodies(masked) {
 
   // Prefer a single exported function: test harnesses often import and call it
   // from an outer script, so it is the actual one-shot scenario entry point.
-  const exported = findFunctions(/\\bexport\\s+(?:default\\s+)?(?:async\\s+)?function\\s+([A-Za-z_$][\\w$]*)\\s*\\(/g);
+  const exported = findFunctions(/\bexport\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g);
   if (exported.length === 1) return exported;
 
   // Conventional standalone scripts may instead declare a single main().
   if (exported.length === 0) {
-    const mains = findFunctions(/\\b(?:async\\s+)?function\\s+(main)\\s*\\(/g);
+    const mains = findFunctions(/\b(?:async\s+)?function\s+(main)\s*\(/g);
     if (mains.length === 1) return mains;
   }
 
