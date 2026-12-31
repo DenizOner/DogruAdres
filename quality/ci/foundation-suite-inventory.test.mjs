@@ -42,6 +42,13 @@ test('Foundation quality contracts and API regressions own disjoint test files',
   const overlaps = [...apiFiles].filter(path => qualityFiles.has(path))
   const acceptanceTestOccurrences = [...workflow.matchAll(/quality\/ci\/acceptance-gate\.test\.mjs/g)].length
 
+  const nativeMfaStepStart = workflow.indexOf('      - name: Foundation native Medusa module / ORM transaction on disposable PG16')
+  const nativeMfaStepEnd = workflow.indexOf('\n      - name:', nativeMfaStepStart + 1)
+  const nativeMfaStep = nativeMfaStepStart >= 0 && nativeMfaStepEnd > nativeMfaStepStart
+    ? workflow.slice(nativeMfaStepStart, nativeMfaStepEnd)
+    : ''
+  const nativeMfaExpectedCommand = 'run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/foundation-native.integration.spec.ts --forceExit'
+
   reportTestContext(t, {
     initialState: { repositoryRoot, workflowPath, shardPath },
     inputData: {
@@ -54,13 +61,19 @@ test('Foundation quality contracts and API regressions own disjoint test files',
       repeatedApiFiles:0,
       crossJobOverlaps:0,
       acceptanceGateTestOccurrences:1,
-      finalAggregateGateExecutesRealCli:true
+      finalAggregateGateExecutesRealCli:true,
+      nativeMfaUsesDirectJestEntrypoint:true,
+      nativeMfaEnablesNodeVmModules:true,
+      nativeMfaAvoidsBrokenPackageScriptForwarding:true
     },
     actual: {
       repeatedApiFiles:repeatedApiFiles.length,
       crossJobOverlaps:overlaps.length,
       acceptanceGateTestOccurrences:acceptanceTestOccurrences,
-      finalAggregateGateExecutesRealCli:workflow.includes('node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs')
+      finalAggregateGateExecutesRealCli:workflow.includes('node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/acceptance-gate.mjs'),
+      nativeMfaUsesDirectJestEntrypoint:nativeMfaStep.includes(nativeMfaExpectedCommand),
+      nativeMfaEnablesNodeVmModules:/NODE_OPTIONS:\s*--experimental-vm-modules/.test(nativeMfaStep),
+      nativeMfaAvoidsBrokenPackageScriptForwarding:!nativeMfaStep.includes('bun run test:integration:modules')
     }
   })
 
@@ -76,6 +89,12 @@ test('Foundation quality contracts and API regressions own disjoint test files',
     'the final aggregate job must still execute the real acceptance gate using live producer evidence')
   assert.ok(workflow.includes('metrics.tests === null || metrics.tests < 1 || metrics.pass < 1'),
     'an empty or all-skipped quality test group must fail closed')
+  assert.ok(nativeMfaStep.includes(nativeMfaExpectedCommand),
+    'the isolated PostgreSQL 16 native Medusa suite must invoke Jest directly through Bun, not forward args through the package script')
+  assert.match(nativeMfaStep, /NODE_OPTIONS:\s*--experimental-vm-modules/,
+    'the direct Jest invocation must retain the package script Node VM modules runtime setting')
+  assert.ok(!nativeMfaStep.includes('bun run test:integration:modules'),
+    'the native Medusa suite must not regress to the Bun package-script argument-forwarding path')
   assert.equal(apiOccurrences.filter(path => path === resolve(repositoryRoot, 'quality/e2e/foundation-proof.unit.test.mjs')).length, 1,
     'foundation-proof must run only once in the API regression suite')
 })
