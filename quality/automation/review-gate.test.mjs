@@ -1,6 +1,7 @@
 import { test as nodeTest } from 'node:test'
 import { createHash } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
+import { createHash } from 'node:crypto'
 import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget, extractPriorReportFindings } from './task-completion-gate.mjs'
 import nodeAssert from 'node:assert/strict'
 import { createDiagnosticTest, createDiagnosticAssert, traceDiagnosticCall, reportTestContext } from '../testing/diagnostics.mjs'
@@ -416,6 +417,96 @@ test('exact-HEAD Codecov measurements reconcile against trusted Foundation execu
   assert.match(orchestrator, /codecovPatchCoverage\(snapshot\)/)
   assert.doesNotMatch(orchestrator, /CODECOV_PATCH_COVERAGE_INCOMPLETE/)
 })
+
+
+test('review dispositions reconcile the exact informational Codex delivery record without adding it to source feedback', t => {
+  reportTestContext(t, {
+    initialState: {
+      sourceFeedbackInventory: 'Codex delivery status is intentionally excluded from the source digest',
+      taskFeedbackInventory: 'The same exact Codex summary is retained as INFORMATIONAL'
+    },
+    inputData: {
+      codexStatus: 'failed delivery summary with no technical finding',
+      providerTelemetry: 'Codecov measured percentage is excluded from source feedback'
+    },
+    intermediateGateResults: [],
+    expected: {
+      exactInformationalCodexDisposition: true,
+      staleOrMutatedCodexDisposition: false,
+      codecovDispositionAsExtraSource: false
+    },
+    actual: { status: 'RUNNING' }
+  });
+
+  const codexStatus = codex();
+  const snapshotWithCodex = { ...sourceSnapshot(), comments: [codexStatus] };
+  const sourceInventory = feedbackSourceInventory(snapshotWithCodex);
+  const codexKey = 'conversation:' + codexStatus.id;
+  assert.equal(sourceInventory.items.some(item => item.key === codexKey), false,
+    'the Codex delivery summary must not enter the source-feedback digest');
+
+  const codexVersion = createHash('sha256')
+    .update(JSON.stringify(['conversation', codexStatus]))
+    .digest('hex');
+  const disposition = {
+    key: codexKey,
+    version: codexVersion,
+    status: 'informational',
+    evidence: 'Codex delivery-state summary; no source finding or requested code change.'
+  };
+  const report = {
+    schema: 'REVIEW-PROVENANCE-v3',
+    feedbackDispositions: [disposition]
+  };
+  assert.equal(feedbackDispositionCoverage(snapshotWithCodex, report), true,
+    'the exact INFORMATIONAL entry in the task inventory must not block PR-READY-03');
+
+  const changedCodex = {
+    ...codexStatus,
+    body: codexStatus.body + '\\n<!-- provider edit -->'
+  };
+  assert.equal(feedbackDispositionCoverage(
+    { ...snapshotWithCodex, comments: [changedCodex] }, report
+  ), false, 'a changed status comment cannot reuse the old disposition version');
+
+  const nonInformational = {
+    ...report,
+    feedbackDispositions: [{ ...disposition, status: 'not-a-defect' }]
+  };
+  assert.equal(feedbackDispositionCoverage(snapshotWithCodex, nonInformational), false,
+    'delivery metadata may only be informational, never fixed/not-a-defect/actionable');
+
+  const codecov = {
+    ...comment(
+      '## [Codecov] Report\\n:x: Patch coverage is 88.88% with 1 line in your changes missing coverage.',
+      8267249684, done
+    ),
+    user: { login: 'codecov[bot]', type: 'Bot', id: 22429695 }
+  };
+  const providerSnapshot = {
+    ...snapshotWithCodex,
+    comments: [codexStatus, codecov]
+  };
+  assert.equal(feedbackSourceInventory(providerSnapshot).items.some(
+    item => item.key === 'conversation:' + codecov.id
+  ), false, 'Codecov remains excluded from source feedback');
+  const withCodecovDisposition = {
+    ...report,
+    feedbackDispositions: [
+      disposition,
+      {
+        key: 'conversation:' + codecov.id,
+        version: createHash('sha256')
+          .update(JSON.stringify(['conversation', codecov]))
+          .digest('hex'),
+        status: 'informational',
+        evidence: 'Provider patch measurement is operational telemetry.'
+      }
+    ]
+  };
+  assert.equal(feedbackDispositionCoverage(providerSnapshot, withCodecovDisposition), false,
+    'only the explicitly classified Codex delivery summary may be reconciled outside source feedback');
+});
 
 test('deleted status webhook recovery preserves both exact Review and GAP receipt ledgers', t => {
   reportTestContext(t, {

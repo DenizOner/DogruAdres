@@ -694,6 +694,16 @@ export function feedbackDispositionCoverage(s, report) {
     .filter(item => Object.hasOwn(item, 'receipt_version') || !sourceKeys.has(item.key))
     .every(item => {
       const record = records.find(x => x.key === item.key)
+      // Task Completion keeps the well-known Codex delivery summary in its
+      // inventory as INFORMATIONAL, while this source-feedback digest excludes
+      // that operational status comment. Reconcile the two ledgers only for
+      // that exact bot marker, comment identity/version and informational
+      // disposition. Codecov, quota notices and arbitrary extra keys remain
+      // outside both ledgers and are not accepted here.
+      if (record && item.key.startsWith('conversation:') &&
+          codexReviewStatusComment(record.c) &&
+          item.status === 'informational' &&
+          item.version === digest(['conversation', record.c])) return true
       if (record && version(record.c) === item.receipt_version &&
           taskBoundAuditReply(record.c, s, stage)) return true
       if (stage && item.key.startsWith('conversation:')) {
