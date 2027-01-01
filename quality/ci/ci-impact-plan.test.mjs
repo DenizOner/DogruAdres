@@ -367,6 +367,7 @@ test("governance control workflows run static and code security checks, not unre
     ".github/workflows/governance-automation.yml",
     ".github/workflows/pr-feedback-preflight.yml",
     ".github/workflows/pr-quality-orchestrator.yml",
+    ".github/workflows/architecture-and-code-quality.yml",
   ]) {
     const p = plan([F(path)]);
     assert.ok(p.categories.includes("governance-tooling"), path);
