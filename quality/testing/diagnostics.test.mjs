@@ -13,6 +13,7 @@ import scenarioTransformer from './scenario-context-transform.cjs';
 import nodeImportRewriter from './node-import-rewriter.cjs';
 import currentCaseResolverModule from './jest-current-case.cjs';
 import transformSourceCacheModule from './jest-transform-source-cache.cjs';
+import JestDiagnosticsReporter from './jest-diagnostics-reporter.cjs';
 
 
 test('Jest current-case resolver caches one testcase and resets between same-title cases',t=>{
@@ -30,6 +31,52 @@ test('Jest current-case resolver caches one testcase and resets between same-tit
  resolver.reset(); assert.equal(resolver.resolve().line,29);
  state.currentTestName='suite › parameterized beta';
  assert.equal(resolver.resolve().line,41); assert.equal(calls,4);
+});
+
+
+test('Jest reporter reuses testcase source context in terminal evidence',t=>{
+ reportTestContext(t,{initialState:{fixture:'isolated reporter callbacks'},inputData:{scenario:'source declaration inventory is parsed once per testcase'},intermediateGateResults:[],expected:{sourceAnalysisCalls:1},actual:{status:'RUNNING'}});
+ const original={
+  appendRecord:diagnostics.appendRecord,
+  sourceScenarioContext:diagnostics.sourceScenarioContext,
+  runtimeSnapshot:diagnostics.runtimeSnapshot
+ };
+ const records=[];
+ const sourceContext={status:'available',fixtureDeclarations:[{name:'fixture'}]};
+ let sourceCalls=0;
+ try{
+  diagnostics.appendRecord=(event,fields)=>{records.push({event,fields});};
+  diagnostics.sourceScenarioContext=()=>{sourceCalls++;return sourceContext;};
+  diagnostics.runtimeSnapshot=()=>({runtime:'synthetic-jest'});
+  const reporter=new JestDiagnosticsReporter({});
+  const testPath='/workspace/reporter-reuse.test.ts';
+  reporter.onTestCaseStart(
+   {path:testPath},
+   {fullName:'suite › reporter evidence reuse',location:{line:18}}
+  );
+  reporter.onTestResult(
+   {testFilePath:testPath},
+   {testResults:[{
+    fullName:'suite › reporter evidence reuse',
+    status:'passed',
+    duration:3,
+    location:{line:18},
+    failureDetails:[],
+    failureMessages:[]
+   }],
+   numFailingTests:0,numPassingTests:1,numPendingTests:0,numTodoTests:0,testExecError:null}
+  );
+  const start=records.find(item=>item.event==='TEST_CASE_START');
+  const finish=records.find(item=>item.event==='TEST_CASE_PASS');
+  assert.equal(sourceCalls,1);
+  assert.deepEqual(start.fields.scenario.sourceContext,sourceContext);
+  assert.deepEqual(finish.fields.scenario.sourceContext,sourceContext);
+  assert.equal(reporter.caseIds.size,0);
+ }finally{
+  diagnostics.appendRecord=original.appendRecord;
+  diagnostics.sourceScenarioContext=original.sourceScenarioContext;
+  diagnostics.runtimeSnapshot=original.runtimeSnapshot;
+ }
 });
 
 test('Jest transformed-source cache reuses source and evicts within configured bounds',t=>{

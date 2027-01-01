@@ -1035,6 +1035,7 @@ jobs:
       - name: Restore partition-specific API Jest transform cache
         if: startsWith(matrix.suite, 'api-unit-')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
         with:
           path: ${{ runner.temp }}/jest-api-partition-${{ matrix.suite }}
           key: jest-api-transform-${{ runner.os }}-node24.22.1-bun1.4.2-jest29-${{ matrix.suite }}-${{ hashFiles('bun.lock', 'packages/api/jest.config.js', 'packages/api/package.json', 'quality/testing/jest-diagnostics-transformer.cjs', 'quality/testing/jest-transform-source-cache.cjs', 'quality/testing/scenario-context-transform.cjs') }}

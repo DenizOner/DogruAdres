@@ -1456,6 +1456,10 @@ function appendRecord(event,fields={},options={}){
  if(!options.isolateTestContext){
   const explicitTestId=fields?.testId==null?null:String(fields.testId);
   if(explicitTestId&&String(context?.id||'')!==explicitTestId){
+   const existingLedger=testLedgers.get(explicitTestId);
+   if(existingLedger){
+    context=getTestLedger(explicitTestId,existingLedger);
+   }else{
    const reporterTestName=fields.testName||fields.name||'unnamed test';
    const reporterTestFile=fields.testFile||fields.file||null;
    const reporterTestLine=fields.testLine??fields.line??null;
@@ -1495,6 +1499,7 @@ function appendRecord(event,fields={},options={}){
      actual:{status:'RUNNING'}
     }
    });
+   }
   }
   else if(context?.id){
    context=getTestLedger(context.id,context);
