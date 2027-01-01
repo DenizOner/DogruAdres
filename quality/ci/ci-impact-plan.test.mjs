@@ -7,7 +7,7 @@ import * as planner from "./ci-impact-plan.mjs";
 import { classifyTypescriptEslintScope } from "./typescript-eslint-scope.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY, REUSABLE_JOB_KEYS,
-  RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
+  RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS, COVERAGE_EVIDENCE_CHECK, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
   TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
@@ -65,6 +65,9 @@ test("the canonical check catalog keeps branch protection, planner and coverage 
     "optional providers must not enter merge-blocking coverage evidence")
   assert.ok(ADVISORY_PROVIDER_CHECKS.some(x => x.context === "codecov/patch" && x.integrationId === 254),
     "Codecov is catalogued only as advisory provider evidence")
+  assert.deepEqual(COVERAGE_EVIDENCE_CHECK, {
+    context: "Foundation exact-SHA coverage aggregation", integrationId: 15368
+  }, "native coverage reconciliation uses the exact Foundation producer and GitHub Actions App identity")
   assert.ok(!RULESET_REQUIRED_CONTEXTS.includes("codecov/patch"))
   const catalog = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"))
   assert.equal(catalog.schema, "DA-CI-CHECK-CATALOG-v1")

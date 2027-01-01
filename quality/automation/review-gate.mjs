@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inflateRawSync, deflateRawSync } from 'node:zlib'
-import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS } from '../ci/ci-impact-plan.mjs'
+import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS, COVERAGE_EVIDENCE_CHECK } from '../ci/ci-impact-plan.mjs'
+import { getCoveragePolicy } from '../ci/coverage-policy.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { GITHUB_ACTIONS_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA } from '../pr-gate-app/constants.mjs'
 export { GITHUB_ACTIONS_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA }
@@ -18,6 +19,7 @@ export const PR_QUALITY_ORCHESTRATOR_CONTEXT = 'PR Quality Orchestrator'
 // Pinned identity observed on this repository's Codex review summaries.
 export const CODEX_REVIEW_BOT_ID = 199175422
 const CODECOV_PATCH_APP_ID = ADVISORY_PROVIDER_CHECKS.find(check => check.context === 'codecov/patch')?.integrationId ?? null
+const CODECOV_PATCH_TARGET = getCoveragePolicy().patch.targetPercent
 export function isTrustedLearningOrchestratorContext({
   orchestrated, actions, repository, ref, workflowRef, eventName,
   pullRequestNumber, baseRef, head, event
@@ -93,8 +95,7 @@ export function parseCodecovPatchReport(comment) {
   if (!match) {
     // Codecov also emits this canonical success summary instead of numeric
     // patch metrics when every modified, coverable line is covered.
-    // Treat only this exact report sentence as 100% / zero missing lines;
-    // every other unparseable report continues to fail closed.
+    // Only this exact sentence is accepted as 100% / zero missing lines.
     const allCoverableLinesCovered =
       /(?:^|\r?\n)[ \t]*(?::white_check_mark:[ \t]*)?All modified and coverable lines are covered by tests\.[ \t]*(?:\r?\n|$)/i.test(body)
     if (allCoverableLinesCovered)
@@ -106,7 +107,11 @@ export function parseCodecovPatchReport(comment) {
   if (!Number.isFinite(patchPercent) || patchPercent < 0 || patchPercent > 100 ||
       !Number.isSafeInteger(missingLines) || missingLines < 0)
     return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
-  return { patchPercent, missingLines, meetsTarget: patchPercent >= 100 && missingLines === 0, parseable:true }
+  return {
+    patchPercent, missingLines,
+    meetsTarget:patchPercent >= CODECOV_PATCH_TARGET && missingLines === 0,
+    parseable:true
+  }
 }
 const codecovProviderComment = c => c?.user?.type === 'Bot' &&
   c?.user?.login === 'codecov[bot]'
@@ -120,6 +125,9 @@ function latestCodecovEvent(comments = []) {
 // The check may be green because Codecov is configured as informational; its
 // percentage is diagnostic data, never a replacement for Foundation's native
 // executable-line coverage contract.
+// Parse only the exact Codecov App's patch check for the exact current HEAD.
+// Codecov is informational at the GitHub ruleset level; a lower measurement is
+// reconciled against Foundation's executable-line proof, not promoted to a gate.
 export function parseCodecovPatchCheckRun(check, expectedHead) {
   if (!check || CODECOV_PATCH_APP_ID === null || check.app !== CODECOV_PATCH_APP_ID ||
       check.appSlug !== 'codecov' || check.name !== 'codecov/patch' ||
@@ -130,19 +138,106 @@ export function parseCodecovPatchCheckRun(check, expectedHead) {
   const match = output.match(/([0-9]+(?:\.[0-9]+)?)%\s+of diff hit\s+\(target\s+([0-9]+(?:\.[0-9]+)?)%\)/i)
   if (!match) return {
     patchPercent:null, targetPercent:null, missingLines:null,
-    meetsTarget:null, parseable:false
+    meetsTarget:false, parseable:false,
+    metricSignal:/%|\bdiff hit\b|\btarget\b/i.test(output)
   }
   const patchPercent = Number(match[1])
   const targetPercent = Number(match[2])
   if (!Number.isFinite(patchPercent) || patchPercent < 0 || patchPercent > 100 ||
-      !Number.isFinite(targetPercent) || targetPercent < 0 || targetPercent > 100)
+      !Number.isFinite(targetPercent) || targetPercent !== CODECOV_PATCH_TARGET)
     return {
-      patchPercent:null, targetPercent:null, missingLines:null,
-      meetsTarget:null, parseable:false
+      patchPercent:null, targetPercent:Number.isFinite(targetPercent) ? targetPercent : null,
+      missingLines:null, meetsTarget:false, parseable:false, metricSignal:true
     }
   return {
     patchPercent, targetPercent, missingLines:null,
-    meetsTarget:patchPercent >= targetPercent, parseable:true
+    meetsTarget:patchPercent >= CODECOV_PATCH_TARGET, parseable:true, metricSignal:true
+  }
+}
+
+// Verify the exact native coverage producer: exact job context, GitHub Actions
+// App identity, PR HEAD, and the run that belongs to the trusted Foundation
+// workflow. A same-name check from another workflow cannot reconcile a metric.
+function foundationCoverageEvidence(s) {
+  if (s.ci?.headSha !== s.head || !sha(s.head)) return { state:'MISSING', check:null }
+  const checks = (s.ci?.checks ?? [])
+    .filter(check => check?.name === COVERAGE_EVIDENCE_CHECK.context &&
+      check?.app === COVERAGE_EVIDENCE_CHECK.integrationId &&
+      check?.appSlug === 'github-actions' && check?.headSha === s.head)
+    .sort((a, b) => Date.parse(b.started ?? '') - Date.parse(a.started ?? '') ||
+      (Number(b.id) || 0) - (Number(a.id) || 0))
+  const check = checks[0] ?? null
+  if (check) {
+    if (check.status !== 'completed') return { state:'WAITING', check }
+    if (check.conclusion !== 'success') return { state:'FAILED', check }
+    const jobUrl = String(check.detailsUrl ?? '').match(/\/actions\/runs\/(\d+)\/job\/(\d+)(?:[/?#].*)?$/)
+    if (!jobUrl || Number(jobUrl[1]) < 1 || Number(jobUrl[2]) < 1)
+      return { state:'MISSING', check }
+    const runId = Number(jobUrl[1])
+    const run = (s.ci?.runs ?? []).find(candidate =>
+      candidate?.id === runId &&
+      candidate?.workflow === FOUNDATION_WORKFLOW_ID &&
+      candidate?.workflowPath === FOUNDATION_WORKFLOW_PATH &&
+      candidate?.event === 'pull_request' &&
+      candidate?.headSha === s.head &&
+      candidate?.status === 'completed' &&
+      candidate?.conclusion === 'success')
+    if (!run) return { state:'MISSING', check }
+    return { state:'PASS', check, run }
+  }
+  const foundationRuns = (s.ci?.runs ?? [])
+    .filter(run => run?.workflow === FOUNDATION_WORKFLOW_ID &&
+      run?.workflowPath === FOUNDATION_WORKFLOW_PATH &&
+      run?.event === 'pull_request' && run?.headSha === s.head)
+    .sort((a, b) => Date.parse(b.updated ?? '') - Date.parse(a.updated ?? '') ||
+      (Number(b.id) || 0) - (Number(a.id) || 0))
+  const latestRun = foundationRuns[0] ?? null
+  if (latestRun && latestRun.status !== 'completed')
+    return { state:'WAITING', check:null, run:latestRun }
+  return { state:'MISSING', check:null, run:latestRun }
+}
+
+function reconcileCodecovMeasurement(s, report, identity) {
+  const result = {
+    present:true, required:false, advisory:true, reconciled:false,
+    ...identity,
+    patchPercent:report.patchPercent,
+    targetPercent:CODECOV_PATCH_TARGET,
+    missingLines:report.missingLines ?? null,
+    parseable:report.parseable === true,
+    meetsTarget:report.meetsTarget === true,
+    passed:report.parseable ? report.meetsTarget : null
+  }
+  if (!report.parseable) return {
+    ...result, status:'UNPARSEABLE',
+    reconciliation:'NATIVE_COVERAGE_IS_AUTHORITATIVE'
+  }
+  if (report.meetsTarget) return {
+    ...result, status:'TARGET_MET',
+    reconciliation:'CODECOV_PATCH_TARGET_MET'
+  }
+  const proof = foundationCoverageEvidence(s)
+  if (proof.state === 'PASS') return {
+    ...result, reconciled:true, status:'RECONCILED',
+    reconciliation:'FOUNDATION_AST_LCOV_COVERS_ALL_CHANGED_EXECUTABLE_LINES',
+    proofCheckId:proof.check.id,
+    proofDetailsUrl:proof.check.detailsUrl,
+    proofRunId:proof.run.id
+  }
+  if (proof.state === 'WAITING') return {
+    ...result, status:'WAITING_FOR_NATIVE_PROOF',
+    reconciliation:'FOUNDATION_EXACT_HEAD_COVERAGE_NOT_SETTLED',
+    proofCheckId:proof.check?.id ?? null,
+    proofDetailsUrl:proof.check?.detailsUrl ?? null,
+    proofRunId:proof.run?.id ?? null
+  }
+  return {
+    ...result, status:'UNRECONCILED',
+    reconciliation:'NATIVE_FOUNDATION_COVERAGE_GATE_IS_AUTHORITATIVE',
+    proofFailure:proof.state,
+    proofCheckId:proof.check?.id ?? null,
+    proofDetailsUrl:proof.check?.detailsUrl ?? null,
+    proofRunId:proof.run?.id ?? null
   }
 }
 
@@ -150,56 +245,50 @@ export function codecovPatchCoverage(s) {
   const codecovComments = (s.comments ?? []).filter(comment =>
     codecovProviderComment(comment) && time(timestamp(comment)))
   const reportCount = codecovComments.filter(comment => parseCodecovPatchReport(comment)).length
-
-  // Prefer the Check Run because it carries an immutable analyzed HEAD SHA.
-  // The PR conversation comment is mutable and has no reliable SHA field.
-  const exactHeadChecks = (s.ci?.checks ?? []).filter(check =>
-    check.app === CODECOV_PATCH_APP_ID && check.appSlug === 'codecov' &&
-    check.name === 'codecov/patch' && check.headSha === s.head)
-    .sort((a, b) => Date.parse(b.started ?? 0) - Date.parse(a.started ?? 0) || b.id - a.id)
-  const latestCheck = exactHeadChecks[0] ?? null
-  if (latestCheck) {
-    const parsed = parseCodecovPatchCheckRun(latestCheck, s.head)
-    if (parsed?.parseable || latestCheck.status !== 'completed' || reportCount === 0) {
-      return {
-        present:true, required:false, advisory:true,
-        passed:parsed?.parseable ? parsed.meetsTarget : null,
-        source:'check-run', checkRunId:latestCheck.id,
-        checkStatus:latestCheck.status, conclusion:latestCheck.conclusion ?? null,
-        startedAt:latestCheck.started ?? null, completedAt:latestCheck.completed ?? null,
-        reportCount, ...parsed
-      }
-    }
-  }
-
-  // Fallback for snapshots where Codecov Check Run output was not captured:
-  // bind the mutable PR comment to the live HEAD commit timestamp.
   const headCommitTime = time(s.headCommittedAt) ? Date.parse(s.headCommittedAt) : null
   const currentEvents = headCommitTime === null ? codecovComments :
     codecovComments.filter(comment => Date.parse(timestamp(comment)) >= headCommitTime)
   const latestReportComment = currentEvents
     .filter(comment => parseCodecovPatchReport(comment))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
-  if (latestReportComment) {
-    const latestReport = parseCodecovPatchReport(latestReportComment)
-    return {
-      present:true, required:false, advisory:true,
-      passed:latestReport.parseable ? latestReport.meetsTarget : null,
-      source:'comment', reportCount, commentId:latestReportComment.id,
-      updatedAt:timestamp(latestReportComment), targetPercent:100,
-      patchPercent:latestReport.patchPercent, missingLines:latestReport.missingLines,
-      meetsTarget:latestReport.meetsTarget, parseable:latestReport.parseable === true
-    }
-  }
-
   const latestStatusComment = latestCodecovEvent(currentEvents)
+  const exactHeadChecks = (s.ci?.checks ?? []).filter(check =>
+    check.app === CODECOV_PATCH_APP_ID && check.appSlug === 'codecov' &&
+    check.name === 'codecov/patch' && check.headSha === s.head)
+    .sort((a, b) => Date.parse(b.started ?? '') - Date.parse(a.started ?? '') ||
+      b.id - a.id)
+  const latestCheck = exactHeadChecks[0] ?? null
+
+  if (latestCheck && latestCheck.status !== 'completed') return {
+    present:true, required:false, advisory:true, status:'WAITING_FOR_CODECOV',
+    source:'check-run', checkRunId:latestCheck.id, checkStatus:latestCheck.status,
+    conclusion:latestCheck.conclusion ?? null, headSha:latestCheck.headSha, reportCount
+  }
   if (latestCheck) {
     const parsed = parseCodecovPatchCheckRun(latestCheck, s.head)
-    return {
-      present:true, required:false, advisory:true, passed:null,
-      source:'check-run', checkRunId:latestCheck.id, checkStatus:latestCheck.status,
-      conclusion:latestCheck.conclusion ?? null, reportCount, ...parsed
-    }
+    if (parsed?.parseable) return reconcileCodecovMeasurement(s, parsed, {
+      source:'check-run', checkRunId:latestCheck.id,
+      checkStatus:latestCheck.status, conclusion:latestCheck.conclusion ?? null,
+      headSha:latestCheck.headSha,
+      startedAt:latestCheck.started ?? null, completedAt:latestCheck.completed ?? null,
+      reportCount
+    })
+  }
+  if (latestReportComment) {
+    const report = parseCodecovPatchReport(latestReportComment)
+    return reconcileCodecovMeasurement(s, report, {
+      source:'comment', commentId:latestReportComment.id,
+      updatedAt:timestamp(latestReportComment), reportCount,
+      checkRunId:latestCheck?.id ?? null, checkStatus:latestCheck?.status ?? null
+    })
+  }
+  const checkHasMalformedMetric = latestCheck &&
+    parseCodecovPatchCheckRun(latestCheck, s.head)?.metricSignal
+  if (checkHasMalformedMetric) return {
+    present:true, required:false, advisory:true, status:'UNPARSEABLE',
+    source:'check-run', checkRunId:latestCheck.id, checkStatus:latestCheck.status,
+    conclusion:latestCheck.conclusion ?? null, reportCount, parseable:false,
+    passed:null, reconciliation:'NATIVE_COVERAGE_IS_AUTHORITATIVE'
   }
   if (!latestStatusComment && reportCount === 0) return {
     present:false, required:false, advisory:true, passed:null,

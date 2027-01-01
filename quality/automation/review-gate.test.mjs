@@ -14,7 +14,7 @@ import { deletedStatusCommentRecoverySeed } from './pr-quality-orchestrator.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
 import { validateDispatchEnvelope, buildCheckRunPayload } from './publish-pr-feedback-check.mjs'
-import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
+import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS, COVERAGE_EVIDENCE_CHECK, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 // ---------------------------------------------------------------------------
 // Review/learning test diagnostics.
@@ -232,7 +232,7 @@ test('quality task publication timestamp is validated and legacy shared-status t
   'a malformed shared status envelope remains fail-closed without a persisted publication timestamp')
 })
 
-test('Codecov is advisory provider telemetry; exact-HEAD native coverage remains the blocking contract', t => {
+test('exact-HEAD Codecov measurements reconcile against trusted Foundation executable-line evidence', t => {
   reportTestContext(t, {
     initialState:{ purpose:'separate provider telemetry from merge-blocking native coverage evidence' },
     inputData:{ scenarios:[
@@ -274,7 +274,9 @@ test('Codecov is advisory provider telemetry; exact-HEAD native coverage remains
   assert.equal(commentResult.present, true)
   assert.equal(commentResult.required, false)
   assert.equal(commentResult.advisory, true)
-  assert.equal(commentResult.passed, false)
+  assert.equal(commentResult.passed, false, 'the provider itself still reports below target')
+  assert.equal(commentResult.reconciled, true)
+  assert.equal(commentResult.status, 'RECONCILED')
   assert.equal(commentResult.source, 'comment')
   assert.equal(commentResult.patchPercent, 88.88)
   assert.equal(commentResult.missingLines, 1)
@@ -311,6 +313,7 @@ test('Codecov is advisory provider telemetry; exact-HEAD native coverage remains
   assert.equal(malformedResult.present, true)
   assert.equal(malformedResult.required, false)
   assert.equal(malformedResult.advisory, true)
+  assert.equal(malformedResult.status, 'UNPARSEABLE')
   assert.equal(malformedResult.passed, null)
   assert.equal(feedbackSourceInventory({ ...base, comments:[malformed] }).items.some(x => x.key === 'conversation:504'), false)
 
@@ -342,7 +345,7 @@ test('Codecov is advisory provider telemetry; exact-HEAD native coverage remains
   }
   assert.deepEqual(parseCodecovPatchCheckRun(exactCheck, head), {
     patchPercent:88.88, targetPercent:100, missingLines:null,
-    meetsTarget:false, parseable:true
+    meetsTarget:false, parseable:true, metricSignal:true
   })
   const exactSnapshot = {
     ...base, ci:{ ...base.ci, checks:[...base.ci.checks, exactCheck] },
@@ -356,9 +359,36 @@ test('Codecov is advisory provider telemetry; exact-HEAD native coverage remains
   assert.equal(exactResult.checkRunId, exactCheck.id)
   assert.equal(exactResult.patchPercent, 88.88)
   assert.equal(exactResult.targetPercent, 100)
-  assert.equal(exactResult.passed, false)
+  assert.equal(exactResult.passed, false, 'the provider percentage remains below target')
+  assert.equal(exactResult.reconciled, true)
+  assert.equal(exactResult.status, 'RECONCILED')
+  assert.equal(exactResult.proofCheckId, base.ci.checks.find(x =>
+    x.name === COVERAGE_EVIDENCE_CHECK.context).id)
   assert.equal(exactResult.commentId, undefined,
     'the immutable exact-HEAD Check Run takes precedence over a mutable comment')
+
+  const missingProof = structuredClone(exactSnapshot)
+  missingProof.ci.checks = missingProof.ci.checks.filter(check =>
+    check.name !== COVERAGE_EVIDENCE_CHECK.context)
+  assert.equal(codecovPatchCoverage(missingProof).status, 'UNRECONCILED')
+
+  const failedProof = structuredClone(exactSnapshot)
+  failedProof.ci.checks.find(check => check.name === COVERAGE_EVIDENCE_CHECK.context).conclusion = 'failure'
+  assert.equal(codecovPatchCoverage(failedProof).status, 'UNRECONCILED')
+
+  const pendingProof = structuredClone(exactSnapshot)
+  pendingProof.ci.checks.find(check => check.name === COVERAGE_EVIDENCE_CHECK.context).status = 'in_progress'
+  assert.equal(codecovPatchCoverage(pendingProof).status, 'WAITING_FOR_NATIVE_PROOF')
+
+  const wrongWorkflowProof = structuredClone(exactSnapshot)
+  wrongWorkflowProof.ci.runs.find(run => run.id === 500).workflow = 123456
+  assert.equal(codecovPatchCoverage(wrongWorkflowProof).status, 'UNRECONCILED')
+
+  const wrongJobUrlProof = structuredClone(exactSnapshot)
+  wrongJobUrlProof.ci.checks.find(check =>
+    check.name === COVERAGE_EVIDENCE_CHECK.context).detailsUrl =
+      'https://github.com/DenizOner/DogruAdres/actions/runs/700/job/999'
+  assert.equal(codecovPatchCoverage(wrongJobUrlProof).status, 'UNRECONCILED')
 
   assert.equal(parseCodecovPatchCheckRun({ ...exactCheck, headSha:'d'.repeat(40) }, head), null,
     'a Codecov Check Run from another HEAD is ignored')
@@ -1236,6 +1266,7 @@ function ciFixture() {
     ...REQUIRED_CHECKS.map(r => r.context),
     ...RULESET_REQUIRED_CONTEXTS,
     ...ADVISORY_PROVIDER_CHECKS.map(r => r.context),
+    COVERAGE_EVIDENCE_CHECK.context,
     // Producer checks are separate from the B22 aggregate required context.
     ...B22_PRODUCER_CONTEXTS
   ])]
@@ -1244,7 +1275,8 @@ function ciFixture() {
     appSlug: name === 'codecov/patch' ? 'codecov' : 'github-actions', name,
     status: 'completed', conclusion: 'success', started: early, completed: done, headSha: head,
     externalId: 'external-' + (100 + i), checkSuiteId: 900 + i,
-    detailsUrl: 'https://github.com/DenizOner/DogruAdres/actions/runs/' + (500 + i) + '/job/' + (100 + i) }))
+    detailsUrl: 'https://github.com/DenizOner/DogruAdres/actions/runs/' +
+      (name === COVERAGE_EVIDENCE_CHECK.context ? 500 : 500 + i) + '/job/' + (100 + i) }))
   const runs = [
     { id: 500, workflow: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH,
       workflowName: FOUNDATION_WORKFLOW_NAME, event: 'pull_request', headSha: head,
@@ -3221,7 +3253,8 @@ function fixture(options = {}) {
             ? {title:options.codecovOutputTitle ?? '88.88% of diff hit (target 100.00%)',
                 summary:options.codecovOutputSummary ?? '88.88% of diff hit (target 100.00%)'}
             : null,
-          details_url:'https://github.com/DenizOner/DogruAdres/actions/runs/'+(500+i)+'/job/'+(100+i)}))}]
+          details_url:'https://github.com/DenizOner/DogruAdres/actions/runs/'+
+            (r.context===COVERAGE_EVIDENCE_CHECK.context?500:500+i)+'/job/'+(100+i)}))}]
     }
     if (path.includes('/actions/runs?')) return [{total_count:2,workflow_runs:[{id:500,workflow_id:FOUNDATION_WORKFLOW_ID,path:FOUNDATION_WORKFLOW_PATH,name:FOUNDATION_WORKFLOW_NAME,event:'pull_request',head_sha:head,run_attempt:1,status:'completed',conclusion:'success',updated_at:done},{id:700,workflow_id:12345,path:'.github/workflows/codeql.yml',name:'CodeQL',event:'pull_request',head_sha:head,run_attempt:1,status:'completed',conclusion:'success',updated_at:done}]}]
     if (path.includes('/statuses?')) return [[]]
@@ -3250,7 +3283,7 @@ function fixture(options = {}) {
   } }
 }
 
-test('GitHub client preserves exact-HEAD Codecov Check Run output for advisory diagnostics', () => {
+test('GitHub client preserves exact-HEAD Codecov Check Run output for explicit reconciliation diagnostics', () => {
   const f = fixture()
   const loaded = f.c.load(1, { includeCi:true })
   const codecov = loaded.ci.checks.find(check =>
@@ -3263,6 +3296,8 @@ test('GitHub client preserves exact-HEAD Codecov Check Run output for advisory d
   assert.equal(measurement.source, 'check-run')
   assert.equal(measurement.required, false)
   assert.equal(measurement.patchPercent, 88.88)
+  assert.equal(measurement.reconciled, true)
+  assert.equal(measurement.status, 'RECONCILED')
 })
 
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {

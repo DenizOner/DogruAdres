@@ -19,13 +19,20 @@ if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" ||
     !Array.isArray(CHECK_CATALOG.branchRulesetRequiredContexts) ||
     !Array.isArray(CHECK_CATALOG.plannerChecks) ||
     !Array.isArray(CHECK_CATALOG.coverageRequiredChecks) ||
-    !Array.isArray(CHECK_CATALOG.advisoryProviderChecks)) {
+    !Array.isArray(CHECK_CATALOG.advisoryProviderChecks) ||
+    !CHECK_CATALOG.coverageEvidenceCheck ||
+    typeof CHECK_CATALOG.coverageEvidenceCheck.context !== "string" ||
+    !Number.isSafeInteger(CHECK_CATALOG.coverageEvidenceCheck.integrationId) ||
+    CHECK_CATALOG.coverageEvidenceCheck.integrationId < 1) {
   throw new Error("INVALID_CI_CHECK_CATALOG");
 }
 export const RULESET_REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.branchRulesetRequiredContexts);
 export const RULESET_REQUIRED_CONTEXTS = Object.freeze(RULESET_REQUIRED_CHECKS.map(x => x.context));
 export const COVERAGE_REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.coverageRequiredChecks);
 export const ADVISORY_PROVIDER_CHECKS = Object.freeze(CHECK_CATALOG.advisoryProviderChecks);
+// Exact-HEAD Foundation job that runs coverage-completeness.mjs and proves
+// changed executable-line coverage through normalized LCOV plus AST analysis.
+export const COVERAGE_EVIDENCE_CHECK = Object.freeze(CHECK_CATALOG.coverageEvidenceCheck);
 export const REQUIRED_CHECKS = Object.freeze(CHECK_CATALOG.plannerChecks);
 export const MANUAL_CHECKS = [{ key: "closure-20x", decision: "MANUAL_ONLY" }];
 

@@ -10,7 +10,11 @@ if (CHECK_CATALOG.schema !== "DA-CI-CHECK-CATALOG-v1" ||
       typeof check?.controllable === "boolean"
     ) ||
     !Array.isArray(CHECK_CATALOG.coverageRequiredChecks) ||
-    !Array.isArray(CHECK_CATALOG.advisoryProviderChecks)) {
+    !Array.isArray(CHECK_CATALOG.advisoryProviderChecks) ||
+    !CHECK_CATALOG.coverageEvidenceCheck ||
+    typeof CHECK_CATALOG.coverageEvidenceCheck.context !== "string" ||
+    !Number.isSafeInteger(CHECK_CATALOG.coverageEvidenceCheck.integrationId) ||
+    CHECK_CATALOG.coverageEvidenceCheck.integrationId < 1) {
   throw new Error("INVALID_CI_CHECK_CATALOG: canonical planner and coverage requirements are unavailable")
 }
 

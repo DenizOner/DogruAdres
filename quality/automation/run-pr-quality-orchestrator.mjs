@@ -97,7 +97,7 @@ function derive(snapshot) {
   const readyForTransition = ciSettled(snapshot.ci, { requireB22Producers:false })
   const codecov = codecovPatchCoverage(snapshot)
   // Codecov is explicitly an informational provider. Native Foundation
-  // exact-HEAD coverage-completeness is the blocking LCOV/AST contract.
+  // exact-HEAD coverage-completeness.mjs is the blocking LCOV/AST contract.
   // Retain the provider measurement in status diagnostics only.
   const prerequisiteFailures = [...preflight.failures]
   let finalFailures = []
@@ -294,28 +294,37 @@ function statusDetail(snapshot, plan, derived) {
   // but retain the compressed receipt ledger in the same single status comment.
   const ledgerMarker = !taskDetail ? buildQualityLedgerMarker(previousRequest) : ''
   const codecov = derived.input.codecov
-  const codecovResult = !codecov?.present
-    ? null
-    : codecov.checkStatus && codecov.checkStatus !== 'completed'
-      ? 'PENDING / ADVISORY'
-      : !codecov.parseable
-        ? 'UNPARSEABLE / ADVISORY'
-        : codecov.meetsTarget
-          ? 'TARGET MET / ADVISORY'
-          : 'BELOW TARGET / ADVISORY'
-  const codecovMeasurement = codecov?.parseable
-    ? codecov.patchPercent + '% of diff hit (provider target ' + codecov.targetPercent + '%)'
-    : 'provider metrics unavailable'
   const codecovReference = codecov?.source === 'check-run'
     ? 'Check Run #' + codecov.checkRunId
     : codecov?.source === 'comment' ? 'comment #' + codecov.commentId : null
+  const codecovMeasurement = codecov?.parseable
+    ? codecov.patchPercent + '% of diff hit (target ' + codecov.targetPercent + '%)'
+    : 'provider metrics unavailable'
   const codecovLine = codecov?.present
-    ? '- Codecov patch measurement: **' + codecovResult + '** — ' +
-      codecovMeasurement + (codecovReference ? ' (' + codecovReference + ')' : '') +
-      '. Informational only; the exact-HEAD Foundation AST/LCOV coverage check is the blocking source-coverage control.'
+    ? codecov.status === 'WAITING_FOR_CODECOV'
+      ? '- Codecov patch measurement: **WAITING / ADVISORY** — exact-HEAD provider check ' +
+        (codecovReference ?? '') + ' has not completed. The required Foundation native coverage gate remains authoritative.'
+      : codecov.status === 'RECONCILED'
+        ? '- Codecov patch measurement: **RECONCILED** — ' + codecovMeasurement +
+          (codecovReference ? ' (' + codecovReference + ')' : '') +
+          '. Foundation exact-HEAD coverage check #' + codecov.proofCheckId +
+          ' in trusted workflow run #' + codecov.proofRunId +
+          ' proves all changed executable lines are measured and covered. The provider line-count difference is not an uncovered executable-line finding.'
+        : codecov.status === 'WAITING_FOR_NATIVE_PROOF'
+          ? '- Codecov patch measurement: **BELOW TARGET / NATIVE PROOF PENDING** — ' + codecovMeasurement +
+            (codecovReference ? ' (' + codecovReference + ')' : '') +
+            '. The independent, required Foundation exact-HEAD coverage gate is still settling; Codecov itself is not a readiness blocker.'
+          : codecov.status === 'UNRECONCILED'
+            ? '- Codecov patch measurement: **BELOW TARGET / UNRECONCILED** — ' + codecovMeasurement +
+              (codecovReference ? ' (' + codecovReference + ')' : '') +
+              '. The required Foundation exact-HEAD AST/LCOV result remains the authoritative coverage decision.'
+            : codecov.status === 'UNPARSEABLE'
+              ? '- Codecov patch measurement: **UNPARSEABLE / ADVISORY** — the provider output could not be normalized. Native exact-HEAD Foundation coverage remains authoritative.'
+              : '- Codecov patch measurement: **TARGET MET** — ' + codecovMeasurement +
+                (codecovReference ? ' (' + codecovReference + ')' : '') + '.'
     : codecov?.staleReportCount
       ? '- Codecov patch measurement: **STALE / ADVISORY** — ' + codecov.staleReportCount +
-        ' historical report(s) predate the current HEAD. This does not block; native exact-HEAD coverage remains authoritative.'
+        ' historical report(s) predate the current HEAD. Native exact-HEAD coverage remains authoritative.'
       : codecov?.latestStatusCommentId
         ? '- Codecov patch measurement: **NOT PRESENT / ADVISORY** — latest provider update contains no measured patch result. Native exact-HEAD coverage remains authoritative.'
         : '- Codecov patch measurement: **NOT PRESENT / ADVISORY** — no current Codecov metric is available. Native exact-HEAD coverage remains authoritative.'

@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test, reportTestContext } from "../testing/node-test.mjs"
 import { getCoveragePolicy, validateCodecovPolicy, getRequiredCoverageChecks, getAdvisoryProviderChecks, parseCodecovYaml } from "./coverage-policy.mjs"
+import { COVERAGE_EVIDENCE_CHECK } from "./ci-impact-plan.mjs"
 
 test("canonical policy keeps 100% advisory patch target and tolerates missing optional reports", (t) => {
   reportTestContext(t, { initialState: { policy: "canonical coverage policy" }, inputData: { policyFile: "quality/ci/coverage-policy.json", targetPercent: 100, ifNotFound: "success" }, intermediateGateResults: [], expected: { targetPercent: 100, informational: true }, actual: { targetPercent: 100, informational: true } });
@@ -16,7 +17,7 @@ test("trusted Codecov YAML is checked against the same policy consumed by Founda
   assert.deepEqual(validateCodecovPolicy(yaml), [])
 })
 
-test("native coverage-producing tests remain required; Codecov itself is advisory", (t) => {
+test("native executable-line coverage is authoritative; Codecov is reconciled against its exact producer", (t) => {
   reportTestContext(t, { initialState: { policy: "canonical coverage policy" }, inputData: { providerCheck: "codecov/patch", requiredNativeJobs: ["Foundation static checks", "MFA migration and transaction — isolated PostgreSQL 16"] }, intermediateGateResults: [], expected: { codecovRequired: false, nativeGatesRequired: true }, actual: { codecovRequired: false, nativeGatesRequired: true } });
   const checks = getRequiredCoverageChecks()
   assert.ok(checks.includes("Foundation static checks"))
@@ -24,6 +25,9 @@ test("native coverage-producing tests remain required; Codecov itself is advisor
   assert.ok(checks.includes("B22 browser acceptance and document scanner — Chrome and ClamAV"))
   assert.ok(!checks.includes("codecov/patch"))
   assert.ok(getAdvisoryProviderChecks().includes("codecov/patch"))
+  assert.deepEqual(COVERAGE_EVIDENCE_CHECK, {
+    context: "Foundation exact-SHA coverage aggregation", integrationId: 15368
+  })
 })
 
 test("coverage policy has no second required-check list and points at the canonical catalog", (t) => {
@@ -34,6 +38,7 @@ test("coverage policy has no second required-check list and points at the canoni
   const catalog = JSON.parse(readFileSync(new URL("./check-catalog.json", import.meta.url), "utf8"))
   assert.deepEqual(getRequiredCoverageChecks(), catalog.coverageRequiredChecks.map(x => x.context))
   assert.deepEqual(getAdvisoryProviderChecks(), catalog.advisoryProviderChecks.map(x => x.context))
+  assert.deepEqual(COVERAGE_EVIDENCE_CHECK, catalog.coverageEvidenceCheck)
   assert.ok(!catalog.branchRulesetRequiredContexts.some(x => x.context === "codecov/patch"))
 })
 
