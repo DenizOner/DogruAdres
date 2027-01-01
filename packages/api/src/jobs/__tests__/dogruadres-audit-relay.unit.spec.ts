@@ -72,7 +72,7 @@ describe("dogruadres-audit-relay scheduled job", () => {
     })).toBe("* * * * *")
   })
 
-  it("does not execute any relay when the isolated B22 recovery fixture is paused", async () => {
+  it("does not execute relay handlers while an authorized CI pause is active", async () => {
     const pullRequestEnv = {
       CI: "true",
       PG_MFA_TEST_SCOPE: "b22-audit",
