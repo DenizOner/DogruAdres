@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, taskBoundAuditReply, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, parseCodecovPatchCheckRun, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
+import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, taskBoundAuditReply, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, parseCodecovPatchCheckRun, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, withGitHubOperationContext, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
 import { deletedStatusCommentRecoverySeed } from './pr-quality-orchestrator.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -5217,6 +5217,32 @@ test('F4: normalizeGhCliError separates processExitCode from httpStatus and reda
   assert.ok(!norm.stderr.includes(fakeTok))
   assert.ok(!norm.stderr.includes('secret123'))
   assert.ok(norm.stderr.includes('[REDACTED]'))
+})
+
+test('GitHub read failures retain a sanitized operation path and original HTTP classification', () => {
+  const fakeToken = 'ghp_' + '0123456789abcdef'
+  const source = normalizeGhCliError(Object.assign(new Error('gh request failed'), {
+    status: 1,
+    stderr: 'gh: Resource not accessible by integration (HTTP 403) token=' + fakeToken + ' Authorization: Bearer hidden-value\n',
+  }))
+
+  assert.throws(
+    () => withGitHubOperationContext(
+      'GET repos/DenizOner/DogruAdres/issues/956/comments?per_page=100',
+      () => { throw source },
+    ),
+    error => {
+      assert.equal(error.name, 'GitHubOperationError')
+      assert.match(error.message, /GET repos\/DenizOner\/DogruAdres\/issues\/956\/comments/)
+      assert.match(error.message, /Resource not accessible by integration/)
+      assert.equal(error.httpStatus, 403)
+      assert.equal(error.processExitCode, 1)
+      assert.ok(!error.message.includes(fakeToken))
+      assert.ok(!error.message.includes('hidden-value'))
+      assert.equal(error.cause, source)
+      return true
+    },
+  )
 })
 
 test('F4: maxTotalWaitMs validation and total wait budget exhaustion fail closed', () => {

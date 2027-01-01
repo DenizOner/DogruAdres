@@ -3415,15 +3415,46 @@ export function fetchProofVerifications({ planDoc, apiImpl, sleepImpl, maxAttemp
   }
   return out
 }
+/**
+ * Preserve the exact GitHub read operation when an API permission or access
+ * error occurs. Without this context a live PR reconciliation only reports
+ * the generic "Resource not accessible by integration" response, making the
+ * failed endpoint impossible to distinguish from other reads.
+ *
+ * Keep the original failure classification so retry and fail-closed policies
+ * continue to behave exactly as before.
+ */
+export function withGitHubOperationContext(operation, action) {
+  if (typeof operation !== 'string' || !operation.trim() || typeof action !== 'function')
+    throw Error('Invalid GitHub operation context')
+
+  try {
+    return action()
+  } catch (error) {
+    const message = String(error?.message ?? error)
+      .replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')
+      .slice(0, 500)
+    const wrapped = new Error('GitHub operation [' + operation + '] failed: ' + message, { cause:error })
+    wrapped.name = 'GitHubOperationError'
+
+    // Preserve the fields used by transient-error classification and
+    // diagnostic consumers; do not copy arbitrary provider response payloads.
+    for (const key of ['httpStatus', 'statusCode', 'networkCode', 'code', 'processExitCode', 'signal', 'isMalformedJson']) {
+      if (error && Object.hasOwn(error, key)) wrapped[key] = error[key]
+    }
+    throw wrapped
+  }
+}
+
 export function client(run = gh, runBuffer = ghBuffer) {
-  const api = path => run(['api', path])
+  const api = path => withGitHubOperationContext('GET ' + path, () => run(['api', path]))
   function unique(items, key, label) {
     const keys = items.map(key)
     if (new Set(keys).size !== keys.length) throw Error('Duplicate paginated ' + label)
     return items
   }
   const pages = (path, field) => {
-    const result = run(['api', '--paginate', '--slurp', path])
+    const result = withGitHubOperationContext('GET (paginated) ' + path, () => run(['api', '--paginate', '--slurp', path]))
     if (!Array.isArray(result) || !result.length) throw Error('Invalid paginated response')
     const arrays = field ? result.map(page => page[field]) : result
     if (!arrays.every(Array.isArray)) throw Error('Invalid paginated response')
@@ -3434,7 +3465,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
   function connection(pr, name, fields) {
     const query = 'query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){' +
       name + '(first:100,after:$endCursor){nodes{' + fields + '} pageInfo{hasNextPage endCursor}}}}}'
-    const result = run(['api', 'graphql', '--paginate', '--slurp', '-f', 'query=' + query, '-f', 'owner=DenizOner', '-f', 'repo=DogruAdres', '-F', 'pr=' + pr])
+    const result = withGitHubOperationContext('GraphQL ' + name + ' connection for PR #' + pr, () =>
+      run(['api', 'graphql', '--paginate', '--slurp', '-f', 'query=' + query, '-f', 'owner=DenizOner', '-f', 'repo=DogruAdres', '-F', 'pr=' + pr]))
     if (!Array.isArray(result) || !result.length || result.some(x => x.errors)) throw Error('Incomplete ' + name)
     const data = result.map(x => x.data.repository.pullRequest[name])
     if (data.some((x, i) => !Array.isArray(x.nodes) || x.pageInfo.hasNextPage !== (i < data.length - 1) ||
@@ -3445,8 +3477,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
     return unique(nodes, x => x.id, name + ' node')
   }
   function read(pr, { includeCi = true } = {}) {
-    const p = run(['pr', 'view', String(pr), '--repo', REPO, '--json',
-      'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt'])
+    const p = withGitHubOperationContext('gh pr view #' + pr, () => run(['pr', 'view', String(pr), '--repo', REPO, '--json',
+      'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt']))
     if (!sha(p.headRefOid) || !sha(p.baseRefOid)) throw Error('Invalid PR revisions')
     const root = 'repos/' + REPO
     // Resolve the source repository from GitHub's live PR record. Event
