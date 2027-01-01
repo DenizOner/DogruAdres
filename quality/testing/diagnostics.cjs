@@ -258,6 +258,10 @@ function runtimeSnapshot(){
  return{runtime:process.version,versions:{node:process.versions?.node,bun:process.versions?.bun||null},platform:process.platform,arch:process.arch,os:os.release(),cwd:process.cwd(),pid:process.pid,environment};
 }
 const sourceContextCache=new Map();
+// Memoize per-test source inventory as well as parsed file content. This LRU is
+// independently bounded and stores pristine snapshots for later callers.
+const sourceScenarioResultCache=new Map();
+const SOURCE_SCENARIO_RESULT_CACHE_LIMIT=128;
 function contextRegexCanStart(chars,index){
  const prefix=chars.slice(Math.max(0,index-16),index).join('');
  if(/\b(?:return|throw|case|delete|void|typeof|instanceof|in|of|yield|await)\s*$/.test(prefix))return true;
@@ -1151,9 +1155,16 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  let stat;
  try{stat=fs.statSync(absolute);if(!stat.isFile())return fallback;}
  catch(error){return{...fallback,reason:redactString(error.message)};}
+ const resultKey=[absolute,stat.mtimeMs,stat.ctimeMs,stat.size,String(testName||''),String(sourceLine??'')].join('\0');
+ const memoized=sourceScenarioResultCache.get(resultKey);
+ if(memoized){
+  sourceScenarioResultCache.delete(resultKey);
+  sourceScenarioResultCache.set(resultKey,memoized);
+  return structuredClone(memoized);
+ }
  let cached=sourceContextCache.get(absolute);
- if(!cached||cached.mtimeMs!==stat.mtimeMs||cached.size!==stat.size){
-  try{const content=fs.readFileSync(absolute,'utf8');cached={mtimeMs:stat.mtimeMs,size:stat.size,content,lines:content.split(/\r?\n/)};sourceContextCache.set(absolute,cached);if(sourceContextCache.size>500)sourceContextCache.delete(sourceContextCache.keys().next().value);}
+ if(!cached||cached.mtimeMs!==stat.mtimeMs||cached.ctimeMs!==stat.ctimeMs||cached.size!==stat.size){
+  try{const content=fs.readFileSync(absolute,'utf8');cached={mtimeMs:stat.mtimeMs,ctimeMs:stat.ctimeMs,size:stat.size,content,lines:content.split(/\r?\n/)};sourceContextCache.set(absolute,cached);if(sourceContextCache.size>500)sourceContextCache.delete(sourceContextCache.keys().next().value);}
   catch(error){return{...fallback,reason:redactString(error.message)};}
  }
  const original=cached.content,lines=cached.lines;
@@ -1299,7 +1310,7 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  const workspace=roots.find(root=>absolute===root||absolute.startsWith(root+path.sep))||process.cwd(),sourceFile=path.relative(workspace,absolute).split(path.sep).join('/');
  const fingerprintStart=Math.max(0,lineIndex-100),fingerprintEnd=Math.min(lines.length,lineIndex+140);
  const sourceFingerprint=crypto.createHash('sha256').update(lines.slice(fingerprintStart,fingerprintEnd).join('\n')).digest('hex').slice(0,16);
- return{
+ const result={
   status:testBlock?'available':reportedLine!==null?'partial':'unavailable',sourceFile,
   testName:redactString(testName||''),registrationLine,reportedLine,registrationLineSource,
   sourceMapping:{
@@ -1325,6 +1336,10 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   },
   contextLimitations:'Static source declarations describe fixture construction and scenario operations, not their runtime values. Callback arguments, assertion operands and actual runtime fixtures are recorded separately when available.'
  };
+ sourceScenarioResultCache.set(resultKey,structuredClone(result));
+ if(sourceScenarioResultCache.size>SOURCE_SCENARIO_RESULT_CACHE_LIMIT)
+  sourceScenarioResultCache.delete(sourceScenarioResultCache.keys().next().value);
+ return result;
 }
 function sourceFileScenarioContext(testFile,scenarioName='standalone-script-scenario'){
  const fallback={
@@ -2415,7 +2430,7 @@ function createDiagnosticExpect(expectationFactory,options={}){
    const file=resolved.testFile||inherited?.file||process.env.DA_TEST_CASE_FILE||null;
    const testId=resolved.testId||inherited?.id||process.env.DA_TEST_CASE_ID||stableTestId(file,name,resolved.line??null);
    const useInherited=inherited&&(!resolved.testId||String(inherited.id||'')===String(resolved.testId));
-   const sourceContext=sourceScenarioContext(file,name,resolved.line??null);
+   const sourceContext=resolved.sourceContext||inherited?.sourceContext||sourceScenarioContext(file,name,resolved.line??null);
    const seed=useInherited?inherited:{
     id:testId,name:redactString(name),file,line:resolved.line??null,sourceContext,
     runner:options.runner||'unknown',scenario:{name:redactString(name),source:'framework-test-name-and-source-index',file,line:resolved.line??null,sourceContext},

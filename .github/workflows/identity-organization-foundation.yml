@@ -1010,9 +1010,13 @@ jobs:
           - suite: storefront-focused
             suite_name: "Storefront authentication, navigation and account recovery"
           - suite: api-unit-1
-            suite_name: "API domain unit tests — partition 1 of 2"
+            suite_name: "API domain unit tests — partition 1 of 4"
           - suite: api-unit-2
-            suite_name: "API domain unit tests — partition 2 of 2"
+            suite_name: "API domain unit tests — partition 2 of 4"
+          - suite: api-unit-3
+            suite_name: "API domain unit tests — partition 3 of 4"
+          - suite: api-unit-4
+            suite_name: "API domain unit tests — partition 4 of 4"
           - suite: api-security
             suite_name: "API authorization, privacy and production-secret tests"
           - suite: api-regressions
@@ -1028,6 +1032,12 @@ jobs:
           persist-credentials: false
       - name: Setup Foundation test runtime
         uses: ./.github/actions/setup-foundation-test-runtime
+      - name: Restore partition-specific API Jest transform cache
+        if: startsWith(matrix.suite, 'api-unit-')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/jest-api-partition-${{ matrix.suite }}
+          key: jest-api-transform-${{ runner.os }}-node24.22.1-bun1.4.2-jest29-${{ matrix.suite }}-${{ hashFiles('bun.lock', 'packages/api/jest.config.js', 'packages/api/package.json', 'quality/testing/jest-diagnostics-transformer.cjs', 'quality/testing/jest-transform-source-cache.cjs', 'quality/testing/scenario-context-transform.cjs') }}
       - name: Validate Foundation test runner syntax
         run: bash -n quality/ci/run-foundation-static-suites.sh
       - name: Run ${{ matrix.suite_name }}
@@ -1128,10 +1138,10 @@ jobs:
           API_ABS='s|^SF:.*/packages/api/|SF:packages/api/|'
           API_SRC='s|^SF:src/|SF:packages/api/src/|'
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
-          # Both API unit-test partitions are required to represent the full TEST_TYPE=unit glob.
+          # All four API unit-test partitions are required to represent the full TEST_TYPE=unit glob.
           # Keep their LCOV files separate; downstream completeness and Codecov
           # combine their line evidence across every required report.
-          for partition in 1 2; do
+          for partition in 1 2 3 4; do
             add_report "packages/api/coverage/unit-partition-${partition}/lcov.info" required "$API_ABS" "$API_SRC"
           done
           # Focused ASVS/authz unit contracts produce their own LCOV; include it

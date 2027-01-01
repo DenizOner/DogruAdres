@@ -104,12 +104,12 @@ case "$FOUNDATION_SUITE" in
     run_suite storefront-login-navigation node "$RUNNER" -- node --test \
       src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
     ;;
-  api-unit-1|api-unit-2)
+  api-unit-1|api-unit-2|api-unit-3|api-unit-4)
     cd "$ROOT/packages/api"
     export TEST_TYPE=unit
     partition="${FOUNDATION_SUITE##*-}"
-    run_suite "api-domain-unit-tests-partition-${partition}-of-2" node "$RUNNER" -- bun run jest --runInBand \
-      --shard="${partition}/2" --cacheDirectory="$RUNNER_TEMP/jest-api-partition-${partition}" \
+    run_suite "api-domain-unit-tests-partition-${partition}-of-4" node "$RUNNER" -- bun run jest --runInBand \
+      --shard="${partition}/4" --cacheDirectory="$RUNNER_TEMP/jest-api-partition-${FOUNDATION_SUITE}" \
       --coverage --coverageReporters=lcov --coverageDirectory="coverage/unit-partition-${partition}" \
       --collectCoverageFrom='src/**/*.{ts,tsx}' \
       --collectCoverageFrom='!src/**/__tests__/**' \

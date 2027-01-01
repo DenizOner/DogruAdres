@@ -1,6 +1,11 @@
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest config is synchronous CommonJS.
-const { loadEnv } = require("@medusajs/framework/utils");
-loadEnv("test", process.cwd());
+// Unit tests do not need dotenv/ORM bootstrap. Keep the same diagnostics
+// transformer, reporter and assertion adapter; only omit integration setup.
+const isUnitTestRun = process.env.TEST_TYPE === "unit";
+if (!isUnitTestRun) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Jest config is synchronous CommonJS.
+  const { loadEnv } = require("@medusajs/framework/utils");
+  loadEnv("test", process.cwd());
+}
 
 module.exports = {
   transform: {
@@ -24,7 +29,7 @@ module.exports = {
   ],
   moduleFileExtensions: ["js", "ts", "json"],
   modulePathIgnorePatterns: ["dist/", "<rootDir>/.medusa/"],
-  setupFiles: ["./integration-tests/setup.js"],
+  setupFiles: isUnitTestRun ? [] : ["./integration-tests/setup.js"],
 };
 
 if (process.env.TEST_TYPE === "integration:http") {

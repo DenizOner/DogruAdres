@@ -133,8 +133,8 @@ describe("workflow shell dispatcher evidence", () => {
           "apps/admin/src/routes/example/__tests__/example.unit.spec.tsx",
           "apps/storefront/src/components/example/example.unit.test.mjs",
         ],
-        apiSuiteValues: ["api-unit-1", "api-unit-2"],
-        expectedPartitionSelector: '--shard="${partition}/2"',
+        apiSuiteValues: ["api-unit-1", "api-unit-2", "api-unit-3", "api-unit-4"],
+        expectedPartitionSelector: '--shard="${partition}/4"',
       },
       intermediateGateResults: [],
       expected: {
@@ -166,6 +166,13 @@ describe("workflow shell dispatcher evidence", () => {
       const workflow = [
         "jobs:",
         "  static-test-suites:",
+        "    strategy:",
+        "      matrix:",
+        "        include:",
+        "          - suite: api-unit-1",
+        "          - suite: api-unit-2",
+        "          - suite: api-unit-3",
+        "          - suite: api-unit-4",
         "    steps:",
         "      - name: Run API unit-test partition",
         "        run: bash quality/ci/run-foundation-static-suites.sh",
@@ -173,7 +180,7 @@ describe("workflow shell dispatcher evidence", () => {
         "    steps:",
         "      - name: Collect exact API unit-test partition reports",
         "        run: |",
-        "          for partition in 1 2; do",
+        "          for partition in 1 2 3 4; do",
         '            add_report "packages/api/coverage/unit-partition-${partition}/lcov.info" required',
         "          done",
       ].join("\n")
@@ -188,11 +195,11 @@ describe("workflow shell dispatcher evidence", () => {
         '    cd "$ROOT/apps/storefront"',
         "    run_suite storefront node runner.mjs -- node --test src/components/example/example.unit.test.mjs",
         "    ;;",
-        "  api-unit-1|api-unit-2)",
+        "  api-unit-1|api-unit-2|api-unit-3|api-unit-4)",
         '    cd "$ROOT/packages/api"',
         "    export TEST_TYPE=unit",
         '    partition="${FOUNDATION_SUITE##*-}"',
-        '    run_suite api-domain-unit-tests-partition node runner.mjs -- bun run jest --runInBand --shard="${partition}/2" --coverage --coverageDirectory="coverage/unit-partition-${partition}" --collectCoverageFrom=\'src/**/*.{ts,tsx}\' --collectCoverageFrom=\'!src/**/__tests__/**\' --collectCoverageFrom=\'medusa-config.ts\'',
+        '    run_suite api-domain-unit-tests-partition node runner.mjs -- bun run jest --runInBand --shard="${partition}/4" --coverage --coverageDirectory="coverage/unit-partition-${partition}" --collectCoverageFrom=\'src/**/*.{ts,tsx}\' --collectCoverageFrom=\'!src/**/__tests__/**\' --collectCoverageFrom=\'medusa-config.ts\'',
         "    ;;",
         "esac",
       ].join("\n")
@@ -203,12 +210,20 @@ describe("workflow shell dispatcher evidence", () => {
       assert.ok(executed.has(adminSuite), "admin suite must resolve under apps/admin")
       assert.ok(executed.has(storefrontSuite), "storefront suite must resolve under apps/storefront")
       assert.equal(hasFullApiUnitCoverageStep(root), true,
-        "the shell dispatcher must retain the complete two-partition API Jest denominator")
+        "the shell dispatcher, four matrix selectors and four LCOV reports retain the complete API Jest denominator")
+
+      const missingShardFour = workflow.replace('          - suite: api-unit-4', "")
+      assert.notEqual(missingShardFour, workflow,
+        "the negative fixture must actually remove API partition 4")
+      writeFileSync(join(root, ".github/workflows/identity-organization-foundation.yml"), missingShardFour)
+      assert.equal(hasFullApiUnitCoverageStep(root), false,
+        "a missing API matrix partition must fail closed")
+      writeFileSync(join(root, ".github/workflows/identity-organization-foundation.yml"), workflow)
       assert.deepEqual(findOrphans(root).orphans, [])
 
       writeFileSync(
         join(root, "quality/ci/run-foundation-static-suites.sh"),
-        script.replace('--shard="${partition}/2"', "--shard=1/2"),
+        script.replace('--shard="${partition}/4"', "--shard=1/4"),
       )
       assert.equal(hasFullApiUnitCoverageStep(root), false,
         "an invalid dynamic selector must not earn full API coverage credit")

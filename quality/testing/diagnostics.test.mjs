@@ -11,6 +11,53 @@ import diagnostics from './diagnostics.cjs';
 import { collectDiagnosticEvidence } from './diagnostic-collector.mjs';
 import scenarioTransformer from './scenario-context-transform.cjs';
 import nodeImportRewriter from './node-import-rewriter.cjs';
+import currentCaseResolverModule from './jest-current-case.cjs';
+import transformSourceCacheModule from './jest-transform-source-cache.cjs';
+
+
+test('Jest current-case resolver caches one testcase and resets between same-title cases',t=>{
+ reportTestContext(t,{initialState:{fixture:'synthetic Jest state'},inputData:{scenario:'cache current test name/file/line between assertions'},intermediateGateResults:[],expected:{oneRetry:true,lifecycleReset:true},actual:{status:'RUNNING'}});
+ let calls=0; const state={currentTestName:'suite › duplicate title',testPath:'/repo/example.test.mjs'};
+ const lines=[null,17,29,41];
+ const resolver=currentCaseResolverModule.createCurrentCaseResolver({
+  getState:()=>state,resolveLine:()=>lines[calls++],
+  sourceScenarioContext:(file,name,line)=>({file,name,line}),
+  stableTestId:(file,name)=>String(file)+'::'+String(name)
+ });
+ assert.equal(resolver.resolve().line,null);
+ const retry=resolver.resolve(); assert.equal(retry.line,17);
+ assert.strictEqual(resolver.resolve(),retry); assert.equal(calls,2);
+ resolver.reset(); assert.equal(resolver.resolve().line,29);
+ state.currentTestName='suite › parameterized beta';
+ assert.equal(resolver.resolve().line,41); assert.equal(calls,4);
+});
+
+test('Jest transformed-source cache reuses source and evicts within configured bounds',t=>{
+ reportTestContext(t,{initialState:{fixture:'bounded transform cache'},inputData:{scenario:'same-source reuse, source-change invalidation, bounded LRU'},intermediateGateResults:[],expected:{reuse:true,invalidation:true,bounded:true},actual:{status:'RUNNING'}});
+ let count=0; const transform=transformSourceCacheModule.createTransformSourceCache((source,file)=>{count++;return file+':'+source.toUpperCase();},{maxEntries:1,maxBytes:1024});
+ const a=transform('export const value = 1','/repo/a.test.ts');
+ assert.equal(transform('export const value = 1','/repo/a.test.ts'),a); assert.equal(count,1);
+ transform('export const value = 2','/repo/a.test.ts'); assert.equal(count,2);
+ transform('export const other = 3','/repo/b.test.ts'); assert.equal(transform.stats().entries,1);
+ assert.ok(transform.stats().retainedBytes<=transform.stats().maxBytes);
+ transform('export const value = 1','/repo/a.test.ts'); assert.equal(count,4);
+});
+
+test('Jest source-context cache separates duplicate test titles by registration line',t=>{
+ reportTestContext(t,{initialState:{fixture:'temporary duplicate test registrations'},inputData:{scenario:'cache key includes file revision, testcase title and source line'},intermediateGateResults:[],expected:{memoized:true,duplicateTitlesDistinct:true},actual:{status:'RUNNING'}});
+ const root=mkdtempSync(join(process.cwd(),'.temporary-jest-source-context-'));
+ try{
+  const file=join(root,'duplicate.test.mjs');
+  writeFileSync(file,["import test from 'node:test';","test('duplicate title', () => {});","test('duplicate title', () => {});","test.each([['alpha'], ['beta']])('parameterized %s', () => {});"].join('\n')+'\n');
+  const first=diagnostics.sourceScenarioContext(file,'duplicate title',2);
+  const again=diagnostics.sourceScenarioContext(file,'duplicate title',2);
+  const second=diagnostics.sourceScenarioContext(file,'duplicate title',3);
+  assert.deepEqual(again,first); assert.notStrictEqual(again,first);
+  assert.notStrictEqual(first,second);
+  assert.equal(first.registrationLine,2); assert.equal(second.registrationLine,3);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('diagnostic aggregation recovers multiple consecutive incomplete JSONL rows', async t => {
   reportTestContext(t, {
     initialState: { fixture:'shared append-only diagnostic sink with delayed writers' },

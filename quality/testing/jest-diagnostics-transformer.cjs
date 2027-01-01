@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { createRequire } = require('node:module');
 const { instrumentTestSource } = require('./scenario-context-transform.cjs');
+const { createTransformSourceCache } = require('./jest-transform-source-cache.cjs');
 
 function workspaceRequire() {
   const candidates = [
@@ -26,7 +27,7 @@ function workspaceRequire() {
 function hashCacheKey(value) {
   return crypto.createHash('sha256')
     .update(String(value))
-    .update('\\0scenario-context-capture-v1')
+    .update('\\0scenario-context-capture-v2')
     .digest('hex');
 }
 
@@ -38,9 +39,12 @@ function createTransformer(options = {}) {
   }
   const delegate = swcModule.createTransformer(options);
 
-  function transformedSource(source, filename) {
-    return instrumentTestSource(source, filename).code;
-  }
+  // Jest requests a cache key and then processes the same source. Reuse the
+  // instrumented output across both phases and cap retained worker memory.
+  const transformedSource = createTransformSourceCache(
+    (source, filename) => instrumentTestSource(source, filename).code,
+    { maxEntries: 96, maxBytes: 24 * 1024 * 1024 }
+  );
 
   return {
     canInstrument: delegate.canInstrument,
