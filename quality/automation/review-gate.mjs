@@ -107,55 +107,109 @@ export function parseCodecovPatchReport(comment) {
     return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
   return { patchPercent, missingLines, meetsTarget: patchPercent >= 100 && missingLines === 0, parseable:true }
 }
-const codecovStatusComment = c => c?.user?.type === 'Bot' &&
-  c?.user?.login === 'codecov[bot]' && !parseCodecovPatchReport(c)
+const codecovProviderComment = c => c?.user?.type === 'Bot' &&
+  c?.user?.login === 'codecov[bot]'
 function latestCodecovEvent(comments = []) {
   return comments.filter(comment =>
     comment?.user?.type === 'Bot' && comment?.user?.login === 'codecov[bot]' &&
     time(timestamp(comment)))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
 }
+// Parse only the exact Codecov App's patch check for the exact current HEAD.
+// The check may be green because Codecov is configured as informational; its
+// percentage is diagnostic data, never a replacement for Foundation's native
+// executable-line coverage contract.
+export function parseCodecovPatchCheckRun(check, expectedHead) {
+  if (!check || check.appSlug !== 'codecov' || check.name !== 'codecov/patch' ||
+      check.headSha !== expectedHead || !sha(expectedHead) ||
+      !Number.isSafeInteger(check.id) || check.id < 1 ||
+      !['queued', 'in_progress', 'completed'].includes(check.status)) return null
+  const output = [check.outputTitle, check.outputSummary].filter(nonempty).join('\n')
+  const match = output.match(/([0-9]+(?:\.[0-9]+)?)%\s+of diff hit\s+\(target\s+([0-9]+(?:\.[0-9]+)?)%\)/i)
+  if (!match) return {
+    patchPercent:null, targetPercent:null, missingLines:null,
+    meetsTarget:null, parseable:false
+  }
+  const patchPercent = Number(match[1])
+  const targetPercent = Number(match[2])
+  if (!Number.isFinite(patchPercent) || patchPercent < 0 || patchPercent > 100 ||
+      !Number.isFinite(targetPercent) || targetPercent < 0 || targetPercent > 100)
+    return {
+      patchPercent:null, targetPercent:null, missingLines:null,
+      meetsTarget:null, parseable:false
+    }
+  return {
+    patchPercent, targetPercent, missingLines:null,
+    meetsTarget:patchPercent >= targetPercent, parseable:true
+  }
+}
+
 export function codecovPatchCoverage(s) {
   const codecovComments = (s.comments ?? []).filter(comment =>
-    comment?.user?.type === 'Bot' && comment?.user?.login === 'codecov[bot]' &&
-    time(timestamp(comment)))
+    codecovProviderComment(comment) && time(timestamp(comment)))
   const reportCount = codecovComments.filter(comment => parseCodecovPatchReport(comment)).length
+
+  // Prefer the Check Run because it carries an immutable analyzed HEAD SHA.
+  // The PR conversation comment is mutable and has no reliable SHA field.
+  const exactHeadChecks = (s.ci?.checks ?? []).filter(check =>
+    check.appSlug === 'codecov' && check.name === 'codecov/patch' &&
+    check.headSha === s.head)
+    .sort((a, b) => Date.parse(b.started ?? 0) - Date.parse(a.started ?? 0) || b.id - a.id)
+  const latestCheck = exactHeadChecks[0] ?? null
+  if (latestCheck) {
+    const parsed = parseCodecovPatchCheckRun(latestCheck, s.head)
+    if (parsed?.parseable || latestCheck.status !== 'completed' || reportCount === 0) {
+      return {
+        present:true, required:false, advisory:true,
+        passed:parsed?.parseable ? parsed.meetsTarget : null,
+        source:'check-run', checkRunId:latestCheck.id,
+        checkStatus:latestCheck.status, conclusion:latestCheck.conclusion ?? null,
+        startedAt:latestCheck.started ?? null, completedAt:latestCheck.completed ?? null,
+        reportCount, ...parsed
+      }
+    }
+  }
+
+  // Fallback for snapshots where Codecov Check Run output was not captured:
+  // bind the mutable PR comment to the live HEAD commit timestamp.
   const headCommitTime = time(s.headCommittedAt) ? Date.parse(s.headCommittedAt) : null
-  // Codecov's PR conversation comment does not carry a reliable SHA field.
-  // Bind its server update time to the live HEAD commit timestamp. Reports
-  // older than the current commit are historical and must not block a newer
-  // revision when Codecov did not publish a replacement.
   const currentEvents = headCommitTime === null ? codecovComments :
     codecovComments.filter(comment => Date.parse(timestamp(comment)) >= headCommitTime)
-  // Select the latest measured patch report independently of provider status
-  // notifications. A quota/service message is advisory and cannot erase an
-  // actual measured deficit for the same HEAD.
   const latestReportComment = currentEvents
     .filter(comment => parseCodecovPatchReport(comment))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
   if (latestReportComment) {
     const latestReport = parseCodecovPatchReport(latestReportComment)
     return {
-      present:true, required:true, passed:latestReport.meetsTarget,
-      reportCount, commentId:latestReportComment.id,
-      updatedAt:timestamp(latestReportComment), patchPercent:latestReport.patchPercent,
-      missingLines:latestReport.missingLines, parseable:latestReport.parseable === true
+      present:true, required:false, advisory:true,
+      passed:latestReport.parseable ? latestReport.meetsTarget : null,
+      source:'comment', reportCount, commentId:latestReportComment.id,
+      updatedAt:timestamp(latestReportComment), targetPercent:100,
+      patchPercent:latestReport.patchPercent, missingLines:latestReport.missingLines,
+      meetsTarget:latestReport.meetsTarget, parseable:latestReport.parseable === true
     }
   }
 
-  // Only status/quota updates (or no update at all) remain non-blocking when
-  // no measured report exists for the live HEAD. Historical measured reports
-  // are retained for diagnostics but never applied to a newer commit.
   const latestStatusComment = latestCodecovEvent(currentEvents)
+  if (latestCheck) {
+    const parsed = parseCodecovPatchCheckRun(latestCheck, s.head)
+    return {
+      present:true, required:false, advisory:true, passed:null,
+      source:'check-run', checkRunId:latestCheck.id, checkStatus:latestCheck.status,
+      conclusion:latestCheck.conclusion ?? null, reportCount, ...parsed
+    }
+  }
   if (!latestStatusComment && reportCount === 0) return {
-    present:false, required:false, passed:true, reportCount:0, report:null
+    present:false, required:false, advisory:true, passed:null,
+    reportCount:0, report:null, source:'none'
   }
   if (!latestStatusComment) return {
-    present:false, required:false, passed:true, reportCount, report:null,
-    staleReportCount:reportCount
+    present:false, required:false, advisory:true, passed:null,
+    reportCount, report:null, staleReportCount:reportCount, source:'stale-comment'
   }
   return {
-    present:false, required:false, passed:true, reportCount, report:null,
+    present:false, required:false, advisory:true, passed:null,
+    reportCount, report:null, source:'provider-status',
     latestStatusCommentId:latestStatusComment.id,
     latestStatusUpdatedAt:timestamp(latestStatusComment)
   }
@@ -179,7 +233,7 @@ export const qualityControlComment = c => {
   return lines[0] === QUALITY_STATUS_MARKER || requestMarkers.length === 1
 }
 const presentationOnlyStatusComment = c =>
-  codecovStatusComment(c) || codexUsageLimitComment(c) ||
+  codecovProviderComment(c) || codexUsageLimitComment(c) ||
   codexReviewStatusComment(c) || qualityControlComment(c)
 
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
@@ -429,21 +483,15 @@ export function feedbackSourceInventory(s) {
       // even when malformed. Its parser result remains INVALID; it must not
       // mutate the source-feedback digest and invalidate its own request.
       const taskBoundReceipt = taskBoundAuditReply(c, s)
-      // Only receipts tied to a genuine published task are excluded from the
-      // source digest. Historical legacy receipts that predate this protocol
-      // remain source feedback and get an ordinary versioned disposition.
-      const codecovReport = parseCodecovPatchReport(c)
-      const currentCoverage = codecovPatchCoverage(s)
-      const currentCodecovReport = codecovReport && currentCoverage.present &&
-        currentCoverage.commentId === c.id
+      // Provider delivery and percentage comments are operational metadata,
+      // not source feedback. The exact-HEAD Foundation AST/LCOV check owns the
+      // blocking changed-executable-line coverage contract.
       if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
-          taskBoundReceipt || commandOnly || (codecovReport && !currentCodecovReport)) continue
+          taskBoundReceipt || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
-      add(kind, c.id, c, codecovReport
-        ? (codecovReport.meetsTarget ? 'CODECOV_PATCH_COVERAGE_MET' : 'CODECOV_PATCH_COVERAGE_INCOMPLETE')
-        : (c.state ?? 'COMMENT'))
+      add(kind, c.id, c, c.state ?? 'COMMENT')
     }
   }
   for (const [index, t] of s.threads.entries()) {
@@ -2765,8 +2813,8 @@ export function feedbackInventory(s, options = {}) {
       ...(automaticDisposition ? { automaticDisposition } : {}) })
   }
   function isAdverse(c) {
-    const codecovReport = parseCodecovPatchReport(c)
-    if (codecovReport) return !codecovReport.meetsTarget
+    // Codecov provider comments are removed by presentationOnlyStatusComment
+    // before inventory construction; source coverage is enforced natively.
     // Codex is an optional advisory source, never a required quality actor.
     if (bot(c) && marked(c, CODEX)) return false
     if (c.state === 'CHANGES_REQUESTED') return true
@@ -3350,6 +3398,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
       const checks = pages(root + '/commits/' + p.headRefOid + '/check-runs?per_page=100&filter=all', 'check_runs')
         .map(x => ({id:x.id, app:x.app?.id, appSlug:x.app?.slug ?? null, name:x.name, status:x.status, conclusion:x.conclusion,
           started:x.started_at, completed:x.completed_at, headSha:x.head_sha ?? null,
+          outputTitle:x.output?.title ?? null, outputSummary:x.output?.summary ?? null,
           externalId:x.external_id ?? null, checkSuiteId:x.check_suite?.id ?? null,
           detailsUrl:x.details_url ?? null})).sort(byId)
       const runs = pages(root + '/actions/runs?head_sha=' + p.headRefOid + '&event=pull_request&per_page=100', 'workflow_runs')

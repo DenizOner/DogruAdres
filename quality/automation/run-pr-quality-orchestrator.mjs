@@ -96,9 +96,10 @@ function derive(snapshot) {
   const settled = ciSettled(snapshot.ci)
   const readyForTransition = ciSettled(snapshot.ci, { requireB22Producers:false })
   const codecov = codecovPatchCoverage(snapshot)
+  // Codecov is explicitly an informational provider. Native Foundation
+  // exact-HEAD coverage-completeness is the blocking LCOV/AST contract.
+  // Retain the provider measurement in status diagnostics only.
   const prerequisiteFailures = [...preflight.failures]
-  if (codecov.present && !codecov.passed)
-    prerequisiteFailures.push('CODECOV_PATCH_COVERAGE_INCOMPLETE')
   let finalFailures = []
   if (reviewDiagnostics.valid && gapDiagnostics.valid && checkpoint) {
     const assessment = qualityAssessmentFromAuditReports(snapshot)
@@ -293,16 +294,31 @@ function statusDetail(snapshot, plan, derived) {
   // but retain the compressed receipt ledger in the same single status comment.
   const ledgerMarker = !taskDetail ? buildQualityLedgerMarker(previousRequest) : ''
   const codecov = derived.input.codecov
+  const codecovResult = !codecov?.present
+    ? null
+    : codecov.checkStatus && codecov.checkStatus !== 'completed'
+      ? 'PENDING / ADVISORY'
+      : !codecov.parseable
+        ? 'UNPARSEABLE / ADVISORY'
+        : codecov.meetsTarget
+          ? 'TARGET MET / ADVISORY'
+          : 'BELOW TARGET / ADVISORY'
+  const codecovMeasurement = codecov?.parseable
+    ? codecov.patchPercent + '% of diff hit (provider target ' + codecov.targetPercent + '%)'
+    : 'provider metrics unavailable'
+  const codecovReference = codecov?.source === 'check-run'
+    ? 'Check Run #' + codecov.checkRunId
+    : codecov?.source === 'comment' ? 'comment #' + codecov.commentId : null
   const codecovLine = codecov?.present
-    ? '- Actual Codecov patch report: **' + (codecov.passed ? 'PASS' : 'BLOCKED') +
-      '** — ' + codecov.patchPercent + '%; ' + codecov.missingLines +
-      ' missing changed lines (report #' + codecov.commentId + ').'
+    ? '- Codecov patch measurement: **' + codecovResult + '** — ' +
+      codecovMeasurement + (codecovReference ? ' (' + codecovReference + ')' : '') +
+      '. Informational only; the exact-HEAD Foundation AST/LCOV coverage check is the blocking source-coverage control.'
     : codecov?.staleReportCount
-      ? '- Codecov patch report: **STALE / ADVISORY** — ' + codecov.staleReportCount +
-        ' historical measured report(s) predate the current HEAD; no current-HEAD measurement is available, so this does not block.'
+      ? '- Codecov patch measurement: **STALE / ADVISORY** — ' + codecov.staleReportCount +
+        ' historical report(s) predate the current HEAD. This does not block; native exact-HEAD coverage remains authoritative.'
       : codecov?.latestStatusCommentId
-        ? '- Codecov patch report: **NOT PRESENT / ADVISORY** — latest provider update is a status/quota/credits notice, not a measured PR report; this does not block.'
-        : '- Codecov patch report: **NOT PRESENT / ADVISORY** — no measured PR report; provider status, quota or credits messages do not block.'
+        ? '- Codecov patch measurement: **NOT PRESENT / ADVISORY** — latest provider update contains no measured patch result. Native exact-HEAD coverage remains authoritative.'
+        : '- Codecov patch measurement: **NOT PRESENT / ADVISORY** — no current Codecov metric is available. Native exact-HEAD coverage remains authoritative.'
   return [
     '## PR Quality Process',
     '',

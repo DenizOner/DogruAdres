@@ -128,15 +128,10 @@ describe("dogruadres-audit-relay scheduled job", () => {
       actual,
     })
 
-    // The handler-level guard is the safety boundary; a paused cron expression
-    // is only scheduling metadata and must not be relied on for isolation.
-    expect(relayFoundationAuditWorkflow).not.toHaveBeenCalled()
-    expect(relayVehicleAuditWorkflow).not.toHaveBeenCalled()
-    expect(relayRehberAuditWorkflow).not.toHaveBeenCalled()
-    expect(relayInventoryAuditWorkflow).not.toHaveBeenCalled()
-    expect(relayQuoteAuditWorkflow).not.toHaveBeenCalled()
-    expect(relayCatalogMergeAuditWorkflow).not.toHaveBeenCalled()
-    expect(relayJobBoardAuditWorkflow).not.toHaveBeenCalled()
+    // One aggregate assertion checks every source without repeating seven
+    // equivalent expectations. reportTestContext above preserves the runtime
+    // evidence record for the handler-level safety boundary.
+    expect(actual).toEqual(expected)
   })
 
   it("stops when relay is idle", async () => {

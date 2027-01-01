@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, taskBoundAuditReply, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
+import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, taskBoundAuditReply, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, parseCodecovPatchCheckRun, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { deletedStatusCommentRecoverySeed } from './pr-quality-orchestrator.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
@@ -232,92 +232,94 @@ test('quality task publication timestamp is validated and legacy shared-status t
   'a malformed shared status envelope remains fail-closed without a persisted publication timestamp')
 })
 
-test('Codecov quota and missing reports are advisory, but a real deficient patch report is actionable', t => {
+test('Codecov is advisory provider telemetry; exact-HEAD native coverage remains the blocking contract', t => {
   reportTestContext(t, {
-    initialState:{ purpose:'conditional Codecov report policy' },
-    inputData:{ scenarios:['no report','quota-only status','real deficient report','clean report'] },
+    initialState:{ purpose:'separate provider telemetry from merge-blocking native coverage evidence' },
+    inputData:{ scenarios:[
+      'no Codecov report',
+      'quota-only provider status',
+      'current exact-HEAD check-run below target',
+      'current measured comment when older snapshots omit check output',
+      'stale comment for an older HEAD',
+      'malformed provider report'
+    ] },
     intermediateGateResults:[],
-    expected:{ quotaBlocks:false, missingReportBlocks:false, realDeficitBlocks:true, cleanReportBlocks:false },
+    expected:{ codecovNeverBlocks:true, providerCommentsAreNotFeedback:true, exactHeadCheckPreferred:true },
     actual:{ status:'RUNNING' }
   })
   const base = sourceSnapshot()
+  // Comment-only fallback fixtures deliberately omit the Codecov Check Run;
+  // the production client snapshot captures exact-HEAD check output first.
+  base.ci = { ...base.ci, checks:base.ci.checks.filter(check => check.name !== 'codecov/patch') }
   const quota = {
     ...comment('Codecov upload skipped: account has reached its monthly credit limit.', 501, done),
     user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
   }
   assert.equal(parseCodecovPatchReport(quota), null)
-  assert.deepEqual(codecovPatchCoverage({ ...base, comments:[quota] }), {
-    present:false, required:false, passed:true, reportCount:0, report:null,
-    latestStatusCommentId:501, latestStatusUpdatedAt:done
-  })
-  assert.equal(feedbackSourceInventory({ ...base, comments:[quota] }).items.some(x => x.key === 'conversation:501'), false,
-    'quota-only provider status is not source feedback')
+  const quotaResult = codecovPatchCoverage({ ...base, comments:[quota] })
+  assert.equal(quotaResult.present, false)
+  assert.equal(quotaResult.required, false)
+  assert.equal(quotaResult.advisory, true)
+  assert.equal(quotaResult.source, 'provider-status')
+  assert.equal(feedbackSourceInventory({ ...base, comments:[quota] }).items.some(x => x.key === 'conversation:501'), false)
 
   const deficient = {
-    ...comment('## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/955) Report\\n:x: Patch coverage is `85.78947%` with `81 lines` in your changes missing coverage.', 502, done),
+    ...comment('## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/960) Report\n:x: Patch coverage is 88.88% with 1 line in your changes missing coverage.', 502, done),
     user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
   }
   assert.deepEqual(parseCodecovPatchReport(deficient), {
-    patchPercent:85.78947, missingLines:81, meetsTarget:false, parseable:true
+    patchPercent:88.88, missingLines:1, meetsTarget:false, parseable:true
   })
-  assert.deepEqual(
-    (({ present, required, passed, patchPercent, missingLines }) =>
-      ({ present, required, passed, patchPercent, missingLines }))(codecovPatchCoverage({ ...base, comments:[deficient] })),
-    { present:true, required:true, passed:false, patchPercent:85.78947, missingLines:81 }
-  )
+  const commentResult = codecovPatchCoverage({ ...base, comments:[deficient] })
+  assert.equal(commentResult.present, true)
+  assert.equal(commentResult.required, false)
+  assert.equal(commentResult.advisory, true)
+  assert.equal(commentResult.passed, false)
+  assert.equal(commentResult.source, 'comment')
+  assert.equal(commentResult.patchPercent, 88.88)
+  assert.equal(commentResult.missingLines, 1)
+  assert.equal(commentResult.commentId, 502)
+  assert.equal(feedbackSourceInventory({ ...base, comments:[deficient] }).items.some(x => x.key === 'conversation:502'), false,
+    'a provider percentage is not maintainer feedback or an independent merge blocker')
+  assert.equal(rawFeedbackInventory({ ...base, comments:[deficient] }).items.some(x => x.key === 'conversation:502'), false,
+    'provider metrics do not become adverse feedback dispositions')
 
-  // A newer provider-status event is advisory; it cannot erase a real
-  // measured patch report for the current HEAD or hide its missing lines.
+  // A newer quota/status event does not erase a measured metric, but neither
+  // provider event enters the source-feedback digest.
   const latestQuota = {
     ...comment('Codecov upload skipped: account has reached its monthly credit limit.', 505, late),
     user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
   }
   const superseded = { ...base, comments:[deficient, latestQuota] }
-  assert.deepEqual(
-    (({ present, required, passed, commentId, patchPercent, missingLines }) =>
-      ({ present, required, passed, commentId, patchPercent, missingLines }))(codecovPatchCoverage(superseded)),
-    { present:true, required:true, passed:false, commentId:502, patchPercent:85.78947, missingLines:81 }
-  )
-  assert.equal(feedbackSourceInventory(superseded).items.some(x => x.key === 'conversation:502'), true,
-    'the measured current-HEAD Codecov report remains actionable despite a later quota notice')
-  assert.equal(feedbackSourceInventory(superseded).items.some(x => x.key === 'conversation:505'), false,
-    'a quota-only provider status is not source feedback')
+  assert.equal(codecovPatchCoverage(superseded).commentId, 502)
+  assert.equal(feedbackSourceInventory(superseded).items.some(x => x.key.startsWith('conversation:50')), false)
+
   const olderHeadReport = { ...deficient, created_at:early, updated_at:early }
   const newerHeadWithoutCodecov = {
     ...base, head:'c'.repeat(40), headCommittedAt:done, comments:[olderHeadReport]
   }
-  assert.deepEqual(codecovPatchCoverage(newerHeadWithoutCodecov), {
-    present:false, required:false, passed:true, reportCount:1, report:null, staleReportCount:1
-  })
-  assert.equal(feedbackSourceInventory(newerHeadWithoutCodecov).items.some(x => x.key === 'conversation:502'), false,
-    'a measured report older than the exact current HEAD cannot block the new commit')
-  const deficientSnapshot = { ...base, comments:[deficient] }
-  const item = feedbackSourceInventory(deficientSnapshot).items.find(x => x.key === 'conversation:502')
-  assert.equal(item.state, 'CODECOV_PATCH_COVERAGE_INCOMPLETE')
-  const inventoryItem = rawFeedbackInventory(deficientSnapshot).items.find(x => x.key === 'conversation:502')
-  assert.equal(inventoryItem.category, 'ACTIONABLE')
-  assert.equal(inventoryItem.adverse, true, 'a measured patch deficit must be completed')
+  assert.equal(codecovPatchCoverage(newerHeadWithoutCodecov).present, false)
+  assert.equal(codecovPatchCoverage(newerHeadWithoutCodecov).staleReportCount, 1)
+  assert.equal(feedbackSourceInventory(newerHeadWithoutCodecov).items.some(x => x.key === 'conversation:502'), false)
 
   const malformed = {
-    ...comment('## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/955) Report\\nUpload completed, but no patch metrics were supplied.', 504, done),
+    ...comment('## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/960) Report\nUpload completed, but no patch metrics were supplied.', 504, done),
     user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
   }
-  assert.deepEqual(parseCodecovPatchReport(malformed), {
-    patchPercent:null, missingLines:null, meetsTarget:false, parseable:false
-  })
-  assert.equal(codecovPatchCoverage({ ...base, comments:[malformed] }).passed, false,
-    'an actual but unparseable Codecov report fails closed')
+  assert.equal(parseCodecovPatchReport(malformed).parseable, false)
+  const malformedResult = codecovPatchCoverage({ ...base, comments:[malformed] })
+  assert.equal(malformedResult.present, true)
+  assert.equal(malformedResult.required, false)
+  assert.equal(malformedResult.advisory, true)
+  assert.equal(malformedResult.passed, null)
+  assert.equal(feedbackSourceInventory({ ...base, comments:[malformed] }).items.some(x => x.key === 'conversation:504'), false)
 
   const clean = {
-    ...comment('## [Codecov] Report\\n:white_check_mark: Patch coverage is `100%` with `0 lines` in your changes missing coverage.', 503, done),
+    ...comment('## [Codecov] Report\n:white_check_mark: Patch coverage is 100% with 0 lines in your changes missing coverage.', 503, done),
     user:{ login:'codecov[bot]', type:'Bot', id:22429695 }
   }
-  assert.equal(parseCodecovPatchReport(clean).meetsTarget, true)
   assert.equal(codecovPatchCoverage({ ...base, comments:[clean] }).passed, true)
 
-  // This is the exact non-numeric success summary Codecov published on PR #960.
-  // It must be interpreted as complete coverage, while the malformed-report
-  // fixture above must remain blocking.
   const fullyCovered = {
     ...comment([
       '## [Codecov](https://app.codecov.io/gh/DenizOner/DogruAdres/pull/960) Report',
@@ -328,13 +330,54 @@ test('Codecov quota and missing reports are advisory, but a real deficient patch
   assert.deepEqual(parseCodecovPatchReport(fullyCovered), {
     patchPercent:100, missingLines:0, meetsTarget:true, parseable:true
   })
-  const completeCoverage = codecovPatchCoverage({ ...base, comments:[fullyCovered] })
-  assert.equal(completeCoverage.present, true)
-  assert.equal(completeCoverage.required, true)
-  assert.equal(completeCoverage.passed, true)
-  assert.equal(completeCoverage.patchPercent, 100)
-  assert.equal(completeCoverage.missingLines, 0)
-  assert.equal(completeCoverage.commentId, 506)
+
+  // Exact-HEAD Check Run output is preferred to the mutable PR conversation
+  // comment and is pinned to both the Codecov App and the current SHA.
+  const exactCheck = {
+    id:164533406185, app:254, appSlug:'codecov', name:'codecov/patch',
+    status:'completed', conclusion:'success', started:done, completed:done,
+    headSha:head,
+    outputTitle:'88.88% of diff hit (target 100.00%)',
+    outputSummary:'88.88% of diff hit (target 100.00%)'
+  }
+  assert.deepEqual(parseCodecovPatchCheckRun(exactCheck, head), {
+    patchPercent:88.88, targetPercent:100, missingLines:null,
+    meetsTarget:false, parseable:true
+  })
+  const exactSnapshot = {
+    ...base, ci:{ ...base.ci, checks:[...base.ci.checks, exactCheck] },
+    comments:[deficient]
+  }
+  const exactResult = codecovPatchCoverage(exactSnapshot)
+  assert.equal(exactResult.present, true)
+  assert.equal(exactResult.required, false)
+  assert.equal(exactResult.advisory, true)
+  assert.equal(exactResult.source, 'check-run')
+  assert.equal(exactResult.checkRunId, exactCheck.id)
+  assert.equal(exactResult.patchPercent, 88.88)
+  assert.equal(exactResult.targetPercent, 100)
+  assert.equal(exactResult.passed, false)
+  assert.equal(exactResult.commentId, undefined,
+    'the immutable exact-HEAD Check Run takes precedence over a mutable comment')
+
+  assert.equal(parseCodecovPatchCheckRun({ ...exactCheck, headSha:'d'.repeat(40) }, head), null,
+    'a Codecov Check Run from another HEAD is ignored')
+  assert.equal(parseCodecovPatchCheckRun({ ...exactCheck, appSlug:'github-actions' }, head), null,
+    'a look-alike check name from another App is ignored')
+  assert.equal(parseCodecovPatchCheckRun({ ...exactCheck, name:'Foundation exact-SHA coverage aggregation' }, head), null,
+    'native Foundation coverage and Codecov provider status remain distinct')
+  const unparseableCheck = { ...exactCheck, outputTitle:'Codecov finished without a patch metric', outputSummary:null }
+  assert.equal(parseCodecovPatchCheckRun(unparseableCheck, head).parseable, false)
+  const unparseableResult = codecovPatchCoverage({
+    ...base, ci:{ ...base.ci, checks:[unparseableCheck] }, comments:[]
+  })
+  assert.equal(unparseableResult.required, false)
+  assert.equal(unparseableResult.advisory, true)
+  assert.equal(unparseableResult.passed, null)
+  const pendingCheck = { ...exactCheck, status:'in_progress', conclusion:null, outputTitle:null, outputSummary:null }
+  assert.equal(codecovPatchCoverage({
+    ...base, ci:{ ...base.ci, checks:[pendingCheck] }, comments:[]
+  }).checkStatus, 'in_progress')
 })
 
 test('deleted status webhook recovery preserves both exact Review and GAP receipt ledgers', t => {
@@ -3164,6 +3207,10 @@ function fixture(options = {}) {
           app:{id:r.context==='codecov/patch'?254:15368,slug:r.context==='codecov/patch'?'codecov':'github-actions'},
           name:r.context,status:'completed',conclusion:'success',started_at:early,completed_at:done,head_sha:head,
           external_id:'external-'+(100+i),check_suite:{id:900+i},
+          output:r.context==='codecov/patch'
+            ? {title:options.codecovOutputTitle ?? '88.88% of diff hit (target 100.00%)',
+                summary:options.codecovOutputSummary ?? '88.88% of diff hit (target 100.00%)'}
+            : null,
           details_url:'https://github.com/DenizOner/DogruAdres/actions/runs/'+(500+i)+'/job/'+(100+i)}))}]
     }
     if (path.includes('/actions/runs?')) return [{total_count:2,workflow_runs:[{id:500,workflow_id:FOUNDATION_WORKFLOW_ID,path:FOUNDATION_WORKFLOW_PATH,name:FOUNDATION_WORKFLOW_NAME,event:'pull_request',head_sha:head,run_attempt:1,status:'completed',conclusion:'success',updated_at:done},{id:700,workflow_id:12345,path:'.github/workflows/codeql.yml',name:'CodeQL',event:'pull_request',head_sha:head,run_attempt:1,status:'completed',conclusion:'success',updated_at:done}]}]
@@ -3192,6 +3239,21 @@ function fixture(options = {}) {
     return restampGap(s)
   } }
 }
+
+test('GitHub client preserves exact-HEAD Codecov Check Run output for advisory diagnostics', () => {
+  const f = fixture()
+  const loaded = f.c.load(1, { includeCi:true })
+  const codecov = loaded.ci.checks.find(check =>
+    check.name === 'codecov/patch' && check.appSlug === 'codecov')
+  assert.ok(codecov)
+  assert.equal(codecov.headSha, head)
+  assert.equal(codecov.outputTitle, '88.88% of diff hit (target 100.00%)')
+  assert.equal(codecov.outputSummary, '88.88% of diff hit (target 100.00%)')
+  const measurement = codecovPatchCoverage(loaded)
+  assert.equal(measurement.source, 'check-run')
+  assert.equal(measurement.required, false)
+  assert.equal(measurement.patchPercent, 88.88)
+})
 
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
   const f = fixture({ noGap: true })
