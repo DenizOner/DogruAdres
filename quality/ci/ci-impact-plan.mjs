@@ -145,11 +145,13 @@ export function classifyPathTags(filename) {
   if (isAllowedDocumentPath(filename)) add("docs");
   else if (filename === "bun.lock" || base === "package.json" ||
            filename === ".npmrc" || filename === ".yarnrc.yml") add("manifest");
-  // These two workflows govern CI/feedback orchestration, not application
-  // runtime. Their own actionlint/zizmor, static, CodeQL and governance tests
-  // are required, but unrelated API/DB/Windows/Chrome acceptance is not.
+  // These PR-quality/governance workflows govern CI feedback and review
+  // orchestration, not application runtime. Their own workflow security,
+  // Foundation contracts, CodeQL and governance tests are required; unrelated
+  // API/DB/Windows/Chrome acceptance is not.
   else if (filename === ".github/workflows/governance-automation.yml" ||
-           filename === ".github/workflows/pr-feedback-preflight.yml") add("governance-tooling");
+           filename === ".github/workflows/pr-feedback-preflight.yml" ||
+           filename === ".github/workflows/pr-quality-orchestrator.yml") add("governance-tooling");
   else if (filename.startsWith(".github/workflows/") || filename.startsWith(".github/actions/") ||
            filename.startsWith(".github/scripts/")) add("workflow");
   else if (filename === "codecov.yml") add("ci-tooling");
