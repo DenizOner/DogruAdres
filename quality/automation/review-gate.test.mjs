@@ -4336,14 +4336,15 @@ test('R11 invalid transition configuration fails closed at module initialization
   const dir = mkdtempSync(join(tmpdir(), 'challenge-gate-'))
   try {
     const source = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
-      // The copied module lives under tmpdir; preserve its real dependencies so
-      // the test reaches the invalid-configuration guard instead of failing on
-      // relative ESM import resolution from the temporary directory.
-      .replace("from '../ci/ci-impact-plan.mjs'", `from '${new URL('../ci/ci-impact-plan.mjs', import.meta.url).href}'`)
-      .replace("from './session-contract.mjs'", `from '${new URL('./session-contract.mjs', import.meta.url).href}'`)
-      .replace("from '../pr-gate-app/constants.mjs'", `from '${new URL('../pr-gate-app/constants.mjs', import.meta.url).href}'`)
+      // Resolve every relative ESM dependency against this test module, not the
+      // temporary directory receiving the intentionally invalid copy.
+      .replace(/(from\s+['"])(\.{1,2}\/[^'"]+)(['"])/g,
+        (_match, prefix, specifier, suffix) =>
+          prefix + new URL(specifier, import.meta.url).href + suffix)
       .replace(/CHALLENGE_REQUIRED_FROM = '[^']*'/, "CHALLENGE_REQUIRED_FROM = 'not-canonical'")
     assert.ok(source.includes("'not-canonical'"))
+    assert.doesNotMatch(source, /from\s+['"]\.{1,2}\//,
+      'the isolated copy must not retain unresolved relative ESM imports')
     writeFileSync(join(dir, 'gate.mjs'), source)
     writeFileSync(join(dir, 'run.mjs'), "import './gate.mjs'\nconsole.log('IMPORTED_OK')\n")
     let status = 0, stdout = ''
