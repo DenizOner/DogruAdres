@@ -216,10 +216,10 @@ export default async function({container}:any){
         throw Error('B22 crash child did not persist the expected lease; status='+String(persisted?.status)+
           '; attempt='+String(persisted?.attempt_count)+'; leasePresent='+String(Boolean(persisted?.lease_token)))
       await pg.end()
-      await new Promise<void>(resolve=>process.stdout.write(
-        'PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL\n',
-        () => resolve(),
-      ))
+      console.log('PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL')
+      // Flush prior stdout writes before SIGKILL so the proof line survives
+      // the deliberate process termination used by this recovery fixture.
+      await new Promise<void>(resolve=>process.stdout.write('',()=>resolve()))
       process.kill(process.pid,'SIGKILL')
       throw Error('Dedicated worker crash did not terminate')
     }
