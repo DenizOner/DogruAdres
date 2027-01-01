@@ -217,7 +217,7 @@ export default async function({container}:any){
           '; attempt='+String(persisted?.attempt_count)+'; leasePresent='+String(Boolean(persisted?.lease_token)))
       await pg.end()
       await new Promise<void>(resolve=>process.stdout.write(
-        'PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL\\n',
+        'PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL\n',
         () => resolve(),
       ))
       process.kill(process.pid,'SIGKILL')
