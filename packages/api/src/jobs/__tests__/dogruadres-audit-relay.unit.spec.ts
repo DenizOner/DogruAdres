@@ -1,4 +1,4 @@
-import dogruadresAuditRelayJob, { config, resolveAuditRelaySchedule, runAuditRelayJob, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch, runJobBoardAuditRelayBatch } from "../dogruadres-audit-relay"
+import dogruadresAuditRelayJob, { config, resolveAuditRelaySchedule, runDogruadresAuditRelayJob, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch, runJobBoardAuditRelayBatch } from "../dogruadres-audit-relay"
 import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow, relayJobBoardAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
 
 jest.mock("../../workflows/dogruadres-audit-relay", () => ({
