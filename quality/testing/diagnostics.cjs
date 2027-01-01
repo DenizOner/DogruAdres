@@ -218,6 +218,41 @@ function snapshot(value,depth=0,seen=new WeakSet(),key=''){
  for(const name of keys.slice(0,40)){if(SECRET_KEY.test(name)){out[name]='[REDACTED]';continue;}try{const d=Object.getOwnPropertyDescriptor(value,name);if(d)out[name]='value'in d?snapshot(d.value,depth+1,seen,name):'[Getter omitted]';}catch(e){out[name]='[Snapshot error: '+redactString(e.message||e)+']';}}
  if(keys.length>40)out.__omittedPropertyCount=keys.length-40;seen.delete(value);return out;
 }
+function compactDiagnosticValue(value,depth=0,seen=new WeakSet(),key=''){
+ if(SECRET_KEY.test(key))return'[REDACTED]';
+ if(value===undefined||value===null||typeof value!=='object')return snapshot(value,depth,seen,key);
+ if(value instanceof Error)return{type:'Error',...serializeError(value)};
+ if(value instanceof Date)return Number.isFinite(value.getTime())?value.toISOString():'[Invalid Date]';
+ if(Buffer.isBuffer(value))return{type:'Buffer',length:value.length};
+ if(seen.has(value))return'[Circular]';
+ seen.add(value);
+ if(Array.isArray(value)){
+  const limit=depth<2?4:2;
+  const preview=value.slice(0,limit).map(item=>compactDiagnosticValue(item,depth+1,seen));
+  seen.delete(value);
+  return value.length<=limit
+   ? preview
+   : {type:'Array',length:value.length,preview,omitted:value.length-preview.length};
+ }
+ const keys=Object.keys(value);
+ if(depth>=2||keys.length>12){
+  const type=value.constructor?.name&&value.constructor.name!=='Object'?value.constructor.name:'Object';
+  seen.delete(value);
+  return{type,propertyCount:keys.length,keys:keys.slice(0,12)};
+ }
+ const out={};
+ for(const name of keys){
+  if(SECRET_KEY.test(name)){out[name]='[REDACTED]';continue;}
+  try{
+   const descriptor=Object.getOwnPropertyDescriptor(value,name);
+   if(descriptor)out[name]='value'in descriptor
+    ? compactDiagnosticValue(descriptor.value,depth+1,seen,name)
+    : '[Getter omitted]';
+  }catch(error){out[name]='[Snapshot error: '+redactString(error?.message||error)+']';}
+ }
+ seen.delete(value);
+ return out;
+}
 function runtimeSnapshot(){
  const environment={};for(const key of ['CI','GITHUB_ACTIONS','GITHUB_JOB','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_SHA','GITHUB_REF','NODE_ENV','TEST_TYPE','RUNNER_OS'])if(process.env[key]!==undefined)environment[key]=redactString(process.env[key]);
  return{runtime:process.version,versions:{node:process.versions?.node,bun:process.versions?.bun||null},platform:process.platform,arch:process.arch,os:os.release(),cwd:process.cwd(),pid:process.pid,environment};
@@ -1125,7 +1160,13 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
  if(!cached.masked)cached.masked=contextMaskSource(original);
  if(!cached.callBlocks)cached.callBlocks=contextCallBlocks(original,cached.masked,['describe','suite','test','it','beforeEach','beforeAll','afterEach','afterAll']);
  const masked=cached.masked,allBlocks=cached.callBlocks;
- const testBlocks=allBlocks.filter(block=>block.kind==='test');
+ if(!cached.testBlocks)cached.testBlocks=allBlocks.filter(block=>block.kind==='test');
+ const testBlocks=cached.testBlocks;
+ if(!cached.lineOffsets){
+  const offsets=new Array(lines.length);let offset=0;
+  for(let index=0;index<lines.length;index++){offsets[index]=offset;offset+=lines[index].length+1;}
+  cached.lineOffsets=offsets;
+ }
  const requestedName=String(testName||'').split(/\s+›\s+/).pop().replace(/\s+\[case\s+\d+\]$/i,'').trim();
  const titleMatches=(title,name)=>{
   if(!title||!name)return false;
@@ -1134,12 +1175,9 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   const escaped=template.split('__DA_PARAM__').map(part=>part.replace(/[.*+?^{}|[\]\\]/g,'\\$&')).join('.*');
   try{return new RegExp('^'+escaped+'(?:\\s+\\[case\\s+\\d+\\])?$').test(name);}catch{return false;}
  };
- const sourceOffsetForLine=line=>{
-  if(!Number.isInteger(line)||line<1||line>lines.length)return -1;
-  let offset=0;
-  for(let index=0;index<line-1;index++)offset+=lines[index].length+1;
-  return offset;
- };
+ const sourceOffsetForLine=line=>
+  Number.isInteger(line)&&line>=1&&line<=cached.lineOffsets.length
+   ? cached.lineOffsets[line-1] : -1;
  const reportedOffset=sourceOffsetForLine(sourceLine);
  let testBlock=testBlocks.find(block=>block.line===sourceLine);
  let matchMethod=testBlock?'EXACT_REGISTRATION_LINE':null;
@@ -1181,9 +1219,14 @@ function sourceScenarioContext(testFile,testName,sourceLine=null){
   const children=allBlocks.filter(block=>block!==suite&&block.open>suite.bodyStart&&block.close<suite.bodyEnd);
   return contextBindingsInScope(original,masked,suite.bodyStart,suite.bodyEnd,children,'suite:'+String(suite.title||'unnamed suite'));
  });
- const rootBlocks=allBlocks.filter(block=>block.open>=0&&block.close<original.length)
-  .filter(block=>!allBlocks.some(parent=>parent!==block&&parent.open<block.open&&parent.close>block.close));
- const moduleFixtureDeclarations=contextBindingsInScope(original,masked,0,masked.length,rootBlocks,'module-scope');
+ if(!cached.rootBlocks){
+  cached.rootBlocks=allBlocks.filter(block=>block.open>=0&&block.close<original.length)
+   .filter(block=>!allBlocks.some(parent=>parent!==block&&parent.open<block.open&&parent.close>block.close));
+ }
+ const rootBlocks=cached.rootBlocks;
+ if(!cached.moduleFixtureDeclarations)
+  cached.moduleFixtureDeclarations=contextBindingsInScope(original,masked,0,masked.length,rootBlocks,'module-scope');
+ const moduleFixtureDeclarations=cached.moduleFixtureDeclarations;
  const testBodyBindings=testBlock&&testBlock.bodyStart>=0?contextBindingEvidence(original,masked,testBlock.bodyStart,testBlock.bodyEnd,'test-body'):[];
  const callbackParameterNames=testBlock?contextCallbackParameters(masked,testBlock):[];
  const callbackParameterBindings=callbackParameterNames.map(name=>({
@@ -1381,6 +1424,17 @@ function stableTestId(testFile,testName,sourceLine=null){
   process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||'local',
   String(testFile||'unknown-test-file'),String(testName||'unnamed test'),String(sourceLine??'')
  ].join('\\0')).digest('hex').slice(0,32);
+}
+function scenarioIdentity(context){
+ const scenario=context?.scenario&&typeof context.scenario==='object'?context.scenario:{};
+ const identity={
+  name:redactString(scenario.name||context?.name||'unnamed test scenario'),
+  source:redactString(scenario.source||'test-registration-title'),
+  file:scenario.file??context?.file??null,
+  line:scenario.line??context?.line??null
+ };
+ if(scenario.parameterization)identity.parameterization=compactDiagnosticValue(scenario.parameterization);
+ return identity;
 }
 function appendRecord(event,fields={},options={}){
  let context=options.isolateTestContext ? null : storage.getStore();
@@ -1581,7 +1635,7 @@ function appendRecord(event,fields={},options={}){
  const record={schema:'da-test-diagnostic-v1',recordId:crypto.randomUUID(),
  runId:process.env.DA_TEST_RUN_ID||process.env.GITHUB_RUN_ID||('local-'+process.pid),timestamp:new Date().toISOString(),
  runner:options.runner||process.env.DA_TEST_RUNNER||'unknown',event,
- ...(context?{testId:context.id,testName:context.name,testFile:context.file||null,testLine:context.line??null,scenario:context.scenario||{name:context.name,source:'test-registration-title'}}:{}),...safeFields};
+ ...(context?{testId:context.id,testName:context.name,testFile:context.file||null,testLine:context.line??null,scenario:scenarioIdentity(context)}:{}),...safeFields};
  const line=JSON.stringify(record)+'\n',target=process.env.DA_TEST_DIAGNOSTICS_FILE;
  if(target){fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,line,{flag:'a',mode:0o600});}
  else try{process.stderr.write('[DA_TEST_DIAG] '+line);}catch{/* never mask the original test result */}
@@ -2229,11 +2283,12 @@ function reportAutomaticTestContext(scenarioName,details={}){
 
 function reportGateResult(gate,expected,actual,details={}){
  const status=details.status?String(details.status).toUpperCase():(Object.is(expected,actual)?'PASS':'FAIL');
- return appendRecord('GATE_RESULT',{gate,status,expected,actual,reason:details.reason||null,evidence:details.evidence||null,durationMs:details.durationMs??null,error:details.error?serializeError(details.error):null});
+ const value=status==='PASS'?compactDiagnosticValue:snapshot;
+ return appendRecord('GATE_RESULT',{gate,status,expected:value(expected),actual:value(actual),reason:details.reason||null,evidence:details.evidence||null,durationMs:details.durationMs??null,error:details.error?serializeError(details.error):null});
 }
 function traceDiagnosticCall(name,implementation){
- return(...args)=>{const started=Date.now(),callId=crypto.randomUUID();appendRecord('GATE_CALL_BEGIN',{callId,gate:name,inputData:args,initialState:runtimeSnapshot()});
-  const pass=value=>{appendRecord('GATE_CALL_RESULT',{callId,gate:name,status:'PASS',durationMs:Date.now()-started,expected:'function returns without throwing',actual:value});return value;};
+ return(...args)=>{const started=Date.now(),callId=crypto.randomUUID();appendRecord('GATE_CALL_BEGIN',{callId,gate:name,inputData:args.map(value=>compactDiagnosticValue(value)),initialState:runtimeSnapshot()});
+  const pass=value=>{appendRecord('GATE_CALL_RESULT',{callId,gate:name,status:'PASS',durationMs:Date.now()-started,expected:'function returns without throwing',actual:compactDiagnosticValue(value)});return value;};
   const fail=error=>{appendRecord('GATE_CALL_THROW',{callId,gate:name,status:'FAIL',durationMs:Date.now()-started,expected:'function returns without throwing',actual:error?.message,error:serializeError(error)});throw error;};
   try{const result=Reflect.apply(implementation,undefined,args);return result&&typeof result.then==='function'?result.then(pass,fail):pass(result);}catch(error){return fail(error);}
  };
@@ -2244,17 +2299,19 @@ function createDiagnosticAssert(assertionLibrary, options = {}) {
     appendRecord('GATE_RESULT', {
       gate: 'assertion:' + method,
       status,
-      expected: error && error.expected !== undefined
-        ? error.expected
-        : equalityMethods.has(String(method)) ? args[1] : { assertion: method, outcome: 'success' },
-      actual: error && error.actual !== undefined ? error.actual : args[0],
+      expected: error
+        ? (error.expected !== undefined ? snapshot(error.expected) : equalityMethods.has(String(method)) ? snapshot(args[1]) : { assertion: method, outcome: 'failure' })
+        : equalityMethods.has(String(method)) ? compactDiagnosticValue(args[1]) : { assertion: method, outcome: 'success' },
+      actual: error
+        ? (error.actual !== undefined ? snapshot(error.actual) : snapshot(args[0]))
+        : compactDiagnosticValue(args[0]),
       error: error ? serializeError(error) : null
     }, options);
   }
   return new Proxy(assertionLibrary, {
     apply(target, thisArg, args) {
       const started = Date.now();
-      appendRecord('ASSERTION_BEGIN', { method: 'assert', arguments: args }, options);
+      appendRecord('ASSERTION_BEGIN', { method: 'assert', arguments:args.map(value=>compactDiagnosticValue(value)) }, options);
       try {
         const result = Reflect.apply(target, target, args);
         appendRecord('ASSERTION_PASS', { method: 'assert', durationMs: Date.now() - started }, options);
@@ -2277,9 +2334,9 @@ function createDiagnosticAssert(assertionLibrary, options = {}) {
         const started = Date.now();
         appendRecord('ASSERTION_BEGIN', {
           method: String(property),
-          expected: equalityMethods.has(String(property)) ? args[1] : null,
-          actual: args[0],
-          arguments: args
+          expected: equalityMethods.has(String(property)) ? compactDiagnosticValue(args[1]) : null,
+          actual: compactDiagnosticValue(args[0]),
+          arguments: args.map(value=>compactDiagnosticValue(value))
         }, options);
         const callArgs = withExpectedAssertionCallback(String(property), args);
         try {
@@ -2332,10 +2389,10 @@ function instrumentExpectTree(tree,context,actual,matcherPath=[],options={}){
    if(typeof member!=='function')return member;
    return(...args)=>withTestContext(context,()=>{
     const method=[...matcherPath,String(property)].join('.'),expected=args.length?args[0]:null,started=Date.now();
-    appendRecord('ASSERTION_BEGIN',{runner:options.runner||context.runner,method,expected,actual},options);
+    appendRecord('ASSERTION_BEGIN',{runner:options.runner||context.runner,method,expected:compactDiagnosticValue(expected),actual:compactDiagnosticValue(actual)},options);
     const complete=value=>{
      appendRecord('ASSERTION_PASS',{runner:options.runner||context.runner,method,durationMs:Date.now()-started},options);
-     appendRecord('GATE_RESULT',{runner:options.runner||context.runner,gate:'assertion:'+method,status:'PASS',expected,actual},options);
+     appendRecord('GATE_RESULT',{runner:options.runner||context.runner,gate:'assertion:'+method,status:'PASS',expected:compactDiagnosticValue(expected),actual:compactDiagnosticValue(actual)},options);
      return value;
     };
     const fail=error=>{
@@ -2413,10 +2470,10 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
    const equality = /^(?:equal|strictEqual|deepEqual|deepStrictEqual|match|doesNotMatch|notEqual|notStrictEqual|notDeepEqual|notDeepStrictEqual)$/.test(method);
    const expected = equality ? args[1] : null;
    const actual = args[0];
-   appendRecord('ASSERTION_BEGIN',{method,expected,actual,arguments:args},options);
+   appendRecord('ASSERTION_BEGIN',{method,expected:compactDiagnosticValue(expected),actual:compactDiagnosticValue(actual),arguments:args.map(value=>compactDiagnosticValue(value))},options);
    const pass = value => {
     appendRecord('ASSERTION_PASS',{method,durationMs:Date.now()-started},options);
-    appendRecord('GATE_RESULT',{gate:'assertion:'+method,status:'PASS',expected:expected??{assertion:method,outcome:'success'},actual},options);
+    appendRecord('GATE_RESULT',{gate:'assertion:'+method,status:'PASS',expected:compactDiagnosticValue(expected??{assertion:method,outcome:'success'}),actual:compactDiagnosticValue(actual)},options);
     return value;
    };
    const fail = error => {
@@ -2448,4 +2505,4 @@ function installDiagnosticAssertions(assertionLibrary, options = {}) {
  return assertionLibrary;
 }
 
-module.exports={reportAutomaticTestContext,appendRecord,snapshot,serializeError,runtimeSnapshot,sourceScenarioContext,sourceFileScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions,captureScenarioBindings};
+module.exports={reportAutomaticTestContext,appendRecord,snapshot,compactDiagnosticValue,serializeError,runtimeSnapshot,sourceScenarioContext,sourceFileScenarioContext,stableTestId,createDiagnosticTest,setTestContextResolver,reportTestContext,reportGateResult,traceDiagnosticCall,createDiagnosticAssert,createDiagnosticExpect,redactString,createTestContext,withTestContext,currentTestContext,installDiagnosticAssertions,captureScenarioBindings};

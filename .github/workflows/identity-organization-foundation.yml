@@ -589,17 +589,26 @@ jobs:
           # Give this test group an isolated diagnostic namespace so its JSONL
           # and JUnit records can be uploaded immediately, before later long CI.
           export DA_TEST_RUN_ID="${GITHUB_RUN_ID}-quality-contracts"
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs > "$RUNNER_TEMP/review-lifecycle-tests.log" 2>&1 &
+          run_group() {
+            local label="$1" log_file="$2"
+            shift 2
+            printf "[%s] started at %s\n" "$label" "$(date -u +%FT%TZ)"
+            "$@" 2>&1 | tee "$log_file" | sed -u "s/^/[$label] /"
+            local status=$?
+            printf "[%s] finished at %s (exit=%s)\n" "$label" "$(date -u +%FT%TZ)" "$status"
+            return "$status"
+          }
+
+          run_group "review" "$RUNNER_TEMP/review-lifecycle-tests.log" node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs &
           review_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs > "$RUNNER_TEMP/pr-quality-orchestration-tests.log" 2>&1 &
+          run_group "orchestration" "$RUNNER_TEMP/pr-quality-orchestration-tests.log" node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs &
           orchestration_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs > "$RUNNER_TEMP/governance-session-tests.log" 2>&1 &
+          run_group "governance" "$RUNNER_TEMP/governance-session-tests.log" node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs &
           governance_pid=$!
 
           wait "$review_pid"; review_status=$?
           wait "$orchestration_pid"; orchestration_status=$?
           wait "$governance_pid"; governance_status=$?
-
           print_failure_details() {
             local group="$1" status="$2" log="$3"
             [ "$status" -ne 0 ] || return 0

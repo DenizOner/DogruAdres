@@ -1,5 +1,5 @@
 import d from './diagnostics.cjs';
-export const appendRecord=d.appendRecord,snapshot=d.snapshot,serializeError=d.serializeError,runtimeSnapshot=d.runtimeSnapshot,stableTestId=d.stableTestId;
+export const appendRecord=d.appendRecord,snapshot=d.snapshot,compactDiagnosticValue=d.compactDiagnosticValue,serializeError=d.serializeError,runtimeSnapshot=d.runtimeSnapshot,stableTestId=d.stableTestId;
 export const reportAutomaticTestContext=d.reportAutomaticTestContext;
 export const createDiagnosticTest=d.createDiagnosticTest,setTestContextResolver=d.setTestContextResolver,reportTestContext=d.reportTestContext,reportGateResult=d.reportGateResult;
 export const traceDiagnosticCall=d.traceDiagnosticCall,createDiagnosticAssert=d.createDiagnosticAssert,createDiagnosticExpect=d.createDiagnosticExpect,redactString=d.redactString;

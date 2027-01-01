@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { describe, beforeEach } from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
-import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
+import{snapshot,compactDiagnosticValue,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
 import { collectDiagnosticEvidence } from './diagnostic-collector.mjs';
 import scenarioTransformer from './scenario-context-transform.cjs';
@@ -89,6 +89,45 @@ test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
  reportGateResult('fixture-ready',true,true);const result=snapshot(input);
  assert.equal(result.password,'[REDACTED]');assert.equal(result.nested.authorization,'[REDACTED]');assert.ok(result.long.length<4100);
 });
+
+test('successful diagnostic values retain useful small fields and bound large fixture payloads',t=>{
+ reportTestContext(t,{
+  initialState:{fixture:'synthetic large successful assertion'},
+  inputData:{scenario:'large object and array values must not be repeated in every successful assertion record'},
+  intermediateGateResults:[],expected:{largeArraysSummarized:true,secretsRedacted:true},actual:{status:'RUNNING'}
+ });
+ const input={
+  state:'accepted',password:'synthetic-secret',
+  rows:Array.from({length:100},(_,index)=>({id:index,payload:'large synthetic body '.repeat(100)}))
+ };
+ const compact=compactDiagnosticValue(input);
+ assert.equal(compact.state,'accepted');
+ assert.equal(compact.password,'[REDACTED]');
+ assert.equal(compact.rows.type,'Array');
+ assert.equal(compact.rows.length,100);
+ assert.equal(compact.rows.preview.length,4);
+ assert.ok(JSON.stringify(compact).length<2000,'large successful values are represented by a bounded structural preview');
+});
+
+test('high-volume gate records keep source scenario identity without repeating fixture inventories',t=>{
+ reportTestContext(t,{
+  scenario:{
+   name:'bounded source map scenario',source:'synthetic-fixture',
+   sourceContext:{fixtureDeclarations:Array.from({length:80},(_,index)=>({name:'fixture'+index,value:'x'.repeat(1000)}))}
+  },
+  initialState:{fixture:'isolated scenario identity'},
+  inputData:{scenario:'assertion rows reuse identity instead of embedding the complete source map'},
+  intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'PASS'}
+ });
+ const record=diagnostics.appendRecord('GATE_RESULT',{
+  gate:'synthetic-identity-check',status:'PASS',expected:true,actual:true
+ });
+ assert.equal(record.scenario.name,'bounded source map scenario');
+ assert.equal(record.scenario.source,'synthetic-fixture');
+ assert.equal(Object.hasOwn(record.scenario,'sourceContext'),false);
+ assert.ok(JSON.stringify(record).length<4000,'a routine gate row must not embed its entire test-file fixture inventory');
+});
+
 test('diagnostic error serialization preserves expected and actual values',t=>{
  reportTestContext(t,{initialState:{fixture:'synthetic Error object'},inputData:{expected:{status:403},actual:{status:200}},intermediateGateResults:[],expected:{expected:{status:403},actual:{status:200}},actual:{expected:{status:403},actual:{status:200}}});
  const error=new Error('synthetic assertion');error.actual={status:200};error.expected={status:403};

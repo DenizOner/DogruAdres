@@ -2,7 +2,6 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { taskSnapshot, checkTask, reportVersion, extractPriorReportFindings } from './task-completion-gate.mjs'
-import { validateSessionIndependence } from './session-contract.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40), tree = 'c'.repeat(40)
 const sha256 = v => createHash('sha256').update(v).digest('hex')
@@ -73,35 +72,6 @@ function taskBlock(f, pattern) {
   assert.throws(() => checkTask(f.scope, f.report, f.closure, f.options), pattern)
 }
 
-test('session contract unit: same denizoner + different real sessions => PASS', () => {
-  assert.equal(validateSessionIndependence('session-A', 'session-B').valid, true)
-  assert.equal(validateSessionIndependence('session-A,session-C', 'session-B').valid, true)
-})
-test('session contract unit: same session writer/reviewer => BLOCKED', () => {
-  assert.equal(validateSessionIndependence('session-A', 'session-A').valid, false)
-  assert.ok(validateSessionIndependence('session-A', 'session-A').reasons.includes('REVIEWER_IS_WRITER'))
-})
-test('session contract unit: blank element in writer list => BLOCKED', () => {
-  assert.equal(validateSessionIndependence('session-A,,session-B', 'session-C').valid, false)
-  assert.ok(validateSessionIndependence('session-A,,session-B', 'session-C').reasons.includes('MALFORMED_WRITER_SESSION'))
-})
-test('session contract unit: placeholder ID => BLOCKED', () => {
-  assert.equal(validateSessionIndependence('UNVERIFIED', 'session-B').valid, false)
-  assert.equal(validateSessionIndependence('session-A', 'UNKNOWN').valid, false)
-  assert.equal(validateSessionIndependence('session-A', 'BLOCKED').valid, false)
-})
-test('session contract unit: reviewer ID with date suffix => BLOCKED (opaque identity)', () => {
-  assert.equal(validateSessionIndependence('session-A', 'session-A — 16.12.2026').valid, false)
-})
-test('session contract unit: reviewer ID with execution URL => BLOCKED', () => {
-  assert.equal(validateSessionIndependence('session-A', 'session-A https://ci.example.com/exec/123').valid, false)
-})
-test('session contract unit: reviewer with two IDs => BLOCKED', () => {
-  assert.equal(validateSessionIndependence('session-A', 'session-B,session-C').valid, false)
-})
-test('session contract unit: reviewer description in separate provenance field is valid', () => {
-  assert.equal(validateSessionIndependence('session-A', 'session-B').valid, true)
-})
 test('task completion v2: different session IDs and valid provenance => VERIFIED PASS', () => {
   const f = make(), result = checkTask(f.scope, f.report, f.closure, f.options)
   assert.equal(result.result, 'TASK COMPLETION METADATA VERIFIED')

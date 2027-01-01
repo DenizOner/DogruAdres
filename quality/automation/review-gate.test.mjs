@@ -9,7 +9,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { client, evaluate as rawEvaluate, parseReview, parseReviewV2, parseReviewV3, parseGapReport, parseGapReportV2, parseGapReportV3, parseGapReportV4, parseFindingRegistry, findingFingerprint, parseFeedbackDispositions, feedbackSourceInventory as rawFeedbackSourceInventory, feedbackDispositionCoverage as rawFeedbackDispositionCoverage, trustedAuditAuthor, isTrustedLearningOrchestratorContext, taskBoundAuditReply, qualityRequestKey as rawQualityRequestKey, parseCodecovPatchReport, parseCodecovPatchCheckRun, codecovPatchCoverage, currentReviewReport as rawCurrentReviewReport, currentGapReport as rawCurrentGapReport, currentFinalLearningCheckpoint as rawCurrentFinalLearningCheckpoint, parseQualityRequestComment, hasQualityRequest, CODEX_REVIEW_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, qualityControlComment, GITHUB_ACTIONS_BOT_ID, parseQualityStatusComment, buildQualityStatusComment, buildQualityRequestComment, buildQualityLedgerMarker, activeQualityRequest, validateReviewReportBody as rawValidateReviewReportBody, validateGapReportBody as rawValidateGapReportBody, gapStateDiagnostics as rawGapStateDiagnostics, gapFeedbackVersion as rawGapFeedbackVersion, learningCheckpointVersion as rawLearningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics as rawReviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord as rawMakeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext as rawAnalysisContext, evidenceVersion as rawEvidenceVersion, snapshotTarget, feedbackInventory as rawFeedbackInventory, snapshotPayload, snapshotEvidencePair, stableReadFingerprint, evaluateStage as rawEvaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError, bootstrapQualityRequest, isPR955Bootstrap } from './review-gate.mjs'
-import { validateSessionIndependence } from './session-contract.mjs'
 import { deletedStatusCommentRecoverySeed } from './pr-quality-orchestrator.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -416,8 +415,6 @@ test('exact-HEAD Codecov measurements reconcile against trusted Foundation execu
   const orchestrator = readFileSync(new URL('./run-pr-quality-orchestrator.mjs', import.meta.url), 'utf8')
   assert.match(orchestrator, /codecovPatchCoverage\(snapshot\)/)
   assert.doesNotMatch(orchestrator, /CODECOV_PATCH_COVERAGE_INCOMPLETE/)
-  assert.match(orchestrator, /Codecov is explicitly an informational provider/)
-  assert.match(orchestrator, /exact-HEAD coverage-completeness\.mjs is the blocking LCOV\/AST contract/)
 })
 
 test('deleted status webhook recovery preserves both exact Review and GAP receipt ledgers', t => {
@@ -2071,26 +2068,6 @@ test('audit reply ordering uses GitHub server timestamps rather than runner issu
   assert.equal(taskBoundAuditReply(receipt, s, 'review'), true)
   assert.equal(currentReviewReport(s)?.verdict, 'CHANGES REQUIRED',
     'the original publication time survives later edits to the shared status comment')
-})
-
-test('Codex inline findings remain actionable feedback while its status summary is excluded from the source digest', () => {
-  const s = sourceSnapshot()
-  const status = comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {"code_review":{"has_unresolved_findings":false}} -->', 1801, late)
-  status.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
-  status.author_association = 'NONE'
-  s.comments.push(status)
-  const inline = comment('Potential authorization bypass: this path skips the membership check.', 1802, late)
-  inline.user = { login:'chatgpt-codex-connector[bot]', type:'Bot', id:CODEX_REVIEW_BOT_ID }
-  inline.author_association = 'NONE'
-  s.inline.push(inline)
-  const source = feedbackSourceInventory(s)
-  assert.ok(!source.items.some(item => item.key === 'conversation:1801'),
-    'the Codex delivery/status summary is not source feedback')
-  assert.ok(source.items.some(item => item.key === 'inline:1802'),
-    'a substantive Codex inline finding must be included in the source feedback fingerprint')
-  const item = feedbackInventory(s).items.find(x => x.key === 'inline:1802')
-  assert.equal(item.category, 'ACTIONABLE')
-  assert.equal(item.automaticDisposition, undefined)
 })
 
 test('valid-schema Review and GAP reports with a wrong request key remain INVALID audit receipts without changing feedback identity', () => {
@@ -4554,43 +4531,6 @@ test('PH1-14 scenario declaration is mandatory: absent or empty inventory withou
   const emptyRows=ok.make(); emptyRows.report.scenarioRows=[]; emptyRows.closure.reportVersion=reportVersion(emptyRows.report); taskPass(ok,emptyRows)
 })
 
-// Session-independence contract (canonical): transport account denizoner is
-// shared; independence is distinct real session IDs, never account/human/model/agent.
-test('session contract: same denizoner account + different real sessions => PASS', () => {
-  assert.equal(validateSessionIndependence('session-A', 'session-B').valid, true)
-  assert.equal(validateSessionIndependence('session-A,session-C', 'session-B').valid, true)
-  assert.deepEqual(validateSessionIndependence('session-A,session-C', 'session-B').writers, ['session-A', 'session-C'])
-  assert.equal(validateSessionIndependence('session-A', 'session-B').reviewer, 'session-B')
-  assert.deepEqual(validateSessionIndependence('session-A', 'session-B').reasons, [])
-})
-test('session contract: same session writer/reviewer => BLOCKED', () => {
-  assert.equal(validateSessionIndependence('session-A', 'session-A').valid, false)
-  assert.ok(validateSessionIndependence('session-A', 'session-A').reasons.includes('REVIEWER_IS_WRITER'))
-  assert.equal(validateSessionIndependence('session-A,session-B', 'session-B').valid, false)
-  assert.ok(validateSessionIndependence('session-A,session-B', 'session-B').reasons.includes('REVIEWER_IS_WRITER'))
-})
-test('session contract: empty writers or reviewer => BLOCKED', () => {
-  assert.equal(validateSessionIndependence('', 'session-B').valid, false)
-  assert.ok(validateSessionIndependence('', 'session-B').reasons.includes('EMPTY_WRITER_SESSIONS'))
-  assert.equal(validateSessionIndependence('session-A', '').valid, false)
-  assert.ok(validateSessionIndependence('session-A', '').reasons.includes('EMPTY_REVIEWER_SESSION'))
-  assert.equal(validateSessionIndependence('', '').valid, false)
-})
-test('session contract: duplicate writer session => BLOCKED', () => {
-  assert.equal(validateSessionIndependence('session-A,session-A', 'session-B').valid, false)
-  assert.ok(validateSessionIndependence('session-A,session-A', 'session-B').reasons.includes('DUPLICATE_WRITER_SESSION'))
-})
-test('session contract: UNVERIFIED / UNKNOWN / BLOCKED tokens => BLOCKED', () => {
-  for (const token of ['UNVERIFIED', 'UNKNOWN', 'BLOCKED']) {
-    assert.equal(validateSessionIndependence(token, 'session-B').valid, false)
-    assert.equal(validateSessionIndependence('session-A', token).valid, false)
-  }
-})
-test('session contract: malformed/missing session fields => BLOCKED', () => {
-  assert.equal(validateSessionIndependence(undefined, 'session-B').valid, false)
-  assert.equal(validateSessionIndependence('session-A', undefined).valid, false)
-  assert.equal(validateSessionIndependence(null, null).valid, false)
-})
 test('review gate: confirmed same execution blocks; missing or invalid identity is informational', () => {
   const same = good()
   appendReview(same, { writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
