@@ -120,8 +120,8 @@ describe("dogruadres-audit-relay scheduled job", () => {
       },
       intermediateGateResults: Object.entries(actual).map(([source, calls]) => ({
         gate: source + " relay invocation",
-        expectedCalls: 0,
-        actualCalls: calls,
+        expected: 0,
+        actual: calls,
         status: calls === 0 ? "PASS" : "FAIL",
       })),
       expected,
