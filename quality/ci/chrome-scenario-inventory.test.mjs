@@ -89,7 +89,23 @@ test("source inventory preserves PASS, OBSERVED and NOT TESTED as distinct state
     kind,
     manifest.entries.filter(entry => entry.markerKind === kind).length,
   ]))
-  assert.deepEqual(counts, { PASS: 199, OBSERVED: 5, NOT_TESTED: 3, FAIL: 0 })
+  assert.deepEqual(counts, { PASS: 201, OBSERVED: 5, NOT_TESTED: 3, FAIL: 0 })
   assert.equal(manifest.sourceFiles.length, 27)
-  assert.equal(manifest.entries.length, 207)
+  assert.equal(manifest.entries.length, 209)
+
+  // The isolated native crash fixture must publish both sides of its proof:
+  // the child lease claim before SIGKILL, and the parent's durable lease check.
+  const crashRecoveryMarkers = [
+    "PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL",
+    "PASS B22 crash child: SIGKILL, pending row, attempt=2 and durable 60s lease; Index projection count=0",
+  ]
+  for (const marker of crashRecoveryMarkers) {
+    const entry = manifest.entries.find(item =>
+      item.sourcePath === "packages/api/integration-tests/postgres/audit-worker.exec.ts" &&
+      item.marker === marker)
+    assert.ok(entry, "native crash recovery proof marker missing: " + marker)
+    assert.equal(entry.markerKind, "PASS")
+    assert.equal(entry.analysisTags.includes("reliability"), true)
+    assert.equal(entry.producerRequired, false)
+  }
 })
