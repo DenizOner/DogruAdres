@@ -218,7 +218,7 @@ export default async function({container}:any){
       await pg.end()
       await new Promise<void>(resolve=>process.stdout.write(
         'PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL\\n',
-        resolve,
+        () => resolve(),
       ))
       process.kill(process.pid,'SIGKILL')
       throw Error('Dedicated worker crash did not terminate')
@@ -935,7 +935,6 @@ export async function realAuditRelayRecovery(
     // discarded the startup failure that explained why cron never delivered.
     let outputBytes=0
     const workerDiagnostics:string[]=[]
-    let workerExit:{code:number|null;signal:NodeJS.Signals|null}|null=null
     const addWorkerDiagnostic=(stream:string,line:string)=>{
       const trimmed=line.trim()
       if(!trimmed||!/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron)/i.test(trimmed))return
@@ -947,7 +946,10 @@ export async function realAuditRelayRecovery(
         if(!/(error|fatal|warn)/i.test(level)&&
           !/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron)/i.test(body))return
         message=(level?level+": ":"")+body
-      }catch{}
+      }catch{
+        // Native Medusa logs are not always JSON; keep the already filtered
+        // bounded plain-text line and continue applying redaction below.
+      }
       message=message
         .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi,"postgres://[redacted]")
         .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[email]")
@@ -980,7 +982,6 @@ export async function realAuditRelayRecovery(
     }
     attachWorkerDiagnostics("stdout",worker.stdout)
     attachWorkerDiagnostics("stderr",worker.stderr)
-    worker.on("exit",(code,signal)=>{workerExit={code,signal}})
     worker.on("error",error=>addWorkerDiagnostic("spawn",error.message))
     const workerDiagnosticSummary=()=>workerDiagnostics.length
       ?workerDiagnostics.join(" | ")
@@ -1022,8 +1023,8 @@ export async function realAuditRelayRecovery(
         if(worker.exitCode!==null||worker.signalCode!==null){
           const summary=await state(crashRow.id)
           throw Error('BLOCKED: native worker exited before durable post-crash delivery; '+
-            'exitCode='+String(workerExit?.code??worker.exitCode)+
-            '; signal='+String(workerExit?.signal??worker.signalCode)+
+            'exitCode='+String(worker.exitCode)+
+            '; signal='+String(worker.signalCode)+
             '; '+rowSummary(summary)+'; '+workerDiagnosticSummary())
         }
         await sleep(1000)
@@ -1031,7 +1032,8 @@ export async function realAuditRelayRecovery(
       if(!delivered){
         const summary=await state(crashRow.id)
         throw Error('BLOCKED: native scheduled audit delivery not observed before recovery deadline; '+
-          'workerExit='+(workerExit?JSON.stringify(workerExit):"still-running")+
+          'workerExit='+(worker.exitCode!==null||worker.signalCode!==null
+            ?JSON.stringify({code:worker.exitCode,signal:worker.signalCode}):"still-running")+
           '; '+rowSummary(summary)+'; '+workerDiagnosticSummary())
       }
       assert.ok(outputBytes<8*1024*1024,'BLOCKED: worker log growth exceeded bound')
