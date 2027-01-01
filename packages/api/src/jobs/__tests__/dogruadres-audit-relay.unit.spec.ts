@@ -89,7 +89,7 @@ describe("dogruadres-audit-relay scheduled job", () => {
       foundation: (relayFoundationAuditWorkflow as unknown as jest.Mock).mock.calls.length,
       vehicle: (relayVehicleAuditWorkflow as unknown as jest.Mock).mock.calls.length,
       rehber: (relayRehberAuditWorkflow as unknown as jest.Mock).mock.calls.length,
-      inventory: (relayInventoryAuditRelayWorkflow as unknown as jest.Mock).mock.calls.length,
+      inventory: (relayInventoryAuditWorkflow as unknown as jest.Mock).mock.calls.length,
       quote: (relayQuoteAuditWorkflow as unknown as jest.Mock).mock.calls.length,
       catalogMerge: (relayCatalogMergeAuditWorkflow as unknown as jest.Mock).mock.calls.length,
       jobBoard: (relayJobBoardAuditWorkflow as unknown as jest.Mock).mock.calls.length,
