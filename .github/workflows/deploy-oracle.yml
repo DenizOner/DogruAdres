@@ -1,5 +1,7 @@
 name: Deploy to Oracle
 
+run-name: Deploy to Oracle${{ inputs.dispatch_id != '' && format(' [{0}]', inputs.dispatch_id) || '' }}
+
 on:
   workflow_dispatch:
     inputs:
@@ -13,6 +15,11 @@ on:
         required: false
         default: false
         type: boolean
+      dispatch_id:
+        description: "Correlation ID used by the scheduled deployment dispatcher"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read

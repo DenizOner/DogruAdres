@@ -46,7 +46,11 @@ function isDocumentationOrCiOnly(path) {
 // but they are not TypeScript/JavaScript sources or ESLint configuration.
 // Keep them out of the TS/ESLint scope without treating them as documentation.
 function isNonTypescriptEslintInput(path) {
-  return path === "codecov.yml" || path === "infra/redis/users.acl.template";
+  // Operational shell scripts and their contract tests have dedicated Bash
+  // validation; they cannot affect TypeScript or ESLint workspace results.
+  return path === "codecov.yml" ||
+    path === "infra/redis/users.acl.template" ||
+    path.startsWith("scripts/operations/");
 }
 
 function isStaticAsset(path) {

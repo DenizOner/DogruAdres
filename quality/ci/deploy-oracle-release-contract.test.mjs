@@ -74,13 +74,21 @@ test("release keeps shared env and local file uploads outside immutable release 
   ]) assert.ok(script.includes(required), required)
 })
 
-test("changed deployment requires PM2 systemd reboot recovery", () => {
+test("changed deployment provisions and verifies PM2 systemd reboot recovery", () => {
   const activation = script.slice(script.indexOf("activate()"), script.indexOf("finalize()"))
-  assert.ok(activation.includes("check_pm2_boot_persistence"))
-  assert.ok(script.includes("systemctl list-unit-files"))
-  assert.ok(script.includes('unit_user" == "ubuntu"'))
+  assert.ok(activation.includes("ensure_pm2_boot_persistence"))
+  assert.ok(activation.indexOf("ensure_pm2_boot_persistence") < activation.indexOf("DEPLOY_SKIPPED=true"),
+    "boot recovery must be verified even when the application SHA is unchanged")
+  assert.ok(script.includes("validate_pm2_processes"))
+  assert.ok(script.includes("pm2_unit_matches_expected_user"))
+  assert.ok(script.includes('PM2_UNIT="pm2-${DEPLOY_USER}.service"'))
+  assert.ok(script.includes('PM2_HOME="$PM2_HOME_DIR" "$PM2_BIN" save'))
+  assert.ok(script.includes('"$PM2_BIN" startup systemd -u "$DEPLOY_USER" --hp "$HOME"'))
+  assert.ok(script.includes('systemctl is-enabled --quiet "$PM2_UNIT"'))
+  assert.ok(script.includes('systemctl is-active --quiet "$PM2_UNIT"'))
+  assert.ok(script.includes("PM2_HOME=$PM2_HOME_DIR"))
   assert.ok(script.includes("resurrect"))
-  assert.ok(script.includes("PM2_HOME=$HOME/.pm2"))
+  assert.doesNotMatch(script, /unit_user.*ubuntu/)
 })
 
 test("activation is serialized, probes before cutover and retains rollback state", () => {
