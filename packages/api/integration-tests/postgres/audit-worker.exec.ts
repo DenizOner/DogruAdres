@@ -879,14 +879,14 @@ export async function realAuditRelayRecovery(
       env:{...process.env,B22_AUDIT_RECOVERY_CHILD:'claim-crash',
         B22_AUDIT_RECOVERY_TARGET:crashRow.id,MEDUSA_DISABLE_TELEMETRY:'true'},
     })
-    const crashChildDiagnostics=String(killed.stderr??'')+'\\n'+String(killed.stdout??'')
-    const safeCrashChildDiagnostics=crashChildDiagnostics.split(/\\r?\\n/)
+    const crashChildDiagnostics=String(killed.stderr??'')+'\n'+String(killed.stdout??'')
+    const safeCrashChildDiagnostics=crashChildDiagnostics.split(/\r?\n/)
       .filter(line=>/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|B22 crash child)/i.test(line))
       .slice(-12)
       .map(line=>line
-        .replace(/postgres(?:ql)?:\\/\\/[^\\s"']+/gi,'postgres://[redacted]')
-        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi,'[email]')
-        .replace(/(password|token|secret|authorization|cookie)(\\s*[:=]\\s*)[^\\s,;]+/gi,'$1$2[redacted]')
+        .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi,'postgres://[redacted]')
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]')
+        .replace(/(password|token|secret|authorization|cookie)(\s*[:=]\s*)[^\s,;]+/gi,'$1$2[redacted]')
         .slice(0,320))
       .join(' | ')
     if(!(killed.signal==='SIGKILL'||killed.status===137))
@@ -904,7 +904,7 @@ export async function realAuditRelayRecovery(
         '; childDiagnostics='+(safeCrashChildDiagnostics||'none'))
     if(await indexCount(crashRow.source_audit_event_id)!==0)
       throw Error('BLOCKED: crash child created an Index entry before ACK; expected zero projections')
-    process.stdout.write('PASS B22 crash child: SIGKILL, pending row, attempt=2 and durable 60s lease; Index projection count=0\\n')
+    process.stdout.write('PASS B22 crash child: SIGKILL, pending row, attempt=2 and durable 60s lease; Index projection count=0\n')
     const crashedLeaseToken=abandoned.lease_token
     const originalLeaseExpired=async()=>{
       const [row]=await q(
