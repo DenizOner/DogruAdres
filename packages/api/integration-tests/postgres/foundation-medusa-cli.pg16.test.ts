@@ -294,9 +294,7 @@ async function run(){
         const diagnosticLines:string[]=[]
         let stdoutBytes=0
         let stderrBytes=0
-        let stdoutPending=""
-        let stderrPending=""
-        let spawnError:Error|null=null
+        const spawnFailure:{message?:string}={}
         let timedOut=false
         const proofPattern=/^PASS B22 (isolated audit fixture:|audit real ACK:|audit natural lease:|audit native scheduler and crash restart:|isolated audit recovery:)/
         const diagnosticPattern=/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron|B22 crash child)/i
@@ -355,7 +353,7 @@ async function run(){
         }
         attach("stdout",child.stdout)
         attach("stderr",child.stderr)
-        child.on("error",error=>{spawnError=error})
+        child.on("error",error=>{spawnFailure.message=error.message})
         const killTimer=setTimeout(()=>{
           timedOut=true
           child.kill("SIGTERM")
@@ -367,12 +365,12 @@ async function run(){
           child.on("close",(code,signal)=>resolve([code,signal]))
         })
         clearTimeout(killTimer)
-        if(timedOut||spawnError||exitCode!==0||exitSignal!==null){
+        if(timedOut||spawnFailure.message||exitCode!==0||exitSignal!==null){
           const details=[
             "exitCode="+String(exitCode),
             "signal="+String(exitSignal??"none"),
             "timedOut="+String(timedOut),
-            "spawnError="+String(spawnError?.message??"none"),
+            "spawnError="+String(spawnFailure.message??"none"),
             "stdoutBytes="+String(stdoutBytes),
             "stderrBytes="+String(stderrBytes),
             "diagnostics="+(diagnosticLines.join(" | ")||"none"),
