@@ -3614,7 +3614,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
           .sort((a, b) => Date.parse(b.started ?? '') - Date.parse(a.started ?? '') ||
             (Number(b.id) || 0) - (Number(a.id) || 0))[0]
         const jobUrl = String(coverageCheck?.detailsUrl ?? '')
-          .match(/\\/actions\\/runs\\/(\\d+)\\/job\\/(\\d+)(?:[/?#].*)?$/)
+          .match(/\/actions\/runs\/(\d+)\/job\/(\d+)(?:[/?#].*)?$/)
         if (coverageCheck?.status === 'completed' && coverageCheck.conclusion === 'success' &&
             jobUrl && Number(jobUrl[2]) === coverageCheck.id) {
           try {
