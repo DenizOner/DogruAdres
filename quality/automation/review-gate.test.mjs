@@ -5219,7 +5219,14 @@ test('F4: normalizeGhCliError separates processExitCode from httpStatus and reda
   assert.ok(norm.stderr.includes('[REDACTED]'))
 })
 
-test('client.load identifies the exact paginated GitHub read that returns HTTP 403', () => {
+test('client.load identifies the exact paginated GitHub read that returns HTTP 403', t => {
+  reportTestContext(t, {
+    initialState:{ pr:956, readStage:'live source-feedback pagination' },
+    inputData:{ endpoint:'GET /issues/956/comments?per_page=100', httpStatus:403 },
+    intermediateGateResults:[],
+    expected:{ failingEndpointIdentified:true, authorizationFailureNotRetried:true, sourceReadFailsClosed:true },
+    actual:{ status:'RUNNING' }
+  });
   const headSha = 'a'.repeat(40)
   const baseSha = 'b'.repeat(40)
   const failedPath = 'repos/DenizOner/DogruAdres/issues/956/comments?per_page=100'
@@ -5264,7 +5271,14 @@ test('client.load identifies the exact paginated GitHub read that returns HTTP 4
   assert.ok(calls.some(args => args[0] === 'api' && args[1] === '--paginate' && args[3] === failedPath))
 })
 
-test('GitHub read failures retain a sanitized operation path and original HTTP classification', () => {
+test('GitHub read failures retain a sanitized operation path and original HTTP classification', t => {
+  reportTestContext(t, {
+    initialState:{ operation:'GitHub API read wrapper', failure:'HTTP 403 permission response' },
+    inputData:{ operationPath:'GET /issues/956/comments', sensitiveCredential:'synthetic token fixture' },
+    intermediateGateResults:[],
+    expected:{ operationPathPreserved:true, originalStatusPreserved:true, credentialsRedacted:true },
+    actual:{ status:'RUNNING' }
+  });
   const fakeToken = 'ghp_' + '0123456789abcdef'
   const source = normalizeGhCliError(Object.assign(new Error('gh request failed'), {
     status: 1,
