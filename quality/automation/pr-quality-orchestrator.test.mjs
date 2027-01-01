@@ -2,7 +2,7 @@ import { test, reportTestContext } from '../testing/node-test.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
+  deriveQualityPlan, blockingPrerequisiteFailures, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
   planQualityCheckRun, selectQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
   CODEX_REVIEW_BOT_ID, CI_WORKFLOW_RUN_NAMES
 } from './pr-quality-orchestrator.mjs'
@@ -20,6 +20,31 @@ const baseInput = () => ({
   ciFailures:[], prerequisiteFailures:[], finalFailures:[], requests:[],
   reviewPass:false, reviewRequestKey:reviewKey, reviewReport:null,
   learningValid:false, gapPass:false, gapRequestKey:gapKey, gapReport:null
+})
+
+test('Draft readiness marker is non-blocking and shared by orchestration and status reporting', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'pure prerequisite-state contract', externalServices:false },
+    inputData: { scenario:'PR-READY-04 is excluded from blocking source failures only; every other readiness defect remains blocking' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS' },
+    actual: { status:'RUNNING' }
+  })
+
+  assert.deepEqual(blockingPrerequisiteFailures([]), [])
+  assert.deepEqual(blockingPrerequisiteFailures(['PR-READY-04']), [])
+  assert.deepEqual(blockingPrerequisiteFailures(['PR-READY-04', 'PR-READY-06']), ['PR-READY-06'])
+  assert.throws(() => blockingPrerequisiteFailures(null), /Invalid prerequisite failure list/)
+
+  const input = baseInput()
+  input.draft = true
+  input.prerequisiteFailures = ['PR-READY-04']
+  input.ciReadyForTransition = false
+  assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
+  input.ciReadyForTransition = true
+  const plan = deriveQualityPlan(input)
+  assert.equal(plan.action, 'MARK_READY_FOR_REVIEW')
+  assert.deepEqual(plan.blockers ?? [], [])
 })
 
 test('first commit waits for exact-HEAD CI before it requests a reviewer', (t) => {
@@ -302,7 +327,8 @@ test('deleted shared status recovery is bound to the exact Actions comment and P
   assert.equal(deletedStatusCommentRecoverySeed('issue_comment', {
     ...event, action:'edited'
   }, 955), null, 'ordinary status edits must not become recovery seeds');
-  assert.equal(deletedStatusCommentRecoverySeed('pull_request_target', event, 955), null);
+  assert.equal(deletedStatusCommentRecoverySeed('pull_request_target', event, 955), null,
+    'legacy pull_request_target events cannot seed recovery');
 });
 
 test('event routing processes trusted PR feedback and required CI, ignoring self-trigger events', (t) => {
@@ -319,7 +345,8 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
     { number:956, head:{sha:'f'.repeat(40)} }
   ]
   const owner = { user:{ type:'User' }, author_association:'OWNER' }
-  assert.deepEqual(selectPullRequestNumbers('pull_request_target', { pull_request:{number:955} }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('pull_request_target', { pull_request:{number:955} }, prs), [],
+    'the privileged lifecycle trigger is intentionally disabled; safe wake-up events are used instead')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'REVIEW-PROVENANCE-v3'} }, prs), [955])
   const codex = { user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:CODEX_REVIEW_BOT_ID}, author_association:'NONE' }
   assert.deepEqual(selectPullRequestNumbers('issue_comment', {
@@ -540,7 +567,7 @@ test('GitHub auto-merge GraphQL request is squash-only and pinned to the exact e
   assert.throws(() => buildEnableAutoMergeGraphqlArgs('PR_node_955', 'not-a-sha'), /Invalid pull-request ID/)
 })
 
-test('trusted workflow context admits exact main-target review events and rejects ref spoofing', (t) => {
+test('trusted workflow context admits only safe default-branch wake-ups and rejects ref spoofing', (t) => {
   reportTestContext(t, {
     initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
     inputData: { scenario: "trusted workflow context admits exact main-target review events and rejects ref spoofing", fixture: 'synthetic baseInput() and test-local mutations' },
@@ -563,7 +590,7 @@ test('trusted workflow context admits exact main-target review events and reject
   assert.equal(isTrustedOrchestratorContext({
     ...common, eventName:'pull_request_target', ref:'refs/heads/main',
     pullRequestNumber:955, baseRef:'main'
-  }), true)
+  }), false, 'legacy pull_request_target invocations are not an authorized wake-up path')
 
   assert.equal(isTrustedPullRequestSource({
     repository:'DenizOner/DogruAdres', headRepositoryFullName:'DenizOner/DogruAdres'
@@ -581,14 +608,7 @@ test('trusted workflow context admits exact main-target review events and reject
   assert.equal(isTrustedOrchestratorContext({
     ...common, eventName:'pull_request_target', ref:'refs/heads/main',
     pullRequestNumber:955, baseRef:'main', headRepositoryFullName:'contributor/DogruAdres'
-  }), false, 'pull_request_target must reject fork-origin PRs before the runner starts')
-  assert.equal(isTrustedOrchestratorContext({
-    ...common, eventName:'pull_request_target', ref:'refs/heads/feature',
-    pullRequestNumber:955, baseRef:'feature'
-  }), false, 'privileged lifecycle events are admitted only for main-target PRs')
-  assert.equal(isTrustedOrchestratorContext({
-    ...common, eventName:'pull_request_target', ref:'refs/heads/main'
-  }), false, 'PR lifecycle event must contain a valid PR number')
+  }), false, 'legacy pull_request_target is denied regardless of PR source')
   assert.equal(isTrustedOrchestratorContext({
     ...common, eventName:'issue_comment', ref:'refs/heads/main',
     pullRequestNumber:955
@@ -799,8 +819,10 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
   const workflowPermissions = workflow.split('\npermissions:\n')[1]?.split('\n\n')[0] ?? ''
   assert.match(workflowPermissions, /^\s+contents:\s+read\s*$/m,
     'contents:write must not be elevated to the workflow-wide token')
-  for (const event of ['pull_request_target:', 'issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'workflow_run:', 'schedule:']) {
-    assert.ok(workflow.includes(event), 'automatic wake-up event is missing: ' + event)
+  assert.doesNotMatch(workflow, /^\s*pull_request_target:/m,
+    'public-repository policy can reject pull_request_target before a job is created')
+  for (const event of ['issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'workflow_run:', 'schedule:']) {
+    assert.ok(workflow.includes(event), 'safe automatic wake-up event is missing: ' + event)
   }
   const workflowRunBlock = workflow.split('  workflow_run:\n')[1]?.split('\n  schedule:')[0] ?? ''
   for (const name of CI_WORKFLOW_RUN_NAMES) {

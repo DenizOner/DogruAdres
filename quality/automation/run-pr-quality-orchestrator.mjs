@@ -10,7 +10,7 @@ import {
   codecovPatchCoverage
 } from './review-gate.mjs'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
+  deriveQualityPlan, blockingPrerequisiteFailures, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
   planQualityCheckRun, selectQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
@@ -265,7 +265,8 @@ function publishQualityCheck(snapshot, phase, runId, runAttempt, summary) {
 
 function statusDetail(snapshot, plan, derived) {
   const timeline = [
-    ['Source prerequisites', derived.input.prerequisiteFailures.length ? 'BLOCKED' : 'PASS'],
+    ['Source prerequisites', blockingPrerequisiteFailures(derived.input.prerequisiteFailures).length
+      ? 'BLOCKED' : (snapshot.draft ? 'PASS — Draft transition pending' : 'PASS')],
     ['Exact-HEAD CI', derived.input.ciSettled ? 'PASS' : (derived.input.ciFailed ? 'FAILED' : 'WAITING')],
     ['GitHub PR status', snapshot.draft ? 'DRAFT' : 'READY FOR REVIEW'],
     ['Independent PR Review', derived.input.reviewPass ? 'PASS' :

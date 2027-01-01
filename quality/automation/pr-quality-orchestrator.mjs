@@ -40,13 +40,10 @@ export function isTrustedOrchestratorContext({
   if (actions !== 'true' || repository !== 'DenizOner/DogruAdres' ||
       workflowRef !== expectedWorkflowRef) return false
 
-  // Privileged lifecycle/comment/check/workflow/schedule handlers execute
-  // only from protected main. Issue-comment events must identify an actual PR;
-  // the runner then re-reads its live baseRef and rejects non-main PRs.
-  if (eventName === 'pull_request_target')
-    return ref === 'refs/heads/main' && Number.isSafeInteger(pullRequestNumber) &&
-      pullRequestNumber > 0 && baseRef === 'main' &&
-      isTrustedPullRequestSource({ repository, headRepositoryFullName })
+  // Comment/check/workflow/schedule handlers execute only from protected main.
+  // Issue-comment events must identify an actual PR; the runner then re-reads
+  // its live baseRef and rejects non-main PRs. Public-repository event policy
+  // can reject pull_request_target before a job is created, so it is not used.
   if (eventName === 'issue_comment')
     return ref === 'refs/heads/main' && Number.isSafeInteger(pullRequestNumber) &&
       pullRequestNumber > 0
@@ -64,6 +61,14 @@ export function isTrustedOrchestratorContext({
   // Manual dispatch, fork events and unknown event types are denied.
   // Scheduled reconciliation is explicitly admitted above only from protected main.
   return false
+}
+
+// PR-READY-04 is a readiness-state marker, not a blocking source defect while
+// the PR is intentionally Draft. Keep this policy shared by planning and
+// status reporting so the timeline cannot contradict the state machine.
+export function blockingPrerequisiteFailures(failures) {
+  if (!Array.isArray(failures)) throw Error('Invalid prerequisite failure list')
+  return failures.filter(id => id !== 'PR-READY-04')
 }
 
 // Reconcile every PR independently. A malformed snapshot, transient API
@@ -182,7 +187,7 @@ export function deriveQualityPlan(input) {
   // Draft state is deliberately not a blocker: the process starts while the
   // author is still preparing the PR. All other source-readiness failures stay
   // fail-closed until the author fixes them.
-  const blockers = input.prerequisiteFailures.filter(id => id !== 'PR-READY-04')
+  const blockers = blockingPrerequisiteFailures(input.prerequisiteFailures)
   if (blockers.length) return { ...base, action: 'BLOCKED', phase: 'BLOCKED', blockers,
     detail: 'Resolve the listed readiness prerequisites. No independent audit task is issued while these source conditions are unsafe.' }
 
@@ -306,8 +311,6 @@ export function deletedStatusCommentRecoverySeed(eventName, event, pullRequestNu
 export function selectPullRequestNumbers(eventName, event, openPullRequests = []) {
   if (!event || typeof event !== 'object') return []
   const unique = values => [...new Set(values.filter(x => Number.isSafeInteger(x) && x > 0))].sort((a, b) => a - b)
-
-  if (eventName === 'pull_request_target') return unique([event.pull_request?.number])
 
   if (eventName === 'issue_comment') {
     const body = String(event.comment?.body ?? '')
