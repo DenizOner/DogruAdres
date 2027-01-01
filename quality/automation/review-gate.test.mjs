@@ -3352,6 +3352,8 @@ function fixture(options = {}) {
     if (path.endsWith('/pulls/1')) return {merge_commit_sha:'e'.repeat(40),head:{repo:{full_name:'DenizOner/DogruAdres'}}}
     if (path.includes('/actions/artifacts?name=')) return {artifacts:[{id:77,name:'ci-impact-plan-'+'e'.repeat(40),expired:false}]}
     if (path.includes('/actions/jobs/')) {
+      if (options.coverageJobUnavailable)
+        throw Error('Resource not accessible by integration (HTTP 403)')
       const id = Number(path.split('/').at(-1))
       return {
         id, run_id:500, name:'Foundation exact-SHA coverage aggregation',
@@ -3432,6 +3434,24 @@ test('GitHub client preserves exact-HEAD Codecov Check Run output and fetches ma
   assert.deepEqual(loaded.ci.coverageJob, ciFixture().coverageJob)
   assert.ok(f.calls.some(args => args.at(-1) === 'repos/' + REPO + '/actions/jobs/' + loaded.ci.coverageJob.id),
     'the client must fetch the exact Foundation job only when a measured Codecov report needs reconciliation')
+
+  const noMetric = fixture({
+    codecovOutputTitle:'Codecov completed without a patch metric',
+    codecovOutputSummary:null
+  })
+  const noMetricSnapshot = noMetric.c.load(1, { includeCi:true })
+  assert.equal(noMetricSnapshot.ci.coverageJob, null)
+  assert.ok(!noMetric.calls.some(args => String(args.at(-1)).includes('/actions/jobs/')),
+    'provider status without a measured metric must not add an Actions job API call')
+
+  const inaccessibleJob = fixture({ coverageJobUnavailable:true })
+  const inaccessibleSnapshot = inaccessibleJob.c.load(1, { includeCi:true })
+  assert.equal(inaccessibleSnapshot.ci.coverageJob, null)
+  assert.ok(inaccessibleSnapshot.ci.coverageJobError.includes('/actions/jobs/'))
+  const unavailableMeasurement = codecovPatchCoverage(inaccessibleSnapshot)
+  assert.equal(unavailableMeasurement.status, 'UNRECONCILED')
+  assert.ok(unavailableMeasurement.proofDiagnostic.includes('Resource not accessible by integration'),
+    'a permission denial must remain visible while the provider metric remains advisory')
 })
 
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {

@@ -204,7 +204,7 @@ function foundationCoverageEvidence(s) {
     if (!job || job.id !== jobId || job.runId !== runId ||
         job.name !== 'Foundation exact-SHA coverage aggregation' ||
         job.status !== 'completed' || job.conclusion !== 'success')
-      return { state:'MISSING', check, run }
+      return { state:'MISSING', check, run, error:s.ci?.coverageJobError ?? null }
     const proofSteps = (job.steps ?? []).filter(step =>
       step?.name === 'Verify coverage completeness for changed production files')
     if (proofSteps.length !== 1 ||
@@ -263,6 +263,7 @@ function reconcileCodecovMeasurement(s, report, identity) {
     ...result, status:'UNRECONCILED',
     reconciliation:'NATIVE_FOUNDATION_COVERAGE_GATE_IS_AUTHORITATIVE',
     proofFailure:proof.state,
+    proofDiagnostic:proof.error ?? null,
     proofCheckId:proof.check?.id ?? null,
     proofDetailsUrl:proof.check?.detailsUrl ?? null,
     proofRunId:proof.run?.id ?? null
@@ -3606,6 +3607,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
       // Foundation coverage job and its named AST/LCOV completeness step.
       // Provider telemetry without a measured metric does not add an API call.
       let coverageJob = null
+      let coverageJobError = null
       if (hasCurrentCodecovMeasurement(comments, checks, p.headRefOid, headCommittedAt)) {
         const coverageCheck = checks
           .filter(check => check.name === COVERAGE_EVIDENCE_CHECK.context &&
@@ -3629,10 +3631,12 @@ export function client(run = gh, runBuffer = ghBuffer) {
                 })) : []
               }
             }
-          } catch {
+          } catch (error) {
             // Missing Actions-job read permission/evidence means native proof
-            // cannot reconcile a below-target provider measurement.
+            // cannot reconcile a below-target provider measurement. Preserve
+            // the sanitized operation context for the status/diagnostic output.
             coverageJob = null
+            coverageJobError = String(error?.message ?? error).slice(0, 500)
           }
         }
       }
@@ -3644,7 +3648,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
       ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
         requiredContexts: requiredStatusChecks?.contexts ?? null,
         requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
-        checks, runs, statuses, coverageJob, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
+        checks, runs, statuses, coverageJob, coverageJobError, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
           sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
   
     }
