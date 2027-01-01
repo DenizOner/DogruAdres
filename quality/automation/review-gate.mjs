@@ -158,6 +158,19 @@ export function parseCodecovPatchCheckRun(check, expectedHead) {
 // Verify the exact native coverage producer: exact job context, GitHub Actions
 // App identity, PR HEAD, and the run that belongs to the trusted Foundation
 // workflow. A same-name check from another workflow cannot reconcile a metric.
+function hasCurrentCodecovMeasurement(comments, checks, expectedHead, headCommittedAt) {
+  const headCommitTime = time(headCommittedAt) ? Date.parse(headCommittedAt) : null
+  const currentComments = headCommitTime === null ? comments :
+    comments.filter(comment => time(timestamp(comment)) && Date.parse(timestamp(comment)) >= headCommitTime)
+  const measuredComment = currentComments.some(comment =>
+    codecovProviderComment(comment) && parseCodecovPatchReport(comment) !== null)
+  const measuredCheck = checks.some(check => {
+    const report = parseCodecovPatchCheckRun(check, expectedHead)
+    return report?.parseable === true || report?.metricSignal === true
+  })
+  return measuredComment || measuredCheck
+}
+
 function foundationCoverageEvidence(s) {
   if (s.ci?.headSha !== s.head || !sha(s.head)) return { state:'MISSING', check:null }
   const checks = (s.ci?.checks ?? [])
@@ -174,6 +187,10 @@ function foundationCoverageEvidence(s) {
     if (!jobUrl || Number(jobUrl[1]) < 1 || Number(jobUrl[2]) < 1)
       return { state:'MISSING', check }
     const runId = Number(jobUrl[1])
+    const jobId = Number(jobUrl[2])
+    // The details URL must identify the same job/check-run record, not merely
+    // a successful job somewhere in the trusted workflow run.
+    if (jobId !== check.id) return { state:'MISSING', check }
     const run = (s.ci?.runs ?? []).find(candidate =>
       candidate?.id === runId &&
       candidate?.workflow === FOUNDATION_WORKFLOW_ID &&
@@ -183,7 +200,18 @@ function foundationCoverageEvidence(s) {
       candidate?.status === 'completed' &&
       candidate?.conclusion === 'success')
     if (!run) return { state:'MISSING', check }
-    return { state:'PASS', check, run }
+    const job = s.ci?.coverageJob
+    if (!job || job.id !== jobId || job.runId !== runId ||
+        job.name !== 'Foundation exact-SHA coverage aggregation' ||
+        job.status !== 'completed' || job.conclusion !== 'success')
+      return { state:'MISSING', check, run }
+    const proofSteps = (job.steps ?? []).filter(step =>
+      step?.name === 'Verify coverage completeness for changed production files')
+    if (proofSteps.length !== 1 ||
+        proofSteps[0].status !== 'completed' ||
+        proofSteps[0].conclusion !== 'success')
+      return { state:'MISSING', check, run, job }
+    return { state:'PASS', check, run, job, proofStep:proofSteps[0] }
   }
   const foundationRuns = (s.ci?.runs ?? [])
     .filter(run => run?.workflow === FOUNDATION_WORKFLOW_ID &&
@@ -3574,6 +3602,40 @@ export function client(run = gh, runBuffer = ghBuffer) {
           return text ? JSON.parse(text) : null
         } catch { return null }
       }
+      // If a current Codecov measurement needs reconciliation, fetch the exact
+      // Foundation coverage job and its named AST/LCOV completeness step.
+      // Provider telemetry without a measured metric does not add an API call.
+      let coverageJob = null
+      if (hasCurrentCodecovMeasurement(comments, checks, p.headRefOid, headCommittedAt)) {
+        const coverageCheck = checks
+          .filter(check => check.name === COVERAGE_EVIDENCE_CHECK.context &&
+            check.app === COVERAGE_EVIDENCE_CHECK.integrationId &&
+            check.appSlug === 'github-actions' && check.headSha === p.headRefOid)
+          .sort((a, b) => Date.parse(b.started ?? '') - Date.parse(a.started ?? '') ||
+            (Number(b.id) || 0) - (Number(a.id) || 0))[0]
+        const jobUrl = String(coverageCheck?.detailsUrl ?? '')
+          .match(/\\/actions\\/runs\\/(\\d+)\\/job\\/(\\d+)(?:[/?#].*)?$/)
+        if (coverageCheck?.status === 'completed' && coverageCheck.conclusion === 'success' &&
+            jobUrl && Number(jobUrl[2]) === coverageCheck.id) {
+          try {
+            const job = api(root + '/actions/jobs/' + Number(jobUrl[2]))
+            if (Number.isSafeInteger(job?.id) && Number.isSafeInteger(job?.run_id)) {
+              coverageJob = {
+                id:job.id, runId:job.run_id, name:job.name ?? null,
+                status:job.status ?? null, conclusion:job.conclusion ?? null,
+                steps:Array.isArray(job.steps) ? job.steps.map(step => ({
+                  name:step.name ?? null, status:step.status ?? null,
+                  conclusion:step.conclusion ?? null
+                })) : []
+              }
+            }
+          } catch {
+            // Missing Actions-job read permission/evidence means native proof
+            // cannot reconcile a below-target provider measurement.
+            coverageJob = null
+          }
+        }
+      }
       // Independent REUSED re-verification: every plan REUSED entry is checked
       // against the real Actions run + attempt job list before GAP can settle.
       const mergeSha = fetchMergeSha()
@@ -3582,7 +3644,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
       ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
         requiredContexts: requiredStatusChecks?.contexts ?? null,
         requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
-        checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
+        checks, runs, statuses, coverageJob, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
           sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
   
     }

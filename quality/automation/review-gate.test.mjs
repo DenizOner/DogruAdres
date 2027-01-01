@@ -386,8 +386,49 @@ test('exact-HEAD Codecov measurements reconcile against trusted Foundation execu
   const wrongJobUrlProof = structuredClone(exactSnapshot)
   wrongJobUrlProof.ci.checks.find(check =>
     check.name === COVERAGE_EVIDENCE_CHECK.context).detailsUrl =
-      'https://github.com/DenizOner/DogruAdres/actions/runs/700/job/999'
-  assert.equal(codecovPatchCoverage(wrongJobUrlProof).status, 'UNRECONCILED')
+      'https://github.com/DenizOner/DogruAdres/actions/runs/500/job/999'
+  assert.equal(codecovPatchCoverage(wrongJobUrlProof).status, 'UNRECONCILED',
+    'the check details URL must identify the exact same job/check-run ID')
+
+  const wrongCoverageJobId = structuredClone(exactSnapshot)
+  wrongCoverageJobId.ci.coverageJob.id++
+  assert.equal(codecovPatchCoverage(wrongCoverageJobId).status, 'UNRECONCILED',
+    'a job payload with a different ID cannot prove this check')
+
+  const wrongCoverageJobRun = structuredClone(exactSnapshot)
+  wrongCoverageJobRun.ci.coverageJob.runId++
+  assert.equal(codecovPatchCoverage(wrongCoverageJobRun).status, 'UNRECONCILED',
+    'the coverage job must belong to the run in the exact details URL')
+
+  const wrongCoverageJobName = structuredClone(exactSnapshot)
+  wrongCoverageJobName.ci.coverageJob.name = 'Foundation planning and diagnostic contracts'
+  assert.equal(codecovPatchCoverage(wrongCoverageJobName).status, 'UNRECONCILED',
+    'a successful job with another name cannot prove native coverage')
+
+  const failedCoverageJob = structuredClone(exactSnapshot)
+  failedCoverageJob.ci.coverageJob.conclusion = 'failure'
+  assert.equal(codecovPatchCoverage(failedCoverageJob).status, 'UNRECONCILED')
+
+  const missingProofStep = structuredClone(exactSnapshot)
+  missingProofStep.ci.coverageJob.steps = []
+  assert.equal(codecovPatchCoverage(missingProofStep).status, 'UNRECONCILED')
+
+  const duplicateProofStep = structuredClone(exactSnapshot)
+  duplicateProofStep.ci.coverageJob.steps.push({
+    name:'Verify coverage completeness for changed production files',
+    status:'completed', conclusion:'success'
+  })
+  assert.equal(codecovPatchCoverage(duplicateProofStep).status, 'UNRECONCILED',
+    'ambiguous duplicate proof-step entries must not be accepted')
+
+  const skippedProofStep = structuredClone(exactSnapshot)
+  skippedProofStep.ci.coverageJob.steps[0].conclusion = 'skipped'
+  assert.equal(codecovPatchCoverage(skippedProofStep).status, 'UNRECONCILED')
+
+  const pendingProofStep = structuredClone(exactSnapshot)
+  pendingProofStep.ci.coverageJob.steps[0].status = 'in_progress'
+  pendingProofStep.ci.coverageJob.steps[0].conclusion = null
+  assert.equal(codecovPatchCoverage(pendingProofStep).status, 'UNRECONCILED')
 
   assert.equal(parseCodecovPatchCheckRun({ ...exactCheck, headSha:'d'.repeat(40) }, head), null,
     'a Codecov Check Run from another HEAD is ignored')
@@ -1370,10 +1411,17 @@ function ciFixture() {
       attempt: 1, status: 'completed', conclusion: 'success', updated: done },
     { id: 700, workflow: 12345, workflowPath: '.github/workflows/codeql.yml', workflowName: 'CodeQL',
       event: 'pull_request', headSha: head, attempt: 1, status: 'completed', conclusion: 'success', updated: done }]
+  const coverageCheck = checks.find(check => check.name === COVERAGE_EVIDENCE_CHECK.context)
+  const coverageJob = {
+    id:coverageCheck.id, runId:500, name:'Foundation exact-SHA coverage aggregation',
+    status:'completed', conclusion:'success',
+    steps:[{ name:'Verify coverage completeness for changed production files',
+      status:'completed', conclusion:'success' }]
+  }
   return { pr: 1, headSha: head, mergeTreeId: 'e'.repeat(40), requiredContexts: contexts,
     requiredCheckPublishers: RULESET_REQUIRED_CHECKS.map(rule => ({
       context: rule.context, integration_id: rule.integrationId
-    })), checks, runs, statuses: [], plan: planFixture(), proofVerifications: {} }
+    })), checks, runs, statuses: [], coverageJob, plan: planFixture(), proofVerifications: {} }
 }
 const input = learningInput()
 const ci = ciFixture
@@ -3303,6 +3351,15 @@ function fixture(options = {}) {
     if (path.includes('/rulesets/')) return {rules:[{type:'required_status_checks',parameters:{required_status_checks:RULESET_REQUIRED_CHECKS.map(r=>({context:r.context,integration_id:r.integrationId}))}}]}
     if (path.endsWith('/pulls/1')) return {merge_commit_sha:'e'.repeat(40),head:{repo:{full_name:'DenizOner/DogruAdres'}}}
     if (path.includes('/actions/artifacts?name=')) return {artifacts:[{id:77,name:'ci-impact-plan-'+'e'.repeat(40),expired:false}]}
+    if (path.includes('/actions/jobs/')) {
+      const id = Number(path.split('/').at(-1))
+      return {
+        id, run_id:500, name:'Foundation exact-SHA coverage aggregation',
+        status:'completed', conclusion:'success',
+        steps:[{name:'Verify coverage completeness for changed production files',
+          status:'completed', conclusion:'success'}]
+      }
+    }
     if (path.includes('/check-runs?')) {
       // Generate the same exact check-run inventory used by ciFixture().
       // Keeping this as a single source of truth preserves check identity,
@@ -3350,7 +3407,14 @@ function fixture(options = {}) {
   } }
 }
 
-test('GitHub client preserves exact-HEAD Codecov Check Run output for explicit reconciliation diagnostics', () => {
+test('GitHub client preserves exact-HEAD Codecov Check Run output and fetches matching native coverage job proof', t => {
+  reportTestContext(t, {
+    initialState:{ snapshot:'exact-head PR CI snapshot', nativeProof:'Foundation exact-SHA coverage aggregation job' },
+    inputData:{ providerMetric:'88.88% of diff hit (target 100.00%)' },
+    intermediateGateResults:[],
+    expected:{ exactCoverageJobBound:true, namedChangedProductionCompletenessStepSuccessful:true },
+    actual:{ status:'RUNNING' }
+  })
   const f = fixture()
   const loaded = f.c.load(1, { includeCi:true })
   const codecov = loaded.ci.checks.find(check =>
@@ -3365,6 +3429,9 @@ test('GitHub client preserves exact-HEAD Codecov Check Run output for explicit r
   assert.equal(measurement.patchPercent, 88.88)
   assert.equal(measurement.reconciled, true)
   assert.equal(measurement.status, 'RECONCILED')
+  assert.deepEqual(loaded.ci.coverageJob, ciFixture().coverageJob)
+  assert.ok(f.calls.some(args => args.at(-1) === 'repos/' + REPO + '/actions/jobs/' + loaded.ci.coverageJob.id),
+    'the client must fetch the exact Foundation job only when a measured Codecov report needs reconciliation')
 })
 
 test('source-only preflight skips CI reads when no trusted GAP receipt needs CI freshness', () => {
