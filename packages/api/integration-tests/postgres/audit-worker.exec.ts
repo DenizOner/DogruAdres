@@ -906,10 +906,66 @@ export async function realAuditRelayRecovery(
       'start','--host','127.0.0.1','--port','19067'],{
       cwd:process.cwd(),stdio:['ignore','pipe','pipe'],env:workerEnv,
     })
-    // Never print native logs that might carry credentials or PII.
+    // Retain only bounded, redacted error-level startup diagnostics. The
+    // previous byte counter proved only that the process emitted output; it
+    // discarded the startup failure that explained why cron never delivered.
     let outputBytes=0
-    for(const stream of [worker.stdout,worker.stderr])
-      stream?.on('data',(chunk:Buffer)=>{outputBytes+=chunk.length})
+    const workerDiagnostics:string[]=[]
+    let workerExit:{code:number|null;signal:NodeJS.Signals|null}|null=null
+    const addWorkerDiagnostic=(stream:string,line:string)=>{
+      const trimmed=line.trim()
+      if(!trimmed||!/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron)/i.test(trimmed))return
+      let message=trimmed
+      try{
+        const parsed=JSON.parse(trimmed)
+        const level=String(parsed.level??parsed.severity??"")
+        const body=String(parsed.message??parsed.error??"")
+        if(!/(error|fatal|warn)/i.test(level)&&
+          !/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron)/i.test(body))return
+        message=(level?level+": ":"")+body
+      }catch{}
+      message=message
+        .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi,"postgres://[redacted]")
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[email]")
+        .replace(/("(?:password|token|secret|authorization|cookie)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,'$1"[redacted]"')
+        .replace(/\b(password|token|secret|authorization|cookie)\b\s*[:=]\s*[^\s,;]+/gi,"$1=[redacted]")
+        .slice(0,360)
+      workerDiagnostics.push(stream+": "+message)
+      if(workerDiagnostics.length>16)workerDiagnostics.shift()
+    }
+    const attachWorkerDiagnostics=(stream:string,source:NodeJS.ReadableStream|null)=>{
+      if(!source)return
+      let pending=""
+      source.setEncoding("utf8")
+      source.on("data",(chunk:string|Buffer)=>{
+        const value=String(chunk)
+        outputBytes+=Buffer.byteLength(value)
+        pending+=value
+        let newline=pending.indexOf("\n")
+        while(newline>=0){
+          addWorkerDiagnostic(stream,pending.slice(0,newline))
+          pending=pending.slice(newline+1)
+          newline=pending.indexOf("\n")
+        }
+        if(pending.length>8192){
+          addWorkerDiagnostic(stream,pending)
+          pending=""
+        }
+      })
+      source.on("end",()=>{if(pending)addWorkerDiagnostic(stream,pending)})
+    }
+    attachWorkerDiagnostics("stdout",worker.stdout)
+    attachWorkerDiagnostics("stderr",worker.stderr)
+    worker.on("exit",(code,signal)=>{workerExit={code,signal}})
+    worker.on("error",error=>addWorkerDiagnostic("spawn",error.message))
+    const workerDiagnosticSummary=()=>workerDiagnostics.length
+      ?workerDiagnostics.join(" | ")
+      :"no error-level worker output captured"
+    const rowSummary=(row:any)=>"outbox="+row.status+
+      ",attempt="+row.attempt_count+
+      ",lease="+(row.lease_token?"active":"none")+
+      ",lease_expires_at="+(row.lease_expires_at?new Date(row.lease_expires_at).toISOString():"none")+
+      ",next_attempt_at="+(row.next_attempt_at?new Date(row.next_attempt_at).toISOString():"none")
     try{
       let delivered=false
       const until=Date.now()+180000
@@ -939,11 +995,21 @@ export async function realAuditRelayRecovery(
           assert.equal(await originalLeaseExpired(),true,
             'A replacement claim must follow the original PostgreSQL lease deadline')
         }
-        if(worker.exitCode!==null||worker.signalCode!==null)
-          throw Error('BLOCKED: native worker exited before durable post-crash delivery')
+        if(worker.exitCode!==null||worker.signalCode!==null){
+          const summary=await state(crashRow.id)
+          throw Error('BLOCKED: native worker exited before durable post-crash delivery; '+
+            'exitCode='+String(workerExit?.code??worker.exitCode)+
+            '; signal='+String(workerExit?.signal??worker.signalCode)+
+            '; '+rowSummary(summary)+'; '+workerDiagnosticSummary())
+        }
         await sleep(1000)
       }
-      assert.equal(delivered,true,'BLOCKED: native scheduled audit delivery not observed after natural lease expiry')
+      if(!delivered){
+        const summary=await state(crashRow.id)
+        throw Error('BLOCKED: native scheduled audit delivery not observed before recovery deadline; '+
+          'workerExit='+(workerExit?JSON.stringify(workerExit):"still-running")+
+          '; '+rowSummary(summary)+'; '+workerDiagnosticSummary())
+      }
       assert.ok(outputBytes<8*1024*1024,'BLOCKED: worker log growth exceeded bound')
     }finally{
       if(worker.exitCode===null&&worker.signalCode===null){
