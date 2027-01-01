@@ -1,4 +1,4 @@
-import dogruadresAuditRelayJob, { config, resolveAuditRelaySchedule, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch, runJobBoardAuditRelayBatch } from "../dogruadres-audit-relay"
+import dogruadresAuditRelayJob, { config, resolveAuditRelaySchedule, runAuditRelayJob, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch, runJobBoardAuditRelayBatch } from "../dogruadres-audit-relay"
 import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow, relayJobBoardAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
 
 jest.mock("../../workflows/dogruadres-audit-relay", () => ({
@@ -81,7 +81,7 @@ describe("dogruadres-audit-relay scheduled job", () => {
       DOGRUADRES_AUDIT_RELAY_TEST_PAUSE: "true",
     }
 
-    await dogruadresAuditRelayJob({} as any, pullRequestEnv)
+    await runDogruadresAuditRelayJob({} as any, pullRequestEnv)
 
     // Capture observed calls after the handler returns so the diagnostic record
     // describes what the test actually measured, not what it expects to happen.
