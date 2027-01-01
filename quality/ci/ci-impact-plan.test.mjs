@@ -391,6 +391,8 @@ test("architecture scans skip quality suites owned by their dedicated Foundation
 
   // These areas have dedicated test owners; their tests do not justify a full
   // dependency-cruiser/jscpd scan of all application source on every edit.
+  const lastGenericTestGlob = pathFilter.lastIndexOf("'**/*_test.py'");
+  assert.ok(lastGenericTestGlob >= 0, "generic test globs must remain present");
   for (const directory of [
     "quality/automation",
     "quality/governance",
@@ -399,7 +401,10 @@ test("architecture scans skip quality suites owned by their dedicated Foundation
     "quality/security",
     "quality/pr-gate-app",
   ]) {
-    assert.ok(pathFilter.includes("- '!"+directory+"/**'"), directory);
+    const exclusion = "- '!"+directory+"/**'";
+    const exclusionAt = pathFilter.indexOf(exclusion);
+    assert.ok(exclusionAt > lastGenericTestGlob,
+      directory + " exclusion must follow the generic positive test globs");
   }
 
   // Keep the source and architecture-policy inputs that this workflow actually
@@ -417,6 +422,19 @@ test("architecture scans skip quality suites owned by their dedicated Foundation
 
   // Workflow YAML security is owned by the dedicated actionlint/zizmor lane.
   assert.ok(!pathFilter.includes(".github/workflows/architecture-and-code-quality.yml"));
+
+  // Core/security workflow changes remain broad; unknown workflow changes are
+  // never silently reclassified as quality-only.
+  for (const path of [
+    ".github/workflows/identity-organization-foundation.yml",
+    ".github/workflows/security-deep-audit.yml",
+  ]) {
+    const p = plan([F(path)]);
+    assert.ok(p.categories.includes("workflow"), path);
+    assert.equal(p.applicationTests, true, path);
+    for (const key of ["api_build", "r1_windows", "mfa_postgres", "b22_browser"])
+      assert.equal(dec(p, key), "RUN", path + " " + key);
+  }
 });
 
 test("security-policy-only change: scanners run, application build and unrelated acceptance suites do not", () => {
