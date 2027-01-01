@@ -809,6 +809,15 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
   })
   const workflow = readFileSync(new URL('../../.github/workflows/pr-quality-orchestrator.yml', import.meta.url), 'utf8')
   const runner = readFileSync(new URL('./run-pr-quality-orchestrator.mjs', import.meta.url), 'utf8')
+  assert.match(runner,
+    /blockingPrerequisiteFailures\(derived\.input\.prerequisiteFailures\)/,
+    'the human-readable status timeline must share the state machine blocker policy')
+  assert.match(runner,
+    /snapshot\.draft \? 'PASS — Draft transition pending' : 'PASS'/,
+    'a Draft readiness marker must be reported as pending, not blocked')
+  assert.doesNotMatch(runner,
+    /derived\.input\.prerequisiteFailures\.length\s*\?\s*'BLOCKED'/,
+    'the timeline must not regress to treating PR-READY-04 as a blocking failure')
   // The Ready-for-review GraphQL mutation requires contents:write even though
   // the workflow does not modify repository files. Keep that extra authority
   // confined to this one privileged job, not the workflow-wide token scope.
