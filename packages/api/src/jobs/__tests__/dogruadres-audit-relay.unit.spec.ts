@@ -72,6 +72,28 @@ describe("dogruadres-audit-relay scheduled job", () => {
     })).toBe("* * * * *")
   })
 
+  it("does not execute any relay when the isolated B22 recovery fixture is paused", async () => {
+    const pullRequestEnv = {
+      CI: "true",
+      PG_MFA_TEST_SCOPE: "b22-audit",
+      GITHUB_EVENT_NAME: "pull_request",
+      B22_AUDIT_AUTO_SCOPE: "b22-audit",
+      DOGRUADRES_AUDIT_RELAY_TEST_PAUSE: "true",
+    }
+
+    await dogruadresAuditRelayJob({} as any, pullRequestEnv)
+
+    // The handler-level guard is the safety boundary; a paused cron expression
+    // is only scheduling metadata and must not be relied on for isolation.
+    expect(relayFoundationAuditWorkflow).not.toHaveBeenCalled()
+    expect(relayVehicleAuditWorkflow).not.toHaveBeenCalled()
+    expect(relayRehberAuditWorkflow).not.toHaveBeenCalled()
+    expect(relayInventoryAuditWorkflow).not.toHaveBeenCalled()
+    expect(relayQuoteAuditWorkflow).not.toHaveBeenCalled()
+    expect(relayCatalogMergeAuditWorkflow).not.toHaveBeenCalled()
+    expect(relayJobBoardAuditWorkflow).not.toHaveBeenCalled()
+  })
+
   it("stops when relay is idle", async () => {
     const runSpy = jest.fn().mockResolvedValue({ result: "idle" })
     ;(relayFoundationAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: runSpy })
