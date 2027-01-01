@@ -102,7 +102,7 @@ export async function runJobBoardAuditRelayBatch(
 
 export async function runDogruadresAuditRelayJob(
   container: MedusaContainer,
-  env: Record<string, string | undefined> = process.env,
+  env: Record<string, string | undefined>,
 ) {
   // A paused cron expression alone is not a safety boundary: schedulers may
   // invoke a registered handler during startup/reconciliation. Enforce the
@@ -121,7 +121,7 @@ export async function runDogruadresAuditRelayJob(
 // Keep Medusa's scheduled-job entry signature unchanged. Tests call the
 // execution function above with an explicit, isolated environment instead.
 export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
-  await runDogruadresAuditRelayJob(container)
+  await runDogruadresAuditRelayJob(container, process.env)
 }
 
 export const config = {
