@@ -208,12 +208,18 @@ export default async function({container}:any){
       assert.ok(typeof target==='string'&&/^daaob_[A-Za-z0-9_-]+$/.test(target))
       const svc=container.resolve('dogruadresAccess') as any
       const claim=await svc.claimFoundationAuditOutbox()
-      assert.equal(claim?.id,target)
+      if(claim?.id!==target)
+        throw Error('B22 crash child claimed an unexpected row; targetMatched=false; claimPresent='+String(Boolean(claim)))
       const [persisted]=await q('select status,attempt_count,lease_token from da_audit_outbox where id=$1',[target])
-      assert.equal(persisted?.status,'pending')
-      assert.equal(persisted?.attempt_count,2)
-      assert.equal(persisted?.lease_token,claim.leaseToken)
+      if(persisted?.status!=='pending'||persisted?.attempt_count!==2||
+         persisted?.lease_token!==claim.leaseToken)
+        throw Error('B22 crash child did not persist the expected lease; status='+String(persisted?.status)+
+          '; attempt='+String(persisted?.attempt_count)+'; leasePresent='+String(Boolean(persisted?.lease_token)))
       await pg.end()
+      await new Promise<void>(resolve=>process.stdout.write(
+        'PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL\\n',
+        resolve,
+      ))
       process.kill(process.pid,'SIGKILL')
       throw Error('Dedicated worker crash did not terminate')
     }
@@ -873,14 +879,32 @@ export async function realAuditRelayRecovery(
       env:{...process.env,B22_AUDIT_RECOVERY_CHILD:'claim-crash',
         B22_AUDIT_RECOVERY_TARGET:crashRow.id,MEDUSA_DISABLE_TELEMETRY:'true'},
     })
-    assert.ok(killed.signal==='SIGKILL'||killed.status===137,
-      'BLOCKED: dedicated worker did not end with SIGKILL')
+    const crashChildDiagnostics=String(killed.stderr??'')+'\\n'+String(killed.stdout??'')
+    const safeCrashChildDiagnostics=crashChildDiagnostics.split(/\\r?\\n/)
+      .filter(line=>/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|B22 crash child)/i.test(line))
+      .slice(-12)
+      .map(line=>line
+        .replace(/postgres(?:ql)?:\\/\\/[^\\s"']+/gi,'postgres://[redacted]')
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi,'[email]')
+        .replace(/(password|token|secret|authorization|cookie)(\\s*[:=]\\s*)[^\\s,;]+/gi,'$1$2[redacted]')
+        .slice(0,320))
+      .join(' | ')
+    if(!(killed.signal==='SIGKILL'||killed.status===137))
+      throw Error('BLOCKED: dedicated worker did not end with SIGKILL; exitCode='+
+        String(killed.status)+'; signal='+String(killed.signal)+'; spawnError='+
+        String(killed.error?.message??'none')+'; childDiagnostics='+
+        (safeCrashChildDiagnostics||'none'))
     const abandoned=await state(crashRow.id)
-    assert.equal(abandoned.status,'pending')
-    assert.equal(abandoned.attempt_count,2)
-    assert.ok(typeof abandoned.lease_token==='string'&&abandoned.lease_token.length>10)
-    assert.ok(abandoned.lease_expires_at,'SIGKILL child must leave a durable lease deadline')
-    assert.equal(await indexCount(crashRow.source_audit_event_id),0)
+    if(abandoned.status!=='pending'||abandoned.attempt_count!==2||
+       typeof abandoned.lease_token!=='string'||abandoned.lease_token.length<=10||
+       !abandoned.lease_expires_at)
+      throw Error('BLOCKED: SIGKILL child lease was not durable; status='+String(abandoned.status)+
+        '; attempt='+String(abandoned.attempt_count)+'; leasePresent='+String(Boolean(abandoned.lease_token))+
+        '; expiryPresent='+String(Boolean(abandoned.lease_expires_at))+
+        '; childDiagnostics='+(safeCrashChildDiagnostics||'none'))
+    if(await indexCount(crashRow.source_audit_event_id)!==0)
+      throw Error('BLOCKED: crash child created an Index entry before ACK; expected zero projections')
+    process.stdout.write('PASS B22 crash child: SIGKILL, pending row, attempt=2 and durable 60s lease; Index projection count=0\\n')
     const crashedLeaseToken=abandoned.lease_token
     const originalLeaseExpired=async()=>{
       const [row]=await q(
