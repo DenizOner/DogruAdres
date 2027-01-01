@@ -388,7 +388,31 @@ test("governance control workflows run static and code security checks, not unre
     assert.equal(dec(foundation, key), "RUN", key);
 });
 
-test("architecture scans skip quality suites owned by their dedicated Foundation, Governance or Security lanes", () => {
+test("architecture scans skip quality suites owned by their dedicated Foundation, Governance or Security lanes", (t) => {
+  reportTestContext(t, {
+    initialState: {
+      workflow: "architecture-and-code-quality.yml",
+      dedicatedTestOwners: ["Foundation", "Governance", "Security"]
+    },
+    inputData: {
+      excludedDirectories: [
+        "quality/automation", "quality/governance", "quality/ci",
+        "quality/e2e", "quality/security", "quality/pr-gate-app"
+      ],
+      retainedSourcePatterns: [
+        "packages/api/src/**", "apps/*/src/**",
+        "packages/api/integration-tests/**", "quality/architecture/**",
+        "quality/ast-grep/**", "quality/jscpd/**", "quality/knip/**", "**/*.test.*"
+      ]
+    },
+    intermediateGateResults: [],
+    expected: {
+      dedicatedTestDirectoriesExcludedAfterGenericTestGlobs: true,
+      applicationAndArchitectureSourcesRetained: true,
+      coreAndSecurityWorkflowChangesRemainBroad: true
+    },
+    actual: { status: "RUNNING" }
+  });
   const workflow = readFileSync(new URL("../../.github/workflows/architecture-and-code-quality.yml", import.meta.url), "utf8");
   const pathFilter = workflow.split(/\n    paths:\s*\n/)[1]?.split(/\n  workflow_dispatch:/)[0] ?? "";
 
@@ -809,6 +833,13 @@ const liveProofFor = (p, job, patch = {}) => ({ ...rawProofFor(p, job, patch),
   expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString() });
 
 test("GitHub layer: API failure and rate limit fall back to full run", async t => {
+  reportTestContext(t, {
+    initialState: { githubApi: "synthetic stub", changedFiles: ["docs/a.md"] },
+    inputData: { httpStatuses: [503, 429], scenario: "GitHub API read failure or rate limiting" },
+    intermediateGateResults: [],
+    expected: { mode: "full-fallback", apiBuildDecision: "FULL_FALLBACK" },
+    actual: { status: "RUNNING" }
+  });
   for (const status of [503, 429]) {
     const api = stubApi({ files: [F("docs/a.md")] });
     api.state.failStatus = status;
@@ -820,6 +851,16 @@ test("GitHub layer: API failure and rate limit fall back to full run", async t =
 });
 
 test("GitHub layer: snapshot drift, symlink tree mode and truncated tree fall back", async t => {
+  reportTestContext(t, {
+    initialState: { snapshotDrift: true, treeModes: ["120000", "160000"], truncatedTree: true },
+    inputData: {
+      cases: ["base/head snapshot drift", "symbolic-link tree entry", "submodule tree entry", "truncated tree"],
+      changedPathClasses: ["documentation", "API source"]
+    },
+    intermediateGateResults: [],
+    expected: { everyUntrustedOrIncompleteTreeFallsBack: true, mode: "full-fallback" },
+    actual: { status: "RUNNING" }
+  });
   const drift = stubApi({ files: [F("docs/a.md")], state: { driftAfterFirst: true } });
   installFetch(t, drift.request);
   assert.equal((await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs())).mode, "full-fallback");
@@ -835,6 +876,21 @@ test("GitHub layer: snapshot drift, symlink tree mode and truncated tree fall ba
 });
 
 test("GitHub layer: advanced main delta is classified, drift during fetch falls back", async t => {
+  reportTestContext(t, {
+    initialState: { advancedMainSha: "synthetic immutable SHA", mergeTreeId: MERGE },
+    inputData: {
+      changedFiles: ["apps/vendor/src/X.tsx"],
+      unrelatedMainDelta: ["docs/rn.md"],
+      relevantMainDelta: ["packages/api/src/modules/dogruadres-access/service.ts"]
+    },
+    intermediateGateResults: [],
+    expected: {
+      unrelatedDeltaDoesNotRunMfa: "NOT_APPLICABLE",
+      relevantDeltaRunsMfa: "RUN",
+      classificationUsesFetchedMergeTree: true
+    },
+    actual: { status: "RUNNING" }
+  });
   const newMain = "d".repeat(40);
   const deltaUnrelated = stubApi({ files: [F("apps/vendor/src/X.tsx")],
     state: { mainSha: newMain, deltaFiles: [F("docs/rn.md")] } });
@@ -851,6 +907,13 @@ test("GitHub layer: advanced main delta is classified, drift during fetch falls 
 });
 
 test("GitHub layer: wrong repo / missing token never calls the API", async t => {
+  reportTestContext(t, {
+    initialState: { expectedRepository: REPOSITORY, token: "" },
+    inputData: { changedFiles: ["docs/a.md"], credentialsAvailable: false },
+    intermediateGateResults: [],
+    expected: { mode: "full-fallback", githubApiCalls: 0 },
+    actual: { status: "RUNNING" }
+  });
   const api = stubApi({ files: [F("docs/a.md")] });
   installFetch(t, api.request);
   const p = await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs({ token: "" }));
@@ -859,6 +922,17 @@ test("GitHub layer: wrong repo / missing token never calls the API", async t => 
 });
 
 test("GitHub layer: a caller-supplied request option cannot create trusted proofs", async t => {
+  reportTestContext(t, {
+    initialState: { runConclusion: "failure", workflowId: FOUNDATION_WORKFLOW_ID },
+    inputData: {
+      suppliedRequestOption: true,
+      previousProof: "api_build",
+      callerAttempt: "substitute a successful run response"
+    },
+    intermediateGateResults: [],
+    expected: { decision: "RUN", requestTransportRemainsTrusted: true },
+    actual: { status: "RUNNING" }
+  });
   const files = [F("packages/api/src/a.ts")];
   const base = plan(files);
   const proof = liveProofFor(base, "api_build");
@@ -879,6 +953,19 @@ test("GitHub layer: a caller-supplied request option cannot create trusted proof
 });
 
 test("GitHub layer: REUSED only after run AND target-job API verification", async t => {
+  reportTestContext(t, {
+    initialState: { targetJob: "api_build", runStatus: "completed", runConclusion: "success" },
+    inputData: {
+      proofBindings: [
+        "run", "attempt", "repository", "workflow", "job", "check-run",
+        "head SHA", "merge tree", "fingerprints", "expiry", "relevant blobs"
+      ],
+      mismatchCases: 9
+    },
+    intermediateGateResults: [],
+    expected: { fullyVerifiedProof: "REUSED", everyIdentityOrFingerprintMismatch: "RUN" },
+    actual: { status: "RUNNING" }
+  });
   const files = [F("packages/api/src/a.ts")];
   const base = plan(files);
   const proof = liveProofFor(base, "api_build");
@@ -911,6 +998,21 @@ test("GitHub layer: REUSED only after run AND target-job API verification", asyn
 });
 
 test("GitHub layer: parent success with skipped/failed/absent/ambiguous target job never reuses", async t => {
+  reportTestContext(t, {
+    initialState: { proof: "synthetic valid proof", parentRun: "success" },
+    inputData: {
+      invalidCases: [
+        "skipped target", "in-progress target", "missing target", "ambiguous target",
+        "failed parent", "cancelled parent", "wrong head", "wrong attempt",
+        "wrong workflow ID", "wrong workflow path", "wrong event", "wrong repository",
+        "incomplete pagination"
+      ],
+      positiveControl: "target job found on page 2 after full pagination"
+    },
+    intermediateGateResults: [],
+    expected: { everyInvalidCase: "RUN", onlyFullyVerifiedPositiveControl: "REUSED" },
+    actual: { status: "RUNNING" }
+  });
   const files = [F("packages/api/src/a.ts")];
   const base = plan(files);
   const proof = liveProofFor(base, "api_build");
@@ -973,6 +1075,16 @@ test("GitHub layer: parent success with skipped/failed/absent/ambiguous target j
 });
 
 test("proof producer builds an API-bound candidate that the consumer revalidates to REUSED", async t => {
+  reportTestContext(t, {
+    initialState: { runId: "12345", attempt: "2", jobKey: "api_build", workflowId: FOUNDATION_WORKFLOW_ID },
+    inputData: {
+      lifecycle: ["job in progress: candidate", "job completed successfully: consumer validation"],
+      tamperingCases: ["fingerprint", "job ID"]
+    },
+    intermediateGateResults: [],
+    expected: { candidateBoundToActualRunAndJob: true, validConsumerDecision: "REUSED", tamperedProofDecision: "RUN" },
+    actual: { status: "RUNNING" }
+  });
   const files = [F("packages/api/src/a.ts")];
   const api = stubApi({ files });
   const args = { event: ghEvent(files), jobKey: "api_build", token: "synthetic-token", runId: "12345", attempt: "2" };
@@ -1011,6 +1123,18 @@ test("proof producer builds an API-bound candidate that the consumer revalidates
 });
 
 test("proof producer fails closed for skipped/failed/wrong-workflow/ambiguous jobs", async t => {
+  reportTestContext(t, {
+    initialState: { jobKey: "api_build", workflowId: FOUNDATION_WORKFLOW_ID },
+    inputData: {
+      invalidCases: [
+        "skipped", "failed", "wrong workflow", "ambiguous jobs",
+        "missing target", "incomplete pagination", "wrong head SHA"
+      ]
+    },
+    intermediateGateResults: [],
+    expected: { candidate: null, eachInvalidProducerStateFailsClosed: true },
+    actual: { status: "RUNNING" }
+  });
   const files = [F("packages/api/src/a.ts")];
   const api = stubApi({ files });
   const args = { event: ghEvent(files), jobKey: "api_build", token: "synthetic-token", runId: "12345", attempt: "2" };
