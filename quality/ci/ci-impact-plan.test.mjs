@@ -366,9 +366,11 @@ test("governance control workflows run static and code security checks, not unre
   for (const path of [
     ".github/workflows/governance-automation.yml",
     ".github/workflows/pr-feedback-preflight.yml",
+    ".github/workflows/pr-quality-orchestrator.yml",
   ]) {
     const p = plan([F(path)]);
     assert.ok(p.categories.includes("governance-tooling"), path);
+    assert.equal(p.applicationTests, false, path);
     assert.equal(dec(p, "foundation_static"), "RUN", path);
     assert.equal(dec(p, "codeql_js_ts"), "RUN", path);
     assert.equal(dec(p, "api_build"), "NOT_APPLICABLE", path);
@@ -380,6 +382,40 @@ test("governance control workflows run static and code security checks, not unre
   const foundation = plan([F(".github/workflows/identity-organization-foundation.yml")]);
   for (const key of ["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres", "b22_browser"])
     assert.equal(dec(foundation, key), "RUN", key);
+});
+
+test("architecture scans skip quality suites owned by their dedicated Foundation, Governance or Security lanes", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/architecture-and-code-quality.yml", import.meta.url), "utf8");
+  const pathFilter = workflow.split(/\n    paths:\s*\n/)[1]?.split(/\n  workflow_dispatch:/)[0] ?? "";
+
+  // These areas have dedicated test owners; their tests do not justify a full
+  // dependency-cruiser/jscpd scan of all application source on every edit.
+  for (const directory of [
+    "quality/automation",
+    "quality/governance",
+    "quality/ci",
+    "quality/e2e",
+    "quality/security",
+    "quality/pr-gate-app",
+  ]) {
+    assert.ok(pathFilter.includes("- '!"+directory+"/**'"), directory);
+  }
+
+  // Keep the source and architecture-policy inputs that this workflow actually
+  // analyzes. Other test files outside the specialized areas remain fail-closed.
+  for (const pattern of [
+    "'packages/api/src/**'",
+    "'apps/*/src/**'",
+    "'packages/api/integration-tests/**'",
+    "'quality/architecture/**'",
+    "'quality/ast-grep/**'",
+    "'quality/jscpd/**'",
+    "'quality/knip/**'",
+    "'**/*.test.*'",
+  ]) assert.ok(pathFilter.includes(pattern), pattern);
+
+  // Workflow YAML security is owned by the dedicated actionlint/zizmor lane.
+  assert.ok(!pathFilter.includes(".github/workflows/architecture-and-code-quality.yml"));
 });
 
 test("security-policy-only change: scanners run, application build and unrelated acceptance suites do not", () => {
