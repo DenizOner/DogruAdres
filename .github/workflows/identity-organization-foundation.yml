@@ -1346,7 +1346,7 @@ jobs:
             echo "| Plan and repository-wide diagnostic audit | ${PLAN_RESULT} |"
             echo "| Review, learning and governance contracts | ${QUALITY_RESULT} |"
             echo "| Application builds | ${APP_BUILD_RESULT} |"
-            echo "| Independent test suites (11) | ${TEST_SUITES_RESULT} |
+            echo "| Independent test suites (11) | ${TEST_SUITES_RESULT} |"
             echo "| Exact-SHA coverage aggregation | ${COVERAGE_RESULT} |"
             echo ''
             echo "docs_only=${DOCS_ONLY}; application_tests=${APPLICATION_TESTS}"

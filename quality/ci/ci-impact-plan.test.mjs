@@ -1192,14 +1192,26 @@ test("foundation workflow wires proof retrieval and per-job proof emission", asy
   const wf = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
   assert.ok(wf.includes("Retrieve reusable CI proof candidates"));
   assert.ok(wf.includes('--proofs="$RUNNER_TEMP/ci-impact-proofs.json"'));
-  assert.ok(wf.includes('startswith("ci-impact-proof-")'));
+  assert.ok(wf.includes('startswith(strenv("PROOF_ARTIFACT_PREFIX"))'));
+  assert.ok(wf.includes("ci-impact-proof-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-foundation_static-"));
+  const proofPrefix = "ci-impact-proof-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-";
   for (const k of ["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres"]) {
     assert.ok(wf.includes(`--emit-proof=${k}`), k + " producer");
-    assert.ok(wf.includes(`ci-impact-proof-${k}-`), k + " artifact");
+    assert.ok(wf.includes(proofPrefix + k + "-"), k + " artifact");
   }
+  assert.ok(wf.includes("--emit-proof=foundation_static"), "Foundation composite proof producer");
   assert.ok(!wf.includes("--emit-proof=b22_browser"),
     "aggregate B22 job must never emit a reusable proof");
   assert.ok(wf.includes("actions: read"));
+  assert.ok(wf.includes("decision_foundation_static != 'REUSED'"));
+  assert.ok(wf.includes("coverage-reuse-bundle"));
+  assert.ok(wf.includes("run-id: ${{ needs['static-plan'].outputs.foundation_static_proof_run_id || github.run_id }}"));
+  for (const path of [".github/workflows/architecture-and-code-quality.yml", ".github/workflows/security-deep-audit.yml", ".github/workflows/ci-workflow-and-secret-hygiene.yml"]) {
+    const external = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
+    assert.ok(external.includes("types: [opened, synchronize, reopened]"), path + " must not rerun on Ready");
+    assert.ok(!external.includes("types: [opened, synchronize, reopened, ready_for_review]"), path + " still has a Ready retrigger");
+  }
+  assert.ok(wf.includes("types: [opened, synchronize, reopened, ready_for_review]"), "Foundation keeps the deferred Ready producer");
 });
 
 test("REUSED is disabled: draft aggregate success with skipped producers never reuses", async t => {

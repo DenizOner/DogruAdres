@@ -686,7 +686,7 @@ async function main() {
     "application_tests=" + String(plan.applicationTests !== false),
     "foundation_static_proof_supported=" + String(REUSABLE_JOB_KEYS.includes("foundation_static")),
     "foundation_static_proof_run_id=" + (plan.jobs.foundation_static?.decision === "REUSED" ? String(plan.jobs.foundation_static.proofRunId) : ""),
-    ...REQUIRED_CHECKS.filter(r => r.controllable).map(r => keyOf(r.key) + "=" + plan.jobs[r.key].decision
+    ...REQUIRED_CHECKS.filter(r => r.controllable).map(r => keyOf(r.key) + "=" + plan.jobs[r.key].decision)
   ];
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n");
   else if (process.env.GITHUB_ACTIONS === "true") {
