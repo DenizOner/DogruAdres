@@ -5219,6 +5219,51 @@ test('F4: normalizeGhCliError separates processExitCode from httpStatus and reda
   assert.ok(norm.stderr.includes('[REDACTED]'))
 })
 
+test('client.load identifies the exact paginated GitHub read that returns HTTP 403', () => {
+  const headSha = 'a'.repeat(40)
+  const baseSha = 'b'.repeat(40)
+  const failedPath = 'repos/DenizOner/DogruAdres/issues/956/comments?per_page=100'
+  const permissionError = Object.assign(
+    new Error('gh: Resource not accessible by integration (HTTP 403)'),
+    { httpStatus:403, processExitCode:1 },
+  )
+  const calls = []
+
+  const run = args => {
+    calls.push(args)
+    if (args[0] === 'pr' && args[1] === 'view') return {
+      headRefOid:headSha, baseRefOid:baseSha, baseRefName:'main',
+      isDraft:true, mergeable:'MERGEABLE', state:'OPEN',
+      reviewDecision:null, body:'', author:'maintainer', createdAt:early,
+    }
+    if (args[0] === 'api' && args[1] === 'repos/DenizOner/DogruAdres/pulls/956')
+      return { head:{ repo:{ full_name:'DenizOner/DogruAdres' } } }
+    if (args[0] === 'api' && args[1] === 'repos/DenizOner/DogruAdres/commits/' + headSha)
+      return { commit:{ committer:{ date:done } } }
+    if (args[0] === 'api' && args[1] === 'repos/DenizOner/DogruAdres/branches/main')
+      return { commit:{ sha:baseSha } }
+    if (args[0] === 'api' && args[1] === 'repos/DenizOner/DogruAdres/compare/' + baseSha + '...' + headSha)
+      return { behind_by:0 }
+    if (args[0] === 'api' && args[1] === '--paginate' && args[2] === '--slurp' && args[3] === failedPath)
+      throw permissionError
+    throw Error('Unexpected GitHub operation: ' + JSON.stringify(args))
+  }
+
+  assert.throws(
+    () => client(run).load(956, { includeCi:false }),
+    error => {
+      assert.equal(error.name, 'GitHubOperationError')
+      assert.match(error.message, /GET \(paginated\) repos\/DenizOner\/DogruAdres\/issues\/956\/comments\?per_page=100/)
+      assert.match(error.message, /Resource not accessible by integration/)
+      assert.equal(error.httpStatus, 403)
+      assert.equal(error.processExitCode, 1)
+      assert.equal(error.cause, permissionError)
+      return true
+    },
+  )
+  assert.ok(calls.some(args => args[0] === 'api' && args[1] === '--paginate' && args[3] === failedPath))
+})
+
 test('GitHub read failures retain a sanitized operation path and original HTTP classification', () => {
   const fakeToken = 'ghp_' + '0123456789abcdef'
   const source = normalizeGhCliError(Object.assign(new Error('gh request failed'), {
