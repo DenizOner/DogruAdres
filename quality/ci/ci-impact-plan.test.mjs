@@ -629,8 +629,10 @@ test("Foundation product suites are conditional on trusted protected-base applic
     ["vendor", "Vendor returns, vehicles and localization"],
     ["storefront", "Storefront registration, checkout and order flows"],
     ["storefront-focused", "Storefront authentication, navigation and account recovery"],
-    ["api-unit-1", "API domain unit tests — partition 1 of 2"],
-    ["api-unit-2", "API domain unit tests — partition 2 of 2"],
+    ["api-unit-1", "API domain unit tests — partition 1 of 4"],
+    ["api-unit-2", "API domain unit tests — partition 2 of 4"],
+    ["api-unit-3", "API domain unit tests — partition 3 of 4"],
+    ["api-unit-4", "API domain unit tests — partition 4 of 4"],
     ["api-security", "API authorization, privacy and production-secret tests"],
     ["api-regressions", "API regressions, governance and cross-module E2E contracts"],
     ["api-typecheck", "API TypeScript type validation"]
@@ -656,7 +658,7 @@ test("Foundation product suites are conditional on trusted protected-base applic
     expected:{
       productSuitesConditional:true,
       applicationBuildIndependentFromQualityFailure:true,
-      suiteCount:9
+      suiteCount:11
     },
     actual:{
       productSuitesConditional:testJob.includes("needs: static-plan") &&
