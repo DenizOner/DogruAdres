@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import {
-  REPO, client, createGhRunner, withRecordLock,
+  REPO, client, createGhRunner, withRecordLock, withGitHubOperationContext,
   buildQualityRequestComment, buildQualityLedgerMarker, parseQualityRequestComment, parseQualityStatusComment,
   buildQualityStatusComment, qualityRequestKey, currentReviewReport, currentGapReport,
   currentFinalLearningCheckpoint, qualityAssessmentFromAuditReports,
@@ -23,8 +23,11 @@ const B22_PRODUCER_CHECKS = Object.freeze([
   'B22 Audit Lease & Native Worker Recovery — isolated PG16',
   'B22 Chrome — Vehicle, Admin SMTP & Verification'
 ])
-const api = (path, method, payload) => gh(['api', path, ...(method ? ['--method', method, '--input', '-'] : [])],
-  payload === undefined ? undefined : JSON.stringify(payload))
+const api = (path, method, payload) => withGitHubOperationContext(
+  (method ?? 'GET').toUpperCase() + ' ' + path,
+  () => gh(['api', path, ...(method ? ['--method', method, '--input', '-'] : [])],
+    payload === undefined ? undefined : JSON.stringify(payload))
+)
 
 function currentCiFailures(ci, head) {
   if (!ci) return []
@@ -220,7 +223,8 @@ function enableGitHubAutoMerge(snapshot, phase) {
   if (operation.action === 'already-enabled') return { enabled:true, alreadyEnabled:true }
   if (!details.node_id) throw Error('GitHub did not return a pull-request node ID for auto-merge')
   try {
-    const response = gh(buildEnableAutoMergeGraphqlArgs(details.node_id, snapshot.head))
+    const response = withGitHubOperationContext('GraphQL enablePullRequestAutoMerge for PR #' + snapshot.pr,
+      () => gh(buildEnableAutoMergeGraphqlArgs(details.node_id, snapshot.head)))
     const autoMerge = response?.data?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest
     if (autoMerge?.enabledAt && autoMerge.mergeMethod === 'SQUASH')
       return { enabled:true, alreadyEnabled:false }
@@ -407,9 +411,10 @@ function runForPullRequest(pr, deletedStatusRecoverySeed = null) {
   if (plan.action === 'MARK_READY_FOR_REVIEW') {
     const details = api('repos/' + REPO + '/pulls/' + pr)
     if (!details?.node_id) throw Error('GitHub did not return a pull-request node ID for Ready-for-review transition')
-    gh(['api', 'graphql', '-f',
-      'query=mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{id isDraft}}}',
-      '-f', 'pullRequestId=' + details.node_id])
+    withGitHubOperationContext('GraphQL markPullRequestReadyForReview for PR #' + pr, () =>
+      gh(['api', 'graphql', '-f',
+        'query=mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{id isDraft}}}',
+        '-f', 'pullRequestId=' + details.node_id]))
     snapshot = gates.load(pr, { includeCi:true })
     derived = derive(snapshot)
     plan = deriveQualityPlan(derived.input)
