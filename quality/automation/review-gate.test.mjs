@@ -380,6 +380,14 @@ test('Codecov is advisory provider telemetry; exact-HEAD native coverage remains
   assert.equal(codecovPatchCoverage({
     ...base, ci:{ ...base.ci, checks:[pendingCheck] }, comments:[]
   }).checkStatus, 'in_progress')
+
+  // Guard the actual orchestration boundary too: a future refactor must not
+  // re-promote the optional provider percentage into a Ready prerequisite.
+  const orchestrator = readFileSync(new URL('./run-pr-quality-orchestrator.mjs', import.meta.url), 'utf8')
+  assert.match(orchestrator, /codecovPatchCoverage\\(snapshot\\)/)
+  assert.doesNotMatch(orchestrator, /CODECOV_PATCH_COVERAGE_INCOMPLETE/)
+  assert.match(orchestrator, /Codecov is explicitly an informational provider/)
+  assert.match(orchestrator, /exact-HEAD coverage-completeness\\.mjs is the blocking LCOV\\/AST contract/)
 })
 
 test('deleted status webhook recovery preserves both exact Review and GAP receipt ledgers', t => {
