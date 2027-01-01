@@ -463,7 +463,7 @@ test('review dispositions reconcile the exact informational Codex delivery recor
 
   const changedCodex = {
     ...codexStatus,
-    body: codexStatus.body + '\\n<!-- provider edit -->'
+    body: codexStatus.body + '\n<!-- provider edit -->'
   };
   assert.equal(feedbackDispositionCoverage(
     { ...snapshotWithCodex, comments: [changedCodex] }, report
@@ -478,7 +478,7 @@ test('review dispositions reconcile the exact informational Codex delivery recor
 
   const codecov = {
     ...comment(
-      '## [Codecov] Report\\n:x: Patch coverage is 88.88% with 1 line in your changes missing coverage.',
+      '## [Codecov] Report\n:x: Patch coverage is 88.88% with 1 line in your changes missing coverage.',
       8267249684, done
     ),
     user: { login: 'codecov[bot]', type: 'Bot', id: 22429695 }
