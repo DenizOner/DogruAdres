@@ -1,7 +1,6 @@
 import { test as nodeTest } from 'node:test'
 import { createHash } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
-import { createHash } from 'node:crypto'
 import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget, extractPriorReportFindings } from './task-completion-gate.mjs'
 import nodeAssert from 'node:assert/strict'
 import { createDiagnosticTest, createDiagnosticAssert, traceDiagnosticCall, reportTestContext } from '../testing/diagnostics.mjs'
