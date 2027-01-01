@@ -10,7 +10,7 @@ import {
   codecovPatchCoverage
 } from './review-gate.mjs'
 import {
-  deriveQualityPlan, blockingPrerequisiteFailures, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
+  deriveQualityPlan, blockingPrerequisiteFailures, qualityStatusTimeline, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
   planQualityCheckRun, selectQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
@@ -272,14 +272,7 @@ function statusDetail(snapshot, plan, derived) {
   const timeline = [
     ['Source prerequisites', blockingPrerequisiteFailures(derived.input.prerequisiteFailures).length
       ? 'BLOCKED' : (snapshot.draft ? 'PASS — Draft transition pending' : 'PASS')],
-    ['Exact-HEAD CI', derived.input.ciSettled ? 'PASS' : (derived.input.ciFailed ? 'FAILED' : 'WAITING')],
-    ['GitHub PR status', snapshot.draft ? 'DRAFT' : 'READY FOR REVIEW'],
-    ['Independent PR Review', derived.input.reviewPass ? 'PASS' :
-      (plan.phase.startsWith('REVIEW_') || plan.phase === 'WAITING_FOR_REVIEW' ? plan.phase : 'PENDING')],
-    ['Learning checkpoint', derived.input.learningValid ? 'PASS' : 'PENDING'],
-    ['Independent GAP Audit', derived.input.gapPass ? 'PASS' :
-      (plan.phase.startsWith('GAP_') || plan.phase === 'WAITING_FOR_GAP' ? plan.phase : 'PENDING')],
-    ['Auto-merge', plan.phase === 'COMPLETE' ? 'ENABLED / WAITING FOR PROTECTION' : 'NOT ENABLED'],
+    ...qualityStatusTimeline({ ...derived.input, phase:plan.phase })
   ]
   const rows = timeline.map(([name, result]) => '- ' + name + ': **' + result + '**')
   const stage = plan.phase === 'WAITING_FOR_REVIEW' ? 'review' :

@@ -50,7 +50,7 @@ export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
 // cannot prove producer execution (draft-mode aggregate passes with both
 // producers skipped), so B22 REUSED stays disabled and relevant B22 always
 // runs. Re-enabling requires composite proof evidence for BOTH producers.
-export const REUSABLE_JOB_KEYS = Object.freeze(["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres"]);
+export const REUSABLE_JOB_KEYS = Object.freeze(["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres", "foundation_static"]);
 export const TARGET_JOB_NAME_BY_KEY = Object.freeze(
   Object.fromEntries(REQUIRED_CHECKS.filter(r => r.controllable && REUSABLE_JOB_KEYS.includes(r.key))
     .map(r => [r.key, r.context])));
@@ -263,6 +263,9 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
   // Source identity is distinct from merge-tree identity: real Actions runs
   // report head_sha = PR head SHA, never the merge commit SHA.
   if (!validSha(proof.headSha) || proof.headSha !== ctx.headSha) return false;
+  // Reuse requires the same PR base and live main, not only the same PR head.
+  if (!validSha(proof.baseSha) || proof.baseSha !== ctx.baseSha ||
+      !validSha(proof.mainSha) || proof.mainSha !== ctx.mainSha) return false;
   const exp = Date.parse(proof.expiresAt);
   if (!Number.isFinite(exp) || exp <= ctx.now || exp > ctx.now + PROOF_MAX_TTL_MS) return false;
   if (!proof.relevantBlobs || typeof proof.relevantBlobs !== "object" || Array.isArray(proof.relevantBlobs)) return false;
@@ -322,6 +325,7 @@ async function verifyProofsViaApi(proofs, { token } = {}) {
           !Number.isSafeInteger(runIdInt) || runIdInt < 1 || String(p.runId) !== String(runIdInt) ||
           !Number.isSafeInteger(p.attempt) || p.attempt < 1 ||
           !Object.hasOwn(TARGET_JOB_NAME_BY_KEY, p.job) ||
+          !validSha(p.baseSha) || !validSha(p.mainSha) ||
           p.workflowId !== FOUNDATION_WORKFLOW_ID || p.workflowPath !== FOUNDATION_WORKFLOW_PATH ||
           p.event !== "pull_request" || p.jobName !== TARGET_JOB_NAME_BY_KEY[p.job] ||
           !Number.isSafeInteger(p.jobId) || p.jobId < 1 ||
@@ -400,7 +404,8 @@ export async function buildProofCandidate({ event, jobKey, token, runId, attempt
       { workflowFingerprint, toolchainFingerprint: TOOLCHAIN_FINGERPRINT });
     return { job: jobKey, pr: ctx.pr, repository: REPOSITORY, runId: String(runIdInt),
       attempt: attemptInt, workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH,
-      event: "pull_request", headSha: run.head_sha, mergeTreeId: ctx.mergeTreeId,
+      event: "pull_request", headSha: run.head_sha, baseSha: ctx.baseSha,
+      mainSha: ctx.mainSha, mergeTreeId: ctx.mergeTreeId,
       jobId: job.id, jobName: job.name, jobRunId: String(job.run_id), jobAttempt: job.run_attempt,
       checkRunId: Number(checkMatch[1]), status: "completed", conclusion: "success",
       expiresAt: new Date(now + 6 * 24 * 3600 * 1000).toISOString(),
@@ -487,7 +492,19 @@ export function classifyImpact(input = {}) {
   const jobs = {};
   for (const rc of REQUIRED_CHECKS) {
     if (!rc.controllable) { jobs[rc.key] = { context: rc.context, decision: "RUN", reason: "default_codeql_not_job_skippable" }; continue; }
-    if (rc.key === "foundation_static") { jobs[rc.key] = { context: rc.context, decision: "RUN", reason: "planner_host_always_runs" }; continue; }
+    if (rc.key === "foundation_static") {
+      const relevant = relevantFilesForJob(rc.key, tagged);
+      const fingerprint = fingerprintForJob(rc.key, relevant, ctx);
+      const reused = proofs.find(proof => proofReusable(proof, rc.key, fingerprint, relevant, ctx));
+      jobs[rc.key] = reused
+        ? { context: rc.context, decision: "REUSED", reason: "verified_previous_proof", fingerprint,
+            proofRunId: String(reused.runId), proofAttempt: reused.attempt,
+            proofWorkflowId: reused.workflowId, proofWorkflowPath: reused.workflowPath,
+            proofHeadSha: reused.headSha, proofJobId: reused.jobId,
+            proofJobName: reused.jobName, proofCheckRunId: reused.checkRunId }
+        : { context: rc.context, decision: "RUN", reason: "planner_host_always_runs", fingerprint };
+      continue;
+    }
     const relevant = relevantFilesForJob(rc.key, tagged);
     const fingerprint = fingerprintForJob(rc.key, relevant, ctx);
     if (relevant.length === 0) {
@@ -667,7 +684,9 @@ async function main() {
     "plan_schema=" + PLAN_SCHEMA,
     "plan_mode=" + plan.mode,
     "application_tests=" + String(plan.applicationTests !== false),
-    ...REQUIRED_CHECKS.filter(r => r.controllable).map(r => keyOf(r.key) + "=" + plan.jobs[r.key].decision)
+    "foundation_static_proof_supported=" + String(REUSABLE_JOB_KEYS.includes("foundation_static")),
+    "foundation_static_proof_run_id=" + (plan.jobs.foundation_static?.decision === "REUSED" ? String(plan.jobs.foundation_static.proofRunId) : ""),
+    ...REQUIRED_CHECKS.filter(r => r.controllable).map(r => keyOf(r.key) + "=" + plan.jobs[r.key].decision
   ];
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n");
   else if (process.env.GITHUB_ACTIONS === "true") {

@@ -71,6 +71,26 @@ export function blockingPrerequisiteFailures(failures) {
   return failures.filter(id => id !== 'PR-READY-04')
 }
 
+// GitHub's Ready marker is distinct from both CI completion and independent Review.
+export function qualityStatusTimeline(input) {
+  if (!input || typeof input !== "object") throw Error("Invalid quality status timeline input")
+  const phase = typeof input.phase === "string" ? input.phase : ""
+  const reviewStatus = input.reviewPass === true ? "PASS" :
+    (phase.startsWith("REVIEW_") || phase === "WAITING_FOR_REVIEW" ? phase : "PENDING")
+  const gapStatus = input.gapPass === true ? "PASS" :
+    (phase.startsWith("GAP_") || phase === "WAITING_FOR_GAP" ? phase : "PENDING")
+  return [
+    ["GitHub PR status", input.draft === true ? "DRAFT" : "READY (Draft değil)"],
+    ["Pre-Ready CI", input.ciReadyForTransition === true ? "PASS" : input.ciFailed === true ? "FAILED" : "WAITING"],
+    ["Post-Ready CI", input.draft === true ? "NOT STARTED" :
+      input.ciSettled === true ? "PASS" : input.ciFailed === true ? "FAILED" : "WAITING"],
+    ["Independent Review", reviewStatus],
+    ["Learning checkpoint", input.learningValid === true ? "PASS" : "PENDING"],
+    ["Independent GAP Audit", gapStatus],
+    ["Auto-merge", phase === "COMPLETE" ? "ENABLED / WAITING FOR PROTECTION" : "NOT ENABLED"],
+  ]
+}
+
 // Reconcile every PR independently. A malformed snapshot, transient API
 // failure or one PR's auto-merge issue must not abort a scheduled sweep for
 // other PRs. The caller reports the failures after all candidates were tried.

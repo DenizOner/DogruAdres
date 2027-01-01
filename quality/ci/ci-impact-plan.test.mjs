@@ -501,7 +501,8 @@ function rawProofFor(p, job, patch = {}) {
     jobRunId: "12345", jobAttempt: 2, checkRunId: 67890,
     conclusion: "success", status: "completed", mergeTreeId: MERGE, headSha: HEAD,
     expiresAt: "2026-12-12T00:00:00Z",
-    relevantBlobs: { "packages/api/src/a.ts": BLOB },
+    relevantBlobs: job === "foundation_static" ? {} : { "packages/api/src/a.ts": BLOB },
+    baseSha: BASE, mainSha: MAIN,
     fingerprint: p.jobs[job].fingerprint, workflowFingerprint: "wf1", toolchainFingerprint: "tc1",
     ...patch };
 }
@@ -558,7 +559,11 @@ test("pure planner: plain, cloned, copied or serialized proofs never produce REU
     rawProofFor(base, "api_build", { relevantBlobs: undefined }),
     rawProofFor(base, "api_build", { relevantBlobs: { "packages/api/src/a.ts": "d".repeat(40) } }),
     rawProofFor(base, "api_build", { mergeTreeId: "not-a-sha" }),
-    rawProofFor(base, "api_build", { workflowFingerprint: undefined })
+    rawProofFor(base, "api_build", { workflowFingerprint: undefined }),
+    rawProofFor(base, "api_build", { baseSha: undefined }),
+    rawProofFor(base, "api_build", { baseSha: "f".repeat(40) }),
+    rawProofFor(base, "api_build", { mainSha: undefined }),
+    rawProofFor(base, "api_build", { mainSha: "f".repeat(40) })
   ];
   for (const candidate of missingIdentity)
     assert.equal(dec(plan(files, { previousProofs: [candidate] }), "api_build"), "RUN", JSON.stringify(candidate));
@@ -1098,6 +1103,8 @@ test("proof producer builds an API-bound candidate that the consumer revalidates
   assert.equal(candidate.jobId, 67890);
   assert.equal(candidate.checkRunId, 67890);
   assert.equal(candidate.headSha, HEAD);
+  assert.equal(candidate.baseSha, BASE);
+  assert.equal(candidate.mainSha, MAIN);
   assert.equal(candidate.mergeTreeId, MERGE);
   assert.equal(candidate.workflowId, FOUNDATION_WORKFLOW_ID);
   assert.match(candidate.fingerprint, /^[a-f0-9]{64}$/);
@@ -1157,6 +1164,27 @@ test("proof producer fails closed for skipped/failed/wrong-workflow/ambiguous jo
   assert.equal(await produce(a => { a.state.jobsTotal = 150; a.state.jobs = base(); }), null);
   assert.equal(await produce(a => { a.state.jobs = base(); a.state.runHeadSha = "9".repeat(40); }), null);
   api.state.jobs = null; api.state.jobsTotal = null; api.state.runHeadSha = HEAD;
+});
+
+test("Foundation static proof reuses only the exact verified Foundation aggregator job", async t => {
+  const files = [F("packages/api/src/a.ts")];
+  const base = plan(files);
+  assert.ok(REUSABLE_JOB_KEYS.includes("foundation_static"));
+  assert.equal(dec(base, "foundation_static"), "RUN");
+  const proof = liveProofFor(base, "foundation_static");
+  const api = stubApi({ files, jobs: [] });
+  api.state.jobs = [api.jobFor(TARGET_JOB_NAME_BY_KEY.foundation_static, 67890)];
+  installFetch(t, api.request);
+  const reused = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [proof]
+  }));
+  assert.equal(dec(reused, "foundation_static"), "REUSED");
+  const staleBase = { ...proof, baseSha: "f".repeat(40) };
+  installFetch(t, api.request);
+  const rejected = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [staleBase]
+  }));
+  assert.equal(dec(rejected, "foundation_static"), "RUN");
 });
 
 test("foundation workflow wires proof retrieval and per-job proof emission", async () => {

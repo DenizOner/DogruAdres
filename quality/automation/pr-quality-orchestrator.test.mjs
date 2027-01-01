@@ -2,7 +2,7 @@ import { test, reportTestContext } from '../testing/node-test.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  deriveQualityPlan, blockingPrerequisiteFailures, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
+  deriveQualityPlan, blockingPrerequisiteFailures, qualityStatusTimeline, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
   planQualityCheckRun, selectQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
   CODEX_REVIEW_BOT_ID, CI_WORKFLOW_RUN_NAMES
 } from './pr-quality-orchestrator.mjs'
@@ -45,6 +45,33 @@ test('Draft readiness marker is non-blocking and shared by orchestration and sta
   const plan = deriveQualityPlan(input)
   assert.equal(plan.action, 'MARK_READY_FOR_REVIEW')
   assert.deepEqual(plan.blockers ?? [], [])
+})
+
+test("quality status distinguishes GitHub Ready from pre-Ready and post-Ready CI", () => {
+  const draft = qualityStatusTimeline({
+    draft:true, ciReadyForTransition:true, ciSettled:false, ciFailed:false,
+    reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
+  })
+  assert.deepEqual(draft.slice(0,4), [
+    ["GitHub PR status", "DRAFT"], ["Pre-Ready CI", "PASS"],
+    ["Post-Ready CI", "NOT STARTED"], ["Independent Review", "PENDING"]
+  ])
+  const ready = qualityStatusTimeline({
+    draft:false, ciReadyForTransition:true, ciSettled:false, ciFailed:false,
+    reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
+  })
+  assert.deepEqual(ready.slice(0,4), [
+    ["GitHub PR status", "READY (Draft değil)"], ["Pre-Ready CI", "PASS"],
+    ["Post-Ready CI", "WAITING"], ["Independent Review", "PENDING"]
+  ])
+  const complete = qualityStatusTimeline({
+    draft:false, ciReadyForTransition:true, ciSettled:true, ciFailed:false,
+    reviewPass:true, learningValid:true, gapPass:true, phase:"COMPLETE"
+  })
+  assert.deepEqual(complete.map(row => row[1]), [
+    "READY (Draft değil)", "PASS", "PASS", "PASS", "PASS", "PASS",
+    "ENABLED / WAITING FOR PROTECTION"
+  ])
 })
 
 test('first commit waits for exact-HEAD CI before it requests a reviewer', (t) => {
