@@ -3376,8 +3376,12 @@ function fixture(options = {}) {
           name:r.context,status:'completed',conclusion:'success',started_at:early,completed_at:done,head_sha:head,
           external_id:'external-'+(100+i),check_suite:{id:900+i},
           output:r.context==='codecov/patch'
-            ? {title:options.codecovOutputTitle ?? '88.88% of diff hit (target 100.00%)',
-                summary:options.codecovOutputSummary ?? '88.88% of diff hit (target 100.00%)'}
+            ? {title:Object.hasOwn(options, 'codecovOutputTitle')
+                 ? options.codecovOutputTitle
+                 : '88.88% of diff hit (target 100.00%)',
+                summary:Object.hasOwn(options, 'codecovOutputSummary')
+                   ? options.codecovOutputSummary
+                   : '88.88% of diff hit (target 100.00%)'}
             : null,
           details_url:'https://github.com/DenizOner/DogruAdres/actions/runs/'+
             (r.context===COVERAGE_EVIDENCE_CHECK.context?500:500+i)+'/job/'+(100+i)}))}]
@@ -3440,6 +3444,8 @@ test('GitHub client preserves exact-HEAD Codecov Check Run output and fetches ma
     codecovOutputSummary:null
   })
   const noMetricSnapshot = noMetric.c.load(1, { includeCi:true })
+  assert.equal(noMetricSnapshot.ci.checks.find(check => check.name === 'codecov/patch')?.outputSummary, null,
+    'an explicit null provider metric must remain absent in the fixture')
   assert.equal(noMetricSnapshot.ci.coverageJob, null)
   assert.ok(!noMetric.calls.some(args => String(args.at(-1)).includes('/actions/jobs/')),
     'provider status without a measured metric must not add an Actions job API call')
