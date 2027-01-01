@@ -3636,7 +3636,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const beforeWrite = read(pr, { includeCi: false })
     if (stableReadFingerprint(s) !== stableReadFingerprint(beforeWrite)) throw Error('PR changed before write')
     // One PR-body slot prevents duplicate creation. Single writer remains mandatory; PATCH is not CAS.
-    run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
+    withGitHubOperationContext('PATCH repos/' + REPO + '/pulls/' + pr + ' (learning checkpoint)', () =>
+      run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body })))
     const after = load(pr)
     if (after.body !== body || evidenceVersion(after) !== value.evidenceVersion ||
         (phase === 'final' && evaluate(after, { requireGap: false }).failures
