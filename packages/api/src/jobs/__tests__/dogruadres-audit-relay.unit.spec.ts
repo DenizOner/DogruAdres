@@ -83,6 +83,51 @@ describe("dogruadres-audit-relay scheduled job", () => {
 
     await dogruadresAuditRelayJob({} as any, pullRequestEnv)
 
+    // Capture observed calls after the handler returns so the diagnostic record
+    // describes what the test actually measured, not what it expects to happen.
+    const actual = {
+      foundation: (relayFoundationAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      vehicle: (relayVehicleAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      rehber: (relayRehberAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      inventory: (relayInventoryAuditRelayWorkflow as unknown as jest.Mock).mock.calls.length,
+      quote: (relayQuoteAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      catalogMerge: (relayCatalogMergeAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      jobBoard: (relayJobBoardAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+    }
+    const expected = {
+      foundation: 0,
+      vehicle: 0,
+      rehber: 0,
+      inventory: 0,
+      quote: 0,
+      catalogMerge: 0,
+      jobBoard: 0,
+    }
+    reportTestContext({
+      scenario: {
+        name: "Authorized CI pause prevents scheduled audit relay execution",
+        contract: "The isolated fixture pause prevents every relay source from being invoked",
+      },
+      initialState: {
+        ci: true,
+        testScope: "b22-audit",
+        event: "pull_request",
+        pauseEnabled: true,
+      },
+      inputData: {
+        handler: "dogruadresAuditRelayJob",
+        authorizedPause: pullRequestEnv.DOGRUADRES_AUDIT_RELAY_TEST_PAUSE,
+      },
+      intermediateGateResults: Object.entries(actual).map(([source, calls]) => ({
+        gate: source + " relay invocation",
+        expectedCalls: 0,
+        actualCalls: calls,
+        status: calls === 0 ? "PASS" : "FAIL",
+      })),
+      expected,
+      actual,
+    })
+
     // The handler-level guard is the safety boundary; a paused cron expression
     // is only scheduling metadata and must not be relied on for isolation.
     expect(relayFoundationAuditWorkflow).not.toHaveBeenCalled()
