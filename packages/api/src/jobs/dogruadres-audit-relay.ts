@@ -100,7 +100,7 @@ export async function runJobBoardAuditRelayBatch(
   return drainRelayBatch(() => relayJobBoardAuditWorkflow(container).run(), batchLimit)
 }
 
-export default async function dogruadresAuditRelayJob(
+export async function runDogruadresAuditRelayJob(
   container: MedusaContainer,
   env: Record<string, string | undefined> = process.env,
 ) {
@@ -116,6 +116,12 @@ export default async function dogruadresAuditRelayJob(
   await runQuoteAuditRelayBatch(container)
   await runCatalogMergeAuditRelayBatch(container)
   await runJobBoardAuditRelayBatch(container)
+}
+
+// Keep Medusa's scheduled-job entry signature unchanged. Tests call the
+// execution function above with an explicit, isolated environment instead.
+export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
+  await runDogruadresAuditRelayJob(container)
 }
 
 export const config = {
