@@ -17,6 +17,7 @@ export const PR_FEEDBACK_GATE_APP_ID = 15368
 export const PR_QUALITY_ORCHESTRATOR_CONTEXT = 'PR Quality Orchestrator'
 // Pinned identity observed on this repository's Codex review summaries.
 export const CODEX_REVIEW_BOT_ID = 199175422
+const CODECOV_PATCH_APP_ID = ADVISORY_PROVIDER_CHECKS.find(check => check.context === 'codecov/patch')?.integrationId ?? null
 export function isTrustedLearningOrchestratorContext({
   orchestrated, actions, repository, ref, workflowRef, eventName,
   pullRequestNumber, baseRef, head, event
@@ -120,7 +121,8 @@ function latestCodecovEvent(comments = []) {
 // percentage is diagnostic data, never a replacement for Foundation's native
 // executable-line coverage contract.
 export function parseCodecovPatchCheckRun(check, expectedHead) {
-  if (!check || check.appSlug !== 'codecov' || check.name !== 'codecov/patch' ||
+  if (!check || CODECOV_PATCH_APP_ID === null || check.app !== CODECOV_PATCH_APP_ID ||
+      check.appSlug !== 'codecov' || check.name !== 'codecov/patch' ||
       check.headSha !== expectedHead || !sha(expectedHead) ||
       !Number.isSafeInteger(check.id) || check.id < 1 ||
       !['queued', 'in_progress', 'completed'].includes(check.status)) return null
@@ -152,8 +154,8 @@ export function codecovPatchCoverage(s) {
   // Prefer the Check Run because it carries an immutable analyzed HEAD SHA.
   // The PR conversation comment is mutable and has no reliable SHA field.
   const exactHeadChecks = (s.ci?.checks ?? []).filter(check =>
-    check.appSlug === 'codecov' && check.name === 'codecov/patch' &&
-    check.headSha === s.head)
+    check.app === CODECOV_PATCH_APP_ID && check.appSlug === 'codecov' &&
+    check.name === 'codecov/patch' && check.headSha === s.head)
     .sort((a, b) => Date.parse(b.started ?? 0) - Date.parse(a.started ?? 0) || b.id - a.id)
   const latestCheck = exactHeadChecks[0] ?? null
   if (latestCheck) {

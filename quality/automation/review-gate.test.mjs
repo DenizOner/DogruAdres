@@ -364,6 +364,8 @@ test('Codecov is advisory provider telemetry; exact-HEAD native coverage remains
     'a Codecov Check Run from another HEAD is ignored')
   assert.equal(parseCodecovPatchCheckRun({ ...exactCheck, appSlug:'github-actions' }, head), null,
     'a look-alike check name from another App is ignored')
+  assert.equal(parseCodecovPatchCheckRun({ ...exactCheck, app:15368 }, head), null,
+    'the GitHub Actions App cannot impersonate the registered Codecov App')
   assert.equal(parseCodecovPatchCheckRun({ ...exactCheck, name:'Foundation exact-SHA coverage aggregation' }, head), null,
     'native Foundation coverage and Codecov provider status remain distinct')
   const unparseableCheck = { ...exactCheck, outputTitle:'Codecov finished without a patch metric', outputSummary:null }

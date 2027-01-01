@@ -61,7 +61,7 @@ GitHub, ayrıcalıklı `pull_request_target` workflow tanımını PR head'inden 
 
 PR955 için güvenli bootstrap sırası:
 
-1. Kaynak/test düzeltmeleri, Codecov raporundaki gerçek eksikler, exact-HEAD native CI ve güvenlik kontrolleri tamamlanır.
+1. Kaynak/test düzeltmeleri, exact-HEAD native CI ve güvenlik kontrolleri tamamlanır. Codecov yüzdesi sağlayıcı telemetrisidir; gerçek kapsam kararı Foundation AST/LCOV kanıtından alınır.
 2. Orkestratör PR head'inde olduğundan henüz çalışamaz. CI/source ön koşulları geçince PR, bu tek kurulum için güvenilir bir yetkili işlemle Ready-for-review yapılır. Bağımsız reviewer `node quality/automation/review-gate.mjs bootstrap-request 955 review` salt-okunur helper'ıyla exact request key, HEAD/base, feedbackVersion ve reviewFingerprint alır. REVIEW-PROVENANCE-v3 raporunu ilk seferde tek conversation comment olarak yayımlar; sonraki Review koşuları aynı comment ID'sini düzenler.
 3. Review PASS'teki doğrulanmış `learning_record`, ayrı ve denetlenebilir learning checkpoint'e dönüştürülür. PR955 bootstrap'ında yeni event-driven orchestrator main'de olmadığı için bu yazım henüz otomatik değildir; normal PR'larda orkestratör kendisi yazar.
 4. Settled CI ve final learning checkpoint sonrasında bağımsız GAP auditor `bootstrap-request 955 gap` ile exact GAP request key, CI fingerprint ve checkpoint sürümünü alır. TASK-GAP-AUDIT-v4 raporunu ayrı tek conversation comment olarak yayımlar; sonraki GAP koşuları aynı comment ID'sini düzenler.
@@ -70,7 +70,7 @@ PR955 için güvenli bootstrap sırası:
 
 Migration main'e alınıp gerçek rapor sözleşmeleriyle doğrulandıktan sonra PR955'in final required check'i trusted default-branch publisher tarafından exact HEAD üzerinde yeniden değerlendirilebilir. PR955 merge olduktan sonra yeni orkestratör main'den çalışır; sonraki PR'larda Review, learning, GAP ve aynı required check event-driven ilerler. Normal PR akışında hiçbir manual dispatch, assessment JSON veya workflow rerun gerekmez.
 
-Bu bootstrap sınırı yalnız ilk kurulum içindir; bağımsız audit şartlarını kaldırmaz. Required check adı/publisher kimliği veya branch protection gevşetilmez. PR955 coder görevi ise exact-HEAD CI/security/Codecov kapıları geçtikten, PR Ready durumuna alındıktan ve bağımsız Review handoff'u hazırlandıktan sonra sona erer.
+Bu bootstrap sınırı yalnız ilk kurulum içindir; bağımsız audit şartlarını kaldırmaz. Required check adı/publisher kimliği veya branch protection gevşetilmez. PR955 coder görevi ise exact-HEAD native CI/coverage/security kapıları geçtikten, PR Ready durumuna alındıktan ve bağımsız Review handoff'u hazırlandıktan sonra sona erer.
 
 ## 6. Trigger, security boundary and idempotency
 
@@ -108,7 +108,7 @@ The active live branch ruleset is authoritative. It currently expects six contex
 
 Codecov is not a required branch-ruleset/native CI context. Its patch target (100%, zero threshold) is informational, not a merge requirement. The orchestrator prefers the exact-HEAD `codecov/patch` Check Run from the Codecov App and retains its measured percentage in the PR status comment; a current comment is a timestamp-bound fallback for older snapshots where check output is unavailable. Lower, missing or malformed provider metrics are reported as advisory and are excluded from source-feedback digests and Review/GAP dispositions. They never justify behaviorless tests, line-shape changes or coverage-ignore directives. The blocking coverage evidence is independent: trusted-main exact-base LCOV baseline plus Foundation's exact-HEAD AST/LCOV `coverage-completeness.mjs` result. That check requires every changed executable line to be measured and covered and fails closed on malformed/missing LCOV, unsupported sources, AST failures or missing alternative evidence. Declaration/signature lines not classified as executable by the AST contract do not need artificial tests. Native unit, API build, PG16, Chrome, native Windows/Authz and security scan evidence remains required based on the real impact plan and branch rules.
 
-Codex/Copilot activity by itself never blocks. Any substantive provider comment that does exist remains feedback and must be adjudicated; optional provider means service absence is tolerated, not unresolved feedback is ignored.
+Codex/Copilot activity by itself never blocks. Any substantive Codex/Copilot review comment remains feedback and must be adjudicated. Codecov percentages, status notices and mutable provider reports are telemetry only; they do not create source-feedback dispositions. Optional-provider status means service absence is tolerated, not that native coverage evidence can be omitted.
 
 ## 8. Reports, finding ledger and feedback
 
