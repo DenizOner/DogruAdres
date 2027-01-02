@@ -367,6 +367,14 @@ async function fetchAttemptJobs(ghGet, runIdInt, attempt) {
 // The full trusted quality/ci and quality/testing trees are also byte-fingerprinted
 // below, so a no-op dispatcher, test runner, reporter or coverage verifier cannot
 // mint proof from a green job name alone.
+const FOUNDATION_STATIC_PROOF_CONFIG_BASENAME =
+  /^(?:package\.json|bun\.lock(?:b)?|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|\.yarnrc(?:\.yml)?|codecov\.ya?ml|tsconfig(?:\.[^.]+)?\.json|jest\.config\.[^.]+|vitest\.config\.[^.]+|bunfig\.toml)$/i;
+
+function foundationStaticProofConfigPath(path) {
+  return typeof path === "string" &&
+    FOUNDATION_STATIC_PROOF_CONFIG_BASENAME.test(path.split("/").at(-1));
+}
+
 function foundationStaticProofInputsChanged(files = [], mainDeltaFiles = []) {
   const criticalExactPaths = new Set([
     FOUNDATION_WORKFLOW_PATH,
@@ -376,6 +384,7 @@ function foundationStaticProofInputsChanged(files = [], mainDeltaFiles = []) {
     [file?.filename, file?.previous_filename].some(path =>
       typeof path === "string" &&
       (criticalExactPaths.has(path) ||
+        foundationStaticProofConfigPath(path) ||
         FOUNDATION_STATIC_PROOF_TRUSTED_TREES.some(directory =>
           path === directory || path.startsWith(directory + "/")))));
 }
@@ -821,6 +830,45 @@ function trustedTreeFilePaths(root, directory) {
   return files;
 }
 
+function trustedProofConfigurationPaths(root) {
+  const roots = ["apps", "packages", "quality", ".github/actions"];
+  const ignoredDirectories = new Set([
+    ".git", "node_modules", ".next", ".turbo", ".cache", "coverage",
+    "dist", "build", "out", ".temporary", "tmp"
+  ]);
+  const files = [];
+  const visit = current => {
+    for (const entry of readdirSync(join(root, current), { withFileTypes: true })) {
+      const relativePath = current + "/" + entry.name;
+      if (entry.isSymbolicLink()) {
+        // A symlinked config could resolve outside the protected checkout.
+        if (foundationStaticProofConfigPath(relativePath)) {
+          throw new Error("UNTRUSTED_PROOF_CONFIG_SYMLINK:" + relativePath);
+        }
+        continue;
+      }
+      if (entry.isDirectory()) {
+        if (!ignoredDirectories.has(entry.name)) visit(relativePath);
+      } else if (entry.isFile()) {
+        if (foundationStaticProofConfigPath(relativePath)) files.push(relativePath);
+      } else {
+        throw new Error("UNTRUSTED_PROOF_CONFIG_FILE_TYPE:" + relativePath);
+      }
+    }
+  };
+
+  // Workspace trees plus root-level package-manager/compiler policy files.
+  for (const directory of roots) visit(directory);
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isFile() && foundationStaticProofConfigPath(entry.name)) {
+      files.push(entry.name);
+    } else if (entry.isSymbolicLink() && foundationStaticProofConfigPath(entry.name)) {
+      throw new Error("UNTRUSTED_PROOF_CONFIG_SYMLINK:" + entry.name);
+    }
+  }
+  return files;
+}
+
 function selfFingerprint() {
   try {
     // This module is executed from .ci_trusted_base. Resolve every input relative
@@ -829,6 +877,7 @@ function selfFingerprint() {
     const trustedPaths = [...new Set([
       FOUNDATION_WORKFLOW_PATH,
       ...FOUNDATION_STATIC_PROOF_TRUSTED_FILES,
+      ...trustedProofConfigurationPaths(root),
       ...FOUNDATION_STATIC_PROOF_TRUSTED_TREES.flatMap(directory =>
         trustedTreeFilePaths(root, directory))
     ])].sort();

@@ -1272,6 +1272,33 @@ test("Foundation static proof reuses only after the same run's producer graph an
     visit(directory);
     return files;
   };
+  const trustedConfigFiles = [];
+  const configBasename = /^(?:package\.json|bun\.lock(?:b)?|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|\.npmrc|\.yarnrc(?:\.yml)?|codecov\.ya?ml|tsconfig(?:\.[^.]+)?\.json|jest\.config\.[^.]+|vitest\.config\.[^.]+|bunfig\.toml)$/i;
+  const ignoredConfigDirectories = new Set([
+    ".git", "node_modules", ".next", ".turbo", ".cache", "coverage",
+    "dist", "build", "out", ".temporary", "tmp"
+  ]);
+  const discoverConfigs = current => {
+    for (const entry of readdirSync(join(root, current), { withFileTypes: true })) {
+      const relativePath = current + "/" + entry.name;
+      assert.equal(
+        entry.isSymbolicLink() && configBasename.test(entry.name),
+        false,
+        "trusted proof config must not be a symlink"
+      );
+      if (entry.isDirectory()) {
+        if (!ignoredConfigDirectories.has(entry.name)) discoverConfigs(relativePath);
+      } else if (entry.isFile() && configBasename.test(entry.name)) {
+        trustedConfigFiles.push(relativePath);
+      }
+    }
+  };
+  for (const directory of ["apps", "packages", "quality", ".github/actions"]) {
+    discoverConfigs(directory);
+  }
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (entry.isFile() && configBasename.test(entry.name)) trustedConfigFiles.push(entry.name);
+  }
   const trustedPaths = [...new Set([
     FOUNDATION_WORKFLOW_PATH,
     ".npmrc",
@@ -1296,6 +1323,7 @@ test("Foundation static proof reuses only after the same run's producer graph an
     "quality/knip/package.json",
     "tsconfig.base.json",
     "tsconfig.json",
+    ...trustedConfigFiles,
     ...treeFiles("quality/ci"),
     ...treeFiles("quality/testing"),
     ...treeFiles(".github/actions/setup-foundation-test-runtime")
@@ -1419,7 +1447,12 @@ test("Foundation static proof fails closed for workflow edits, missing producers
     "apps/storefront/tsconfig.json",
     "apps/admin/tsconfig.app.json",
     "apps/vendor/tsconfig.app.json",
-    "codecov.yml"
+    "codecov.yml",
+    "packages/new-workspace/package.json",
+    "apps/new-app/tsconfig.build.json",
+    "quality/new-check/jest.config.cjs",
+    ".npmrc",
+    "bunfig.toml"
   ]) {
     const changedFile = F(changedPath);
     const changedApi = stubApi({ files: [changedFile] });
@@ -1437,6 +1470,35 @@ test("Foundation static proof fails closed for workflow edits, missing producers
     }));
     assert.notEqual(dec(changedPlan, "foundation_static"), "REUSED",
       changedPath + " must force a fresh Foundation run");
+  }
+
+  // New configuration files are also protected even when no path existed in
+  // the explicit current workspace manifest. This prevents a later PR from
+  // reusing proofs minted before a new package/config entered main.
+  for (const changedPath of [
+    "packages/new-workspace/package.json",
+    "apps/new-app/tsconfig.build.json",
+    "quality/new-check/jest.config.cjs",
+    "bunfig.toml"
+  ]) {
+    const changedFile = F(changedPath);
+    const changedConfigApi = stubApi({ files: [changedFile] });
+    changedConfigApi.state.jobs = foundationStaticProducerJobs(changedConfigApi);
+    installFetch(t, changedConfigApi.request);
+    assert.equal(await buildProofCandidate({
+      event: ghEvent([changedFile]), jobKey: "foundation_static",
+      token: "synthetic-token", runId: "12345", attempt: "2"
+    }), null, changedPath + " must not mint reusable proof");
+    installFetch(t, changedConfigApi.request);
+    const changedConfigPlan = await classifyGithubPullRequest(
+      ghEvent([changedFile]),
+      ghArgs({
+        workflowFingerprint: validProof.workflowFingerprint,
+        toolchainFingerprint: validProof.toolchainFingerprint,
+        previousProofs: [validProof]
+      })
+    );
+    assert.notEqual(dec(changedConfigPlan, "foundation_static"), "REUSED");
   }
 
   // The same rule applies when trusted main advances after the PR base.
