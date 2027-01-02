@@ -1420,6 +1420,20 @@ test("foundation workflow wires proof retrieval and per-job proof emission", asy
     assert.ok(wf.includes(proofPrefix + k + "-"), k + " artifact");
   }
   assert.ok(wf.includes("--emit-proof=foundation_static"), "Foundation composite proof producer");
+  const staticStart = wf.indexOf("  static:\\n");
+  const staticEnd = wf.indexOf("\\n  build:\\n", staticStart);
+  assert.ok(staticStart >= 0 && staticEnd > staticStart, "Foundation aggregate job must be present");
+  const staticBlock = wf.slice(staticStart, staticEnd);
+  assert.ok(staticBlock.includes("needs: [static-plan, static-quality-contracts, static-app-build, static-test-suites, static-coverage]"),
+    "aggregate must depend on plan, quality, build, all suites and coverage");
+  assert.ok(staticBlock.includes("Require all applicable Foundation test suites and coverage reports"),
+    "the aggregate success gate must remain mandatory");
+  const emitStart = wf.indexOf("- name: Emit reusable Foundation static proof");
+  const uploadStart = wf.indexOf("- name: Upload reusable Foundation static proof", emitStart);
+  assert.ok(emitStart >= 0 && uploadStart > emitStart, "Foundation proof emitter/upload pair must exist");
+  const emitterBlock = wf.slice(emitStart, uploadStart);
+  assert.ok(emitterBlock.includes("needs['static-plan'].outputs.decision_foundation_static != 'REUSED'"),
+    "a run that reused prior proof must never mint another proof from skipped producers");
   assert.ok(!wf.includes("--emit-proof=b22_browser"),
     "aggregate B22 job must never emit a reusable proof");
   assert.ok(wf.includes("actions: read"));
