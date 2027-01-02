@@ -335,6 +335,12 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
         daemon_section = workflow.split(marker, 1)[1].split(
             "if ! REALAPP_BASE_URL", 1
         )[0]
+        daemon_command = daemon_section.split("zap.sh -daemon \\\\n", 1)[1]
+        command_starts_with_update_policy = bool(
+            daemon_command and daemon_command.lstrip().startswith(
+                "-config start.checkForUpdates=false"
+            )
+        )
 
         required_flags = [
             "-config start.checkForUpdates=false",
@@ -368,6 +374,12 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
                     ),
                 },
                 {
+                    "gate": "daemon-arguments-continue-after-startup",
+                    "expected": True,
+                    "actual": command_starts_with_update_policy,
+                    "status": "PASS" if command_starts_with_update_policy else "FAIL",
+                },
+                {
                     "gate": "immutable-zap-image-reference",
                     "expected": True,
                     "actual": image_is_digest_pinned,
@@ -381,6 +393,7 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
             actual={
                 "configured_update_controls": configured_flags,
                 "image_digest_pinned": image_is_digest_pinned,
+                "daemon_command_continues": command_starts_with_update_policy,
             },
             context={
                 "captureSource": "real-application-dast-workflow-contract",
@@ -395,6 +408,7 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
 
         self.assertEqual(configured_flags, required_flags)
         self.assertTrue(image_is_digest_pinned)
+        self.assertTrue(command_starts_with_update_policy)
 
 
 if __name__ == "__main__":
