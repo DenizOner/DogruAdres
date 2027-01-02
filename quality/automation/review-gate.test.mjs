@@ -3280,6 +3280,14 @@ test('one slot is idempotent and lifecycle independent of merge gate', () => {
   assert.deepEqual(readSlot(body).value,interim)
   assert.throws(() => readSlot(body + body))
   assert.throws(() => makeRecord(draft,analyzed(draft),'final'))
+  const readyEvidenceOnDraft = good()
+  readyEvidenceOnDraft.draft = true
+  const draftFailures = evaluate(readyEvidenceOnDraft, { requireLearning:false, requireGap:false }).failures
+  assert.deepEqual(draftFailures, ['PR-READY-04'])
+  assert.throws(
+    () => makeRecord(readyEvidenceOnDraft, analyzed(readyEvidenceOnDraft), 'final'),
+    /PR-READY-04/
+  )
   const merged = { ...good(), state:'MERGED' }
   assert.equal(makeRecord(merged,analyzed(merged),'observation').phase,'observation')
   assert.throws(() => makeRecord(merged,analyzed(merged),'final'))

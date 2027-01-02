@@ -3206,9 +3206,9 @@ export function makeRecord(s, input, phase) {
   if (phase === 'final') {
     // Final learning precedes GAP; the independent GAP report binds the exact checkpoint digest.
     const failures = evaluate(s, { requireLearning: false, requireGap: false }).failures
-    // Draft is an operational visibility state, not an audit prerequisite.
-    // The orchestrator only marks the PR ready after the final GAP PASS.
-    const blockingFailures = failures.filter(id => id !== 'PR-READY-04')
+    // The state machine transitions the PR to Ready before Review and GAP.
+    // A final learning checkpoint must therefore reject a Draft PR as stale state.
+    const blockingFailures = failures
     const settled = ciSettled(s.ci)
     if (blockingFailures.length || !settled) {
       const diagnostics = {
@@ -3706,8 +3706,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
       run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body })))
     const after = load(pr)
     if (after.body !== body || evidenceVersion(after) !== value.evidenceVersion ||
-        (phase === 'final' && evaluate(after, { requireGap: false }).failures
-          .some(id => id !== 'PR-READY-04'))) throw Error('Evidence changed during write')
+        (phase === 'final' && evaluate(after, { requireGap: false }).failures.length > 0))
+      throw Error('Evidence changed during write')
     return 'updated'
   }
   return { load, record }
