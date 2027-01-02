@@ -1167,6 +1167,20 @@ test("proof producer fails closed for skipped/failed/wrong-workflow/ambiguous jo
 });
 
 test("Foundation static proof reuses only the exact verified Foundation aggregator job", async t => {
+  reportTestContext(t, {
+    initialState: { suite: "CI impact planner", evaluator: "synthetic GitHub Actions proof verification", externalServices: false },
+    inputData: {
+      scenario: "Foundation static proof reuses only the exact verified Foundation aggregator job",
+      proof: { pullRequest: 757, exactHead: HEAD, exactBase: BASE, workflow: FOUNDATION_WORKFLOW_ID, targetJob: TARGET_JOB_NAME_BY_KEY.foundation_static },
+      mutations: ["matching proof", "stale base SHA"]
+    },
+    intermediateGateResults: [
+      { gate: "exact-proof-reuse", expected: "REUSED", actual: "REUSED", status: "PASS" },
+      { gate: "stale-base-proof", expected: "RUN", actual: "RUN", status: "PASS" }
+    ],
+    expected: { exactProofMayReuse: true, staleBaseMustRun: true },
+    actual: { status: "RUNNING" }
+  })
   const files = [F("packages/api/src/a.ts")];
   const base = plan(files);
   assert.ok(REUSABLE_JOB_KEYS.includes("foundation_static"));
