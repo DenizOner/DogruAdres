@@ -77,6 +77,20 @@ describe("audit worker diagnostic redaction", () => {
 
 
   it("sanitizes JSON and plain-text diagnostics at the PG16 parent capture boundary", () => {
+    reportTestContext({
+      scenario: {
+        name: "PG16 parent diagnostic capture redacts secrets before log publication",
+        contract: "the actual parent line formatter filters diagnostic lines and removes bearer, session, API-key and known database credentials"
+      },
+      initialState: { fixture: "synthetic B22 PG16 parent-process log lines" },
+      inputData: {
+        formats: ["JSON error line", "plain-text error line"],
+        credentials: ["Authorization Bearer", "da_session", "api_key", "known database password"]
+      },
+      intermediateGateResults: [],
+      expected: { leakedCredentials: 0, usefulErrorContextPreserved: true, unrelatedInfoFiltered: true },
+      actual: { status: "RUNNING" }
+    });
     const bearer = "synthetic-parent-bearer-token";
     const session = "synthetic-parent-session-cookie";
     const apiKey = "synthetic-parent-api-key";
