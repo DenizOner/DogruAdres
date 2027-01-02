@@ -9,6 +9,7 @@ import {runAuditRelayBatch} from "../../src/jobs/dogruadres-audit-relay"
 import {relayOneFoundationAudit} from "../../src/workflows/dogruadres-audit-relay/relay"
 import {once} from "node:events"
 import {setTimeout as delay} from "node:timers/promises"
+import {redactAuditWorkerDiagnostic} from "./audit-worker-diagnostics"
 
 export default async function({container}:any){
   const u=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
@@ -883,16 +884,12 @@ export async function realAuditRelayRecovery(
     const safeCrashChildDiagnostics=crashChildDiagnostics.split(/\r?\n/)
       .filter(line=>/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|B22 crash child)/i.test(line))
       .slice(-12)
-      .map(line=>line
-        .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi,'postgres://[redacted]')
-        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,'[email]')
-        .replace(/(password|token|secret|authorization|cookie)(\s*[:=]\s*)[^\s,;]+/gi,'$1$2[redacted]')
-        .slice(0,320))
+      .map(line=>redactAuditWorkerDiagnostic(line).slice(0,320))
       .join(' | ')
     if(!(killed.signal==='SIGKILL'||killed.status===137))
       throw Error('BLOCKED: dedicated worker did not end with SIGKILL; exitCode='+
         String(killed.status)+'; signal='+String(killed.signal)+'; spawnError='+
-        String(killed.error?.message??'none')+'; childDiagnostics='+
+        redactAuditWorkerDiagnostic(String(killed.error?.message??'none'))+'; childDiagnostics='+
         (safeCrashChildDiagnostics||'none'))
     const abandoned=await state(crashRow.id)
     if(abandoned.status!=='pending'||abandoned.attempt_count!==2||
@@ -950,12 +947,7 @@ export async function realAuditRelayRecovery(
         // Native Medusa logs are not always JSON; keep the already filtered
         // bounded plain-text line and continue applying redaction below.
       }
-      message=message
-        .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi,"postgres://[redacted]")
-        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[email]")
-        .replace(/("(?:password|token|secret|authorization|cookie)"\s*:\s*)"(?:[^"\\]|\\.)*"/gi,'$1"[redacted]"')
-        .replace(/\b(password|token|secret|authorization|cookie)\b\s*[:=]\s*[^\s,;]+/gi,"$1=[redacted]")
-        .slice(0,360)
+      message=redactAuditWorkerDiagnostic(message).slice(0,360)
       workerDiagnostics.push(stream+": "+message)
       if(workerDiagnostics.length>16)workerDiagnostics.shift()
     }
