@@ -1270,6 +1270,34 @@ test("Foundation static proof reuses only after the same run's producer graph an
   }));
   assert.equal(dec(reused, "foundation_static"), "REUSED");
 
+  // Consumer-side revalidation is independent of the producer artifact.
+  // Even a previously valid candidate cannot authorize reuse when the same
+  // run/attempt API evidence later lacks a producer or reports a skipped step.
+  const missingProducerProof = foundationStaticProducerJobs(api)
+    .filter(job => job.name !== "Foundation tests — API domain unit tests — partition 1 of 4");
+  api.state.jobs = missingProducerProof;
+  installFetch(t, api.request);
+  const consumerRejectsMissingProducer = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: proof.workflowFingerprint,
+    toolchainFingerprint: proof.toolchainFingerprint,
+    previousProofs: [proof]
+  }));
+  assert.equal(dec(consumerRejectsMissingProducer, "foundation_static"), "RUN");
+
+  const skippedCoverageProof = foundationStaticProducerJobs(api);
+  skippedCoverageProof.find(job => job.name === "Foundation exact-SHA coverage aggregation")
+    .steps.find(step => step.name === "Verify coverage completeness for changed production files")
+    .conclusion = "skipped";
+  api.state.jobs = skippedCoverageProof;
+  installFetch(t, api.request);
+  const consumerRejectsSkippedCoverage = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: proof.workflowFingerprint,
+    toolchainFingerprint: proof.toolchainFingerprint,
+    previousProofs: [proof]
+  }));
+  assert.equal(dec(consumerRejectsSkippedCoverage, "foundation_static"), "RUN");
+
+  api.state.jobs = foundationStaticProducerJobs(api);
   const staleBase = { ...proof, baseSha: "f".repeat(40) };
   installFetch(t, api.request);
   const rejected = await classifyGithubPullRequest(ghEvent(files), ghArgs({
