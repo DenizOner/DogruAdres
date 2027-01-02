@@ -206,8 +206,8 @@ test('diagnostic redaction covers session cookies and opaque binary credentials'
   'Cookie: auth=synthetic-generic-cookie-secret; theme=dark',
   'sessionId=synthetic-session-id-secret',
   'sid=synthetic-sid-secret'
- ].join(' | ');
- const redacted=diagnostics.redactString(freeForm);
+ ];
+ const redacted=freeForm.map(line=>diagnostics.redactString(line)).join('\\n');
  for(const secret of [
   'synthetic-da-session-secret','synthetic-cookie-secret',
   'synthetic-session-id-secret','synthetic-sid-secret',
