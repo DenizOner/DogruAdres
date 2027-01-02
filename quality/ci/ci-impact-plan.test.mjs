@@ -1224,7 +1224,7 @@ test("foundation workflow wires proof retrieval and per-job proof emission", asy
   assert.ok(wf.includes("da-foundation-lcov-reuse-${{ github.sha }}"));
   assert.ok(wf.includes("path: coverage-reuse-bundle"));
   assert.ok(wf.includes("run-id: ${{ needs['static-plan'].outputs.foundation_static_proof_run_id || github.run_id }}"));
-  for (const path of [".github/workflows/architecture-and-code-quality.yml", ".github/workflows/security-deep-audit.yml", ".github/workflows/ci-workflow-and-secret-hygiene.yml"]) {
+  for (const path of [".github/workflows/architecture-and-code-quality.yml", ".github/workflows/security-deep-audit.yml", ".github/workflows/ci-workflow-and-secret-hygiene.yml", ".github/workflows/mutation-and-load-testing.yml"]) {
     const external = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
     assert.ok(external.includes("types: [opened, synchronize, reopened]"), path + " must not rerun on Ready");
     assert.ok(!external.includes("types: [opened, synchronize, reopened, ready_for_review]"), path + " still has a Ready retrigger");
