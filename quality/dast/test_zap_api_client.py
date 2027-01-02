@@ -405,7 +405,12 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
             workflow.index(docker_start),
             "the update policy must exist before ZAP starts",
         )
-        config_text = workflow.split(heredoc_start, 1)[1].split("\nZAPCFG", 1)[0]
+        config_source = workflow.split(heredoc_start, 1)[1]
+        self.assertIn("ZAPCFG", config_source, "the pre-start config heredoc must close")
+        # The YAML block indentation remains in the source file even though
+        # Actions strips it before executing the shell script. Split on the
+        # delimiter token itself, not on a zero-indentation line.
+        config_text = config_source.split("ZAPCFG", 1)[0]
         config = ET.fromstring(textwrap.dedent(config_text).strip())
         start = config.find("start")
         self.assertIsNotNone(start, "pre-start config must contain the ZAP start section")
