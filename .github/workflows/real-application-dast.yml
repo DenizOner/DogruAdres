@@ -155,12 +155,30 @@ jobs:
           # then sends authenticated requests through ZAP's local proxy. It
           # waits for passive scanning to drain before exporting alerts.
           # Exit 2 (High/Medium alerts) fails.
-          # Keep the add-on set shipped in the digest-pinned image. Runtime updates can
-          # replace extension dependencies while a passive scan is processing traffic.
+          # ZAP Automation performs its startup add-on update before command-line
+          # -config overrides are applied. Seed the home config before process start.
+          ZAP_HOME="$RUNNER_TEMP/zap-home"
+          mkdir -p "$ZAP_HOME"
+          chmod 777 "$ZAP_HOME"
+          cat > "$ZAP_HOME/config.xml" <<'ZAPCFG'
+          <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+          <config>
+            <start>
+              <checkForUpdates>false</checkForUpdates>
+              <checkAddonUpdates>false</checkAddonUpdates>
+              <installAddonUpdates>false</installAddonUpdates>
+              <installScannerRules>false</installScannerRules>
+            </start>
+          </config>
+          ZAPCFG
+          chmod 644 "$ZAP_HOME/config.xml"
+
+          # -dir loads the pre-seeded settings before add-on initialization;
+          # -silent is a second guard against unsolicited update requests.
           docker run -d --name zaproxy --network host \
             -v "$RUNNER_TEMP:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
-            zap.sh -daemon \
+            zap.sh -dir /zap/wrk/zap-home -silent -daemon \
               -config start.checkForUpdates=false \
               -config start.checkAddonUpdates=false \
               -config start.installAddonUpdates=false \

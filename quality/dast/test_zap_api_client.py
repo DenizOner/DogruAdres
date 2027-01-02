@@ -1,6 +1,7 @@
 import http.client
 import io
 import json
+import xml.etree.ElementTree as ET
 import urllib.error
 import urllib.request
 import unittest
@@ -330,55 +331,69 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
             / "real-application-dast.yml"
         )
         workflow = workflow_path.read_text(encoding="utf-8")
-        marker = "docker run -d --name zaproxy"
-        self.assertIn(marker, workflow)
-        daemon_section = workflow.split(marker, 1)[1].split(
+
+        heredoc_start = 'cat > "$ZAP_HOME/config.xml" <<\'ZAPCFG\'\n'
+        docker_start = "docker run -d --name zaproxy"
+        self.assertIn(heredoc_start, workflow)
+        self.assertIn(docker_start, workflow)
+        self.assertLess(
+            workflow.index(heredoc_start),
+            workflow.index(docker_start),
+            "the update policy must exist before ZAP starts",
+        )
+        config_text = workflow.split(heredoc_start, 1)[1].split("\nZAPCFG", 1)[0]
+        config = ET.fromstring(config_text)
+        start = config.find("start")
+        self.assertIsNotNone(start, "pre-start config must contain the ZAP start section")
+
+        required_values = {
+            "checkForUpdates": "false",
+            "checkAddonUpdates": "false",
+            "installAddonUpdates": "false",
+            "installScannerRules": "false",
+        }
+        actual_values = {
+            name: (start.findtext(name) or "").strip()
+            for name in required_values
+        }
+
+        daemon_section = workflow.split(docker_start, 1)[1].split(
             "if ! REALAPP_BASE_URL", 1
         )[0]
-        daemon_command_lines = daemon_section.split("zap.sh -daemon", 1)[1].splitlines()
-        first_daemon_argument = next(
-            (line.strip() for line in daemon_command_lines[1:] if line.strip()),
-            "",
-        )
-        command_starts_with_update_policy = first_daemon_argument.startswith(
-            "-config start.checkForUpdates=false"
-        )
         required_flags = [
             "-config start.checkForUpdates=false",
             "-config start.checkAddonUpdates=false",
             "-config start.installAddonUpdates=false",
             "-config start.installScannerRules=false",
         ]
-        configured_flags = [
-            flag for flag in required_flags if flag in daemon_section
-        ]
+        configured_flags = [flag for flag in required_flags if flag in daemon_section]
         image_is_digest_pinned = (
             "ghcr.io/zaproxy/zaproxy:stable@sha256:" in daemon_section
         )
+        uses_preseeded_home = "-dir /zap/wrk/zap-home" in daemon_section
+        silent_mode_enabled = "-silent -daemon" in daemon_section
+        home_is_writable = 'chmod 777 "$ZAP_HOME"' in workflow
 
         report_test_context(
             self,
-            initial_state={"zap_runtime": "digest_pinned_container"},
+            initial_state={"zap_runtime": "digest_pinned_container_with_preseeded_home"},
             input_data={
-                "required_update_controls": required_flags,
+                "required_update_controls": required_values,
                 "runtime_scope": "authenticated_passive_scan_daemon",
+                "startup_order": "preseed config.xml before ZAP process start",
             },
             gate_results=[
                 {
-                    "gate": "runtime-addon-and-scanner-rule-updates-disabled",
-                    "expected": required_flags,
-                    "actual": configured_flags,
-                    "status": (
-                        "PASS"
-                        if configured_flags == required_flags
-                        else "FAIL"
-                    ),
+                    "gate": "pre-start-config-disables-update-paths",
+                    "expected": required_values,
+                    "actual": actual_values,
+                    "status": "PASS" if actual_values == required_values else "FAIL",
                 },
                 {
-                    "gate": "daemon-arguments-continue-after-startup",
-                    "expected": True,
-                    "actual": command_starts_with_update_policy,
-                    "status": "PASS" if command_starts_with_update_policy else "FAIL",
+                    "gate": "command-line-overrides-retained-as-defense-in-depth",
+                    "expected": required_flags,
+                    "actual": configured_flags,
+                    "status": "PASS" if configured_flags == required_flags else "FAIL",
                 },
                 {
                     "gate": "immutable-zap-image-reference",
@@ -386,30 +401,45 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
                     "actual": image_is_digest_pinned,
                     "status": "PASS" if image_is_digest_pinned else "FAIL",
                 },
+                {
+                    "gate": "preseeded-home-and-silent-mode",
+                    "expected": True,
+                    "actual": uses_preseeded_home and silent_mode_enabled and home_is_writable,
+                    "status": "PASS" if uses_preseeded_home and silent_mode_enabled and home_is_writable else "FAIL",
+                },
             ],
             expected={
-                "all_update_controls_disabled": True,
+                "pre_start_update_controls_disabled": True,
+                "all_cli_overrides_retained": True,
                 "image_digest_pinned": True,
+                "preseeded_home_and_silent_mode": True,
             },
             actual={
-                "configured_update_controls": configured_flags,
+                "pre_start_update_controls": actual_values,
+                "configured_cli_overrides": configured_flags,
                 "image_digest_pinned": image_is_digest_pinned,
-                "daemon_command_continues": command_starts_with_update_policy,
+                "uses_preseeded_home": uses_preseeded_home,
+                "silent_mode_enabled": silent_mode_enabled,
+                "home_is_writable": home_is_writable,
             },
             context={
                 "captureSource": "real-application-dast-workflow-contract",
                 "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
                 "contract": (
-                    "Authenticated passive scans must use the immutable ZAP "
-                    "image add-on set; runtime add-on or scanner-rule updates "
-                    "must not mutate dependencies during a scan."
+                    "The ZAP update policy must be present in its home config before "
+                    "daemon startup because Automation applies CLI config overrides "
+                    "after its initial add-on update phase. Digest pinning, preseeded "
+                    "home settings and silent mode keep scan dependencies deterministic."
                 ),
             },
         )
 
+        self.assertEqual(actual_values, required_values)
         self.assertEqual(configured_flags, required_flags)
         self.assertTrue(image_is_digest_pinned)
-        self.assertTrue(command_starts_with_update_policy)
+        self.assertTrue(uses_preseeded_home)
+        self.assertTrue(silent_mode_enabled)
+        self.assertTrue(home_is_writable)
 
 
 if __name__ == "__main__":
