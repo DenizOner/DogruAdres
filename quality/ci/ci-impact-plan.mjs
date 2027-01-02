@@ -204,7 +204,7 @@ function tagsForFile(file) {
 
 // Jobs whose RUN is triggered by a tag set (initial §7.3 mapping, fail-closed).
 const JOB_TRIGGERS = {
-  foundation_static: null, // always RUN (planner host)
+  foundation_static: null, // always considered; only an independently verified full proof may reuse it
   // The API build job also generates API routes before Storefront type-checking.
   // Admin/Vendor have their own build checks; an isolated UI edit there does not
   // justify compiling the unrelated API backend. Unknown/mixed changes stay broad.

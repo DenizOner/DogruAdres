@@ -1219,6 +1219,10 @@ test("foundation workflow wires proof retrieval and per-job proof emission", asy
   assert.ok(wf.includes("actions: read"));
   assert.ok(wf.includes("decision_foundation_static != 'REUSED'"));
   assert.ok(wf.includes("coverage-reuse-bundle"));
+  assert.ok(wf.includes("Download exact-SHA Foundation coverage reports"));
+  assert.ok(wf.includes("Download raw exact-SHA LCOV bundle from the prior proof run"));
+  assert.ok(wf.includes("da-foundation-lcov-reuse-${{ github.sha }}"));
+  assert.ok(wf.includes("path: coverage-reuse-bundle"));
   assert.ok(wf.includes("run-id: ${{ needs['static-plan'].outputs.foundation_static_proof_run_id || github.run_id }}"));
   for (const path of [".github/workflows/architecture-and-code-quality.yml", ".github/workflows/security-deep-audit.yml", ".github/workflows/ci-workflow-and-secret-hygiene.yml"]) {
     const external = readFileSync(new URL("../../" + path, import.meta.url), "utf8");
