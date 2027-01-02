@@ -43,12 +43,38 @@ export const FOUNDATION_WORKFLOW_ID = 387945085;
 export const FOUNDATION_WORKFLOW_PATH = ".github/workflows/identity-organization-foundation.yml";
 export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
 // Increment whenever the static-proof evidence contract changes. Reusable proof
-// binds the exact protected workflow and every executable under quality/ci and
-// quality/testing; both trees are read from the protected-base checkout only.
-const FOUNDATION_STATIC_PROOF_CONTRACT_VERSION = "foundation-static-proof-v3";
+// binds the exact protected workflow, execution trees, local runtime bootstrap,
+// dependency manifests/lockfile, and test/coverage compiler configuration.
+// All inputs are read from the protected-base checkout only.
+const FOUNDATION_STATIC_PROOF_CONTRACT_VERSION = "foundation-static-proof-v4";
 const FOUNDATION_STATIC_PROOF_TRUSTED_TREES = Object.freeze([
   "quality/ci",
-  "quality/testing"
+  "quality/testing",
+  ".github/actions/setup-foundation-test-runtime"
+]);
+const FOUNDATION_STATIC_PROOF_TRUSTED_FILES = Object.freeze([
+  ".npmrc",
+  ".yarnrc.yml",
+  "bun.lock",
+  "codecov.yml",
+  "package.json",
+  "apps/admin/package.json",
+  "apps/admin/tsconfig.app.json",
+  "apps/admin/tsconfig.json",
+  "apps/admin/tsconfig.node.json",
+  "apps/storefront/package.json",
+  "apps/storefront/tsconfig.json",
+  "apps/vendor/package.json",
+  "apps/vendor/tsconfig.app.json",
+  "apps/vendor/tsconfig.json",
+  "apps/vendor/tsconfig.node.json",
+  "packages/api/.npmrc",
+  "packages/api/jest.config.js",
+  "packages/api/package.json",
+  "packages/api/tsconfig.json",
+  "quality/knip/package.json",
+  "tsconfig.base.json",
+  "tsconfig.json"
 ]);
 const FOUNDATION_STATIC_TEST_JOB_NAMES = Object.freeze([
   "Foundation tests — Admin organization management and localization",
@@ -342,7 +368,10 @@ async function fetchAttemptJobs(ghGet, runIdInt, attempt) {
 // below, so a no-op dispatcher, test runner, reporter or coverage verifier cannot
 // mint proof from a green job name alone.
 function foundationStaticProofInputsChanged(files = [], mainDeltaFiles = []) {
-  const criticalExactPaths = new Set([FOUNDATION_WORKFLOW_PATH]);
+  const criticalExactPaths = new Set([
+    FOUNDATION_WORKFLOW_PATH,
+    ...FOUNDATION_STATIC_PROOF_TRUSTED_FILES
+  ]);
   return [...files, ...mainDeltaFiles].some(file =>
     [file?.filename, file?.previous_filename].some(path =>
       typeof path === "string" &&
@@ -797,11 +826,12 @@ function selfFingerprint() {
     // This module is executed from .ci_trusted_base. Resolve every input relative
     // to that checkout, never the untrusted PR workspace.
     const root = fileURLToPath(new URL("../../", import.meta.url));
-    const trustedPaths = [
+    const trustedPaths = [...new Set([
       FOUNDATION_WORKFLOW_PATH,
+      ...FOUNDATION_STATIC_PROOF_TRUSTED_FILES,
       ...FOUNDATION_STATIC_PROOF_TRUSTED_TREES.flatMap(directory =>
         trustedTreeFilePaths(root, directory))
-    ].sort();
+    ])].sort();
     const trustedFiles = trustedPaths.map(path => ({
       path,
       sha256: createHash("sha256").update(readFileSync(join(root, path))).digest("hex")

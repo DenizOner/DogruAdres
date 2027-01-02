@@ -1272,17 +1272,40 @@ test("Foundation static proof reuses only after the same run's producer graph an
     visit(directory);
     return files;
   };
-  const trustedPaths = [
+  const trustedPaths = [...new Set([
     FOUNDATION_WORKFLOW_PATH,
+    ".npmrc",
+    ".yarnrc.yml",
+    "bun.lock",
+    "codecov.yml",
+    "package.json",
+    "apps/admin/package.json",
+    "apps/admin/tsconfig.app.json",
+    "apps/admin/tsconfig.json",
+    "apps/admin/tsconfig.node.json",
+    "apps/storefront/package.json",
+    "apps/storefront/tsconfig.json",
+    "apps/vendor/package.json",
+    "apps/vendor/tsconfig.app.json",
+    "apps/vendor/tsconfig.json",
+    "apps/vendor/tsconfig.node.json",
+    "packages/api/.npmrc",
+    "packages/api/jest.config.js",
+    "packages/api/package.json",
+    "packages/api/tsconfig.json",
+    "quality/knip/package.json",
+    "tsconfig.base.json",
+    "tsconfig.json",
     ...treeFiles("quality/ci"),
-    ...treeFiles("quality/testing")
-  ].sort();
+    ...treeFiles("quality/testing"),
+    ...treeFiles(".github/actions/setup-foundation-test-runtime")
+  ])].sort();
   const trustedFiles = trustedPaths.map(path => ({
     path,
     sha256: createHash("sha256").update(readFileSync(join(root, path))).digest("hex")
   }));
   assert.equal(proof.workflowFingerprint, digest({
-    contract: "foundation-static-proof-v3",
+    contract: "foundation-static-proof-v4",
     trustedFiles
   }));
 
@@ -1386,7 +1409,17 @@ test("Foundation static proof fails closed for workflow edits, missing producers
     "quality/ci/coverage-source-matrix.mjs",
     "quality/testing/runner.mjs",
     "quality/testing/diagnostic-collector.mjs",
-    "quality/testing/new-noop-runner.mjs"
+    "quality/testing/new-noop-runner.mjs",
+    ".github/actions/setup-foundation-test-runtime/action.yml",
+    "bun.lock",
+    "package.json",
+    "packages/api/package.json",
+    "packages/api/jest.config.js",
+    "packages/api/tsconfig.json",
+    "apps/storefront/tsconfig.json",
+    "apps/admin/tsconfig.app.json",
+    "apps/vendor/tsconfig.app.json",
+    "codecov.yml"
   ]) {
     const changedFile = F(changedPath);
     const changedApi = stubApi({ files: [changedFile] });
