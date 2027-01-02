@@ -1333,7 +1333,7 @@ test("Foundation static proof reuses only after the same run's producer graph an
     sha256: createHash("sha256").update(readFileSync(join(root, path))).digest("hex")
   }));
   assert.equal(proof.workflowFingerprint, digest({
-    contract: "foundation-static-proof-v4",
+    contract: "foundation-static-proof-v5",
     trustedFiles
   }));
 
@@ -1515,6 +1515,25 @@ test("Foundation static proof fails closed for workflow edits, missing producers
     previousProofs: [validProof]
   }));
   assert.notEqual(dec(runnerMainPlan, "foundation_static"), "REUSED");
+
+  // New dependency/runtime configuration appearing on main also invalidates
+  // pre-existing static proof fingerprints, even after the file becomes part
+  // of the current protected base tree.
+  const newConfigMainApi = stubApi({
+    files,
+    state: {
+      mainSha: "d".repeat(40),
+      deltaFiles: [F("packages/new-workspace/package.json")]
+    }
+  });
+  newConfigMainApi.state.jobs = foundationStaticProducerJobs(newConfigMainApi);
+  installFetch(t, newConfigMainApi.request);
+  const newConfigMainPlan = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: validProof.workflowFingerprint,
+    toolchainFingerprint: validProof.toolchainFingerprint,
+    previousProofs: [validProof]
+  }));
+  assert.notEqual(dec(newConfigMainPlan, "foundation_static"), "REUSED");
 
   // Renames out of a protected tree still invalidate the old proof.
   const renamedRunner = F("quality/testing/moved-runner.mjs", "renamed", {

@@ -46,7 +46,7 @@ export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
 // binds the exact protected workflow, execution trees, local runtime bootstrap,
 // dependency manifests/lockfile, and test/coverage compiler configuration.
 // All inputs are read from the protected-base checkout only.
-const FOUNDATION_STATIC_PROOF_CONTRACT_VERSION = "foundation-static-proof-v4";
+const FOUNDATION_STATIC_PROOF_CONTRACT_VERSION = "foundation-static-proof-v5";
 const FOUNDATION_STATIC_PROOF_TRUSTED_TREES = Object.freeze([
   "quality/ci",
   "quality/testing",
