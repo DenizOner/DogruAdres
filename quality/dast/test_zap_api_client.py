@@ -406,7 +406,7 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
             "the update policy must exist before ZAP starts",
         )
         config_text = workflow.split(heredoc_start, 1)[1].split("\nZAPCFG", 1)[0]
-        config = ET.fromstring(textwrap.dedent(config_text))
+        config = ET.fromstring(textwrap.dedent(config_text).strip())
         start = config.find("start")
         self.assertIsNotNone(start, "pre-start config must contain the ZAP start section")
 
