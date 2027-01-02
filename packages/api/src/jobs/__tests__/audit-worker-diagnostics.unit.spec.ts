@@ -1,4 +1,7 @@
-import { redactAuditWorkerDiagnostic } from "../../../integration-tests/postgres/audit-worker-diagnostics";
+import {
+  redactAuditWorkerDiagnostic,
+  sanitizeAuditWorkerParentDiagnostic
+} from "../../../integration-tests/postgres/audit-worker-diagnostics";
 
 function reportTestContext(details: Record<string, unknown>): void {
   const diagnostics = (
@@ -70,5 +73,41 @@ describe("audit worker diagnostic redaction", () => {
     });
 
     expect(forbidden.some(secret => safe.includes(secret))).toBe(false);
+  });
+
+
+  it("sanitizes JSON and plain-text diagnostics at the PG16 parent capture boundary", () => {
+    const bearer = "synthetic-parent-bearer-token";
+    const session = "synthetic-parent-session-cookie";
+    const apiKey = "synthetic-parent-api-key";
+    const adminPassword = "synthetic-parent-admin-password";
+    const jsonLine = JSON.stringify({
+      level: "error",
+      message: "B22 worker failed ECONNRESET; Authorization: Bearer " + bearer +
+        "; da_session=" + session + "; api_key=" + apiKey + "; db_password=" + adminPassword
+    });
+    const captured = sanitizeAuditWorkerParentDiagnostic("stderr", jsonLine, [adminPassword]);
+
+    expect(captured).not.toBeNull();
+    for (const secret of [bearer, session, apiKey, adminPassword]) {
+      expect(captured).not.toContain(secret);
+    }
+    expect(captured).toContain("worker failed");
+    expect(captured).toContain("ECONNRESET");
+
+    const plain = sanitizeAuditWorkerParentDiagnostic(
+      "stdout",
+      "B22 worker failed Authorization: Bearer " + bearer +
+        " da_session=" + session + " api_key=" + apiKey
+    );
+    expect(plain).not.toBeNull();
+    for (const secret of [bearer, session, apiKey]) {
+      expect(plain).not.toContain(secret);
+    }
+    expect(plain).toContain("B22 worker failed");
+
+    expect(sanitizeAuditWorkerParentDiagnostic(
+      "stderr", "informational startup complete"
+    )).toBeNull();
   });
 });

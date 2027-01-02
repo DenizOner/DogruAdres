@@ -2,8 +2,9 @@
 // selection. Run from the trusted main/base checkout, never from PR-authored
 // code. Fail closed: any doubt yields FULL_FALLBACK (run everything).
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { appendFileSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
 
 export const REPOSITORY = "DenizOner/DogruAdres";
 export const MAX_CHANGED_FILES = 2999;
@@ -41,9 +42,14 @@ export const MANUAL_CHECKS = [{ key: "closure-20x", decision: "MANUAL_ONLY" }];
 export const FOUNDATION_WORKFLOW_ID = 387945085;
 export const FOUNDATION_WORKFLOW_PATH = ".github/workflows/identity-organization-foundation.yml";
 export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
-// Increment whenever the static-proof evidence contract changes. The combined
-// fingerprint below also includes the exact protected-base workflow YAML bytes.
-const FOUNDATION_STATIC_PROOF_CONTRACT_VERSION = "foundation-static-proof-v2";
+// Increment whenever the static-proof evidence contract changes. Reusable proof
+// binds the exact protected workflow and every executable under quality/ci and
+// quality/testing; both trees are read from the protected-base checkout only.
+const FOUNDATION_STATIC_PROOF_CONTRACT_VERSION = "foundation-static-proof-v3";
+const FOUNDATION_STATIC_PROOF_TRUSTED_TREES = Object.freeze([
+  "quality/ci",
+  "quality/testing"
+]);
 const FOUNDATION_STATIC_TEST_JOB_NAMES = Object.freeze([
   "Foundation tests — Admin organization management and localization",
   "Foundation tests — Vendor returns, vehicles and localization",
@@ -330,13 +336,19 @@ async function fetchAttemptJobs(ghGet, runIdInt, attempt) {
   }
   return null;
 }
-// A workflow path/name is not a workflow revision. The planner is loaded from
-// the protected PR-base checkout; a PR or base-to-main delta touching this YAML
-// disables reuse. The proof fingerprint below binds the exact trusted YAML bytes.
-function foundationWorkflowChanged(files = [], mainDeltaFiles = []) {
+// Reuse is unsafe when a PR or base-to-main delta changes any part of the
+// executable CI evidence chain. Detect renames through previous_filename too.
+// The full trusted quality/ci and quality/testing trees are also byte-fingerprinted
+// below, so a no-op dispatcher, test runner, reporter or coverage verifier cannot
+// mint proof from a green job name alone.
+function foundationStaticProofInputsChanged(files = [], mainDeltaFiles = []) {
+  const criticalExactPaths = new Set([FOUNDATION_WORKFLOW_PATH]);
   return [...files, ...mainDeltaFiles].some(file =>
-    file && (file.filename === FOUNDATION_WORKFLOW_PATH ||
-      file.previous_filename === FOUNDATION_WORKFLOW_PATH));
+    [file?.filename, file?.previous_filename].some(path =>
+      typeof path === "string" &&
+      (criticalExactPaths.has(path) ||
+        FOUNDATION_STATIC_PROOF_TRUSTED_TREES.some(directory =>
+          path === directory || path.startsWith(directory + "/")))));
 }
 function contextRequiresApplicationTests(ctx) {
   const tagged = [...(ctx.files ?? []), ...(ctx.mainDeltaFiles ?? [])]
@@ -346,7 +358,7 @@ function contextRequiresApplicationTests(ctx) {
 
 async function verifyProofsViaApi(proofs, { token, ctx } = {}) {
   if (!Array.isArray(proofs) || typeof token !== "string" || !token ||
-      !ctx?.ok || foundationWorkflowChanged(ctx.files, ctx.mainDeltaFiles)) return [];
+      !ctx?.ok || foundationStaticProofInputsChanged(ctx.files, ctx.mainDeltaFiles)) return [];
   const ghGet = makeGhGet(token);
   const verified = [];
   for (const p of proofs) {
@@ -526,7 +538,7 @@ export async function buildProofCandidate({ event, jobKey, token, runId, attempt
     const ctx = await fetchPullRequestContext(event,
       { eventName: "pull_request", repository: REPOSITORY, token });
     if (!ctx.ok || ctx.headSha !== run.head_sha || !validSha(ctx.mergeTreeId) ||
-        foundationWorkflowChanged(ctx.files, ctx.mainDeltaFiles)) return null;
+        foundationStaticProofInputsChanged(ctx.files, ctx.mainDeltaFiles)) return null;
     if (jobKey === "foundation_static" &&
         !verifyFoundationStaticProducerEvidence(jobs, run, {
           applicationTests: contextRequiresApplicationTests(ctx),
@@ -752,7 +764,7 @@ export async function classifyGithubPullRequest(event, opts = {}) {
     baseSha: event?.pull_request?.base?.sha ?? null, mainSha: null, mergeTreeId: null,
     workflowFingerprint: opts.workflowFingerprint ?? "", toolchainFingerprint: opts.toolchainFingerprint ?? "", now: started };
   if (!ctxFetch.ok) return fullFallbackPlan(baseCtx, ctxFetch.reason);
-  const verifiedProofs = foundationWorkflowChanged(ctxFetch.files, ctxFetch.mainDeltaFiles)
+  const verifiedProofs = foundationStaticProofInputsChanged(ctxFetch.files, ctxFetch.mainDeltaFiles)
     ? []
     : await verifyProofsViaApi(opts.previousProofs ?? [], { token: opts.token, ctx: ctxFetch });
   return classifyImpact({
@@ -764,19 +776,42 @@ export async function classifyGithubPullRequest(event, opts = {}) {
   });
 }
 
+function trustedTreeFilePaths(root, directory) {
+  const files = [];
+  const visit = current => {
+    for (const entry of readdirSync(join(root, current), { withFileTypes: true })) {
+      const relativePath = current + "/" + entry.name;
+      // Symlinks and special files are not valid trusted source inputs.
+      if (entry.isSymbolicLink()) throw new Error("UNTRUSTED_PROOF_SYMLINK:" + relativePath);
+      if (entry.isDirectory()) visit(relativePath);
+      else if (entry.isFile()) files.push(relativePath);
+      else throw new Error("UNTRUSTED_PROOF_FILE_TYPE:" + relativePath);
+    }
+  };
+  visit(directory);
+  return files;
+}
+
 function selfFingerprint() {
   try {
-    const plannerBytes = readFileSync(new URL(import.meta.url), "utf8");
-    const workflowBytes = readFileSync(
-      new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url),
-      "utf8");
+    // This module is executed from .ci_trusted_base. Resolve every input relative
+    // to that checkout, never the untrusted PR workspace.
+    const root = fileURLToPath(new URL("../../", import.meta.url));
+    const trustedPaths = [
+      FOUNDATION_WORKFLOW_PATH,
+      ...FOUNDATION_STATIC_PROOF_TRUSTED_TREES.flatMap(directory =>
+        trustedTreeFilePaths(root, directory))
+    ].sort();
+    const trustedFiles = trustedPaths.map(path => ({
+      path,
+      sha256: createHash("sha256").update(readFileSync(join(root, path))).digest("hex")
+    }));
     return sha256({
       contract: FOUNDATION_STATIC_PROOF_CONTRACT_VERSION,
-      plannerSha256: sha256(plannerBytes),
-      protectedWorkflowSha256: sha256(workflowBytes)
+      trustedFiles
     });
   } catch {
-    // Missing trusted workflow bytes must make proof production/reuse impossible.
+    // Missing, unreadable or non-regular trusted inputs must prevent proof reuse.
     return "";
   }
 }

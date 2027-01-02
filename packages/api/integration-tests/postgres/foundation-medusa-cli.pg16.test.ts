@@ -11,6 +11,10 @@ import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
 import { spawn, spawnSync } from "node:child_process"
 import { splitB06Diagnostic } from "./diagnostic-output.mjs"
+import {
+  redactAuditWorkerDiagnostic,
+  sanitizeAuditWorkerParentDiagnostic
+} from "./audit-worker-diagnostics"
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -37,10 +41,9 @@ const secrets=[0,1,2].map(()=>randomBytes(48).toString("hex"))
 // Native medusa exec initializes core defaults requiring its built-in link tables.
 // Execute only non-destructive link sync in this fresh, random task DB.
 const flags=["db:migrate","--execute-safe-links","--skip-scripts","--skip-search"]
-const sanitized=(value:string)=>value
-  .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi,"postgres://[redacted]")
-  .replaceAll(adminUrl.password,"[redacted]")
-  .slice(-2500)
+const sanitized=(value:string)=>redactAuditWorkerDiagnostic(
+  String(value).replaceAll(adminUrl.password,"[redacted]")
+).slice(-2500)
 let created=false
 async function run(){
   try{
@@ -297,7 +300,6 @@ async function run(){
         const spawnFailure:{message?:string}={}
         let timedOut=false
         const proofPattern=/^PASS B22 (isolated audit fixture:|audit real ACK:|audit natural lease:|audit native scheduler and crash restart:|isolated audit recovery:)/
-        const diagnosticPattern=/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron|B22 crash child)/i
         const captureLine=(stream:"stdout"|"stderr",raw:string)=>{
           const line=raw.replace(/\r$/,"").trim()
           if(!line)return
@@ -308,24 +310,10 @@ async function run(){
             }
             return
           }
-          if(!diagnosticPattern.test(line))return
-          let message=line
-          try{
-            const parsed=JSON.parse(line)
-            const level=String(parsed.level??parsed.severity??"")
-            const body=String(parsed.message??parsed.error??"")
-            if(!diagnosticPattern.test(level+" "+body))return
-            message=(level?level+": ":"")+body
-          }catch{
-            // Keep only filtered plain-text diagnostics from non-JSON output.
-          }
-          message=message
-            .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi,"postgres://[redacted]")
-            .replaceAll(adminUrl.password,"[redacted]")
-            .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,"[email]")
-            .replace(/(password|token|secret|authorization|cookie)(\s*[:=]\s*)[^\s,;]+/gi,"$1$2[redacted]")
-            .slice(0,360)
-          diagnosticLines.push(stream+": "+message)
+          const diagnostic=sanitizeAuditWorkerParentDiagnostic(
+            stream,line,[adminUrl.password])
+          if(!diagnostic)return
+          diagnosticLines.push(diagnostic)
           if(diagnosticLines.length>20)diagnosticLines.shift()
         }
         const attach=(stream:"stdout"|"stderr",source:NodeJS.ReadableStream|null)=>{

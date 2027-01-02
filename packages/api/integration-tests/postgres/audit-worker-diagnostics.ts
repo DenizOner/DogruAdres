@@ -26,3 +26,40 @@ export function redactAuditWorkerDiagnostic(value: unknown): string {
     // Cookie headers can carry multiple opaque values and attributes; suppress the whole header.
     .replace(/((?:set-cookie|cookie)\s*:\s*)[^\r\n]+/gi, "$1[redacted]");
 }
+
+ 
+const auditWorkerDiagnosticPattern =
+  /(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron|B22 crash child)/i;
+
+/**
+ * Apply the B22 parent's real line-selection, JSON extraction and redaction
+ * contract before a diagnostic is appended to its externally visible summary.
+ * Exported so tests exercise the actual capture boundary, not only the lower-level
+ * redaction primitive.
+ */
+export function sanitizeAuditWorkerParentDiagnostic(
+  stream: "stdout" | "stderr",
+  raw: string,
+  knownSecrets: readonly string[] = []
+): string | null {
+  const line = String(raw).replace(/\\r$/, "").trim();
+  if (!line || !auditWorkerDiagnosticPattern.test(line)) return null;
+
+  let message = line;
+  try {
+    const parsed = JSON.parse(line);
+    const level = String(parsed.level ?? parsed.severity ?? "");
+    const body = String(parsed.message ?? parsed.error ?? "");
+    if (!auditWorkerDiagnosticPattern.test(level + " " + body)) return null;
+    message = (level ? level + ": " : "") + body;
+  } catch {
+    // Native Medusa diagnostics are not always JSON; sanitize the filtered line.
+  }
+
+  for (const secret of knownSecrets) {
+    if (typeof secret === "string" && secret.length > 0) {
+      message = message.split(secret).join("[redacted]");
+    }
+  }
+  return stream + ": " + redactAuditWorkerDiagnostic(message).slice(0, 360);
+}

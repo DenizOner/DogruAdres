@@ -1,8 +1,9 @@
 import { test, reportTestContext } from "../testing/node-test.mjs";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import * as planner from "./ci-impact-plan.mjs";
 import { classifyTypescriptEslintScope } from "./typescript-eslint-scope.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
@@ -1248,18 +1249,41 @@ test("Foundation static proof reuses only after the same run's producer graph an
   });
   assert.ok(proof, "complete same-run producer evidence should mint a candidate");
 
-  // Fingerprint is a digest of the protected planner AND the exact trusted
-  // Foundation workflow YAML, not the planner source alone.
+  // Fingerprint the exact protected workflow and every file in both critical
+  // execution trees. This independently asserts that a runner/helper revision
+  // changes the proof identity, not merely the aggregate workflow identity.
   const { createHash } = await import("node:crypto");
   const digest = value => createHash("sha256")
     .update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
-  const plannerBytes = readFileSync(new URL("./ci-impact-plan.mjs", import.meta.url), "utf8");
-  const workflowBytes = readFileSync(
-    new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const treeFiles = directory => {
+    const files = [];
+    const visit = current => {
+      for (const entry of readdirSync(join(root, current), { withFileTypes: true })) {
+        const relativePath = current + "/" + entry.name;
+        assert.equal(entry.isSymbolicLink(), false, "trusted proof inputs must not contain symlinks");
+        if (entry.isDirectory()) visit(relativePath);
+        else {
+          assert.equal(entry.isFile(), true, "trusted proof inputs must be regular files");
+          files.push(relativePath);
+        }
+      }
+    };
+    visit(directory);
+    return files;
+  };
+  const trustedPaths = [
+    FOUNDATION_WORKFLOW_PATH,
+    ...treeFiles("quality/ci"),
+    ...treeFiles("quality/testing")
+  ].sort();
+  const trustedFiles = trustedPaths.map(path => ({
+    path,
+    sha256: createHash("sha256").update(readFileSync(join(root, path))).digest("hex")
+  }));
   assert.equal(proof.workflowFingerprint, digest({
-    contract: "foundation-static-proof-v2",
-    plannerSha256: digest(plannerBytes),
-    protectedWorkflowSha256: digest(workflowBytes)
+    contract: "foundation-static-proof-v3",
+    trustedFiles
   }));
 
   installFetch(t, api.request);
@@ -1352,6 +1376,62 @@ test("Foundation static proof fails closed for workflow edits, missing producers
     previousProofs: [validProof]
   }));
   assert.notEqual(dec(workflowEditPlan, "foundation_static"), "REUSED");
+
+  // PR-controlled dispatchers, runners, reporters and coverage verifiers are
+  // part of the evidence boundary. Changing any file in either trusted tree
+  // must invalidate both proof creation and proof consumption.
+  for (const changedPath of [
+    "quality/ci/run-foundation-static-suites.sh",
+    "quality/ci/coverage-completeness.mjs",
+    "quality/ci/coverage-source-matrix.mjs",
+    "quality/testing/runner.mjs",
+    "quality/testing/diagnostic-collector.mjs",
+    "quality/testing/new-noop-runner.mjs"
+  ]) {
+    const changedFile = F(changedPath);
+    const changedApi = stubApi({ files: [changedFile] });
+    changedApi.state.jobs = foundationStaticProducerJobs(changedApi);
+    installFetch(t, changedApi.request);
+    assert.equal(await buildProofCandidate({
+      event: ghEvent([changedFile]), jobKey: "foundation_static",
+      token: "synthetic-token", runId: "12345", attempt: "2"
+    }), null, changedPath + " must not mint reusable proof");
+    installFetch(t, changedApi.request);
+    const changedPlan = await classifyGithubPullRequest(ghEvent([changedFile]), ghArgs({
+      workflowFingerprint: validProof.workflowFingerprint,
+      toolchainFingerprint: validProof.toolchainFingerprint,
+      previousProofs: [validProof]
+    }));
+    assert.notEqual(dec(changedPlan, "foundation_static"), "REUSED",
+      changedPath + " must force a fresh Foundation run");
+  }
+
+  // The same rule applies when trusted main advances after the PR base.
+  const trustedRunnerDelta = F("quality/testing/runner.mjs");
+  const runnerMainApi = stubApi({
+    files,
+    state: { mainSha: "d".repeat(40), deltaFiles: [trustedRunnerDelta] }
+  });
+  runnerMainApi.state.jobs = foundationStaticProducerJobs(runnerMainApi);
+  installFetch(t, runnerMainApi.request);
+  const runnerMainPlan = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: validProof.workflowFingerprint,
+    toolchainFingerprint: validProof.toolchainFingerprint,
+    previousProofs: [validProof]
+  }));
+  assert.notEqual(dec(runnerMainPlan, "foundation_static"), "REUSED");
+
+  // Renames out of a protected tree still invalidate the old proof.
+  const renamedRunner = F("quality/testing/moved-runner.mjs", "renamed", {
+    previous_filename: "quality/testing/runner.mjs"
+  });
+  const renameApi = stubApi({ files: [renamedRunner] });
+  renameApi.state.jobs = foundationStaticProducerJobs(renameApi);
+  installFetch(t, renameApi.request);
+  assert.equal(await buildProofCandidate({
+    event: ghEvent([renamedRunner]), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  }), null);
 
   // A changed workflow in the protected-base -> live-main delta is equally untrusted.
   const advancedMain = "d".repeat(40);
