@@ -1,6 +1,7 @@
 import http.client
 import io
 import json
+import textwrap
 import xml.etree.ElementTree as ET
 import urllib.error
 import urllib.request
@@ -342,7 +343,7 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
             "the update policy must exist before ZAP starts",
         )
         config_text = workflow.split(heredoc_start, 1)[1].split("\nZAPCFG", 1)[0]
-        config = ET.fromstring(config_text)
+        config = ET.fromstring(textwrap.dedent(config_text))
         start = config.find("start")
         self.assertIsNotNone(start, "pre-start config must contain the ZAP start section")
 
