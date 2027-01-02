@@ -66,9 +66,16 @@ export function isTrustedOrchestratorContext({
 // PR-READY-04 is a readiness-state marker, not a blocking source defect while
 // the PR is intentionally Draft. Keep this policy shared by planning and
 // status reporting so the timeline cannot contradict the state machine.
-export function blockingPrerequisiteFailures(failures) {
+export function blockingPrerequisiteFailures(failures, options = {}) {
   if (!Array.isArray(failures)) throw Error('Invalid prerequisite failure list')
-  return failures.filter(id => id !== 'PR-READY-04')
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      (options.draft !== undefined && typeof options.draft !== 'boolean'))
+    throw Error('Invalid prerequisite failure state')
+  // PR-READY-04 is the expected not-ready marker only while GitHub says Draft.
+  // On a Ready PR it is contradictory evidence and must remain blocking.
+  return options.draft === true
+    ? failures.filter(id => id !== 'PR-READY-04')
+    : [...failures]
 }
 
 // GitHub's Ready marker is distinct from both CI completion and independent Review.
@@ -196,6 +203,7 @@ export function deriveQualityPlan(input) {
   if (!input || typeof input !== 'object' ||
       !Number.isSafeInteger(input.pr) || input.pr < 1 ||
       !sha40(input.head) || !sha40(input.base) ||
+      typeof input.draft !== 'boolean' ||
       !Array.isArray(input.prerequisiteFailures) ||
       !Array.isArray(input.finalFailures) ||
       !Array.isArray(input.requests)) {
@@ -209,7 +217,7 @@ export function deriveQualityPlan(input) {
   // Draft state is deliberately not a blocker: the process starts while the
   // author is still preparing the PR. All other source-readiness failures stay
   // fail-closed until the author fixes them.
-  const blockers = blockingPrerequisiteFailures(input.prerequisiteFailures)
+  const blockers = blockingPrerequisiteFailures(input.prerequisiteFailures, { draft: input.draft })
   if (blockers.length) return { ...base, action: 'BLOCKED', phase: 'BLOCKED', blockers,
     detail: 'Resolve the listed readiness prerequisites. No independent audit task is issued while these source conditions are unsafe.' }
 
@@ -288,7 +296,7 @@ export function deriveQualityPlan(input) {
       detail: 'Review and learning are complete. Publish the GAP task in the persistent PR Quality status comment; the auditor edits the existing GAP report comment.' }
   }
 
-  const finalBlockers = input.finalFailures.filter(id => id !== 'PR-READY-04')
+  const finalBlockers = blockingPrerequisiteFailures(input.finalFailures, { draft: input.draft })
   if (finalBlockers.length) return {
     ...base, action: 'BLOCKED', phase: 'BLOCKED', blockers: finalBlockers,
     detail: 'Independent Review and GAP passed, but one or more final readiness or feedback-disposition conditions remain unsatisfied.'

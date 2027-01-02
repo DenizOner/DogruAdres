@@ -69,8 +69,11 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr, expectedTa
   }
   // Drafts must be marked not-ready. A GAP failure is not universal because
   // the strictly scoped documentation-only path legitimately omits per-PR GAP.
-  if (expectedTarget.draft === true && !snapshot.failures.includes('PR-READY-04')) {
+  if (snapshot.draft === true && !snapshot.failures.includes('PR-READY-04')) {
     throw Error('Draft snapshot is missing its PR-READY-04 readiness failure')
+  }
+  if (snapshot.draft === false && snapshot.failures.includes('PR-READY-04')) {
+    throw Error('Ready snapshot contains a stale PR-READY-04 readiness failure')
   }
   return true
 }

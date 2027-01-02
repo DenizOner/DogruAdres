@@ -5692,6 +5692,9 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
   assert.ok(workflow.includes("draft: process.env.IS_DRAFT === 'true'"))
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
   assert.equal(validateSnapshotPair(snapshot, inventory, 839, { head, base, draft: false }), true)
+  assert.throws(() => validateSnapshotPair(
+    { ...snapshot, failures: ['PR-READY-04'] }, inventory, 839, { head, base, draft: false }
+  ), /Ready snapshot contains a stale PR-READY-04/)
   assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { head: '0'.repeat(40) }))
   assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { base: '0'.repeat(40) }))
   assert.throws(() => validateSnapshotPair(snapshot, inventory, 839, { draft: true }))

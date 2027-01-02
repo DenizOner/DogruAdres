@@ -1,5 +1,3 @@
-import assert from "node:assert/strict";
-import { describe, it } from "node:test";
 import { redactAuditWorkerDiagnostic } from "../../../integration-tests/postgres/audit-worker-diagnostics";
 
 function reportTestContext(details: Record<string, unknown>): void {
@@ -41,9 +39,9 @@ describe("B22 audit worker diagnostic redaction", () => {
       "github_pat_syntheticgithubtoken1234567890",
       syntheticJwt
     ];
-    for (const secret of forbidden) assert.equal(safe.includes(secret), false, secret);
-    assert.ok(safe.includes("SQLSTATE 23505"), "retain actionable database error code");
-    assert.ok(safe.includes("connect failed"), "retain safe diagnostic context");
+    for (const secret of forbidden) expect(safe).not.toContain(secret);
+    expect(safe).toContain("SQLSTATE 23505");
+    expect(safe).toContain("connect failed");
 
     reportTestContext({
       scenario: {
@@ -68,6 +66,6 @@ describe("B22 audit worker diagnostic redaction", () => {
       }
     });
 
-    assert.equal(forbidden.some(secret => safe.includes(secret)), false);
+    expect(forbidden.some(secret => safe.includes(secret))).toBe(false);
   });
 });

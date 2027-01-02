@@ -270,7 +270,7 @@ function publishQualityCheck(snapshot, phase, runId, runAttempt, summary) {
 
 function statusDetail(snapshot, plan, derived) {
   const timeline = [
-    ['Source prerequisites', blockingPrerequisiteFailures(derived.input.prerequisiteFailures).length
+    ['Source prerequisites', blockingPrerequisiteFailures(derived.input.prerequisiteFailures, { draft: derived.input.draft }).length
       ? 'BLOCKED' : (snapshot.draft ? 'PASS — Draft transition pending' : 'PASS')],
     ...qualityStatusTimeline({ ...derived.input, phase:plan.phase })
   ]

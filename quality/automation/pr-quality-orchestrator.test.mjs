@@ -25,16 +25,30 @@ const baseInput = () => ({
 test('Draft readiness marker is non-blocking and shared by orchestration and status reporting', (t) => {
   reportTestContext(t, {
     initialState: { suite:'pr-quality-orchestrator', evaluator:'pure prerequisite-state contract', externalServices:false },
-    inputData: { scenario:'PR-READY-04 is excluded from blocking source failures only; every other readiness defect remains blocking' },
+    inputData: { scenario:'PR-READY-04 is ignored only while the live PR is Draft; the same marker blocks a Ready PR' },
     intermediateGateResults: [],
     expected: { assertionOutcome:'PASS' },
     actual: { status:'RUNNING' }
   })
 
   assert.deepEqual(blockingPrerequisiteFailures([]), [])
-  assert.deepEqual(blockingPrerequisiteFailures(['PR-READY-04']), [])
-  assert.deepEqual(blockingPrerequisiteFailures(['PR-READY-04', 'PR-READY-06']), ['PR-READY-06'])
+  assert.deepEqual(blockingPrerequisiteFailures(['PR-READY-04'], { draft: true }), [])
+  assert.deepEqual(blockingPrerequisiteFailures(['PR-READY-04']), ['PR-READY-04'])
+  assert.deepEqual(
+    blockingPrerequisiteFailures(['PR-READY-04', 'PR-READY-06'], { draft: true }),
+    ['PR-READY-06']
+  )
+  assert.deepEqual(
+    blockingPrerequisiteFailures(['PR-READY-04', 'PR-READY-06'], { draft: false }),
+    ['PR-READY-04', 'PR-READY-06']
+  )
   assert.throws(() => blockingPrerequisiteFailures(null), /Invalid prerequisite failure list/)
+  assert.throws(() => blockingPrerequisiteFailures([], { draft: 'true' }), /Invalid prerequisite failure state/)
+
+  const readyInput = baseInput()
+  readyInput.prerequisiteFailures = ['PR-READY-04']
+  assert.equal(deriveQualityPlan(readyInput).phase, 'BLOCKED')
+  assert.deepEqual(deriveQualityPlan(readyInput).blockers, ['PR-READY-04'])
 
   const input = baseInput()
   input.draft = true
@@ -868,11 +882,11 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
   const workflow = readFileSync(new URL('../../.github/workflows/pr-quality-orchestrator.yml', import.meta.url), 'utf8')
   const runner = readFileSync(new URL('./run-pr-quality-orchestrator.mjs', import.meta.url), 'utf8')
   assert.match(runner,
-    /blockingPrerequisiteFailures\(derived\.input\.prerequisiteFailures\)/,
+    /blockingPrerequisiteFailures\(derived\.input\.prerequisiteFailures, \{ draft: derived\.input\.draft \}\)/,
     'the human-readable status timeline must share the state machine blocker policy')
   assert.match(runner,
     /snapshot\.draft \? 'PASS — Draft transition pending' : 'PASS'/,
-    'a Draft readiness marker must be reported as pending, not blocked')
+    'the Draft-only readiness marker must be interpreted using the live Draft state')
   assert.doesNotMatch(runner,
     /derived\.input\.prerequisiteFailures\.length\s*\?\s*'BLOCKED'/,
     'the timeline must not regress to treating PR-READY-04 as a blocking failure')
