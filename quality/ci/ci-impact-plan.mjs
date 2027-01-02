@@ -41,6 +41,11 @@ export const MANUAL_CHECKS = [{ key: "closure-20x", decision: "MANUAL_ONLY" }];
 export const FOUNDATION_WORKFLOW_ID = 387945085;
 export const FOUNDATION_WORKFLOW_PATH = ".github/workflows/identity-organization-foundation.yml";
 export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
+// Increment whenever the static-proof evidence contract changes. The combined
+// fingerprint below also includes the exact protected-base workflow YAML bytes.
+const FOUNDATION_STATIC_PROOF_CONTRACT_VERSION = "foundation-static-proof-v2";
+const FOUNDATION_STATIC_REQUIRED_SUITE_COUNT = 11;
+const FOUNDATION_STATIC_TEST_JOB_PREFIX = "Foundation tests — ";
 // Planner job key -> exact target job/check name in the Foundation workflow.
 // The context string is the exact Actions job/check name used for proof
 // binding. It is not necessarily a branch-ruleset-required status context.
@@ -314,8 +319,23 @@ async function fetchAttemptJobs(ghGet, runIdInt, attempt) {
   }
   return null;
 }
-async function verifyProofsViaApi(proofs, { token } = {}) {
-  if (!Array.isArray(proofs) || typeof token !== "string" || !token) return [];
+// A workflow path/name is not a workflow revision. The planner is loaded from
+// the protected PR-base checkout; a PR or base-to-main delta touching this YAML
+// disables reuse. The proof fingerprint below binds the exact trusted YAML bytes.
+function foundationWorkflowChanged(files = [], mainDeltaFiles = []) {
+  return [...files, ...mainDeltaFiles].some(file =>
+    file && (file.filename === FOUNDATION_WORKFLOW_PATH ||
+      file.previous_filename === FOUNDATION_WORKFLOW_PATH));
+}
+function contextRequiresApplicationTests(ctx) {
+  const tagged = [...(ctx.files ?? []), ...(ctx.mainDeltaFiles ?? [])]
+    .map(file => ({ ...file, tags: tagsForFile(file) }));
+  return requiresApplicationUnitTests([...new Set(tagged.flatMap(file => file.tags))]);
+}
+
+async function verifyProofsViaApi(proofs, { token, ctx } = {}) {
+  if (!Array.isArray(proofs) || typeof token !== "string" || !token ||
+      !ctx?.ok || foundationWorkflowChanged(ctx.files, ctx.mainDeltaFiles)) return [];
   const ghGet = makeGhGet(token);
   const verified = [];
   for (const p of proofs) {
@@ -353,20 +373,116 @@ async function verifyProofsViaApi(proofs, { token } = {}) {
           job.status !== "completed" || job.conclusion !== "success" ||
           job.head_sha !== p.headSha || job.workflow_name !== FOUNDATION_WORKFLOW_NAME ||
           !checkMatch || Number(checkMatch[1]) !== p.checkRunId) continue;
+      if (p.job === "foundation_static" &&
+          !verifyFoundationStaticProducerEvidence(jobs, run, {
+            applicationTests: contextRequiresApplicationTests(ctx),
+            phase: "consumer"
+          })) continue;
       verified.push(mintVerifiedProof(p));
     } catch { continue; }
   }
   return verified;
 }
 
+// --- Foundation static producer evidence ----------------------------------
+function uniqueNamedJob(jobs, name) {
+  const matches = jobs.filter(job => job?.name === name);
+  return matches.length === 1 ? matches[0] : null;
+}
+function jobBelongsToRun(job, run) {
+  return Boolean(job && Number.isSafeInteger(job.id) && job.id > 0 &&
+    job.run_id === run.id && job.run_attempt === run.run_attempt &&
+    job.head_sha === run.head_sha &&
+    job.workflow_name === FOUNDATION_WORKFLOW_NAME);
+}
+function stepSucceeded(job, name) {
+  const matches = (Array.isArray(job?.steps) ? job.steps : [])
+    .filter(step => step?.name === name);
+  return matches.length === 1 &&
+    matches[0].status === "completed" &&
+    matches[0].conclusion === "success";
+}
+function completedJobSucceeded(job, run, requiredSteps = []) {
+  return jobBelongsToRun(job, run) &&
+    job.status === "completed" && job.conclusion === "success" &&
+    requiredSteps.every(name => stepSucceeded(job, name));
+}
+function verifyFoundationStaticProducerEvidence(jobs, run, {
+  applicationTests = true, phase = "consumer"
+} = {}) {
+  if (!Array.isArray(jobs) || !run || !Number.isSafeInteger(run.id) ||
+      !Number.isSafeInteger(run.run_attempt) || !validSha(run.head_sha)) return false;
+
+  const aggregate = uniqueNamedJob(jobs, "Foundation static checks");
+  if (!jobBelongsToRun(aggregate, run)) return false;
+  const aggregateRunning = phase === "producer" &&
+    aggregate.status === "in_progress";
+  const aggregateComplete = aggregate.status === "completed" &&
+    aggregate.conclusion === "success";
+  if (!aggregateRunning && !aggregateComplete) return false;
+  if (!stepSucceeded(aggregate,
+    "Require all applicable Foundation test suites and coverage reports")) return false;
+  if (phase === "consumer" && (
+      !stepSucceeded(aggregate, "Emit reusable Foundation static proof") ||
+      !stepSucceeded(aggregate, "Upload reusable Foundation static proof"))) return false;
+
+  const plan = uniqueNamedJob(jobs, "Foundation planning and diagnostic contracts");
+  if (!completedJobSucceeded(plan, run, [
+    "Classify files with protected-base-only script",
+    "Run trusted classifier contract tests on real Actions Node",
+    "Enforce the diagnostic contract for changed tests",
+    "Audit scenario context across all tracked test files",
+    "Enforce automatic diagnostics coverage for every test file"
+  ])) return false;
+
+  const quality = uniqueNamedJob(jobs, "Foundation quality and governance contracts");
+  if (!completedJobSucceeded(quality, run, [
+    "Review lifecycle, learning and PR quality orchestration tests",
+    "PR Gate GitHub App webhook security and invalidation contracts",
+    "CI impact planner and acceptance gate contract tests (PR tree)",
+    "Live read-only review metadata contract"
+  ])) return false;
+
+  // Product changes require every configured build, independent test suite and
+  // exact-SHA coverage check. Non-product scopes may skip these lanes only
+  // because the same protected workflow's aggregate guard explicitly allows it.
+  if (applicationTests) {
+    const appBuild = uniqueNamedJob(jobs, "Foundation application builds");
+    if (!completedJobSucceeded(appBuild, run, [
+      "Admin dashboard TypeScript and Vite build",
+      "Vendor dashboard TypeScript and Vite build"
+    ])) return false;
+
+    const suites = jobs.filter(job =>
+      typeof job?.name === "string" &&
+      job.name.startsWith(FOUNDATION_STATIC_TEST_JOB_PREFIX));
+    if (suites.length !== FOUNDATION_STATIC_REQUIRED_SUITE_COUNT) return false;
+    const suiteNames = new Set();
+    for (const suite of suites) {
+      if (suiteNames.has(suite.name) || !completedJobSucceeded(suite, run,
+        ["Upload exact-SHA coverage reports"])) return false;
+      suiteNames.add(suite.name);
+      const runSteps = (suite.steps ?? []).filter(step =>
+        typeof step?.name === "string" && step.name.startsWith("Run "));
+      if (runSteps.length !== 1 || runSteps[0].status !== "completed" ||
+          runSteps[0].conclusion !== "success") return false;
+    }
+
+    const coverage = uniqueNamedJob(jobs, "Foundation exact-SHA coverage aggregation");
+    if (!completedJobSucceeded(coverage, run, [
+      "Download exact-SHA Foundation coverage reports",
+      "Preserve raw exact-SHA LCOV reports for future proof reuse",
+      "Upload raw exact-SHA LCOV bundle for proof reuse",
+      "Verify coverage completeness for changed production files"
+    ])) return false;
+  }
+  return true;
+}
+
 // Trusted proof producer (used by the Foundation workflow inside a target
-// job after its work succeeds). Builds an UNSIGNED candidate from real API
-// run/job identity plus the exact planner fingerprints for this PR context.
-// The candidate is not proof: the consumer-side verifyProofsViaApi is the
-// only authority and revalidates every field (including completed+success,
-// which cannot be observed from inside the still-running producer job)
-// against the Actions API before minting. Any mismatch returns null and the
-// workflow emits no artifact (fail closed to RUN).
+// job after its work succeeds). Candidate emission is allowed only after the
+// exact workflow and all applicable producer work have been independently read
+// back from GitHub's Actions API.
 export async function buildProofCandidate({ event, jobKey, token, runId, attempt, now = Date.now() } = {}) {
   try {
     if (typeof token !== "string" || !token || !Object.hasOwn(TARGET_JOB_NAME_BY_KEY, jobKey)) return null;
@@ -395,11 +511,18 @@ export async function buildProofCandidate({ event, jobKey, token, runId, attempt
         (job.status === "completed" && job.conclusion === "success"))) return null;
     const ctx = await fetchPullRequestContext(event,
       { eventName: "pull_request", repository: REPOSITORY, token });
-    if (!ctx.ok || ctx.headSha !== run.head_sha || !validSha(ctx.mergeTreeId)) return null;
+    if (!ctx.ok || ctx.headSha !== run.head_sha || !validSha(ctx.mergeTreeId) ||
+        foundationWorkflowChanged(ctx.files, ctx.mainDeltaFiles)) return null;
+    if (jobKey === "foundation_static" &&
+        !verifyFoundationStaticProducerEvidence(jobs, run, {
+          applicationTests: contextRequiresApplicationTests(ctx),
+          phase: "producer"
+        })) return null;
     const tagged = [...ctx.files, ...ctx.mainDeltaFiles].map(f => ({ ...f, tags: tagsForFile(f) }));
     const relevant = relevantFilesForJob(jobKey, tagged);
     const relevantBlobs = Object.fromEntries(relevant.map(f => [f.filename, f.sha]));
     const workflowFingerprint = selfFingerprint();
+    if (!nonempty(workflowFingerprint)) return null;
     const fingerprint = fingerprintForJob(jobKey, relevant,
       { workflowFingerprint, toolchainFingerprint: TOOLCHAIN_FINGERPRINT });
     return { job: jobKey, pr: ctx.pr, repository: REPOSITORY, runId: String(runIdInt),
@@ -615,8 +738,9 @@ export async function classifyGithubPullRequest(event, opts = {}) {
     baseSha: event?.pull_request?.base?.sha ?? null, mainSha: null, mergeTreeId: null,
     workflowFingerprint: opts.workflowFingerprint ?? "", toolchainFingerprint: opts.toolchainFingerprint ?? "", now: started };
   if (!ctxFetch.ok) return fullFallbackPlan(baseCtx, ctxFetch.reason);
-  const verifiedProofs = await verifyProofsViaApi(opts.previousProofs ?? [],
-    { token: opts.token });
+  const verifiedProofs = foundationWorkflowChanged(ctxFetch.files, ctxFetch.mainDeltaFiles)
+    ? []
+    : await verifyProofsViaApi(opts.previousProofs ?? [], { token: opts.token, ctx: ctxFetch });
   return classifyImpact({
     ...baseCtx, pr: ctxFetch.pr, headSha: ctxFetch.headSha, baseSha: ctxFetch.baseSha,
     mainSha: ctxFetch.mainSha, mergeTreeId: ctxFetch.mergeTreeId,
@@ -627,7 +751,20 @@ export async function classifyGithubPullRequest(event, opts = {}) {
 }
 
 function selfFingerprint() {
-  try { return sha256(readFileSync(new URL(import.meta.url), "utf8")); } catch { return "ci-impact-plan-v1"; }
+  try {
+    const plannerBytes = readFileSync(new URL(import.meta.url), "utf8");
+    const workflowBytes = readFileSync(
+      new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url),
+      "utf8");
+    return sha256({
+      contract: FOUNDATION_STATIC_PROOF_CONTRACT_VERSION,
+      plannerSha256: sha256(plannerBytes),
+      protectedWorkflowSha256: sha256(workflowBytes)
+    });
+  } catch {
+    // Missing trusted workflow bytes must make proof production/reuse impossible.
+    return "";
+  }
 }
 
 async function main() {
