@@ -75,6 +75,10 @@ jobs:
         run: |
           set -euo pipefail
           # The root path is intentionally denied by the closed public ingress.
+          # Keep the baseline wrapper default add-on phase: it installs pscanrulesBeta
+          # synchronously before starting the Automation Framework scan. Do not pass
+          # -silent here, because that skips the Beta passive rules; the authenticated
+          # daemon has a separate preseeded no-update configuration to avoid a mid-scan race.
           # Start at the actual anonymous HTML entrypoint instead. -I: WARN-only
           # findings do not fail; FAIL-level alerts (exit 1) still fail.
           # Debug is enabled so Automation Framework failures remain diagnosable.
@@ -93,7 +97,7 @@ jobs:
             docker run --rm --network host \
               -v "$attempt_dir:/zap/wrk:rw" \
               ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
-              zap-baseline.py -t "${BASE_URL}/personal" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I -d -z "-silent" 2>&1 | tee "$attempt_log"
+              zap-baseline.py -t "${BASE_URL}/personal" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I -d 2>&1 | tee "$attempt_log"
             scan_status=${PIPESTATUS[0]}
             set -e
 

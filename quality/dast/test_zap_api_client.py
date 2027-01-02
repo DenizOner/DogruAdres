@@ -324,7 +324,7 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
 
 
 class ZapRuntimeDeterminismContractTests(unittest.TestCase):
-    def test_anonymous_baseline_disables_zap_addon_updates(self):
+    def test_anonymous_baseline_preserves_its_pre_scan_beta_rules_phase(self):
         workflow_path = (
             Path(__file__).resolve().parents[2]
             / ".github"
@@ -339,31 +339,22 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
             (line.strip() for line in anonymous_step.splitlines() if "zap-baseline.py -t " in line),
             "",
         )
-        has_silent_passthrough = '-z "-silent"' in zap_command
-        has_no_direct_addon_update = "-addonupdate" not in zap_command and "-addoninstall" not in zap_command
-        image_is_digest_pinned = (
-            "ghcr.io/zaproxy/zaproxy:stable@sha256:" in anonymous_step
-        )
+        keeps_default_beta_phase = '-z "-silent"' not in zap_command
+        image_is_digest_pinned = "ghcr.io/zaproxy/zaproxy:stable@sha256:" in anonymous_step
 
         report_test_context(
             self,
             initial_state={"zap_runtime": "anonymous_baseline"},
             input_data={
                 "scan_mode": "passive baseline",
-                "update_policy": "ZAP -silent through baseline -z argument",
+                "coverage_policy": "retain pscanrulesBeta pre-scan install",
             },
             gate_results=[
                 {
-                    "gate": "baseline-silent-mode-passthrough",
+                    "gate": "baseline-retains-beta-passive-rules",
                     "expected": True,
-                    "actual": has_silent_passthrough,
-                    "status": "PASS" if has_silent_passthrough else "FAIL",
-                },
-                {
-                    "gate": "baseline-does-not-request-addon-mutation",
-                    "expected": True,
-                    "actual": has_no_direct_addon_update,
-                    "status": "PASS" if has_no_direct_addon_update else "FAIL",
+                    "actual": keeps_default_beta_phase,
+                    "status": "PASS" if keeps_default_beta_phase else "FAIL",
                 },
                 {
                     "gate": "baseline-image-digest-pinned",
@@ -373,29 +364,26 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
                 },
             ],
             expected={
-                "silent_mode_passed_to_zap": True,
-                "explicit_addon_update_commands_absent": True,
+                "beta_passive_rules_not_suppressed": True,
                 "image_digest_pinned": True,
             },
             actual={
-                "silent_mode_passed_to_zap": has_silent_passthrough,
-                "explicit_addon_update_commands_absent": has_no_direct_addon_update,
+                "beta_passive_rules_not_suppressed": keeps_default_beta_phase,
                 "image_digest_pinned": image_is_digest_pinned,
             },
             context={
                 "captureSource": "real-application-dast-workflow-contract",
                 "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
                 "contract": (
-                    "The official ZAP baseline runner invokes -addonupdate and installs "
-                    "pscanrulesBeta unless -silent is present in its -z passthrough. "
-                    "The anonymous scan must use the digest-pinned image without "
-                    "mutating its add-on set at runtime."
+                    "The upstream baseline runner installs pscanrulesBeta in a separate "
+                    "pre-scan phase before running its Automation Framework plan. Do not "
+                    "pass -silent to this wrapper: that intentionally suppresses the "
+                    "Beta rule install and weakens the existing passive rule set. The "
+                    "mid-scan update race is handled independently in the daemon scan."
                 ),
             },
         )
-
-        self.assertTrue(has_silent_passthrough)
-        self.assertTrue(has_no_direct_addon_update)
+        self.assertTrue(keeps_default_beta_phase)
         self.assertTrue(image_is_digest_pinned)
 
 
