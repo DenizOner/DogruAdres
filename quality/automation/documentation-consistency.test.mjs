@@ -196,7 +196,7 @@ test('report schemas are consistent across AGENTS.md, skills, PR template and ga
   // The parser keeps v2 only for historical receipt compatibility.
   const gate = read('quality/automation/review-gate.mjs')
   assert.ok(gate.includes('parseReviewV2'))
-  assert.ok(gate.includes("receipt.report.schema === 'REVIEW-PROVENANCE-v3'"))
+  assert.ok(gate.includes("const report3Like = c => typeof c.body === 'string' && /^REVIEW-PROVENANCE-v3"))
   assert.ok(gate.includes('parseGapReportV3'))
   assert.ok(gate.includes('parseReview'))
   assert.ok(gate.includes('parseGapReportV2'))
