@@ -184,6 +184,41 @@ test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
  assert.equal(result.password,'[REDACTED]');assert.equal(result.nested.authorization,'[REDACTED]');assert.ok(result.long.length<4100);
 });
 
+test('diagnostic redaction covers session cookies and opaque binary credentials',t=>{
+ reportTestContext(t,{
+  initialState:{fixture:'synthetic diagnostic redaction boundary'},
+  inputData:{scenario:'session cookie names and binary contents must not enter diagnostic artifacts'},
+  intermediateGateResults:[],
+  expected:{sessionPropertiesRedacted:true,freeFormSessionValuesRedacted:true,binaryPreviewOmitted:true},
+  actual:{status:'RUNNING'}
+ });
+ const input={
+  da_session:'synthetic-da-session-secret',
+  sessionId:'synthetic-session-id-secret',
+  sessionCookie:'synthetic-session-cookie-secret',
+  sid:'synthetic-sid-secret'
+ };
+ const result=snapshot(input);
+ for(const key of Object.keys(input))assert.equal(result[key],'[REDACTED]',key);
+ const freeForm=[
+  'da_session=synthetic-da-session-secret',
+  'Set-Cookie: da_session=synthetic-cookie-secret; Path=/; HttpOnly',
+  'sessionId=synthetic-session-id-secret',
+  'sid=synthetic-sid-secret'
+ ].join(' | ');
+ const redacted=diagnostics.redactString(freeForm);
+ for(const secret of [
+  'synthetic-da-session-secret','synthetic-cookie-secret',
+  'synthetic-session-id-secret','synthetic-sid-secret'
+ ])assert.ok(!redacted.includes(secret),'secret value must not survive redaction: '+secret);
+ assert.match(redacted,/da_session=\[REDACTED\]/);
+ assert.match(redacted,/sessionId=\[REDACTED\]/);
+ const binaryValue='opaque session cookie bytes that must never appear in diagnostics';
+ const binary=snapshot(Buffer.from(binaryValue));
+ assert.deepEqual(binary,{type:'Buffer',length:Buffer.byteLength(binaryValue)});
+ assert.ok(!JSON.stringify(binary).includes(Buffer.from('opaque session cookie').toString('hex')));
+});
+
 test('successful diagnostic values retain useful small fields and bound large fixture payloads',t=>{
  reportTestContext(t,{
   initialState:{fixture:'synthetic large successful assertion'},

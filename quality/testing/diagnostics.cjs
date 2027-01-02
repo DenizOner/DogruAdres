@@ -159,7 +159,7 @@ function buildScenarioReport(fields = {}, event = 'TEST_CASE_PASS', context = nu
 
 const expectedAssertionStorage=new AsyncLocalStorage();
 const instrumentedAssertionLibraries=new WeakSet();
-const SECRET_KEY=/(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn)/i;
+const SECRET_KEY=/(password|passwd|secret|token|authorization|cookie|credential|private.?key|api.?key|database.?url|connection.?string|dsn|session|da.?session|jsessionid|phpsessid|(?:^|[_-])sid$)/i;
 const SECRET_VALUE=[
  /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi,
  /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
@@ -167,6 +167,7 @@ const SECRET_VALUE=[
  /(?:(?:https?|postgres(?:ql)?|mysql|redis|mongodb):\/\/)[^/@\s:]+:[^/@\s]+@/gi,
  /((?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
  /([?&](?:access_token|refresh_token|token|code|secret|api[_-]?key|signature|sig)=)[^&#\s]+/gi
+ /((?:da[_-]?session|session(?:[_-]?(?:id|token|cookie))?|sid|jsessionid|phpsessid)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi
 ];
 function redactString(value){let out=String(value);for(const re of SECRET_VALUE)out=out.replace(re,(m,p)=>p?p+'[REDACTED]':'[REDACTED]');return out.length>4000?out.slice(0,4000)+'…[truncated '+(out.length-4000)+' chars]':out;}
 
@@ -210,7 +211,7 @@ function snapshot(value,depth=0,seen=new WeakSet(),key=''){
  if(typeof value==='string')return redactString(value);if(typeof value==='bigint')return value.toString()+'n';
  if(typeof value==='function')return'[Function '+(value.name||'anonymous')+']';if(typeof value!=='object')return redactString(value);
  if(value instanceof Date)return Number.isFinite(value.getTime())?value.toISOString():'[Invalid Date]';
- if(Buffer.isBuffer(value))return{type:'Buffer',length:value.length,preview:value.subarray(0,32).toString('hex')};
+ if(Buffer.isBuffer(value))return{type:'Buffer',length:value.length};
  if(value instanceof Error)return serializeError(value,depth+1,seen);
  if(depth>=5)return'[Max diagnostic depth]';if(seen.has(value))return'[Circular]';seen.add(value);
  if(Array.isArray(value)){const values=value.slice(0,20).map(x=>snapshot(x,depth+1,seen));seen.delete(value);return{type:'Array',length:value.length,values,...(value.length>values.length?{omitted:value.length-values.length}:{})};}
