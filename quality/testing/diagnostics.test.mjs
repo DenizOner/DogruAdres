@@ -216,6 +216,15 @@ test('diagnostic redaction covers session cookies and opaque binary credentials'
  assert.match(redacted,/da_session=\[REDACTED\]/);
  assert.match(redacted,/sessionId=\[REDACTED\]/);
  assert.match(redacted,/Cookie: \[REDACTED\]/);
+ const jsonLog='"da_session":"synthetic-json-session-secret","sessionId":"synthetic-json-session-id-secret","api_key":"synthetic-json-api-key"';
+ const jsonRedacted=diagnostics.redactString(jsonLog);
+ for(const secret of [
+  'synthetic-json-session-secret',
+  'synthetic-json-session-id-secret',
+  'synthetic-json-api-key'
+ ])assert.ok(!jsonRedacted.includes(secret),'JSON secret must not survive redaction: '+secret);
+ assert.match(jsonRedacted,/da_session.*\[REDACTED\]/);
+ assert.match(jsonRedacted,/sessionId.*\[REDACTED\]/);
  const binaryValue='opaque session cookie bytes that must never appear in diagnostics';
  const binary=snapshot(Buffer.from(binaryValue));
  assert.deepEqual(binary,{type:'Buffer',length:Buffer.byteLength(binaryValue)});

@@ -14,7 +14,7 @@ export function redactAuditWorkerDiagnostic(value: unknown): string {
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, "[redacted]")
     // JSON and plain-text key/value forms, including quoted JSON property names.
     .replace(
-      /((?:"?(?:password|passwd|secret|token|authorization|cookie|api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|dsn|database[_-]?url|connection[_-]?string)"?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+      /((?:"?(?:password|passwd|secret|token|authorization|cookie|api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|dsn|database[_-]?url|connection[_-]?string|da[_-]?session|session(?:[_-]?(?:id|token|cookie))?|sid|jsessionid|phpsessid)"?)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
       "$1[redacted]"
     )
     // URL query credentials and session-cookie fields.
