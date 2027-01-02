@@ -1394,13 +1394,13 @@ jobs:
           fi
 
       - name: Setup Node for Foundation proof production
-        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Checkout protected base for Foundation proof production
-        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
@@ -1408,7 +1408,7 @@ jobs:
           persist-credentials: false
       - name: Emit reusable Foundation static proof
         id: emit_foundation_static_proof
-        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
+        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' && github.event.pull_request.head.repo.full_name == github.repository }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
