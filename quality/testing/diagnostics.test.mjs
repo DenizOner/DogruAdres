@@ -203,16 +203,19 @@ test('diagnostic redaction covers session cookies and opaque binary credentials'
  const freeForm=[
   'da_session=synthetic-da-session-secret',
   'Set-Cookie: da_session=synthetic-cookie-secret; Path=/; HttpOnly',
+  'Cookie: auth=synthetic-generic-cookie-secret; theme=dark',
   'sessionId=synthetic-session-id-secret',
   'sid=synthetic-sid-secret'
  ].join(' | ');
  const redacted=diagnostics.redactString(freeForm);
  for(const secret of [
   'synthetic-da-session-secret','synthetic-cookie-secret',
-  'synthetic-session-id-secret','synthetic-sid-secret'
+  'synthetic-session-id-secret','synthetic-sid-secret',
+  'synthetic-generic-cookie-secret'
  ])assert.ok(!redacted.includes(secret),'secret value must not survive redaction: '+secret);
  assert.match(redacted,/da_session=\[REDACTED\]/);
  assert.match(redacted,/sessionId=\[REDACTED\]/);
+ assert.match(redacted,/Cookie: \[REDACTED\]/);
  const binaryValue='opaque session cookie bytes that must never appear in diagnostics';
  const binary=snapshot(Buffer.from(binaryValue));
  assert.deepEqual(binary,{type:'Buffer',length:Buffer.byteLength(binaryValue)});
