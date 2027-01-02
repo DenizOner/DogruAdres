@@ -78,6 +78,23 @@ test("quality status distinguishes GitHub Ready from pre-Ready and post-Ready CI
     ["GitHub PR status", "READY (Draft değil)"], ["Pre-Ready CI", "PASS"],
     ["Post-Ready CI", "WAITING"], ["Independent Review", "PENDING"]
   ])
+  const preReadyFailed = qualityStatusTimeline({
+    draft:false, ciReadyForTransition:false, ciSettled:false, ciFailed:true,
+    reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
+  })
+  assert.deepEqual(preReadyFailed.slice(0,4), [
+    ["GitHub PR status", "READY (Draft değil)"], ["Pre-Ready CI", "FAILED"],
+    ["Post-Ready CI", "WAITING"], ["Independent Review", "PENDING"]
+  ])
+  const postReadyFailed = qualityStatusTimeline({
+    draft:false, ciReadyForTransition:true, ciSettled:false, ciFailed:true,
+    reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
+  })
+  assert.deepEqual(postReadyFailed.slice(0,4), [
+    ["GitHub PR status", "READY (Draft değil)"], ["Pre-Ready CI", "PASS"],
+    ["Post-Ready CI", "FAILED"], ["Independent Review", "PENDING"]
+  ])
+
   const complete = qualityStatusTimeline({
     draft:false, ciReadyForTransition:true, ciSettled:true, ciFailed:false,
     reviewPass:true, learningValid:true, gapPass:true, phase:"COMPLETE"

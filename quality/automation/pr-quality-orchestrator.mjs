@@ -82,8 +82,10 @@ export function qualityStatusTimeline(input) {
   return [
     ["GitHub PR status", input.draft === true ? "DRAFT" : "READY (Draft değil)"],
     ["Pre-Ready CI", input.ciReadyForTransition === true ? "PASS" : input.ciFailed === true ? "FAILED" : "WAITING"],
+    // Only attribute a failure to Post-Ready after the pre-Ready gate itself passed.
     ["Post-Ready CI", input.draft === true ? "NOT STARTED" :
-      input.ciSettled === true ? "PASS" : input.ciFailed === true ? "FAILED" : "WAITING"],
+      input.ciSettled === true ? "PASS" :
+      input.ciReadyForTransition === true && input.ciFailed === true ? "FAILED" : "WAITING"],
     ["Independent Review", reviewStatus],
     ["Learning checkpoint", input.learningValid === true ? "PASS" : "PENDING"],
     ["Independent GAP Audit", gapStatus],
