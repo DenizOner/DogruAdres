@@ -335,13 +335,14 @@ class ZapRuntimeDeterminismContractTests(unittest.TestCase):
         daemon_section = workflow.split(marker, 1)[1].split(
             "if ! REALAPP_BASE_URL", 1
         )[0]
-        daemon_command = daemon_section.split("zap.sh -daemon \\\\n", 1)[1]
-        command_starts_with_update_policy = bool(
-            daemon_command and daemon_command.lstrip().startswith(
-                "-config start.checkForUpdates=false"
-            )
+        daemon_command_lines = daemon_section.split("zap.sh -daemon", 1)[1].splitlines()
+        first_daemon_argument = next(
+            (line.strip() for line in daemon_command_lines[1:] if line.strip()),
+            "",
         )
-
+        command_starts_with_update_policy = first_daemon_argument.startswith(
+            "-config start.checkForUpdates=false"
+        )
         required_flags = [
             "-config start.checkForUpdates=false",
             "-config start.checkAddonUpdates=false",
