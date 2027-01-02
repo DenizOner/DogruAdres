@@ -24,7 +24,7 @@ describe("B22 audit worker diagnostic redaction", () => {
       "Cookie: auth=synthetic-cookie; theme=dark",
       "request ?access_token=synthetic-query-token",
       '"api_key": "synthetic-api-key"',
-      '{\"da_session\":\"synthetic-json-session-cookie\",\"sessionId\":\"synthetic-json-session-id\"}',
+      '{ "da_session": "synthetic-json-session-cookie", "sessionId": "synthetic-json-session-id" }',
       "github_pat_syntheticgithubtoken1234567890",
       syntheticJwt
     ].join("\n");
