@@ -324,6 +324,81 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
 
 
 class ZapRuntimeDeterminismContractTests(unittest.TestCase):
+    def test_anonymous_baseline_disables_zap_addon_updates(self):
+        workflow_path = (
+            Path(__file__).resolve().parents[2]
+            / ".github"
+            / "workflows"
+            / "real-application-dast.yml"
+        )
+        workflow = workflow_path.read_text(encoding="utf-8")
+        anonymous_start = workflow.index("- name: Anonymous passive baseline scan (OWASP ZAP)")
+        auth_start = workflow.index("- name: Test ZAP API client transport retry policy", anonymous_start)
+        anonymous_step = workflow[anonymous_start:auth_start]
+        zap_command = next(
+            (line.strip() for line in anonymous_step.splitlines() if "zap-baseline.py -t " in line),
+            "",
+        )
+        has_silent_passthrough = '-z "-silent"' in zap_command
+        has_no_direct_addon_update = "-addonupdate" not in zap_command and "-addoninstall" not in zap_command
+        image_is_digest_pinned = (
+            "ghcr.io/zaproxy/zaproxy:stable@sha256:" in anonymous_step
+        )
+
+        report_test_context(
+            self,
+            initial_state={"zap_runtime": "anonymous_baseline"},
+            input_data={
+                "scan_mode": "passive baseline",
+                "update_policy": "ZAP -silent through baseline -z argument",
+            },
+            gate_results=[
+                {
+                    "gate": "baseline-silent-mode-passthrough",
+                    "expected": True,
+                    "actual": has_silent_passthrough,
+                    "status": "PASS" if has_silent_passthrough else "FAIL",
+                },
+                {
+                    "gate": "baseline-does-not-request-addon-mutation",
+                    "expected": True,
+                    "actual": has_no_direct_addon_update,
+                    "status": "PASS" if has_no_direct_addon_update else "FAIL",
+                },
+                {
+                    "gate": "baseline-image-digest-pinned",
+                    "expected": True,
+                    "actual": image_is_digest_pinned,
+                    "status": "PASS" if image_is_digest_pinned else "FAIL",
+                },
+            ],
+            expected={
+                "silent_mode_passed_to_zap": True,
+                "explicit_addon_update_commands_absent": True,
+                "image_digest_pinned": True,
+            },
+            actual={
+                "silent_mode_passed_to_zap": has_silent_passthrough,
+                "explicit_addon_update_commands_absent": has_no_direct_addon_update,
+                "image_digest_pinned": image_is_digest_pinned,
+            },
+            context={
+                "captureSource": "real-application-dast-workflow-contract",
+                "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
+                "contract": (
+                    "The official ZAP baseline runner invokes -addonupdate and installs "
+                    "pscanrulesBeta unless -silent is present in its -z passthrough. "
+                    "The anonymous scan must use the digest-pinned image without "
+                    "mutating its add-on set at runtime."
+                ),
+            },
+        )
+
+        self.assertTrue(has_silent_passthrough)
+        self.assertTrue(has_no_direct_addon_update)
+        self.assertTrue(image_is_digest_pinned)
+
+
     def test_authenticated_scan_uses_digest_pinned_addons_without_runtime_updates(self):
         workflow_path = (
             Path(__file__).resolve().parents[2]
