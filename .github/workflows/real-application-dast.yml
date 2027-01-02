@@ -139,7 +139,7 @@ jobs:
           fi
           test -s "$RUNNER_TEMP/zap-anon/zap-anon.json"
 
-      - name: Test ZAP runtime determinism and API client transport retry policy
+      - name: Test ZAP API client transport retry policy
         shell: bash
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 quality/dast/test_zap_api_client.py
 
