@@ -139,7 +139,7 @@ jobs:
           fi
           test -s "$RUNNER_TEMP/zap-anon/zap-anon.json"
 
-      - name: Test ZAP API client transport retry policy
+      - name: Test ZAP runtime determinism and API client transport retry policy
         shell: bash
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 quality/dast/test_zap_api_client.py
 
@@ -159,6 +159,12 @@ jobs:
             -v "$RUNNER_TEMP:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
             zap.sh -daemon \
+              # Keep the add-on set shipped in the digest-pinned image. Runtime updates can
+              # replace extension dependencies while a passive scan is processing traffic.
+              -config start.checkForUpdates=false \
+              -config start.checkAddonUpdates=false \
+              -config start.installAddonUpdates=false \
+              -config start.installScannerRules=false \
               -config network.localServers.mainProxy.address=127.0.0.1 \
               -config network.localServers.mainProxy.port=8091 \
             -config api.key="${ZAP_API_KEY}" -config api.addrs.addr.name=127.0.0.1 -config api.addrs.addr.regex=true

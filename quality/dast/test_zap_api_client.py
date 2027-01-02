@@ -321,5 +321,81 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
         )
 
 
+class ZapRuntimeDeterminismContractTests(unittest.TestCase):
+    def test_authenticated_scan_uses_digest_pinned_addons_without_runtime_updates(self):
+        workflow_path = (
+            Path(__file__).resolve().parents[2]
+            / ".github"
+            / "workflows"
+            / "real-application-dast.yml"
+        )
+        workflow = workflow_path.read_text(encoding="utf-8")
+        marker = "docker run -d --name zaproxy"
+        self.assertIn(marker, workflow)
+        daemon_section = workflow.split(marker, 1)[1].split(
+            "if ! REALAPP_BASE_URL", 1
+        )[0]
+
+        required_flags = [
+            "-config start.checkForUpdates=false",
+            "-config start.checkAddonUpdates=false",
+            "-config start.installAddonUpdates=false",
+            "-config start.installScannerRules=false",
+        ]
+        configured_flags = [
+            flag for flag in required_flags if flag in daemon_section
+        ]
+        image_is_digest_pinned = (
+            "ghcr.io/zaproxy/zaproxy:stable@sha256:" in daemon_section
+        )
+
+        report_test_context(
+            self,
+            initial_state={"zap_runtime": "digest_pinned_container"},
+            input_data={
+                "required_update_controls": required_flags,
+                "runtime_scope": "authenticated_passive_scan_daemon",
+            },
+            gate_results=[
+                {
+                    "gate": "runtime-addon-and-scanner-rule-updates-disabled",
+                    "expected": required_flags,
+                    "actual": configured_flags,
+                    "status": (
+                        "PASS"
+                        if configured_flags == required_flags
+                        else "FAIL"
+                    ),
+                },
+                {
+                    "gate": "immutable-zap-image-reference",
+                    "expected": True,
+                    "actual": image_is_digest_pinned,
+                    "status": "PASS" if image_is_digest_pinned else "FAIL",
+                },
+            ],
+            expected={
+                "all_update_controls_disabled": True,
+                "image_digest_pinned": True,
+            },
+            actual={
+                "configured_update_controls": configured_flags,
+                "image_digest_pinned": image_is_digest_pinned,
+            },
+            context={
+                "captureSource": "real-application-dast-workflow-contract",
+                "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
+                "contract": (
+                    "Authenticated passive scans must use the immutable ZAP "
+                    "image add-on set; runtime add-on or scanner-rule updates "
+                    "must not mutate dependencies during a scan."
+                ),
+            },
+        )
+
+        self.assertEqual(configured_flags, required_flags)
+        self.assertTrue(image_is_digest_pinned)
+
+
 if __name__ == "__main__":
     diagnostic_unittest_main(verbosity=2)
