@@ -11,7 +11,10 @@ const PAUSED_AUDIT_RELAY_SCHEDULE = "0 0 1 1 *"
  * before it starts the real worker cron. Pause only that explicitly scoped CI
  * fixture; the final worker child removes the flag and runs the normal schedule.
  */
-export function resolveAuditRelaySchedule(env: Record<string, string | undefined>): string {
+export function isAuditRelayPaused(env: Record<string, string | undefined>): boolean {
+  // Pause is deliberately restricted to the isolated B22 audit-recovery CI
+  // fixture. A similarly named environment flag must never disable production
+  // relay delivery or an unrelated CI workflow.
   const authorizedB22AuditRun = env.CI === "true" &&
     env.PG_MFA_TEST_SCOPE === "b22-audit" &&
     ((env.GITHUB_EVENT_NAME === "pull_request" &&
@@ -20,6 +23,10 @@ export function resolveAuditRelaySchedule(env: Record<string, string | undefined
         env.B22_AUDIT_DISPATCH_SCOPE === "b22-audit"))
 
   return authorizedB22AuditRun && env.DOGRUADRES_AUDIT_RELAY_TEST_PAUSE === "true"
+}
+
+export function resolveAuditRelaySchedule(env: Record<string, string | undefined>): string {
+  return isAuditRelayPaused(env)
     ? PAUSED_AUDIT_RELAY_SCHEDULE
     : NORMAL_AUDIT_RELAY_SCHEDULE
 }
@@ -93,7 +100,15 @@ export async function runJobBoardAuditRelayBatch(
   return drainRelayBatch(() => relayJobBoardAuditWorkflow(container).run(), batchLimit)
 }
 
-export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
+export async function runDogruadresAuditRelayJob(
+  container: MedusaContainer,
+  env: Record<string, string | undefined>,
+) {
+  // A paused cron expression alone is not a safety boundary: schedulers may
+  // invoke a registered handler during startup/reconciliation. Enforce the
+  // same narrowly scoped pause at the execution boundary as well.
+  if (isAuditRelayPaused(env)) return
+
   await runAuditRelayBatch(container)
   await runVehicleAuditRelayBatch(container)
   await runRehberAuditRelayBatch(container)
@@ -101,6 +116,12 @@ export default async function dogruadresAuditRelayJob(container: MedusaContainer
   await runQuoteAuditRelayBatch(container)
   await runCatalogMergeAuditRelayBatch(container)
   await runJobBoardAuditRelayBatch(container)
+}
+
+// Keep Medusa's scheduled-job entry signature unchanged. Tests call the
+// execution function above with an explicit, isolated environment instead.
+export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
+  await runDogruadresAuditRelayJob(container, process.env)
 }
 
 export const config = {

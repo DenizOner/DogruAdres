@@ -1,6 +1,7 @@
 'use strict';
 
 const diagnostics = require('./diagnostics.cjs');
+const { createCurrentCaseResolver } = require('./jest-current-case.cjs');
 const nativeExpect = global.expect;
 globalThis.__DA_TEST_DIAGNOSTICS__ = diagnostics;
 
@@ -29,20 +30,14 @@ function resolveCurrentTestLine(testFile) {
   return null;
 }
 
-function currentCase() {
-  const state = typeof nativeExpect?.getState === 'function' ? nativeExpect.getState() : {};
-  const testName = state.currentTestName || 'unnamed Jest test';
-  const testFile = state.testPath || null;
-  const line = testFile ? resolveCurrentTestLine(testFile) : null;
-  const sourceContext = diagnostics.sourceScenarioContext(testFile, testName, line);
-  return {
-    testId: diagnostics.stableTestId(testFile, testName),
-    testName,
-    testFile,
-    line,
-    sourceContext
-  };
-}
+const currentCaseResolver = createCurrentCaseResolver({
+  getState: () => typeof nativeExpect?.getState === 'function' ? nativeExpect.getState() : {},
+  resolveLine: resolveCurrentTestLine,
+  sourceScenarioContext: diagnostics.sourceScenarioContext,
+  stableTestId: diagnostics.stableTestId
+});
+const currentCase = currentCaseResolver.resolve;
+function resetCurrentCaseCache() { currentCaseResolver.reset(); }
 
 diagnostics.setTestContextResolver(currentCase);
 
@@ -70,5 +65,6 @@ function recordCurrentTest() {
 }
 
 if (typeof global.beforeEach === 'function') {
+  global.beforeEach(resetCurrentCaseCache);
   global.beforeEach(recordCurrentTest);
 }

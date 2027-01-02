@@ -40,13 +40,10 @@ export function isTrustedOrchestratorContext({
   if (actions !== 'true' || repository !== 'DenizOner/DogruAdres' ||
       workflowRef !== expectedWorkflowRef) return false
 
-  // Privileged lifecycle/comment/check/workflow/schedule handlers execute
-  // only from protected main. Issue-comment events must identify an actual PR;
-  // the runner then re-reads its live baseRef and rejects non-main PRs.
-  if (eventName === 'pull_request_target')
-    return ref === 'refs/heads/main' && Number.isSafeInteger(pullRequestNumber) &&
-      pullRequestNumber > 0 && baseRef === 'main' &&
-      isTrustedPullRequestSource({ repository, headRepositoryFullName })
+  // Comment/check/workflow/schedule handlers execute only from protected main.
+  // Issue-comment events must identify an actual PR; the runner then re-reads
+  // its live baseRef and rejects non-main PRs. Public-repository event policy
+  // can reject pull_request_target before a job is created, so it is not used.
   if (eventName === 'issue_comment')
     return ref === 'refs/heads/main' && Number.isSafeInteger(pullRequestNumber) &&
       pullRequestNumber > 0
@@ -64,6 +61,43 @@ export function isTrustedOrchestratorContext({
   // Manual dispatch, fork events and unknown event types are denied.
   // Scheduled reconciliation is explicitly admitted above only from protected main.
   return false
+}
+
+// PR-READY-04 is a readiness-state marker, not a blocking source defect while
+// the PR is intentionally Draft. Keep this policy shared by planning and
+// status reporting so the timeline cannot contradict the state machine.
+export function blockingPrerequisiteFailures(failures, options = {}) {
+  if (!Array.isArray(failures)) throw Error('Invalid prerequisite failure list')
+  if (!options || typeof options !== 'object' || Array.isArray(options) ||
+      (options.draft !== undefined && typeof options.draft !== 'boolean'))
+    throw Error('Invalid prerequisite failure state')
+  // PR-READY-04 is the expected not-ready marker only while GitHub says Draft.
+  // On a Ready PR it is contradictory evidence and must remain blocking.
+  return options.draft === true
+    ? failures.filter(id => id !== 'PR-READY-04')
+    : [...failures]
+}
+
+// GitHub's Ready marker is distinct from both CI completion and independent Review.
+export function qualityStatusTimeline(input) {
+  if (!input || typeof input !== "object") throw Error("Invalid quality status timeline input")
+  const phase = typeof input.phase === "string" ? input.phase : ""
+  const reviewStatus = input.reviewPass === true ? "PASS" :
+    (phase.startsWith("REVIEW_") || phase === "WAITING_FOR_REVIEW" ? phase : "PENDING")
+  const gapStatus = input.gapPass === true ? "PASS" :
+    (phase.startsWith("GAP_") || phase === "WAITING_FOR_GAP" ? phase : "PENDING")
+  return [
+    ["GitHub PR status", input.draft === true ? "DRAFT" : "READY (Draft değil)"],
+    ["Pre-Ready CI", input.ciReadyForTransition === true ? "PASS" : input.ciFailed === true ? "FAILED" : "WAITING"],
+    // Only attribute a failure to Post-Ready after the pre-Ready gate itself passed.
+    ["Post-Ready CI", input.draft === true ? "NOT STARTED" :
+      input.ciSettled === true ? "PASS" :
+      input.ciReadyForTransition === true && input.ciFailed === true ? "FAILED" : "WAITING"],
+    ["Independent Review", reviewStatus],
+    ["Learning checkpoint", input.learningValid === true ? "PASS" : "PENDING"],
+    ["Independent GAP Audit", gapStatus],
+    ["Auto-merge", phase === "COMPLETE" ? "ENABLED / WAITING FOR PROTECTION" : "NOT ENABLED"],
+  ]
 }
 
 // Reconcile every PR independently. A malformed snapshot, transient API
@@ -169,6 +203,7 @@ export function deriveQualityPlan(input) {
   if (!input || typeof input !== 'object' ||
       !Number.isSafeInteger(input.pr) || input.pr < 1 ||
       !sha40(input.head) || !sha40(input.base) ||
+      typeof input.draft !== 'boolean' ||
       !Array.isArray(input.prerequisiteFailures) ||
       !Array.isArray(input.finalFailures) ||
       !Array.isArray(input.requests)) {
@@ -182,7 +217,7 @@ export function deriveQualityPlan(input) {
   // Draft state is deliberately not a blocker: the process starts while the
   // author is still preparing the PR. All other source-readiness failures stay
   // fail-closed until the author fixes them.
-  const blockers = input.prerequisiteFailures.filter(id => id !== 'PR-READY-04')
+  const blockers = blockingPrerequisiteFailures(input.prerequisiteFailures, { draft: input.draft })
   if (blockers.length) return { ...base, action: 'BLOCKED', phase: 'BLOCKED', blockers,
     detail: 'Resolve the listed readiness prerequisites. No independent audit task is issued while these source conditions are unsafe.' }
 
@@ -261,7 +296,7 @@ export function deriveQualityPlan(input) {
       detail: 'Review and learning are complete. Publish the GAP task in the persistent PR Quality status comment; the auditor edits the existing GAP report comment.' }
   }
 
-  const finalBlockers = input.finalFailures.filter(id => id !== 'PR-READY-04')
+  const finalBlockers = blockingPrerequisiteFailures(input.finalFailures, { draft: input.draft })
   if (finalBlockers.length) return {
     ...base, action: 'BLOCKED', phase: 'BLOCKED', blockers: finalBlockers,
     detail: 'Independent Review and GAP passed, but one or more final readiness or feedback-disposition conditions remain unsatisfied.'
@@ -306,8 +341,6 @@ export function deletedStatusCommentRecoverySeed(eventName, event, pullRequestNu
 export function selectPullRequestNumbers(eventName, event, openPullRequests = []) {
   if (!event || typeof event !== 'object') return []
   const unique = values => [...new Set(values.filter(x => Number.isSafeInteger(x) && x > 0))].sort((a, b) => a - b)
-
-  if (eventName === 'pull_request_target') return unique([event.pull_request?.number])
 
   if (eventName === 'issue_comment') {
     const body = String(event.comment?.body ?? '')

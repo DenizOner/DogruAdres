@@ -260,10 +260,18 @@ export default async function({ container }: { container: MedusaContainer }) {
         "Missing real API-created audit event: " + action)
     }
     assert.ok(eligible.length >= 4)
-    assert.ok(eligible.every((row: EligibleAuditOutboxEvent) =>
-      ["owner", "admin", "member"].includes(row.role_context) &&
-      row.status === "pending" && Number(row.attempt_count) === 0 && row.lease_token === null),
-      "Only genuine pending, unclaimed task events may seed recovery")
+    const ineligible = eligible.filter((row: EligibleAuditOutboxEvent) =>
+      !["owner", "admin", "member"].includes(row.role_context) ||
+      row.status !== "pending" || Number(row.attempt_count) !== 0 || row.lease_token !== null)
+    assert.equal(ineligible.length, 0,
+      "Only genuine pending, unclaimed task events may seed recovery; observed " +
+      JSON.stringify(ineligible.map(row => ({
+        action: row.action,
+        role_context: row.role_context,
+        status: row.status,
+        attempt_count: Number(row.attempt_count),
+        has_lease: row.lease_token !== null,
+      }))))
 
     process.stdout.write(
       "PASS B22 isolated audit fixture: native User/AuthIdentity, protected Owner, Organization, verified Member invitation, revoke and membership change; four canonical pending audit/outbox event types\n",

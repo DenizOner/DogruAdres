@@ -1,6 +1,8 @@
 import http.client
 import io
 import json
+import textwrap
+import xml.etree.ElementTree as ET
 import urllib.error
 import urllib.request
 import unittest
@@ -319,6 +321,194 @@ class AuthenticatedCsrfAlertPolicyTests(unittest.TestCase):
                 "contract": "A malformed report object must raise and cannot become an empty clean scan.",
             },
         )
+
+
+class ZapRuntimeDeterminismContractTests(unittest.TestCase):
+    def test_anonymous_baseline_preserves_its_pre_scan_beta_rules_phase(self):
+        workflow_path = (
+            Path(__file__).resolve().parents[2]
+            / ".github"
+            / "workflows"
+            / "real-application-dast.yml"
+        )
+        workflow = workflow_path.read_text(encoding="utf-8")
+        anonymous_start = workflow.index("- name: Anonymous passive baseline scan (OWASP ZAP)")
+        auth_start = workflow.index("- name: Test ZAP API client transport retry policy", anonymous_start)
+        anonymous_step = workflow[anonymous_start:auth_start]
+        zap_command = next(
+            (line.strip() for line in anonymous_step.splitlines() if "zap-baseline.py -t " in line),
+            "",
+        )
+        keeps_default_beta_phase = '-z "-silent"' not in zap_command
+        image_is_digest_pinned = "ghcr.io/zaproxy/zaproxy:stable@sha256:" in anonymous_step
+
+        report_test_context(
+            self,
+            initial_state={"zap_runtime": "anonymous_baseline"},
+            input_data={
+                "scan_mode": "passive baseline",
+                "coverage_policy": "retain pscanrulesBeta pre-scan install",
+            },
+            gate_results=[
+                {
+                    "gate": "baseline-retains-beta-passive-rules",
+                    "expected": True,
+                    "actual": keeps_default_beta_phase,
+                    "status": "PASS" if keeps_default_beta_phase else "FAIL",
+                },
+                {
+                    "gate": "baseline-image-digest-pinned",
+                    "expected": True,
+                    "actual": image_is_digest_pinned,
+                    "status": "PASS" if image_is_digest_pinned else "FAIL",
+                },
+            ],
+            expected={
+                "beta_passive_rules_not_suppressed": True,
+                "image_digest_pinned": True,
+            },
+            actual={
+                "beta_passive_rules_not_suppressed": keeps_default_beta_phase,
+                "image_digest_pinned": image_is_digest_pinned,
+            },
+            context={
+                "captureSource": "real-application-dast-workflow-contract",
+                "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
+                "contract": (
+                    "The upstream baseline runner installs pscanrulesBeta in a separate "
+                    "pre-scan phase before running its Automation Framework plan. Do not "
+                    "pass -silent to this wrapper: that intentionally suppresses the "
+                    "Beta rule install and weakens the existing passive rule set. The "
+                    "mid-scan update race is handled independently in the daemon scan."
+                ),
+            },
+        )
+        self.assertTrue(keeps_default_beta_phase)
+        self.assertTrue(image_is_digest_pinned)
+
+
+    def test_authenticated_scan_uses_digest_pinned_addons_without_runtime_updates(self):
+        workflow_path = (
+            Path(__file__).resolve().parents[2]
+            / ".github"
+            / "workflows"
+            / "real-application-dast.yml"
+        )
+        workflow = workflow_path.read_text(encoding="utf-8")
+
+        heredoc_start = 'cat > "$ZAP_HOME/config.xml" <<\'ZAPCFG\'\n'
+        docker_start = "docker run -d --name zaproxy"
+        self.assertIn(heredoc_start, workflow)
+        self.assertIn(docker_start, workflow)
+        self.assertLess(
+            workflow.index(heredoc_start),
+            workflow.index(docker_start),
+            "the update policy must exist before ZAP starts",
+        )
+        config_source = workflow.split(heredoc_start, 1)[1]
+        self.assertIn("ZAPCFG", config_source, "the pre-start config heredoc must close")
+        # The YAML block indentation remains in the source file even though
+        # Actions strips it before executing the shell script. Split on the
+        # delimiter token itself, not on a zero-indentation line.
+        config_text = config_source.split("ZAPCFG", 1)[0]
+        config = ET.fromstring(textwrap.dedent(config_text).strip())
+        start = config.find("start")
+        self.assertIsNotNone(start, "pre-start config must contain the ZAP start section")
+
+        required_values = {
+            "checkForUpdates": "false",
+            "checkAddonUpdates": "false",
+            "installAddonUpdates": "false",
+            "installScannerRules": "false",
+        }
+        actual_values = {
+            name: (start.findtext(name) or "").strip()
+            for name in required_values
+        }
+
+        daemon_section = workflow.split(docker_start, 1)[1].split(
+            "if ! REALAPP_BASE_URL", 1
+        )[0]
+        required_flags = [
+            "-config start.checkForUpdates=false",
+            "-config start.checkAddonUpdates=false",
+            "-config start.installAddonUpdates=false",
+            "-config start.installScannerRules=false",
+        ]
+        configured_flags = [flag for flag in required_flags if flag in daemon_section]
+        image_is_digest_pinned = (
+            "ghcr.io/zaproxy/zaproxy:stable@sha256:" in daemon_section
+        )
+        uses_preseeded_home = "-dir /zap/wrk/zap-home" in daemon_section
+        silent_mode_enabled = "-silent -daemon" in daemon_section
+        home_is_writable = 'chmod 777 "$ZAP_HOME"' in workflow
+
+        report_test_context(
+            self,
+            initial_state={"zap_runtime": "digest_pinned_container_with_preseeded_home"},
+            input_data={
+                "required_update_controls": required_values,
+                "runtime_scope": "authenticated_passive_scan_daemon",
+                "startup_order": "preseed config.xml before ZAP process start",
+            },
+            gate_results=[
+                {
+                    "gate": "pre-start-config-disables-update-paths",
+                    "expected": required_values,
+                    "actual": actual_values,
+                    "status": "PASS" if actual_values == required_values else "FAIL",
+                },
+                {
+                    "gate": "command-line-overrides-retained-as-defense-in-depth",
+                    "expected": required_flags,
+                    "actual": configured_flags,
+                    "status": "PASS" if configured_flags == required_flags else "FAIL",
+                },
+                {
+                    "gate": "immutable-zap-image-reference",
+                    "expected": True,
+                    "actual": image_is_digest_pinned,
+                    "status": "PASS" if image_is_digest_pinned else "FAIL",
+                },
+                {
+                    "gate": "preseeded-home-and-silent-mode",
+                    "expected": True,
+                    "actual": uses_preseeded_home and silent_mode_enabled and home_is_writable,
+                    "status": "PASS" if uses_preseeded_home and silent_mode_enabled and home_is_writable else "FAIL",
+                },
+            ],
+            expected={
+                "pre_start_update_controls_disabled": True,
+                "all_cli_overrides_retained": True,
+                "image_digest_pinned": True,
+                "preseeded_home_and_silent_mode": True,
+            },
+            actual={
+                "pre_start_update_controls": actual_values,
+                "configured_cli_overrides": configured_flags,
+                "image_digest_pinned": image_is_digest_pinned,
+                "uses_preseeded_home": uses_preseeded_home,
+                "silent_mode_enabled": silent_mode_enabled,
+                "home_is_writable": home_is_writable,
+            },
+            context={
+                "captureSource": "real-application-dast-workflow-contract",
+                "declarationMode": "EXPLICIT_UNITTEST_CONTEXT",
+                "contract": (
+                    "The ZAP update policy must be present in its home config before "
+                    "daemon startup because Automation applies CLI config overrides "
+                    "after its initial add-on update phase. Digest pinning, preseeded "
+                    "home settings and silent mode keep scan dependencies deterministic."
+                ),
+            },
+        )
+
+        self.assertEqual(actual_values, required_values)
+        self.assertEqual(configured_flags, required_flags)
+        self.assertTrue(image_is_digest_pinned)
+        self.assertTrue(uses_preseeded_home)
+        self.assertTrue(silent_mode_enabled)
+        self.assertTrue(home_is_writable)
 
 
 if __name__ == "__main__":

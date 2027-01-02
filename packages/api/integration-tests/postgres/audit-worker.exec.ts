@@ -9,6 +9,7 @@ import {runAuditRelayBatch} from "../../src/jobs/dogruadres-audit-relay"
 import {relayOneFoundationAudit} from "../../src/workflows/dogruadres-audit-relay/relay"
 import {once} from "node:events"
 import {setTimeout as delay} from "node:timers/promises"
+import {redactAuditWorkerDiagnostic} from "./audit-worker-diagnostics"
 
 export default async function({container}:any){
   const u=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
@@ -208,12 +209,18 @@ export default async function({container}:any){
       assert.ok(typeof target==='string'&&/^daaob_[A-Za-z0-9_-]+$/.test(target))
       const svc=container.resolve('dogruadresAccess') as any
       const claim=await svc.claimFoundationAuditOutbox()
-      assert.equal(claim?.id,target)
+      if(claim?.id!==target)
+        throw Error('B22 crash child claimed an unexpected row; targetMatched=false; claimPresent='+String(Boolean(claim)))
       const [persisted]=await q('select status,attempt_count,lease_token from da_audit_outbox where id=$1',[target])
-      assert.equal(persisted?.status,'pending')
-      assert.equal(persisted?.attempt_count,2)
-      assert.equal(persisted?.lease_token,claim.leaseToken)
+      if(persisted?.status!=='pending'||persisted?.attempt_count!==2||
+         persisted?.lease_token!==claim.leaseToken)
+        throw Error('B22 crash child did not persist the expected lease; status='+String(persisted?.status)+
+          '; attempt='+String(persisted?.attempt_count)+'; leasePresent='+String(Boolean(persisted?.lease_token)))
       await pg.end()
+      console.log('PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL')
+      // Flush prior stdout writes before SIGKILL so the proof line survives
+      // the deliberate process termination used by this recovery fixture.
+      await new Promise<void>(resolve=>process.stdout.write('',()=>resolve()))
       process.kill(process.pid,'SIGKILL')
       throw Error('Dedicated worker crash did not terminate')
     }
@@ -873,14 +880,28 @@ export async function realAuditRelayRecovery(
       env:{...process.env,B22_AUDIT_RECOVERY_CHILD:'claim-crash',
         B22_AUDIT_RECOVERY_TARGET:crashRow.id,MEDUSA_DISABLE_TELEMETRY:'true'},
     })
-    assert.ok(killed.signal==='SIGKILL'||killed.status===137,
-      'BLOCKED: dedicated worker did not end with SIGKILL')
+    const crashChildDiagnostics=String(killed.stderr??'')+'\n'+String(killed.stdout??'')
+    const safeCrashChildDiagnostics=crashChildDiagnostics.split(/\r?\n/)
+      .filter(line=>/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|B22 crash child)/i.test(line))
+      .slice(-12)
+      .map(line=>redactAuditWorkerDiagnostic(line).slice(0,320))
+      .join(' | ')
+    if(!(killed.signal==='SIGKILL'||killed.status===137))
+      throw Error('BLOCKED: dedicated worker did not end with SIGKILL; exitCode='+
+        String(killed.status)+'; signal='+String(killed.signal)+'; spawnError='+
+        redactAuditWorkerDiagnostic(String(killed.error?.message??'none'))+'; childDiagnostics='+
+        (safeCrashChildDiagnostics||'none'))
     const abandoned=await state(crashRow.id)
-    assert.equal(abandoned.status,'pending')
-    assert.equal(abandoned.attempt_count,2)
-    assert.ok(typeof abandoned.lease_token==='string'&&abandoned.lease_token.length>10)
-    assert.ok(abandoned.lease_expires_at,'SIGKILL child must leave a durable lease deadline')
-    assert.equal(await indexCount(crashRow.source_audit_event_id),0)
+    if(abandoned.status!=='pending'||abandoned.attempt_count!==2||
+       typeof abandoned.lease_token!=='string'||abandoned.lease_token.length<=10||
+       !abandoned.lease_expires_at)
+      throw Error('BLOCKED: SIGKILL child lease was not durable; status='+String(abandoned.status)+
+        '; attempt='+String(abandoned.attempt_count)+'; leasePresent='+String(Boolean(abandoned.lease_token))+
+        '; expiryPresent='+String(Boolean(abandoned.lease_expires_at))+
+        '; childDiagnostics='+(safeCrashChildDiagnostics||'none'))
+    if(await indexCount(crashRow.source_audit_event_id)!==0)
+      throw Error('BLOCKED: crash child created an Index entry before ACK; expected zero projections')
+    process.stdout.write('PASS B22 crash child: SIGKILL, pending row, attempt=2 and durable 60s lease; Index projection count=0\n')
     const crashedLeaseToken=abandoned.lease_token
     const originalLeaseExpired=async()=>{
       const [row]=await q(
@@ -906,10 +927,62 @@ export async function realAuditRelayRecovery(
       'start','--host','127.0.0.1','--port','19067'],{
       cwd:process.cwd(),stdio:['ignore','pipe','pipe'],env:workerEnv,
     })
-    // Never print native logs that might carry credentials or PII.
+    // Retain only bounded, redacted error-level startup diagnostics. The
+    // previous byte counter proved only that the process emitted output; it
+    // discarded the startup failure that explained why cron never delivered.
     let outputBytes=0
-    for(const stream of [worker.stdout,worker.stderr])
-      stream?.on('data',(chunk:Buffer)=>{outputBytes+=chunk.length})
+    const workerDiagnostics:string[]=[]
+    const addWorkerDiagnostic=(stream:string,line:string)=>{
+      const trimmed=line.trim()
+      if(!trimmed||!/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron)/i.test(trimmed))return
+      let message=trimmed
+      try{
+        const parsed=JSON.parse(trimmed)
+        const level=String(parsed.level??parsed.severity??"")
+        const body=String(parsed.message??parsed.error??"")
+        if(!/(error|fatal|warn)/i.test(level)&&
+          !/(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron)/i.test(body))return
+        message=(level?level+": ":"")+body
+      }catch{
+        // Native Medusa logs are not always JSON; keep the already filtered
+        // bounded plain-text line and continue applying redaction below.
+      }
+      message=redactAuditWorkerDiagnostic(message).slice(0,360)
+      workerDiagnostics.push(stream+": "+message)
+      if(workerDiagnostics.length>16)workerDiagnostics.shift()
+    }
+    const attachWorkerDiagnostics=(stream:string,source:NodeJS.ReadableStream|null)=>{
+      if(!source)return
+      let pending=""
+      source.setEncoding("utf8")
+      source.on("data",(chunk:string|Buffer)=>{
+        const value=String(chunk)
+        outputBytes+=Buffer.byteLength(value)
+        pending+=value
+        let newline=pending.indexOf("\n")
+        while(newline>=0){
+          addWorkerDiagnostic(stream,pending.slice(0,newline))
+          pending=pending.slice(newline+1)
+          newline=pending.indexOf("\n")
+        }
+        if(pending.length>8192){
+          addWorkerDiagnostic(stream,pending)
+          pending=""
+        }
+      })
+      source.on("end",()=>{if(pending)addWorkerDiagnostic(stream,pending)})
+    }
+    attachWorkerDiagnostics("stdout",worker.stdout)
+    attachWorkerDiagnostics("stderr",worker.stderr)
+    worker.on("error",error=>addWorkerDiagnostic("spawn",error.message))
+    const workerDiagnosticSummary=()=>workerDiagnostics.length
+      ?workerDiagnostics.join(" | ")
+      :"no error-level worker output captured"
+    const rowSummary=(row:any)=>"outbox="+row.status+
+      ",attempt="+row.attempt_count+
+      ",lease="+(row.lease_token?"active":"none")+
+      ",lease_expires_at="+(row.lease_expires_at?new Date(row.lease_expires_at).toISOString():"none")+
+      ",next_attempt_at="+(row.next_attempt_at?new Date(row.next_attempt_at).toISOString():"none")
     try{
       let delivered=false
       const until=Date.now()+180000
@@ -939,11 +1012,22 @@ export async function realAuditRelayRecovery(
           assert.equal(await originalLeaseExpired(),true,
             'A replacement claim must follow the original PostgreSQL lease deadline')
         }
-        if(worker.exitCode!==null||worker.signalCode!==null)
-          throw Error('BLOCKED: native worker exited before durable post-crash delivery')
+        if(worker.exitCode!==null||worker.signalCode!==null){
+          const summary=await state(crashRow.id)
+          throw Error('BLOCKED: native worker exited before durable post-crash delivery; '+
+            'exitCode='+String(worker.exitCode)+
+            '; signal='+String(worker.signalCode)+
+            '; '+rowSummary(summary)+'; '+workerDiagnosticSummary())
+        }
         await sleep(1000)
       }
-      assert.equal(delivered,true,'BLOCKED: native scheduled audit delivery not observed after natural lease expiry')
+      if(!delivered){
+        const summary=await state(crashRow.id)
+        throw Error('BLOCKED: native scheduled audit delivery not observed before recovery deadline; '+
+          'workerExit='+(worker.exitCode!==null||worker.signalCode!==null
+            ?JSON.stringify({code:worker.exitCode,signal:worker.signalCode}):"still-running")+
+          '; '+rowSummary(summary)+'; '+workerDiagnosticSummary())
+      }
       assert.ok(outputBytes<8*1024*1024,'BLOCKED: worker log growth exceeded bound')
     }finally{
       if(worker.exitCode===null&&worker.signalCode===null){

@@ -184,18 +184,19 @@ test('report schemas are consistent across AGENTS.md, skills, PR template and ga
   const pr = read('.github/pull_request_template.md')
   const reviewSkill = read('.agents/skills/independent-pr-review/SKILL.md')
   const gapSkill = read('.agents/skills/task-completion-audit/SKILL.md')
-  // Versionless REVIEW-PROVENANCE and TASK-GAP-AUDIT are the current standards.
-  assert.ok(agents.includes('REVIEW-PROVENANCE'))
-  assert.ok(pr.includes('REVIEW-PROVENANCE'))
-  assert.ok(reviewSkill.includes('REVIEW-PROVENANCE'))
-  assert.ok(agents.includes('TASK-GAP-AUDIT'))
+  // New reviews and merge-authorizing receipts use v3 consistently.
+  assert.ok(agents.includes('Use the exact `REVIEW-PROVENANCE-v3` format'))
+  assert.ok(agents.includes('Return `REVIEW-PROVENANCE-v3`'))
+  assert.ok(!agents.includes('REVIEW-PROVENANCE-v2'),
+    'AGENTS.md must not instruct new reviews to emit historical v2 reports')
+  assert.ok(pr.includes('REVIEW-PROVENANCE-v3'))
+  assert.ok(reviewSkill.includes('starting with the literal header `REVIEW-PROVENANCE-v3`'))
+  assert.ok(reviewSkill.includes('first physical line must be exactly `REVIEW-PROVENANCE-v3`'))
   assert.ok(gapSkill.includes('TASK-GAP-AUDIT'))
-  // v1 must not be presented as current merge authority.
-  assert.ok(!agents.includes('REVIEW-PROVENANCE-v1'))
-  assert.ok(!pr.includes('REVIEW-PROVENANCE-v1'))
-  // Legacy parsing may remain in the gate for historical feedback only.
+  // The parser keeps v2 only for historical receipt compatibility.
   const gate = read('quality/automation/review-gate.mjs')
   assert.ok(gate.includes('parseReviewV2'))
+  assert.ok(gate.includes("const report3Like = c => typeof c.body === 'string' && /^REVIEW-PROVENANCE-v3"))
   assert.ok(gate.includes('parseGapReportV3'))
   assert.ok(gate.includes('parseReview'))
   assert.ok(gate.includes('parseGapReportV2'))

@@ -6,11 +6,105 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { describe, beforeEach } from 'node:test';
 import { reportTestContext, reportGateResult } from './node-test.mjs';
-import{snapshot,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
+import{snapshot,compactDiagnosticValue,serializeError,installDiagnosticAssertions}from'./diagnostics.mjs';
 import diagnostics from './diagnostics.cjs';
 import { collectDiagnosticEvidence } from './diagnostic-collector.mjs';
 import scenarioTransformer from './scenario-context-transform.cjs';
 import nodeImportRewriter from './node-import-rewriter.cjs';
+import currentCaseResolverModule from './jest-current-case.cjs';
+import transformSourceCacheModule from './jest-transform-source-cache.cjs';
+import JestDiagnosticsReporter from './jest-diagnostics-reporter.cjs';
+
+
+test('Jest current-case resolver caches one testcase and resets between same-title cases',t=>{
+ reportTestContext(t,{initialState:{fixture:'synthetic Jest state'},inputData:{scenario:'cache current test name/file/line between assertions'},intermediateGateResults:[],expected:{oneRetry:true,lifecycleReset:true},actual:{status:'RUNNING'}});
+ let calls=0; const state={currentTestName:'suite › duplicate title',testPath:'/repo/example.test.mjs'};
+ const lines=[null,17,29,41];
+ const resolver=currentCaseResolverModule.createCurrentCaseResolver({
+  getState:()=>state,resolveLine:()=>lines[calls++],
+  sourceScenarioContext:(file,name,line)=>({file,name,line}),
+  stableTestId:(file,name)=>String(file)+'::'+String(name)
+ });
+ assert.equal(resolver.resolve().line,null);
+ const retry=resolver.resolve(); assert.equal(retry.line,17);
+ assert.strictEqual(resolver.resolve(),retry); assert.equal(calls,2);
+ resolver.reset(); assert.equal(resolver.resolve().line,29);
+ state.currentTestName='suite › parameterized beta';
+ assert.equal(resolver.resolve().line,41); assert.equal(calls,4);
+});
+
+
+test('Jest reporter reuses testcase source context in terminal evidence',t=>{
+ reportTestContext(t,{initialState:{fixture:'isolated reporter callbacks'},inputData:{scenario:'source declaration inventory is parsed once per testcase'},intermediateGateResults:[],expected:{sourceAnalysisCalls:1},actual:{status:'RUNNING'}});
+ const original={
+  appendRecord:diagnostics.appendRecord,
+  sourceScenarioContext:diagnostics.sourceScenarioContext,
+  runtimeSnapshot:diagnostics.runtimeSnapshot
+ };
+ const records=[];
+ const sourceContext={status:'available',fixtureDeclarations:[{name:'fixture'}]};
+ let sourceCalls=0;
+ try{
+  diagnostics.appendRecord=(event,fields)=>{records.push({event,fields});};
+  diagnostics.sourceScenarioContext=()=>{sourceCalls++;return sourceContext;};
+  diagnostics.runtimeSnapshot=()=>({runtime:'synthetic-jest'});
+  const reporter=new JestDiagnosticsReporter({});
+  const testPath='/workspace/reporter-reuse.test.ts';
+  reporter.onTestCaseStart(
+   {path:testPath},
+   {fullName:'suite › reporter evidence reuse',location:{line:18}}
+  );
+  reporter.onTestResult(
+   {testFilePath:testPath},
+   {testResults:[{
+    fullName:'suite › reporter evidence reuse',
+    status:'passed',
+    duration:3,
+    location:{line:18},
+    failureDetails:[],
+    failureMessages:[]
+   }],
+   numFailingTests:0,numPassingTests:1,numPendingTests:0,numTodoTests:0,testExecError:null}
+  );
+  const start=records.find(item=>item.event==='TEST_CASE_START');
+  const finish=records.find(item=>item.event==='TEST_CASE_PASS');
+  assert.equal(sourceCalls,1);
+  assert.deepEqual(start.fields.scenario.sourceContext,sourceContext);
+  assert.deepEqual(finish.fields.scenario.sourceContext,sourceContext);
+  assert.equal(reporter.caseIds.size,0);
+ }finally{
+  diagnostics.appendRecord=original.appendRecord;
+  diagnostics.sourceScenarioContext=original.sourceScenarioContext;
+  diagnostics.runtimeSnapshot=original.runtimeSnapshot;
+ }
+});
+
+test('Jest transformed-source cache reuses source and evicts within configured bounds',t=>{
+ reportTestContext(t,{initialState:{fixture:'bounded transform cache'},inputData:{scenario:'same-source reuse, source-change invalidation, bounded LRU'},intermediateGateResults:[],expected:{reuse:true,invalidation:true,bounded:true},actual:{status:'RUNNING'}});
+ let count=0; const transform=transformSourceCacheModule.createTransformSourceCache((source,file)=>{count++;return file+':'+source.toUpperCase();},{maxEntries:1,maxBytes:1024});
+ const a=transform('export const value = 1','/repo/a.test.ts');
+ assert.equal(transform('export const value = 1','/repo/a.test.ts'),a); assert.equal(count,1);
+ transform('export const value = 2','/repo/a.test.ts'); assert.equal(count,2);
+ transform('export const other = 3','/repo/b.test.ts'); assert.equal(transform.stats().entries,1);
+ assert.ok(transform.stats().retainedBytes<=transform.stats().maxBytes);
+ transform('export const value = 1','/repo/a.test.ts'); assert.equal(count,4);
+});
+
+test('Jest source-context cache separates duplicate test titles by registration line',t=>{
+ reportTestContext(t,{initialState:{fixture:'temporary duplicate test registrations'},inputData:{scenario:'cache key includes file revision, testcase title and source line'},intermediateGateResults:[],expected:{memoized:true,duplicateTitlesDistinct:true},actual:{status:'RUNNING'}});
+ const root=mkdtempSync(join(process.cwd(),'.temporary-jest-source-context-'));
+ try{
+  const file=join(root,'duplicate.test.mjs');
+  writeFileSync(file,["import test from 'node:test';","test('duplicate title', () => {});","test('duplicate title', () => {});","test.each([['alpha'], ['beta']])('parameterized %s', () => {});"].join('\n')+'\n');
+  const first=diagnostics.sourceScenarioContext(file,'duplicate title',2);
+  const again=diagnostics.sourceScenarioContext(file,'duplicate title',2);
+  const second=diagnostics.sourceScenarioContext(file,'duplicate title',3);
+  assert.deepEqual(again,first); assert.notStrictEqual(again,first);
+  assert.notStrictEqual(first,second);
+  assert.equal(first.registrationLine,2); assert.equal(second.registrationLine,3);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
 test('diagnostic aggregation recovers multiple consecutive incomplete JSONL rows', async t => {
   reportTestContext(t, {
     initialState: { fixture:'shared append-only diagnostic sink with delayed writers' },
@@ -89,6 +183,94 @@ test('diagnostic snapshots redact sensitive properties and bound payloads',t=>{
  reportGateResult('fixture-ready',true,true);const result=snapshot(input);
  assert.equal(result.password,'[REDACTED]');assert.equal(result.nested.authorization,'[REDACTED]');assert.ok(result.long.length<4100);
 });
+
+test('diagnostic redaction covers session cookies and opaque binary credentials',t=>{
+ reportTestContext(t,{
+  initialState:{fixture:'synthetic diagnostic redaction boundary'},
+  inputData:{scenario:'session cookie names and binary contents must not enter diagnostic artifacts'},
+  intermediateGateResults:[],
+  expected:{sessionPropertiesRedacted:true,freeFormSessionValuesRedacted:true,binaryPreviewOmitted:true},
+  actual:{status:'RUNNING'}
+ });
+ const input={
+  da_session:'synthetic-da-session-secret',
+  sessionId:'synthetic-session-id-secret',
+  sessionCookie:'synthetic-session-cookie-secret',
+  sid:'synthetic-sid-secret'
+ };
+ const result=snapshot(input);
+ for(const key of Object.keys(input))assert.equal(result[key],'[REDACTED]',key);
+ const freeForm=[
+  'da_session=synthetic-da-session-secret',
+  'Set-Cookie: da_session=synthetic-cookie-secret; Path=/; HttpOnly',
+  'Cookie: auth=synthetic-generic-cookie-secret; theme=dark',
+  'sessionId=synthetic-session-id-secret',
+  'sid=synthetic-sid-secret'
+ ];
+ const redacted=freeForm.map(line=>diagnostics.redactString(line)).join('\\n');
+ for(const secret of [
+  'synthetic-da-session-secret','synthetic-cookie-secret',
+  'synthetic-session-id-secret','synthetic-sid-secret',
+  'synthetic-generic-cookie-secret'
+ ])assert.ok(!redacted.includes(secret),'secret value must not survive redaction: '+secret);
+ assert.match(redacted,/da_session=\[REDACTED\]/);
+ assert.match(redacted,/sessionId=\[REDACTED\]/);
+ assert.match(redacted,/Cookie: \[REDACTED\]/);
+ const jsonLog='"da_session":"synthetic-json-session-secret","sessionId":"synthetic-json-session-id-secret","api_key":"synthetic-json-api-key","cookie":"synthetic-json-cookie-secret","set-cookie":"synthetic-json-set-cookie-secret"';
+ const jsonRedacted=diagnostics.redactString(jsonLog);
+ for(const secret of [
+  'synthetic-json-session-secret',
+  'synthetic-json-session-id-secret',
+  'synthetic-json-api-key',
+  'synthetic-json-cookie-secret',
+  'synthetic-json-set-cookie-secret'
+ ])assert.ok(!jsonRedacted.includes(secret),'JSON secret must not survive redaction: '+secret);
+ assert.match(jsonRedacted,/da_session.*\[REDACTED\]/);
+ assert.match(jsonRedacted,/sessionId.*\[REDACTED\]/);
+ const binaryValue='opaque session cookie bytes that must never appear in diagnostics';
+ const binary=snapshot(Buffer.from(binaryValue));
+ assert.deepEqual(binary,{type:'Buffer',length:Buffer.byteLength(binaryValue)});
+ assert.ok(!JSON.stringify(binary).includes(Buffer.from('opaque session cookie').toString('hex')));
+});
+
+test('successful diagnostic values retain useful small fields and bound large fixture payloads',t=>{
+ reportTestContext(t,{
+  initialState:{fixture:'synthetic large successful assertion'},
+  inputData:{scenario:'large object and array values must not be repeated in every successful assertion record'},
+  intermediateGateResults:[],expected:{largeArraysSummarized:true,secretsRedacted:true},actual:{status:'RUNNING'}
+ });
+ const input={
+  state:'accepted',password:'synthetic-secret',
+  rows:Array.from({length:100},(_,index)=>({id:index,payload:'large synthetic body '.repeat(100)}))
+ };
+ const compact=compactDiagnosticValue(input);
+ assert.equal(compact.state,'accepted');
+ assert.equal(compact.password,'[REDACTED]');
+ assert.equal(compact.rows.type,'Array');
+ assert.equal(compact.rows.length,100);
+ assert.equal(compact.rows.preview.length,4);
+ assert.ok(JSON.stringify(compact).length<2000,'large successful values are represented by a bounded structural preview');
+});
+
+test('high-volume gate records keep source scenario identity without repeating fixture inventories',t=>{
+ reportTestContext(t,{
+  scenario:{
+   name:'bounded source map scenario',source:'synthetic-fixture',
+   sourceContext:{fixtureDeclarations:Array.from({length:80},(_,index)=>({name:'fixture'+index,value:'x'.repeat(1000)}))}
+  },
+  initialState:{fixture:'isolated scenario identity'},
+  inputData:{scenario:'assertion rows reuse identity instead of embedding the complete source map'},
+  intermediateGateResults:[],expected:{status:'PASS'},actual:{status:'PASS'}
+ });
+ const record=diagnostics.appendRecord('GATE_RESULT',{
+  gate:'synthetic-identity-check',status:'PASS',expected:true,actual:true
+ });
+ assert.equal(record.scenario.name,'bounded source map scenario');
+ assert.equal(record.scenario.source,'synthetic-fixture');
+ assert.equal(Object.hasOwn(record.scenario,'sourceContext'),false);
+ assert.ok(JSON.stringify(record).length<4000,'a routine gate row must not embed its entire test-file fixture inventory');
+});
+
 test('diagnostic error serialization preserves expected and actual values',t=>{
  reportTestContext(t,{initialState:{fixture:'synthetic Error object'},inputData:{expected:{status:403},actual:{status:200}},intermediateGateResults:[],expected:{expected:{status:403},actual:{status:200}},actual:{expected:{status:403},actual:{status:200}}});
  const error=new Error('synthetic assertion');error.actual={status:200};error.expected={status:403};

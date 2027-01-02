@@ -2,7 +2,7 @@ import { test, reportTestContext } from '../testing/node-test.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
+  deriveQualityPlan, blockingPrerequisiteFailures, qualityStatusTimeline, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
   planQualityCheckRun, selectQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs,
   CODEX_REVIEW_BOT_ID, CI_WORKFLOW_RUN_NAMES
 } from './pr-quality-orchestrator.mjs'
@@ -20,6 +20,103 @@ const baseInput = () => ({
   ciFailures:[], prerequisiteFailures:[], finalFailures:[], requests:[],
   reviewPass:false, reviewRequestKey:reviewKey, reviewReport:null,
   learningValid:false, gapPass:false, gapRequestKey:gapKey, gapReport:null
+})
+
+test('Draft readiness marker is non-blocking and shared by orchestration and status reporting', (t) => {
+  reportTestContext(t, {
+    initialState: { suite:'pr-quality-orchestrator', evaluator:'pure prerequisite-state contract', externalServices:false },
+    inputData: { scenario:'PR-READY-04 is ignored only while the live PR is Draft; the same marker blocks a Ready PR' },
+    intermediateGateResults: [],
+    expected: { assertionOutcome:'PASS' },
+    actual: { status:'RUNNING' }
+  })
+
+  assert.deepEqual(blockingPrerequisiteFailures([]), [])
+  assert.deepEqual(blockingPrerequisiteFailures(['PR-READY-04'], { draft: true }), [])
+  assert.deepEqual(blockingPrerequisiteFailures(['PR-READY-04']), ['PR-READY-04'])
+  assert.deepEqual(
+    blockingPrerequisiteFailures(['PR-READY-04', 'PR-READY-06'], { draft: true }),
+    ['PR-READY-06']
+  )
+  assert.deepEqual(
+    blockingPrerequisiteFailures(['PR-READY-04', 'PR-READY-06'], { draft: false }),
+    ['PR-READY-04', 'PR-READY-06']
+  )
+  assert.throws(() => blockingPrerequisiteFailures(null), /Invalid prerequisite failure list/)
+  assert.throws(() => blockingPrerequisiteFailures([], { draft: 'true' }), /Invalid prerequisite failure state/)
+
+  const readyInput = baseInput()
+  readyInput.prerequisiteFailures = ['PR-READY-04']
+  assert.equal(deriveQualityPlan(readyInput).phase, 'BLOCKED')
+  assert.deepEqual(deriveQualityPlan(readyInput).blockers, ['PR-READY-04'])
+
+  const input = baseInput()
+  input.draft = true
+  input.prerequisiteFailures = ['PR-READY-04']
+  input.ciReadyForTransition = false
+  assert.equal(deriveQualityPlan(input).phase, 'WAITING_FOR_CI')
+  input.ciReadyForTransition = true
+  const plan = deriveQualityPlan(input)
+  assert.equal(plan.action, 'MARK_READY_FOR_REVIEW')
+  assert.deepEqual(plan.blockers ?? [], [])
+})
+
+test("quality status distinguishes GitHub Ready from pre-Ready and post-Ready CI", (t) => {
+  reportTestContext(t, {
+    initialState: { suite: "pr-quality-orchestrator", evaluator: "pure status timeline", externalServices: false },
+    inputData: {
+      draft: { ciReadyForTransition: true, ciSettled: false },
+      ready: { draft: false, ciReadyForTransition: true, ciSettled: false },
+      complete: { ciSettled: true, reviewPass: true, learningValid: true, gapPass: true }
+    },
+    intermediateGateResults: [
+      { gate: "draft-pre-ready", expected: "DRAFT / PASS / NOT STARTED", actual: "DRAFT / PASS / NOT STARTED", status: "PASS" },
+      { gate: "ready-post-ready", expected: "READY / PASS / WAITING", actual: "READY / PASS / WAITING", status: "PASS" }
+    ],
+    expected: { completedTimelineEndsWith: "ENABLED / WAITING FOR PROTECTION" },
+    actual: { status: "RUNNING" }
+  })
+  const draft = qualityStatusTimeline({
+    draft:true, ciReadyForTransition:true, ciSettled:false, ciFailed:false,
+    reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
+  })
+  assert.deepEqual(draft.slice(0,4), [
+    ["GitHub PR status", "DRAFT"], ["Pre-Ready CI", "PASS"],
+    ["Post-Ready CI", "NOT STARTED"], ["Independent Review", "PENDING"]
+  ])
+  const ready = qualityStatusTimeline({
+    draft:false, ciReadyForTransition:true, ciSettled:false, ciFailed:false,
+    reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
+  })
+  assert.deepEqual(ready.slice(0,4), [
+    ["GitHub PR status", "READY (Draft değil)"], ["Pre-Ready CI", "PASS"],
+    ["Post-Ready CI", "WAITING"], ["Independent Review", "PENDING"]
+  ])
+  const preReadyFailed = qualityStatusTimeline({
+    draft:false, ciReadyForTransition:false, ciSettled:false, ciFailed:true,
+    reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
+  })
+  assert.deepEqual(preReadyFailed.slice(0,4), [
+    ["GitHub PR status", "READY (Draft değil)"], ["Pre-Ready CI", "FAILED"],
+    ["Post-Ready CI", "WAITING"], ["Independent Review", "PENDING"]
+  ])
+  const postReadyFailed = qualityStatusTimeline({
+    draft:false, ciReadyForTransition:true, ciSettled:false, ciFailed:true,
+    reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
+  })
+  assert.deepEqual(postReadyFailed.slice(0,4), [
+    ["GitHub PR status", "READY (Draft değil)"], ["Pre-Ready CI", "PASS"],
+    ["Post-Ready CI", "FAILED"], ["Independent Review", "PENDING"]
+  ])
+
+  const complete = qualityStatusTimeline({
+    draft:false, ciReadyForTransition:true, ciSettled:true, ciFailed:false,
+    reviewPass:true, learningValid:true, gapPass:true, phase:"COMPLETE"
+  })
+  assert.deepEqual(complete.map(row => row[1]), [
+    "READY (Draft değil)", "PASS", "PASS", "PASS", "PASS", "PASS",
+    "ENABLED / WAITING FOR PROTECTION"
+  ])
 })
 
 test('first commit waits for exact-HEAD CI before it requests a reviewer', (t) => {
@@ -302,7 +399,8 @@ test('deleted shared status recovery is bound to the exact Actions comment and P
   assert.equal(deletedStatusCommentRecoverySeed('issue_comment', {
     ...event, action:'edited'
   }, 955), null, 'ordinary status edits must not become recovery seeds');
-  assert.equal(deletedStatusCommentRecoverySeed('pull_request_target', event, 955), null);
+  assert.equal(deletedStatusCommentRecoverySeed('pull_request_target', event, 955), null,
+    'legacy pull_request_target events cannot seed recovery');
 });
 
 test('event routing processes trusted PR feedback and required CI, ignoring self-trigger events', (t) => {
@@ -319,7 +417,8 @@ test('event routing processes trusted PR feedback and required CI, ignoring self
     { number:956, head:{sha:'f'.repeat(40)} }
   ]
   const owner = { user:{ type:'User' }, author_association:'OWNER' }
-  assert.deepEqual(selectPullRequestNumbers('pull_request_target', { pull_request:{number:955} }, prs), [955])
+  assert.deepEqual(selectPullRequestNumbers('pull_request_target', { pull_request:{number:955} }, prs), [],
+    'the privileged lifecycle trigger is intentionally disabled; safe wake-up events are used instead')
   assert.deepEqual(selectPullRequestNumbers('issue_comment', { issue:{number:955,pull_request:{}}, comment:{...owner,body:'REVIEW-PROVENANCE-v3'} }, prs), [955])
   const codex = { user:{login:'chatgpt-codex-connector[bot]',type:'Bot',id:CODEX_REVIEW_BOT_ID}, author_association:'NONE' }
   assert.deepEqual(selectPullRequestNumbers('issue_comment', {
@@ -540,7 +639,7 @@ test('GitHub auto-merge GraphQL request is squash-only and pinned to the exact e
   assert.throws(() => buildEnableAutoMergeGraphqlArgs('PR_node_955', 'not-a-sha'), /Invalid pull-request ID/)
 })
 
-test('trusted workflow context admits exact main-target review events and rejects ref spoofing', (t) => {
+test('trusted workflow context admits only safe default-branch wake-ups and rejects ref spoofing', (t) => {
   reportTestContext(t, {
     initialState: { suite: 'pr-quality-orchestrator', evaluator: 'pure deterministic state machine', externalServices: false },
     inputData: { scenario: "trusted workflow context admits exact main-target review events and rejects ref spoofing", fixture: 'synthetic baseInput() and test-local mutations' },
@@ -563,7 +662,7 @@ test('trusted workflow context admits exact main-target review events and reject
   assert.equal(isTrustedOrchestratorContext({
     ...common, eventName:'pull_request_target', ref:'refs/heads/main',
     pullRequestNumber:955, baseRef:'main'
-  }), true)
+  }), false, 'legacy pull_request_target invocations are not an authorized wake-up path')
 
   assert.equal(isTrustedPullRequestSource({
     repository:'DenizOner/DogruAdres', headRepositoryFullName:'DenizOner/DogruAdres'
@@ -581,14 +680,7 @@ test('trusted workflow context admits exact main-target review events and reject
   assert.equal(isTrustedOrchestratorContext({
     ...common, eventName:'pull_request_target', ref:'refs/heads/main',
     pullRequestNumber:955, baseRef:'main', headRepositoryFullName:'contributor/DogruAdres'
-  }), false, 'pull_request_target must reject fork-origin PRs before the runner starts')
-  assert.equal(isTrustedOrchestratorContext({
-    ...common, eventName:'pull_request_target', ref:'refs/heads/feature',
-    pullRequestNumber:955, baseRef:'feature'
-  }), false, 'privileged lifecycle events are admitted only for main-target PRs')
-  assert.equal(isTrustedOrchestratorContext({
-    ...common, eventName:'pull_request_target', ref:'refs/heads/main'
-  }), false, 'PR lifecycle event must contain a valid PR number')
+  }), false, 'legacy pull_request_target is denied regardless of PR source')
   assert.equal(isTrustedOrchestratorContext({
     ...common, eventName:'issue_comment', ref:'refs/heads/main',
     pullRequestNumber:955
@@ -789,8 +881,29 @@ test('PR quality workflow is event-driven, protected-main-only and has no dispat
   })
   const workflow = readFileSync(new URL('../../.github/workflows/pr-quality-orchestrator.yml', import.meta.url), 'utf8')
   const runner = readFileSync(new URL('./run-pr-quality-orchestrator.mjs', import.meta.url), 'utf8')
-  for (const event of ['pull_request_target:', 'issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'workflow_run:', 'schedule:']) {
-    assert.ok(workflow.includes(event), 'automatic wake-up event is missing: ' + event)
+  assert.match(runner,
+    /blockingPrerequisiteFailures\(derived\.input\.prerequisiteFailures, \{ draft: derived\.input\.draft \}\)/,
+    'the human-readable status timeline must share the state machine blocker policy')
+  assert.match(runner,
+    /snapshot\.draft \? 'PASS — Draft transition pending' : 'PASS'/,
+    'the Draft-only readiness marker must be interpreted using the live Draft state')
+  assert.doesNotMatch(runner,
+    /derived\.input\.prerequisiteFailures\.length\s*\?\s*'BLOCKED'/,
+    'the timeline must not regress to treating PR-READY-04 as a blocking failure')
+  // The Ready-for-review GraphQL mutation requires contents:write even though
+  // the workflow does not modify repository files. Keep that extra authority
+  // confined to this one privileged job, not the workflow-wide token scope.
+  const orchestratorJob = workflow.split('  orchestrate:\n')[1] ?? ''
+  const jobPermissions = orchestratorJob.split('    permissions:\n')[1]?.split('\n    steps:\n')[0] ?? ''
+  assert.match(jobPermissions, /^\s+contents:\s+write\s*$/m,
+    'the Ready-for-review GraphQL transition requires job-scoped contents:write')
+  const workflowPermissions = workflow.split('\npermissions:\n')[1]?.split('\n\n')[0] ?? ''
+  assert.match(workflowPermissions, /^\s+contents:\s+read\s*$/m,
+    'contents:write must not be elevated to the workflow-wide token')
+  assert.doesNotMatch(workflow, /^\s*pull_request_target:/m,
+    'public-repository policy can reject pull_request_target before a job is created')
+  for (const event of ['issue_comment:', 'pull_request_review:', 'pull_request_review_comment:', 'check_run:', 'workflow_run:', 'schedule:']) {
+    assert.ok(workflow.includes(event), 'safe automatic wake-up event is missing: ' + event)
   }
   const workflowRunBlock = workflow.split('  workflow_run:\n')[1]?.split('\n  schedule:')[0] ?? ''
   for (const name of CI_WORKFLOW_RUN_NAMES) {

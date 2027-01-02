@@ -114,7 +114,7 @@ jobs:
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-impact-proof-codeql_js_ts-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-impact-proof-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-codeql_js_ts-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-proof-codeql_js_ts.json
           if-no-files-found: ignore
           retention-days: 7
@@ -224,7 +224,7 @@ jobs:
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-impact-proof-r1_windows-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-impact-proof-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-r1_windows-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-proof-r1_windows.json
           if-no-files-found: ignore
           retention-days: 7
@@ -249,6 +249,8 @@ jobs:
       classification: ${{ steps.docs_classify.outputs.classification }}
       plan_mode: ${{ steps.docs_classify.outputs.plan_mode }}
       decision_foundation_static: ${{ steps.docs_classify.outputs.decision_foundation_static }}
+      foundation_static_proof_supported: ${{ steps.docs_classify.outputs.foundation_static_proof_supported }}
+      foundation_static_proof_run_id: ${{ steps.docs_classify.outputs.foundation_static_proof_run_id }}
       decision_api_build: ${{ steps.docs_classify.outputs.decision_api_build }}
       decision_codeql_js_ts: ${{ steps.docs_classify.outputs.decision_codeql_js_ts }}
       decision_r1_windows: ${{ steps.docs_classify.outputs.decision_r1_windows }}
@@ -287,6 +289,7 @@ jobs:
       - name: Retrieve reusable CI proof candidates
         env:
           GH_TOKEN: ${{ github.token }}
+          PROOF_ARTIFACT_PREFIX: ${{ github.event_name == 'pull_request' && format('ci-impact-proof-{0}-{1}-', github.event.pull_request.number, github.event.pull_request.head.sha) || 'ci-impact-proof-no-current-pr-' }}
         shell: bash
         run: |
           set +e
@@ -295,7 +298,7 @@ jobs:
           mkdir -p "$workdir"
           : > "$workdir/candidates.ndjson"
           gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
-            --jq '.artifacts[] | select(.name | startswith("ci-impact-proof-")) | .id' > "$workdir/ids.txt" 2>/dev/null
+            --jq '.artifacts[] | select(.expired == false and (.name | startswith(strenv("PROOF_ARTIFACT_PREFIX")))) | .id' > "$workdir/ids.txt" 2>/dev/null
           count=0
           while read -r -u 3 id && [ "$count" -lt 20 ]; do
             [ -n "$id" ] || continue
@@ -390,7 +393,7 @@ jobs:
           retention-days: 7
       - name: Run trusted classifier contract tests on real Actions Node
         # Keep protected-base trust tests outside the PR-provided runner/preload chain.
-        if: ${{ hashFiles('.ci_trusted_base/quality/ci/docs-only-classifier.test.mjs') != '' || hashFiles('.ci_trusted_base/quality/ci/ci-impact-plan.test.mjs') != '' }}
+        if: ${{ steps.docs_classify.outputs.decision_foundation_static != 'REUSED' && (hashFiles('.ci_trusted_base/quality/ci/docs-only-classifier.test.mjs') != '' || hashFiles('.ci_trusted_base/quality/ci/ci-impact-plan.test.mjs') != '') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -401,7 +404,7 @@ jobs:
             node --test .ci_trusted_base/quality/ci/ci-impact-plan.test.mjs
           fi
       - name: Verify Markdown diff (document-only)
-        if: steps.docs_classify.outputs.docs_only == 'true'
+        if: ${{ steps.docs_classify.outputs.docs_only == 'true' && steps.docs_classify.outputs.decision_foundation_static != 'REUSED' }}
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
@@ -412,19 +415,19 @@ jobs:
           echo 'Document-only: exact SHA/tree/patch checks, trusted Node negative tests, and Markdown diff whitespace passed. No Bun, Medusa, API build, Chrome, Windows or local CodeQL claimed.' >> "$GITHUB_STEP_SUMMARY"
       # Execute PR-authored JavaScript only after the protected-base classification and validation.
       - name: Enforce the diagnostic contract for changed tests
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && steps.docs_classify.outputs.decision_foundation_static != 'REUSED' }}
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/testing/check-test-diagnostics.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
       - name: Audit scenario context across all tracked test files
-        if: ${{ always() && github.event_name == 'pull_request' }}
+        if: ${{ always() && github.event_name == 'pull_request' && steps.docs_classify.outputs.decision_foundation_static != 'REUSED' }}
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/testing/audit-test-scenario-coverage.mjs "$PR_BASE_SHA" "$PR_HEAD_SHA"
       - name: Enforce automatic diagnostics coverage for every test file
-        if: ${{ always() && github.event_name == 'pull_request' }}
+        if: ${{ always() && github.event_name == 'pull_request' && steps.docs_classify.outputs.decision_foundation_static != 'REUSED' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -501,6 +504,7 @@ jobs:
           retention-days: 7
 
       - name: Test the shared diagnostic adapters and schema
+        if: ${{ steps.docs_classify.outputs.decision_foundation_static != 'REUSED' }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/testing/diagnostics.test.mjs quality/testing/scenario-context-transform.test.mjs quality/testing/junit.test.mjs quality/testing/check-test-diagnostics.test.mjs quality/testing/audit-test-scenario-coverage.test.mjs
       - name: Upload Node diagnostic self-test artifact
         if: always()
@@ -511,6 +515,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Test the shared Python diagnostic assertion adapter
+        if: ${{ steps.docs_classify.outputs.decision_foundation_static != 'REUSED' }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- python3 "$GITHUB_WORKSPACE/quality/testing/unittest-runner.py" -s quality/testing -p "test_*.py" -v
       - name: Upload Python diagnostic self-test artifact
         if: always()
@@ -521,11 +526,13 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Setup pinned Bun for diagnostic adapter self-tests
+        if: ${{ steps.docs_classify.outputs.decision_foundation_static != 'REUSED' }}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.2'
           no-cache: true
       - name: Test Bun diagnostic adapters and scenario transformer with LCOV coverage
+        if: ${{ steps.docs_classify.outputs.decision_foundation_static != 'REUSED' }}
         run: |
           node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/diagnostics.bun.test.tsx --coverage --coverage-reporter=lcov --coverage-dir=coverage/bun-diagnostics-adapter
           node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- bun test quality/testing/scenario-context-transform.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=coverage/bun-scenario-transform
@@ -582,6 +589,7 @@ jobs:
       # Three isolated diagnostic-runner processes execute independent test groups.
       # The parent step joins every test process and fails if any test group fails.
       - name: Review lifecycle, learning and PR quality orchestration tests
+        if: ${{ needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
         id: quality_contract_tests
         shell: bash
         run: |
@@ -589,17 +597,26 @@ jobs:
           # Give this test group an isolated diagnostic namespace so its JSONL
           # and JUnit records can be uploaded immediately, before later long CI.
           export DA_TEST_RUN_ID="${GITHUB_RUN_ID}-quality-contracts"
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs > "$RUNNER_TEMP/review-lifecycle-tests.log" 2>&1 &
+          run_group() {
+            local label="$1" log_file="$2"
+            shift 2
+            printf "[%s] started at %s\n" "$label" "$(date -u +%FT%TZ)"
+            "$@" 2>&1 | tee "$log_file" | sed -u "s/^/[$label] /"
+            local status=$?
+            printf "[%s] finished at %s (exit=%s)\n" "$label" "$(date -u +%FT%TZ)" "$status"
+            return "$status"
+          }
+
+          run_group "review" "$RUNNER_TEMP/review-lifecycle-tests.log" node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/review-gate.test.mjs &
           review_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs > "$RUNNER_TEMP/pr-quality-orchestration-tests.log" 2>&1 &
+          run_group "orchestration" "$RUNNER_TEMP/pr-quality-orchestration-tests.log" node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/pr-quality-orchestrator.test.mjs quality/automation/task-completion-gate.test.mjs &
           orchestration_pid=$!
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs > "$RUNNER_TEMP/governance-session-tests.log" 2>&1 &
+          run_group "governance" "$RUNNER_TEMP/governance-session-tests.log" node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/repo-pulse.test.mjs &
           governance_pid=$!
 
           wait "$review_pid"; review_status=$?
           wait "$orchestration_pid"; orchestration_status=$?
           wait "$governance_pid"; governance_status=$?
-
           print_failure_details() {
             local group="$1" status="$2" log="$3"
             [ "$status" -ne 0 ] || return 0
@@ -715,22 +732,25 @@ jobs:
             exit 1
           fi
       - name: PR Gate GitHub App webhook security and invalidation contracts
+        if: ${{ needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/pr-gate-app/pr-gate-app.test.mjs
       # coverage-completeness uses the repository-pinned TypeScript compiler AST.
       # Install from the lockfile only after trusted-base classification; skip
       # lifecycle scripts because this is an untrusted PR checkout.
       - name: Setup Bun for coverage AST contracts
+        if: ${{ needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.2'
           no-cache: true
       - name: Install locked dependencies for AST contracts (scripts disabled)
+        if: ${{ needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
         run: bun install --frozen-lockfile --ignore-scripts
       # A PR patch report is not a substitute for the base-commit report.
       # Verify that trusted main uploaded LCOV and Codecov accepted it for
       # the exact immutable base SHA before a coverage-eligible change can pass.
       - name: Fetch exact PR base and head commits for coverage diff
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -740,7 +760,7 @@ jobs:
           git cat-file -e "$PR_BASE_SHA^{commit}"
           git cat-file -e "$PR_HEAD_SHA^{commit}"
       - name: Verify exact trusted-main coverage baseline for changed sources
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'pull_request' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -748,6 +768,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/coverage-baseline-required.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
+        if: ${{ needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
         run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/lcov-comment-normalizer.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/foundation-suite-inventory.test.mjs quality/ci/foundation-medusa-cli-scope.test.mjs quality/ci/dashboard-browser-consumer-contract.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/production-deploy-safety.test.mjs quality/ci/chrome-scenario-inventory.test.mjs quality/ci/chrome-core-checkpoint.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
@@ -831,7 +852,7 @@ jobs:
 
   static-app-build:
     needs: static-plan
-    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
     name: Foundation application builds
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -983,7 +1004,7 @@ jobs:
 
   static-test-suites:
     needs: static-plan
-    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs['static-plan'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
     name: Foundation tests — ${{ matrix.suite_name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -1001,9 +1022,13 @@ jobs:
           - suite: storefront-focused
             suite_name: "Storefront authentication, navigation and account recovery"
           - suite: api-unit-1
-            suite_name: "API domain unit tests — partition 1 of 2"
+            suite_name: "API domain unit tests — partition 1 of 4"
           - suite: api-unit-2
-            suite_name: "API domain unit tests — partition 2 of 2"
+            suite_name: "API domain unit tests — partition 2 of 4"
+          - suite: api-unit-3
+            suite_name: "API domain unit tests — partition 3 of 4"
+          - suite: api-unit-4
+            suite_name: "API domain unit tests — partition 4 of 4"
           - suite: api-security
             suite_name: "API authorization, privacy and production-secret tests"
           - suite: api-regressions
@@ -1019,6 +1044,13 @@ jobs:
           persist-credentials: false
       - name: Setup Foundation test runtime
         uses: ./.github/actions/setup-foundation-test-runtime
+      - name: Restore partition-specific API Jest transform cache
+        if: startsWith(matrix.suite, 'api-unit-')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/jest-api-partition-${{ matrix.suite }}
+          key: jest-api-transform-${{ runner.os }}-node24.22.1-bun1.4.2-jest29-${{ matrix.suite }}-${{ hashFiles('bun.lock', 'packages/api/jest.config.js', 'packages/api/package.json', 'quality/testing/jest-diagnostics-transformer.cjs', 'quality/testing/jest-transform-source-cache.cjs', 'quality/testing/scenario-context-transform.cjs') }}
       - name: Validate Foundation test runner syntax
         run: bash -n quality/ci/run-foundation-static-suites.sh
       - name: Run ${{ matrix.suite_name }}
@@ -1051,7 +1083,7 @@ jobs:
     # The diagnostics Bun LCOV inputs are emitted by static-quality-contracts.
     # Wait for that producer before downloading the wildcard artifact set.
     needs: [static-plan, static-quality-contracts, static-app-build, static-test-suites]
-    if: ${{ always() && !cancelled() && needs['static-plan'].result == 'success' && needs['static-quality-contracts'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && needs['static-app-build'].result == 'success' && needs['static-test-suites'].result == 'success' }}
+    if: ${{ always() && !cancelled() && needs['static-plan'].result == 'success' && needs['static-quality-contracts'].result == 'success' && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' && ((needs['static-plan'].outputs.decision_foundation_static == 'REUSED' && needs['static-app-build'].result == 'skipped' && needs['static-test-suites'].result == 'skipped') || (needs['static-plan'].outputs.decision_foundation_static != 'REUSED' && needs['static-app-build'].result == 'success' && needs['static-test-suites'].result == 'success')) }}
     name: Foundation exact-SHA coverage aggregation
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -1077,11 +1109,55 @@ jobs:
       - name: Install locked dependencies for coverage AST contracts
         run: bun install --frozen-lockfile --ignore-scripts
       - name: Download exact-SHA Foundation coverage reports
+        if: ${{ success() && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: da-foundation-coverage-${{ github.sha }}-*
+          run-id: ${{ needs['static-plan'].outputs.foundation_static_proof_run_id || github.run_id }}
+          github-token: ${{ github.token }}
           path: .
           merge-multiple: true
+      - name: Download raw exact-SHA LCOV bundle from the prior proof run
+        if: ${{ success() && needs['static-plan'].outputs.decision_foundation_static == 'REUSED' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: da-foundation-lcov-reuse-${{ github.sha }}
+          run-id: ${{ needs['static-plan'].outputs.foundation_static_proof_run_id }}
+          github-token: ${{ github.token }}
+          path: coverage-reuse-bundle
+      - name: Restore raw exact-SHA LCOV reports from the prior proof run
+        if: ${{ success() && needs['static-plan'].outputs.decision_foundation_static == 'REUSED' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d coverage-reuse-bundle
+          find coverage-reuse-bundle -type f -name lcov.info -print0 | while IFS= read -r -d '' file; do
+            relative="${file#coverage-reuse-bundle/}"
+            mkdir -p "$(dirname "$relative")"
+            cp -- "$file" "$relative"
+          done
+          test -s packages/api/coverage/unit-partition-1/lcov.info
+      - name: Preserve raw exact-SHA LCOV reports for future proof reuse
+        if: ${{ success() && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf coverage-reuse-bundle
+          mkdir -p coverage-reuse-bundle
+          find packages/api/coverage coverage -type f -name lcov.info -print0 | while IFS= read -r -d '' file; do
+            relative="${file#./}"
+            mkdir -p "coverage-reuse-bundle/$(dirname "$relative")"
+            cp -- "$file" "coverage-reuse-bundle/$relative"
+          done
+          test -s coverage-reuse-bundle/packages/api/coverage/unit-partition-1/lcov.info
+      - name: Upload raw exact-SHA LCOV bundle for proof reuse
+        if: ${{ success() && needs['static-plan'].outputs.docs_only != 'true' && needs['static-plan'].outputs.application_tests == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: da-foundation-lcov-reuse-${{ github.sha }}
+          path: coverage-reuse-bundle/
+          if-no-files-found: error
+          retention-days: 7
       - name: Collect DogruAdres coverage reports for Codecov
         id: coverage_reports
         if: ${{ success() }}
@@ -1119,10 +1195,10 @@ jobs:
           API_ABS='s|^SF:.*/packages/api/|SF:packages/api/|'
           API_SRC='s|^SF:src/|SF:packages/api/src/|'
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
-          # Both API unit-test partitions are required to represent the full TEST_TYPE=unit glob.
+          # All four API unit-test partitions are required to represent the full TEST_TYPE=unit glob.
           # Keep their LCOV files separate; downstream completeness and Codecov
           # combine their line evidence across every required report.
-          for partition in 1 2; do
+          for partition in 1 2 3 4; do
             add_report "packages/api/coverage/unit-partition-${partition}/lcov.info" required "$API_ABS" "$API_SRC"
           done
           # Focused ASVS/authz unit contracts produce their own LCOV; include it
@@ -1170,11 +1246,12 @@ jobs:
       # source, but only after proving that source is fully line-covered.
       # The complete API unit-all report remains uploaded unchanged, and the
       # coverage-completeness guard still evaluates every changed source.
+      - name: Test focused LCOV source ownership normalization
+        if: ${{ success() && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' }}
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/normalize-focused-lcov.test.mjs
       - name: Normalize focused LCOV source ownership
         if: ${{ success() }}
-        run: |
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node --test quality/ci/normalize-focused-lcov.test.mjs
-          node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/normalize-focused-lcov.mjs
+        run: node "$GITHUB_WORKSPACE/quality/testing/runner.mjs" -- node quality/ci/normalize-focused-lcov.mjs
       # Strip only comment/blank-only LCOV counters after focused-source ownership
       # has been verified. AST coverage completeness still checks executable code.
       - name: Normalize comment-only LCOV rows for Codecov
@@ -1213,7 +1290,7 @@ jobs:
             --head-sha ${{ github.event.pull_request.head.sha }} \
             --lcov-reports ${{ steps.coverage_reports.outputs.files }}
       - name: Upload coverage reports to Codecov
-        if: ${{ success() && steps.coverage_reports.outputs.count != '0' && steps.coverage_normalize.outcome == 'success' }}
+        if: ${{ success() && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' && steps.coverage_reports.outputs.count != '0' && steps.coverage_normalize.outcome == 'success' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -1242,12 +1319,15 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
       docs_only: ${{ needs['static-plan'].outputs.docs_only }}
       application_tests: ${{ needs['static-plan'].outputs.application_tests }}
       classification: ${{ needs['static-plan'].outputs.classification }}
       plan_mode: ${{ needs['static-plan'].outputs.plan_mode }}
       decision_foundation_static: ${{ needs['static-plan'].outputs.decision_foundation_static }}
+      foundation_static_proof_supported: ${{ needs['static-plan'].outputs.foundation_static_proof_supported }}
       decision_api_build: ${{ needs['static-plan'].outputs.decision_api_build }}
       decision_codeql_js_ts: ${{ needs['static-plan'].outputs.decision_codeql_js_ts }}
       decision_r1_windows: ${{ needs['static-plan'].outputs.decision_r1_windows }}
@@ -1263,6 +1343,7 @@ jobs:
           COVERAGE_RESULT: ${{ needs['static-coverage'].result }}
           DOCS_ONLY: ${{ needs['static-plan'].outputs.docs_only }}
           APPLICATION_TESTS: ${{ needs['static-plan'].outputs.application_tests }}
+          FOUNDATION_STATIC_DECISION: ${{ needs['static-plan'].outputs.decision_foundation_static }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1274,7 +1355,7 @@ jobs:
             echo "| Plan and repository-wide diagnostic audit | ${PLAN_RESULT} |"
             echo "| Review, learning and governance contracts | ${QUALITY_RESULT} |"
             echo "| Application builds | ${APP_BUILD_RESULT} |"
-            echo "| Independent test suites (9) | ${TEST_SUITES_RESULT} |"
+            echo "| Independent test suites (11) | ${TEST_SUITES_RESULT} |"
             echo "| Exact-SHA coverage aggregation | ${COVERAGE_RESULT} |"
             echo ''
             echo "docs_only=${DOCS_ONLY}; application_tests=${APPLICATION_TESTS}"
@@ -1282,14 +1363,24 @@ jobs:
             echo '### OWASP ASVS 5.0 — existing-test evidence (partial, not compliance)'
             echo '| Related area | Existing test group | Aggregate result | Evidence limit |'
             echo '|---|---|---|---|'
-            echo "| V8.2 / V8.3 | Complete API Jest unit suite (two partitions) | ${TEST_SUITES_RESULT} | Overall matrix result; inspect both API unit-test logs for exact cases. |"
+            echo "| V8.2 / V8.3 | Complete API Jest unit suite (four partitions) | ${TEST_SUITES_RESULT} | Overall matrix result; inspect both API unit-test logs for exact cases. |"
             echo "| V7 / V14 | API session, token and privacy contracts | ${TEST_SUITES_RESULT} | Overall matrix result; not full session-termination or production-egress proof. |"
             echo "| V13 | Production HTTP secret-guard regressions | ${TEST_SUITES_RESULT} | Included in API authorization and production-secret tests; no vault-control claim. |"
             echo "| V14 / V16 | SMTP HTTPS privacy negative regressions | ${TEST_SUITES_RESULT} | Included in API SMTP privacy tests; synthetic tests only. |"
           } >> "$GITHUB_STEP_SUMMARY"
           test "$PLAN_RESULT" = "success"
           test "$QUALITY_RESULT" = "success"
-          if [ "$DOCS_ONLY" != "true" ] && [ "$APPLICATION_TESTS" = "true" ]; then
+          if [ "$FOUNDATION_STATIC_DECISION" = "REUSED" ]; then
+            test "$APP_BUILD_RESULT" = "skipped"
+            test "$TEST_SUITES_RESULT" = "skipped"
+            if [ "$DOCS_ONLY" != "true" ] && [ "$APPLICATION_TESTS" = "true" ]; then
+              test "$COVERAGE_RESULT" = "success"
+              echo "Verified prior exact-HEAD Foundation evidence was reused; native coverage completeness was rechecked from raw LCOV reports."
+            else
+              test "$COVERAGE_RESULT" = "skipped"
+              echo "Verified prior exact-HEAD Foundation evidence was reused for a non-product change."
+            fi
+          elif [ "$DOCS_ONLY" != "true" ] && [ "$APPLICATION_TESTS" = "true" ]; then
             test "$APP_BUILD_RESULT" = "success"
             test "$TEST_SUITES_RESULT" = "success"
             test "$COVERAGE_RESULT" = "success"
@@ -1301,6 +1392,35 @@ jobs:
               esac
             done
           fi
+
+      - name: Setup Node for Foundation proof production
+        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Checkout protected base for Foundation proof production
+        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .ci_trusted_foundation_proof
+          persist-credentials: false
+      - name: Emit reusable Foundation static proof
+        id: emit_foundation_static_proof
+        if: ${{ success() && github.event_name == 'pull_request' && needs['static-plan'].outputs.foundation_static_proof_supported == 'true' && needs['static-plan'].outputs.decision_foundation_static != 'REUSED' && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node "$GITHUB_WORKSPACE/.ci_trusted_foundation_proof/quality/ci/ci-impact-plan.mjs" --emit-proof=foundation_static --proof-out="$RUNNER_TEMP/ci-proof-foundation_static.json"
+      - name: Upload reusable Foundation static proof
+        if: ${{ success() && steps.emit_foundation_static_proof.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-impact-proof-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-foundation_static-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-proof-foundation_static.json
+          if-no-files-found: error
+          retention-days: 7
 
   build:
     # Required checks must execute even for drafts; a skipped required check can count as success.
@@ -1474,7 +1594,7 @@ jobs:
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-impact-proof-api_build-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-impact-proof-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-api_build-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-proof-api_build.json
           if-no-files-found: ignore
           retention-days: 7
@@ -1735,7 +1855,7 @@ jobs:
         if: ${{ success() && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-impact-proof-mfa_postgres-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-impact-proof-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-mfa_postgres-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-proof-mfa_postgres.json
           if-no-files-found: ignore
           retention-days: 7

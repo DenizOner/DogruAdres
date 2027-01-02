@@ -3,7 +3,7 @@ name: Mutation & Load Testing
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     paths:
       - 'packages/api/src/modules/dogruadres-access/**'
       - 'packages/api/src/modules/dogruadres-vehicle/**'

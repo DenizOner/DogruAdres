@@ -75,6 +75,10 @@ jobs:
         run: |
           set -euo pipefail
           # The root path is intentionally denied by the closed public ingress.
+          # Keep the baseline wrapper default add-on phase: it installs pscanrulesBeta
+          # synchronously before starting the Automation Framework scan. Do not pass
+          # -silent here, because that skips the Beta passive rules; the authenticated
+          # daemon has a separate preseeded no-update configuration to avoid a mid-scan race.
           # Start at the actual anonymous HTML entrypoint instead. -I: WARN-only
           # findings do not fail; FAIL-level alerts (exit 1) still fail.
           # Debug is enabled so Automation Framework failures remain diagnosable.
@@ -155,10 +159,34 @@ jobs:
           # then sends authenticated requests through ZAP's local proxy. It
           # waits for passive scanning to drain before exporting alerts.
           # Exit 2 (High/Medium alerts) fails.
+          # ZAP Automation performs its startup add-on update before command-line
+          # -config overrides are applied. Seed the home config before process start.
+          ZAP_HOME="$RUNNER_TEMP/zap-home"
+          mkdir -p "$ZAP_HOME"
+          chmod 777 "$ZAP_HOME"
+          cat > "$ZAP_HOME/config.xml" <<'ZAPCFG'
+          <?xml version="1.0" encoding="UTF-8" standalone="no"?>
+          <config>
+            <start>
+              <checkForUpdates>false</checkForUpdates>
+              <checkAddonUpdates>false</checkAddonUpdates>
+              <installAddonUpdates>false</installAddonUpdates>
+              <installScannerRules>false</installScannerRules>
+            </start>
+          </config>
+          ZAPCFG
+          chmod 644 "$ZAP_HOME/config.xml"
+
+          # -dir loads the pre-seeded settings before add-on initialization;
+          # -silent is a second guard against unsolicited update requests.
           docker run -d --name zaproxy --network host \
             -v "$RUNNER_TEMP:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
-            zap.sh -daemon \
+            zap.sh -dir /zap/wrk/zap-home -silent -daemon \
+              -config start.checkForUpdates=false \
+              -config start.checkAddonUpdates=false \
+              -config start.installAddonUpdates=false \
+              -config start.installScannerRules=false \
               -config network.localServers.mainProxy.address=127.0.0.1 \
               -config network.localServers.mainProxy.port=8091 \
             -config api.key="${ZAP_API_KEY}" -config api.addrs.addr.name=127.0.0.1 -config api.addrs.addr.regex=true

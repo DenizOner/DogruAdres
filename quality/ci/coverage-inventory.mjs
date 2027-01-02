@@ -199,7 +199,7 @@ export function executedPathsFromShellScript(scriptText) {
 }
 
 function hasFullApiUnitCoverageInShellScript(scriptText) {
-  const branch = scriptText.match(/^\s*api-unit-1\|api-unit-2\)([\s\S]*?)^\s*;;/m)?.[1]
+  const branch = scriptText.match(/^\s*api-unit-1\|api-unit-2\|api-unit-3\|api-unit-4\)([\s\S]*?)^\s*;;/m)?.[1]
   if (!branch || !/^\s*export\s+TEST_TYPE=unit\s*$/m.test(branch)) return false
   if (!/^\s*partition="\$\{FOUNDATION_SUITE##\*-\}"\s*$/m.test(branch)) return false
 
@@ -217,7 +217,7 @@ function hasFullApiUnitCoverageInShellScript(scriptText) {
   const jest = commands.filter(command => /\bbun run jest\b/.test(command))
   if (jest.length !== 1) return false
   const command = jest[0]
-  const dynamicPartition = '--shard="' + "$" + "{partition}/2" + '"'
+  const dynamicPartition = '--shard="' + "$" + "{partition}/4" + '"'
   return command.includes(dynamicPartition) &&
     command.includes('--coverageDirectory="coverage/unit-partition-${partition}"') &&
     command.includes("--coverage") &&
@@ -354,8 +354,12 @@ export function hasFullApiUnitCoverageStep(repoRoot) {
   // The isolated-runner workflow moves the full TEST_TYPE=unit Jest
   // denominator into a repository-owned shell dispatcher. Verify the suite
   // selector, LCOV output directory, collector and include/exclude set.
-  const partitionCollector = /for partition in 1 2; do[\s\S]*?add_report "packages\/api\/coverage\/unit-partition-\$\{partition\}\/lcov\.info" required/m
+  const partitionCollector = /for partition in 1 2 3 4; do[\s\S]*?add_report "packages\/api\/coverage\/unit-partition-\$\{partition\}\/lcov\.info" required/m
   if (!partitionCollector.test(text)) return false
+  const testSuiteMatrix = text.match(/^  static-test-suites:\r?\n([\s\S]*?)^  static-coverage:/m)?.[1] ?? ""
+  const matrixPartitions = [...testSuiteMatrix.matchAll(/^\s+- suite:\s*api-unit-(\d+)\s*$/gm)]
+    .map(match => Number(match[1])).sort((left, right) => left - right)
+  if (matrixPartitions.length !== 4 || matrixPartitions.join(",") !== "1,2,3,4") return false
   for (const scriptPath of shellScriptReferences(text, { stepAware: true })) {
     const absoluteScriptPath = join(repoRoot, scriptPath)
     if (!existsSync(absoluteScriptPath)) continue

@@ -23,7 +23,7 @@ export function normalizeNodeEvent(event) {
   const status = isStart ? 'RUNNING' : rawStatus;
   const isCase = isStart || ['PASS', 'FAIL', 'SKIP', 'TODO'].includes(status);
   const terminal = ['PASS', 'FAIL', 'SKIP', 'TODO'].includes(status);
-  const sourceContext = isCase
+  const sourceContext = isStart
     ? diagnostics.sourceScenarioContext(data.file, data.name, data.line ?? null)
     : null;
   const failure = data.details?.error || null;
@@ -46,15 +46,14 @@ export function normalizeNodeEvent(event) {
     nesting: data.nesting ?? null,
     durationMs: data.duration_ms ?? null,
     status,
-    scenario: isCase ? { name: data.name || null, source: 'node-test-event-and-source-index', file: data.file || null, line: data.line ?? null, sourceContext } : null,
+    scenario: isCase ? { name: data.name || null, source: 'node-test-event-and-source-index', file: data.file || null, line: data.line ?? null } : null,
     initialState: isStart ? { ...diagnostics.runtimeSnapshot(), sourceContext } : null,
     inputData: isCase ? {
       testName: data.name || null,
       testFile: data.file || null,
       line: data.line ?? null,
       column: data.column ?? null,
-      nesting: data.nesting ?? null,
-      sourceContext
+      nesting: data.nesting ?? null
     } : null,
     intermediateGateResults: terminal ? [{
       gate: 'node-test-runner',

@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inflateRawSync, deflateRawSync } from 'node:zlib'
-import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS } from '../ci/ci-impact-plan.mjs'
+import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME, RULESET_REQUIRED_CONTEXTS, RULESET_REQUIRED_CHECKS, COVERAGE_REQUIRED_CHECKS, ADVISORY_PROVIDER_CHECKS, COVERAGE_EVIDENCE_CHECK } from '../ci/ci-impact-plan.mjs'
+import { getCoveragePolicy } from '../ci/coverage-policy.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { GITHUB_ACTIONS_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA } from '../pr-gate-app/constants.mjs'
 export { GITHUB_ACTIONS_BOT_ID, QUALITY_STATUS_MARKER, QUALITY_REQUEST_MARKER, QUALITY_REQUEST_SCHEMA }
@@ -17,6 +18,8 @@ export const PR_FEEDBACK_GATE_APP_ID = 15368
 export const PR_QUALITY_ORCHESTRATOR_CONTEXT = 'PR Quality Orchestrator'
 // Pinned identity observed on this repository's Codex review summaries.
 export const CODEX_REVIEW_BOT_ID = 199175422
+const CODECOV_PATCH_APP_ID = ADVISORY_PROVIDER_CHECKS.find(check => check.context === 'codecov/patch')?.integrationId ?? null
+const CODECOV_PATCH_TARGET = getCoveragePolicy().patch.targetPercent
 export function isTrustedLearningOrchestratorContext({
   orchestrated, actions, repository, ref, workflowRef, eventName,
   pullRequestNumber, baseRef, head, event
@@ -89,63 +92,244 @@ export function parseCodecovPatchReport(comment) {
   const body = String(comment.body ?? '')
   if (!/##\s*(?:\[Codecov\](?:\([^)]+\))?|\[?Codecov\]?)\s+Report/i.test(body)) return null
   const match = body.match(/Patch coverage is\s+(?:\x60)?([0-9]+(?:\.[0-9]+)?)%(?:\x60)?\s+with\s+(?:\x60)?([0-9,]+)\s+lines?(?:\x60)?\s+in your changes missing coverage/i)
-  if (!match) return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
+  if (!match) {
+    // Codecov also emits this canonical success summary instead of numeric
+    // patch metrics when every modified, coverable line is covered.
+    // Only this exact sentence is accepted as 100% / zero missing lines.
+    const allCoverableLinesCovered =
+      /(?:^|\r?\n)[ \t]*(?::white_check_mark:[ \t]*)?All modified and coverable lines are covered by tests\.[ \t]*(?:\r?\n|$)/i.test(body)
+    if (allCoverableLinesCovered)
+      return { patchPercent:100, missingLines:0, meetsTarget:true, parseable:true }
+    return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
+  }
   const patchPercent = Number(match[1])
   const missingLines = Number(match[2].replace(/,/g, ''))
   if (!Number.isFinite(patchPercent) || patchPercent < 0 || patchPercent > 100 ||
       !Number.isSafeInteger(missingLines) || missingLines < 0)
     return { patchPercent:null, missingLines:null, meetsTarget:false, parseable:false }
-  return { patchPercent, missingLines, meetsTarget: patchPercent >= 100 && missingLines === 0, parseable:true }
+  return {
+    patchPercent, missingLines,
+    meetsTarget:patchPercent >= CODECOV_PATCH_TARGET && missingLines === 0,
+    parseable:true
+  }
 }
-const codecovStatusComment = c => c?.user?.type === 'Bot' &&
-  c?.user?.login === 'codecov[bot]' && !parseCodecovPatchReport(c)
+const codecovProviderComment = c => c?.user?.type === 'Bot' &&
+  c?.user?.login === 'codecov[bot]'
 function latestCodecovEvent(comments = []) {
   return comments.filter(comment =>
     comment?.user?.type === 'Bot' && comment?.user?.login === 'codecov[bot]' &&
     time(timestamp(comment)))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
 }
+// Parse only the exact Codecov App's patch check for the exact current HEAD.
+// The check may be green because Codecov is configured as informational; its
+// percentage is diagnostic data, never a replacement for Foundation's native
+// executable-line coverage contract.
+// Parse only the exact Codecov App's patch check for the exact current HEAD.
+// Codecov is informational at the GitHub ruleset level; a lower measurement is
+// reconciled against Foundation's executable-line proof, not promoted to a gate.
+export function parseCodecovPatchCheckRun(check, expectedHead) {
+  if (!check || CODECOV_PATCH_APP_ID === null || check.app !== CODECOV_PATCH_APP_ID ||
+      check.appSlug !== 'codecov' || check.name !== 'codecov/patch' ||
+      check.headSha !== expectedHead || !sha(expectedHead) ||
+      !Number.isSafeInteger(check.id) || check.id < 1 ||
+      !['queued', 'in_progress', 'completed'].includes(check.status)) return null
+  const output = [check.outputTitle, check.outputSummary].filter(nonempty).join('\n')
+  const match = output.match(/([0-9]+(?:\.[0-9]+)?)%\s+of diff hit\s+\(target\s+([0-9]+(?:\.[0-9]+)?)%\)/i)
+  if (!match) return {
+    patchPercent:null, targetPercent:null, missingLines:null,
+    meetsTarget:false, parseable:false,
+    metricSignal:/%|\bdiff hit\b|\btarget\b/i.test(output)
+  }
+  const patchPercent = Number(match[1])
+  const targetPercent = Number(match[2])
+  if (!Number.isFinite(patchPercent) || patchPercent < 0 || patchPercent > 100 ||
+      !Number.isFinite(targetPercent) || targetPercent !== CODECOV_PATCH_TARGET)
+    return {
+      patchPercent:null, targetPercent:Number.isFinite(targetPercent) ? targetPercent : null,
+      missingLines:null, meetsTarget:false, parseable:false, metricSignal:true
+    }
+  return {
+    patchPercent, targetPercent, missingLines:null,
+    meetsTarget:patchPercent >= CODECOV_PATCH_TARGET, parseable:true, metricSignal:true
+  }
+}
+
+// Verify the exact native coverage producer: exact job context, GitHub Actions
+// App identity, PR HEAD, and the run that belongs to the trusted Foundation
+// workflow. A same-name check from another workflow cannot reconcile a metric.
+function hasCurrentCodecovMeasurement(comments, checks, expectedHead, headCommittedAt) {
+  const headCommitTime = time(headCommittedAt) ? Date.parse(headCommittedAt) : null
+  const currentComments = headCommitTime === null ? comments :
+    comments.filter(comment => time(timestamp(comment)) && Date.parse(timestamp(comment)) >= headCommitTime)
+  const measuredComment = currentComments.some(comment =>
+    codecovProviderComment(comment) && parseCodecovPatchReport(comment) !== null)
+  const measuredCheck = checks.some(check => {
+    const report = parseCodecovPatchCheckRun(check, expectedHead)
+    return report?.parseable === true || report?.metricSignal === true
+  })
+  return measuredComment || measuredCheck
+}
+
+function foundationCoverageEvidence(s) {
+  if (s.ci?.headSha !== s.head || !sha(s.head)) return { state:'MISSING', check:null }
+  const checks = (s.ci?.checks ?? [])
+    .filter(check => check?.name === COVERAGE_EVIDENCE_CHECK.context &&
+      check?.app === COVERAGE_EVIDENCE_CHECK.integrationId &&
+      check?.appSlug === 'github-actions' && check?.headSha === s.head)
+    .sort((a, b) => Date.parse(b.started ?? '') - Date.parse(a.started ?? '') ||
+      (Number(b.id) || 0) - (Number(a.id) || 0))
+  const check = checks[0] ?? null
+  if (check) {
+    if (check.status !== 'completed') return { state:'WAITING', check }
+    if (check.conclusion !== 'success') return { state:'FAILED', check }
+    const jobUrl = String(check.detailsUrl ?? '').match(/\/actions\/runs\/(\d+)\/job\/(\d+)(?:[/?#].*)?$/)
+    if (!jobUrl || Number(jobUrl[1]) < 1 || Number(jobUrl[2]) < 1)
+      return { state:'MISSING', check }
+    const runId = Number(jobUrl[1])
+    const jobId = Number(jobUrl[2])
+    // The details URL must identify the same job/check-run record, not merely
+    // a successful job somewhere in the trusted workflow run.
+    if (jobId !== check.id) return { state:'MISSING', check }
+    const run = (s.ci?.runs ?? []).find(candidate =>
+      candidate?.id === runId &&
+      candidate?.workflow === FOUNDATION_WORKFLOW_ID &&
+      candidate?.workflowPath === FOUNDATION_WORKFLOW_PATH &&
+      candidate?.event === 'pull_request' &&
+      candidate?.headSha === s.head &&
+      candidate?.status === 'completed' &&
+      candidate?.conclusion === 'success')
+    if (!run) return { state:'MISSING', check }
+    const job = s.ci?.coverageJob
+    if (!job || job.id !== jobId || job.runId !== runId ||
+        job.name !== 'Foundation exact-SHA coverage aggregation' ||
+        job.status !== 'completed' || job.conclusion !== 'success')
+      return { state:'MISSING', check, run, error:s.ci?.coverageJobError ?? null }
+    const proofSteps = (job.steps ?? []).filter(step =>
+      step?.name === 'Verify coverage completeness for changed production files')
+    if (proofSteps.length !== 1 ||
+        proofSteps[0].status !== 'completed' ||
+        proofSteps[0].conclusion !== 'success')
+      return { state:'MISSING', check, run, job }
+    return { state:'PASS', check, run, job, proofStep:proofSteps[0] }
+  }
+  const foundationRuns = (s.ci?.runs ?? [])
+    .filter(run => run?.workflow === FOUNDATION_WORKFLOW_ID &&
+      run?.workflowPath === FOUNDATION_WORKFLOW_PATH &&
+      run?.event === 'pull_request' && run?.headSha === s.head)
+    .sort((a, b) => Date.parse(b.updated ?? '') - Date.parse(a.updated ?? '') ||
+      (Number(b.id) || 0) - (Number(a.id) || 0))
+  const latestRun = foundationRuns[0] ?? null
+  if (latestRun && latestRun.status !== 'completed')
+    return { state:'WAITING', check:null, run:latestRun }
+  return { state:'MISSING', check:null, run:latestRun }
+}
+
+function reconcileCodecovMeasurement(s, report, identity) {
+  const result = {
+    present:true, required:false, advisory:true, reconciled:false,
+    ...identity,
+    patchPercent:report.patchPercent,
+    targetPercent:CODECOV_PATCH_TARGET,
+    missingLines:report.missingLines ?? null,
+    parseable:report.parseable === true,
+    meetsTarget:report.meetsTarget === true,
+    passed:report.parseable ? report.meetsTarget : null
+  }
+  if (!report.parseable) return {
+    ...result, status:'UNPARSEABLE',
+    reconciliation:'NATIVE_COVERAGE_IS_AUTHORITATIVE'
+  }
+  if (report.meetsTarget) return {
+    ...result, status:'TARGET_MET',
+    reconciliation:'CODECOV_PATCH_TARGET_MET'
+  }
+  const proof = foundationCoverageEvidence(s)
+  if (proof.state === 'PASS') return {
+    ...result, reconciled:true, status:'RECONCILED',
+    reconciliation:'FOUNDATION_AST_LCOV_COVERS_ALL_CHANGED_EXECUTABLE_LINES',
+    proofCheckId:proof.check.id,
+    proofDetailsUrl:proof.check.detailsUrl,
+    proofRunId:proof.run.id
+  }
+  if (proof.state === 'WAITING') return {
+    ...result, status:'WAITING_FOR_NATIVE_PROOF',
+    reconciliation:'FOUNDATION_EXACT_HEAD_COVERAGE_NOT_SETTLED',
+    proofCheckId:proof.check?.id ?? null,
+    proofDetailsUrl:proof.check?.detailsUrl ?? null,
+    proofRunId:proof.run?.id ?? null
+  }
+  return {
+    ...result, status:'UNRECONCILED',
+    reconciliation:'NATIVE_FOUNDATION_COVERAGE_GATE_IS_AUTHORITATIVE',
+    proofFailure:proof.state,
+    proofDiagnostic:proof.error ?? null,
+    proofCheckId:proof.check?.id ?? null,
+    proofDetailsUrl:proof.check?.detailsUrl ?? null,
+    proofRunId:proof.run?.id ?? null
+  }
+}
+
 export function codecovPatchCoverage(s) {
   const codecovComments = (s.comments ?? []).filter(comment =>
-    comment?.user?.type === 'Bot' && comment?.user?.login === 'codecov[bot]' &&
-    time(timestamp(comment)))
+    codecovProviderComment(comment) && time(timestamp(comment)))
   const reportCount = codecovComments.filter(comment => parseCodecovPatchReport(comment)).length
   const headCommitTime = time(s.headCommittedAt) ? Date.parse(s.headCommittedAt) : null
-  // Codecov's PR conversation comment does not carry a reliable SHA field.
-  // Bind its server update time to the live HEAD commit timestamp. Reports
-  // older than the current commit are historical and must not block a newer
-  // revision when Codecov did not publish a replacement.
   const currentEvents = headCommitTime === null ? codecovComments :
     codecovComments.filter(comment => Date.parse(timestamp(comment)) >= headCommitTime)
-  // Select the latest measured patch report independently of provider status
-  // notifications. A quota/service message is advisory and cannot erase an
-  // actual measured deficit for the same HEAD.
   const latestReportComment = currentEvents
     .filter(comment => parseCodecovPatchReport(comment))
     .sort((a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)))[0] ?? null
-  if (latestReportComment) {
-    const latestReport = parseCodecovPatchReport(latestReportComment)
-    return {
-      present:true, required:true, passed:latestReport.meetsTarget,
-      reportCount, commentId:latestReportComment.id,
-      updatedAt:timestamp(latestReportComment), patchPercent:latestReport.patchPercent,
-      missingLines:latestReport.missingLines, parseable:latestReport.parseable === true
-    }
-  }
-
-  // Only status/quota updates (or no update at all) remain non-blocking when
-  // no measured report exists for the live HEAD. Historical measured reports
-  // are retained for diagnostics but never applied to a newer commit.
   const latestStatusComment = latestCodecovEvent(currentEvents)
+  const exactHeadChecks = (s.ci?.checks ?? []).filter(check =>
+    check.app === CODECOV_PATCH_APP_ID && check.appSlug === 'codecov' &&
+    check.name === 'codecov/patch' && check.headSha === s.head)
+    .sort((a, b) => Date.parse(b.started ?? '') - Date.parse(a.started ?? '') ||
+      b.id - a.id)
+  const latestCheck = exactHeadChecks[0] ?? null
+
+  if (latestCheck && latestCheck.status !== 'completed') return {
+    present:true, required:false, advisory:true, status:'WAITING_FOR_CODECOV',
+    source:'check-run', checkRunId:latestCheck.id, checkStatus:latestCheck.status,
+    conclusion:latestCheck.conclusion ?? null, headSha:latestCheck.headSha, reportCount
+  }
+  if (latestCheck) {
+    const parsed = parseCodecovPatchCheckRun(latestCheck, s.head)
+    if (parsed?.parseable) return reconcileCodecovMeasurement(s, parsed, {
+      source:'check-run', checkRunId:latestCheck.id,
+      checkStatus:latestCheck.status, conclusion:latestCheck.conclusion ?? null,
+      headSha:latestCheck.headSha,
+      startedAt:latestCheck.started ?? null, completedAt:latestCheck.completed ?? null,
+      reportCount
+    })
+  }
+  if (latestReportComment) {
+    const report = parseCodecovPatchReport(latestReportComment)
+    return reconcileCodecovMeasurement(s, report, {
+      source:'comment', commentId:latestReportComment.id,
+      updatedAt:timestamp(latestReportComment), reportCount,
+      checkRunId:latestCheck?.id ?? null, checkStatus:latestCheck?.status ?? null
+    })
+  }
+  const checkHasMalformedMetric = latestCheck &&
+    parseCodecovPatchCheckRun(latestCheck, s.head)?.metricSignal
+  if (checkHasMalformedMetric) return {
+    present:true, required:false, advisory:true, status:'UNPARSEABLE',
+    source:'check-run', checkRunId:latestCheck.id, checkStatus:latestCheck.status,
+    conclusion:latestCheck.conclusion ?? null, reportCount, parseable:false,
+    passed:null, reconciliation:'NATIVE_COVERAGE_IS_AUTHORITATIVE'
+  }
   if (!latestStatusComment && reportCount === 0) return {
-    present:false, required:false, passed:true, reportCount:0, report:null
+    present:false, required:false, advisory:true, passed:null,
+    reportCount:0, report:null, source:'none'
   }
   if (!latestStatusComment) return {
-    present:false, required:false, passed:true, reportCount, report:null,
-    staleReportCount:reportCount
+    present:false, required:false, advisory:true, passed:null,
+    reportCount, report:null, staleReportCount:reportCount, source:'stale-comment'
   }
   return {
-    present:false, required:false, passed:true, reportCount, report:null,
+    present:false, required:false, advisory:true, passed:null,
+    reportCount, report:null, source:'provider-status',
     latestStatusCommentId:latestStatusComment.id,
     latestStatusUpdatedAt:timestamp(latestStatusComment)
   }
@@ -169,7 +353,7 @@ export const qualityControlComment = c => {
   return lines[0] === QUALITY_STATUS_MARKER || requestMarkers.length === 1
 }
 const presentationOnlyStatusComment = c =>
-  codecovStatusComment(c) || codexUsageLimitComment(c) ||
+  codecovProviderComment(c) || codexUsageLimitComment(c) ||
   codexReviewStatusComment(c) || qualityControlComment(c)
 
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
@@ -419,21 +603,15 @@ export function feedbackSourceInventory(s) {
       // even when malformed. Its parser result remains INVALID; it must not
       // mutate the source-feedback digest and invalidate its own request.
       const taskBoundReceipt = taskBoundAuditReply(c, s)
-      // Only receipts tied to a genuine published task are excluded from the
-      // source digest. Historical legacy receipts that predate this protocol
-      // remain source feedback and get an ordinary versioned disposition.
-      const codecovReport = parseCodecovPatchReport(c)
-      const currentCoverage = codecovPatchCoverage(s)
-      const currentCodecovReport = codecovReport && currentCoverage.present &&
-        currentCoverage.commentId === c.id
+      // Provider delivery and percentage comments are operational metadata,
+      // not source feedback. The exact-HEAD Foundation AST/LCOV check owns the
+      // blocking changed-executable-line coverage contract.
       if (presentationOnlyStatusComment(c) || qualityControlComment(c) ||
-          taskBoundReceipt || commandOnly || (codecovReport && !currentCodecovReport)) continue
+          taskBoundReceipt || commandOnly) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
-      add(kind, c.id, c, codecovReport
-        ? (codecovReport.meetsTarget ? 'CODECOV_PATCH_COVERAGE_MET' : 'CODECOV_PATCH_COVERAGE_INCOMPLETE')
-        : (c.state ?? 'COMMENT'))
+      add(kind, c.id, c, c.state ?? 'COMMENT')
     }
   }
   for (const [index, t] of s.threads.entries()) {
@@ -545,6 +723,16 @@ export function feedbackDispositionCoverage(s, report) {
     .filter(item => Object.hasOwn(item, 'receipt_version') || !sourceKeys.has(item.key))
     .every(item => {
       const record = records.find(x => x.key === item.key)
+      // Task Completion keeps the well-known Codex delivery summary in its
+      // inventory as INFORMATIONAL, while this source-feedback digest excludes
+      // that operational status comment. Reconcile the two ledgers only for
+      // that exact bot marker, comment identity/version and informational
+      // disposition. Codecov, quota notices and arbitrary extra keys remain
+      // outside both ledgers and are not accepted here.
+      if (record && item.key.startsWith('conversation:') &&
+          codexReviewStatusComment(record.c) &&
+          item.status === 'informational' &&
+          item.version === digest(['conversation', record.c])) return true
       if (record && version(record.c) === item.receipt_version &&
           taskBoundAuditReply(record.c, s, stage)) return true
       if (stage && item.key.startsWith('conversation:')) {
@@ -2755,8 +2943,8 @@ export function feedbackInventory(s, options = {}) {
       ...(automaticDisposition ? { automaticDisposition } : {}) })
   }
   function isAdverse(c) {
-    const codecovReport = parseCodecovPatchReport(c)
-    if (codecovReport) return !codecovReport.meetsTarget
+    // Codecov provider comments are removed by presentationOnlyStatusComment
+    // before inventory construction; source coverage is enforced natively.
     // Codex is an optional advisory source, never a required quality actor.
     if (bot(c) && marked(c, CODEX)) return false
     if (c.state === 'CHANGES_REQUESTED') return true
@@ -3018,9 +3206,9 @@ export function makeRecord(s, input, phase) {
   if (phase === 'final') {
     // Final learning precedes GAP; the independent GAP report binds the exact checkpoint digest.
     const failures = evaluate(s, { requireLearning: false, requireGap: false }).failures
-    // Draft is an operational visibility state, not an audit prerequisite.
-    // The orchestrator only marks the PR ready after the final GAP PASS.
-    const blockingFailures = failures.filter(id => id !== 'PR-READY-04')
+    // The state machine transitions the PR to Ready before Review and GAP.
+    // A final learning checkpoint must therefore reject a Draft PR as stale state.
+    const blockingFailures = failures
     const settled = ciSettled(s.ci)
     if (blockingFailures.length || !settled) {
       const diagnostics = {
@@ -3256,15 +3444,46 @@ export function fetchProofVerifications({ planDoc, apiImpl, sleepImpl, maxAttemp
   }
   return out
 }
+/**
+ * Preserve the exact GitHub read operation when an API permission or access
+ * error occurs. Without this context a live PR reconciliation only reports
+ * the generic "Resource not accessible by integration" response, making the
+ * failed endpoint impossible to distinguish from other reads.
+ *
+ * Keep the original failure classification so retry and fail-closed policies
+ * continue to behave exactly as before.
+ */
+export function withGitHubOperationContext(operation, action) {
+  if (typeof operation !== 'string' || !operation.trim() || typeof action !== 'function')
+    throw Error('Invalid GitHub operation context')
+
+  try {
+    return action()
+  } catch (error) {
+    const message = String(error?.message ?? error)
+      .replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')
+      .slice(0, 500)
+    const wrapped = new Error('GitHub operation [' + operation + '] failed: ' + message, { cause:error })
+    wrapped.name = 'GitHubOperationError'
+
+    // Preserve the fields used by transient-error classification and
+    // diagnostic consumers; do not copy arbitrary provider response payloads.
+    for (const key of ['httpStatus', 'statusCode', 'networkCode', 'code', 'processExitCode', 'signal', 'isMalformedJson']) {
+      if (error && Object.hasOwn(error, key)) wrapped[key] = error[key]
+    }
+    throw wrapped
+  }
+}
+
 export function client(run = gh, runBuffer = ghBuffer) {
-  const api = path => run(['api', path])
+  const api = path => withGitHubOperationContext('GET ' + path, () => run(['api', path]))
   function unique(items, key, label) {
     const keys = items.map(key)
     if (new Set(keys).size !== keys.length) throw Error('Duplicate paginated ' + label)
     return items
   }
   const pages = (path, field) => {
-    const result = run(['api', '--paginate', '--slurp', path])
+    const result = withGitHubOperationContext('GET (paginated) ' + path, () => run(['api', '--paginate', '--slurp', path]))
     if (!Array.isArray(result) || !result.length) throw Error('Invalid paginated response')
     const arrays = field ? result.map(page => page[field]) : result
     if (!arrays.every(Array.isArray)) throw Error('Invalid paginated response')
@@ -3275,7 +3494,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
   function connection(pr, name, fields) {
     const query = 'query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){' +
       name + '(first:100,after:$endCursor){nodes{' + fields + '} pageInfo{hasNextPage endCursor}}}}}'
-    const result = run(['api', 'graphql', '--paginate', '--slurp', '-f', 'query=' + query, '-f', 'owner=DenizOner', '-f', 'repo=DogruAdres', '-F', 'pr=' + pr])
+    const result = withGitHubOperationContext('GraphQL ' + name + ' connection for PR #' + pr, () =>
+      run(['api', 'graphql', '--paginate', '--slurp', '-f', 'query=' + query, '-f', 'owner=DenizOner', '-f', 'repo=DogruAdres', '-F', 'pr=' + pr]))
     if (!Array.isArray(result) || !result.length || result.some(x => x.errors)) throw Error('Incomplete ' + name)
     const data = result.map(x => x.data.repository.pullRequest[name])
     if (data.some((x, i) => !Array.isArray(x.nodes) || x.pageInfo.hasNextPage !== (i < data.length - 1) ||
@@ -3286,8 +3506,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
     return unique(nodes, x => x.id, name + ' node')
   }
   function read(pr, { includeCi = true } = {}) {
-    const p = run(['pr', 'view', String(pr), '--repo', REPO, '--json',
-      'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt'])
+    const p = withGitHubOperationContext('gh pr view #' + pr, () => run(['pr', 'view', String(pr), '--repo', REPO, '--json',
+      'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt']))
     if (!sha(p.headRefOid) || !sha(p.baseRefOid)) throw Error('Invalid PR revisions')
     const root = 'repos/' + REPO
     // Resolve the source repository from GitHub's live PR record. Event
@@ -3340,6 +3560,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
       const checks = pages(root + '/commits/' + p.headRefOid + '/check-runs?per_page=100&filter=all', 'check_runs')
         .map(x => ({id:x.id, app:x.app?.id, appSlug:x.app?.slug ?? null, name:x.name, status:x.status, conclusion:x.conclusion,
           started:x.started_at, completed:x.completed_at, headSha:x.head_sha ?? null,
+          outputTitle:x.output?.title ?? null, outputSummary:x.output?.summary ?? null,
           externalId:x.external_id ?? null, checkSuiteId:x.check_suite?.id ?? null,
           detailsUrl:x.details_url ?? null})).sort(byId)
       const runs = pages(root + '/actions/runs?head_sha=' + p.headRefOid + '&event=pull_request&per_page=100', 'workflow_runs')
@@ -3382,6 +3603,43 @@ export function client(run = gh, runBuffer = ghBuffer) {
           return text ? JSON.parse(text) : null
         } catch { return null }
       }
+      // If a current Codecov measurement needs reconciliation, fetch the exact
+      // Foundation coverage job and its named AST/LCOV completeness step.
+      // Provider telemetry without a measured metric does not add an API call.
+      let coverageJob = null
+      let coverageJobError = null
+      if (hasCurrentCodecovMeasurement(comments, checks, p.headRefOid, headCommittedAt)) {
+        const coverageCheck = checks
+          .filter(check => check.name === COVERAGE_EVIDENCE_CHECK.context &&
+            check.app === COVERAGE_EVIDENCE_CHECK.integrationId &&
+            check.appSlug === 'github-actions' && check.headSha === p.headRefOid)
+          .sort((a, b) => Date.parse(b.started ?? '') - Date.parse(a.started ?? '') ||
+            (Number(b.id) || 0) - (Number(a.id) || 0))[0]
+        const jobUrl = String(coverageCheck?.detailsUrl ?? '')
+          .match(/\/actions\/runs\/(\d+)\/job\/(\d+)(?:[/?#].*)?$/)
+        if (coverageCheck?.status === 'completed' && coverageCheck.conclusion === 'success' &&
+            jobUrl && Number(jobUrl[2]) === coverageCheck.id) {
+          try {
+            const job = api(root + '/actions/jobs/' + Number(jobUrl[2]))
+            if (Number.isSafeInteger(job?.id) && Number.isSafeInteger(job?.run_id)) {
+              coverageJob = {
+                id:job.id, runId:job.run_id, name:job.name ?? null,
+                status:job.status ?? null, conclusion:job.conclusion ?? null,
+                steps:Array.isArray(job.steps) ? job.steps.map(step => ({
+                  name:step.name ?? null, status:step.status ?? null,
+                  conclusion:step.conclusion ?? null
+                })) : []
+              }
+            }
+          } catch (error) {
+            // Missing Actions-job read permission/evidence means native proof
+            // cannot reconcile a below-target provider measurement. Preserve
+            // the sanitized operation context for the status/diagnostic output.
+            coverageJob = null
+            coverageJobError = String(error?.message ?? error).slice(0, 500)
+          }
+        }
+      }
       // Independent REUSED re-verification: every plan REUSED entry is checked
       // against the real Actions run + attempt job list before GAP can settle.
       const mergeSha = fetchMergeSha()
@@ -3390,7 +3648,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
       ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
         requiredContexts: requiredStatusChecks?.contexts ?? null,
         requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
-        checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
+        checks, runs, statuses, coverageJob, coverageJobError, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
           sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
   
     }
@@ -3444,11 +3702,12 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const beforeWrite = read(pr, { includeCi: false })
     if (stableReadFingerprint(s) !== stableReadFingerprint(beforeWrite)) throw Error('PR changed before write')
     // One PR-body slot prevents duplicate creation. Single writer remains mandatory; PATCH is not CAS.
-    run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
+    withGitHubOperationContext('PATCH repos/' + REPO + '/pulls/' + pr + ' (learning checkpoint)', () =>
+      run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body })))
     const after = load(pr)
     if (after.body !== body || evidenceVersion(after) !== value.evidenceVersion ||
-        (phase === 'final' && evaluate(after, { requireGap: false }).failures
-          .some(id => id !== 'PR-READY-04'))) throw Error('Evidence changed during write')
+        (phase === 'final' && evaluate(after, { requireGap: false }).failures.length > 0))
+      throw Error('Evidence changed during write')
     return 'updated'
   }
   return { load, record }

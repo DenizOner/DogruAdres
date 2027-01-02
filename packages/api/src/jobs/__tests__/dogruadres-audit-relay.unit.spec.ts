@@ -1,4 +1,4 @@
-import dogruadresAuditRelayJob, { config, resolveAuditRelaySchedule, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch, runJobBoardAuditRelayBatch } from "../dogruadres-audit-relay"
+import dogruadresAuditRelayJob, { config, resolveAuditRelaySchedule, runDogruadresAuditRelayJob, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch, runJobBoardAuditRelayBatch } from "../dogruadres-audit-relay"
 import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow, relayJobBoardAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
 
 jest.mock("../../workflows/dogruadres-audit-relay", () => ({
@@ -70,6 +70,68 @@ describe("dogruadres-audit-relay scheduled job", () => {
       ...pullRequestEnv,
       CI: "false",
     })).toBe("* * * * *")
+  })
+
+  it("does not execute relay handlers while an authorized CI pause is active", async () => {
+    const pullRequestEnv = {
+      CI: "true",
+      PG_MFA_TEST_SCOPE: "b22-audit",
+      GITHUB_EVENT_NAME: "pull_request",
+      B22_AUDIT_AUTO_SCOPE: "b22-audit",
+      DOGRUADRES_AUDIT_RELAY_TEST_PAUSE: "true",
+    }
+
+    await runDogruadresAuditRelayJob({} as any, pullRequestEnv)
+
+    // Capture observed calls after the handler returns so the diagnostic record
+    // describes what the test actually measured, not what it expects to happen.
+    const actual = {
+      foundation: (relayFoundationAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      vehicle: (relayVehicleAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      rehber: (relayRehberAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      inventory: (relayInventoryAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      quote: (relayQuoteAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      catalogMerge: (relayCatalogMergeAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+      jobBoard: (relayJobBoardAuditWorkflow as unknown as jest.Mock).mock.calls.length,
+    }
+    const expected = {
+      foundation: 0,
+      vehicle: 0,
+      rehber: 0,
+      inventory: 0,
+      quote: 0,
+      catalogMerge: 0,
+      jobBoard: 0,
+    }
+    reportTestContext({
+      scenario: {
+        name: "Authorized CI pause prevents scheduled audit relay execution",
+        contract: "The isolated fixture pause prevents every relay source from being invoked",
+      },
+      initialState: {
+        ci: true,
+        testScope: "b22-audit",
+        event: "pull_request",
+        pauseEnabled: true,
+      },
+      inputData: {
+        handler: "dogruadresAuditRelayJob",
+        authorizedPause: pullRequestEnv.DOGRUADRES_AUDIT_RELAY_TEST_PAUSE,
+      },
+      intermediateGateResults: Object.entries(actual).map(([source, calls]) => ({
+        gate: source + " relay invocation",
+        expected: 0,
+        actual: calls,
+        status: calls === 0 ? "PASS" : "FAIL",
+      })),
+      expected,
+      actual,
+    })
+
+    // One aggregate assertion checks every source without repeating seven
+    // equivalent expectations. reportTestContext above preserves the runtime
+    // evidence record for the handler-level safety boundary.
+    expect(actual).toEqual(expected)
   })
 
   it("stops when relay is idle", async () => {

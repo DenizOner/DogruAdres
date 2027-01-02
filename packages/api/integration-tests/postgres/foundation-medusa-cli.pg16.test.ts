@@ -11,6 +11,10 @@ import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
 import { spawn, spawnSync } from "node:child_process"
 import { splitB06Diagnostic } from "./diagnostic-output.mjs"
+import {
+  redactAuditWorkerDiagnostic,
+  sanitizeAuditWorkerParentDiagnostic
+} from "./audit-worker-diagnostics"
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -37,10 +41,9 @@ const secrets=[0,1,2].map(()=>randomBytes(48).toString("hex"))
 // Native medusa exec initializes core defaults requiring its built-in link tables.
 // Execute only non-destructive link sync in this fresh, random task DB.
 const flags=["db:migrate","--execute-safe-links","--skip-scripts","--skip-search"]
-const sanitized=(value:string)=>value
-  .replace(/postgres(?:ql)?:\/\/[^\s"']+/gi,"postgres://[redacted]")
-  .replaceAll(adminUrl.password,"[redacted]")
-  .slice(-2500)
+const sanitized=(value:string)=>redactAuditWorkerDiagnostic(
+  String(value).replaceAll(adminUrl.password,"[redacted]")
+).slice(-2500)
 let created=false
 async function run(){
   try{
@@ -281,18 +284,88 @@ async function run(){
           DOGRUADRES_MFA_SETTINGS_ENABLED:"true",
           DOGRUADRES_MFA_ENROLLMENT_ENABLED:"true",
         }
-        const child=spawnSync(process.execPath,["run","medusa","exec",
+        // Stream the nested Medusa CLI process instead of using spawnSync's
+        // 4 MiB default-style buffer. The native Index worker emits structured
+        // startup/sync logs while the real cron proves lease recovery; buffering
+        // all of that output can terminate a healthy child before the assertions
+        // finish and truncate the actual failure reason.
+        const child=spawn(process.execPath,["run","medusa","exec",
           "./integration-tests/postgres/audit-worker-isolated.exec.ts"],{
-          cwd:process.cwd(),env:auditEnv,encoding:"utf8",timeout:420000,maxBuffer:4*1024*1024,
+          cwd:process.cwd(),env:auditEnv,stdio:["ignore","pipe","pipe"],
         })
-        const output=String(child.stdout??"").split("\n")
-          .filter(line=>/^PASS B22 (isolated audit fixture:|audit real ACK:|audit natural lease:|audit native scheduler and crash restart:|isolated audit recovery:)/.test(line))
-          .join("\n")
-        process.stdout.write(output+"\n")
-        if(child.error||child.status!==0){
-          const cause=sanitized(String(child.error??"")+String(child.stderr??"")+String(child.stdout??""))
-          throw Error("B22 isolated audit recovery failed; "+cause+"; no retry")
+        const proofLines:string[]=[]
+        const diagnosticLines:string[]=[]
+        let stdoutBytes=0
+        let stderrBytes=0
+        const spawnFailure:{message?:string}={}
+        let timedOut=false
+        const proofPattern=/^PASS B22 (isolated audit fixture:|audit real ACK:|audit natural lease:|audit native scheduler and crash restart:|isolated audit recovery:)/
+        const captureLine=(stream:"stdout"|"stderr",raw:string)=>{
+          const line=raw.replace(/\r$/,"").trim()
+          if(!line)return
+          if(stream==="stdout"&&proofPattern.test(line)){
+            if(!proofLines.includes(line)){
+              proofLines.push(line)
+              process.stdout.write(line+"\n")
+            }
+            return
+          }
+          const diagnostic=sanitizeAuditWorkerParentDiagnostic(
+            stream,line,[adminUrl.password])
+          if(!diagnostic)return
+          diagnosticLines.push(diagnostic)
+          if(diagnosticLines.length>20)diagnosticLines.shift()
         }
+        const attach=(stream:"stdout"|"stderr",source:NodeJS.ReadableStream|null)=>{
+          if(!source)return
+          let pending=""
+          source.setEncoding("utf8")
+          source.on("data",(chunk:string|Buffer)=>{
+            const value=String(chunk)
+            if(stream==="stdout")stdoutBytes+=Buffer.byteLength(value)
+            else stderrBytes+=Buffer.byteLength(value)
+            pending+=value
+            let newline=pending.indexOf("\n")
+            while(newline>=0){
+              captureLine(stream,pending.slice(0,newline))
+              pending=pending.slice(newline+1)
+              newline=pending.indexOf("\n")
+            }
+            // A malformed/unbounded line must not grow memory indefinitely.
+            if(pending.length>16384){
+              captureLine(stream,pending.slice(0,4096)+" [line truncated]")
+              pending=""
+            }
+          })
+          source.on("end",()=>{if(pending)captureLine(stream,pending)})
+        }
+        attach("stdout",child.stdout)
+        attach("stderr",child.stderr)
+        child.on("error",error=>{spawnFailure.message=error.message})
+        const killTimer=setTimeout(()=>{
+          timedOut=true
+          child.kill("SIGTERM")
+          const forceTimer=setTimeout(()=>child.kill("SIGKILL"),15000)
+          forceTimer.unref?.()
+        },420000)
+        killTimer.unref?.()
+        const [exitCode,exitSignal]=await new Promise<[number|null,NodeJS.Signals|null]>(resolve=>{
+          child.on("close",(code,signal)=>resolve([code,signal]))
+        })
+        clearTimeout(killTimer)
+        if(timedOut||spawnFailure.message||exitCode!==0||exitSignal!==null){
+          const details=[
+            "exitCode="+String(exitCode),
+            "signal="+String(exitSignal??"none"),
+            "timedOut="+String(timedOut),
+            "spawnError="+String(spawnFailure.message??"none"),
+            "stdoutBytes="+String(stdoutBytes),
+            "stderrBytes="+String(stderrBytes),
+            "diagnostics="+(diagnosticLines.join(" | ")||"none"),
+          ].join("; ")
+          throw Error("B22 isolated audit recovery failed; "+details+"; no retry")
+        }
+        const output=proofLines.join("\n")
         for(const marker of [
           "PASS B22 isolated audit fixture:",
           "PASS B22 audit real ACK:",

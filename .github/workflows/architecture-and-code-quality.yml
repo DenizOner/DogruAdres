@@ -3,7 +3,7 @@ name: Architecture & Code Quality
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened]
     paths:
       - 'packages/api/src/**'
       - 'apps/*/src/**'
@@ -18,7 +18,15 @@ on:
       - '**/__tests__/**'
       - '**/test_*.py'
       - '**/*_test.py'
-      - '.github/workflows/architecture-and-code-quality.yml'
+      # These domains run their own focused test/security workflows. Keep
+      # generic test globs for application and unknown test paths, but do not
+      # run whole-application architecture scans for these quality-only edits.
+      - '!quality/automation/**'
+      - '!quality/governance/**'
+      - '!quality/ci/**'
+      - '!quality/e2e/**'
+      - '!quality/security/**'
+      - '!quality/pr-gate-app/**'
   workflow_dispatch:
   schedule:
     - cron: '41 4 * * 1'

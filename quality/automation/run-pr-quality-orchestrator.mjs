@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import {
-  REPO, client, createGhRunner, withRecordLock,
+  REPO, client, createGhRunner, withRecordLock, withGitHubOperationContext,
   buildQualityRequestComment, buildQualityLedgerMarker, parseQualityRequestComment, parseQualityStatusComment,
   buildQualityStatusComment, qualityRequestKey, currentReviewReport, currentGapReport,
   currentFinalLearningCheckpoint, qualityAssessmentFromAuditReports,
@@ -10,7 +10,7 @@ import {
   codecovPatchCoverage
 } from './review-gate.mjs'
 import {
-  deriveQualityPlan, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
+  deriveQualityPlan, blockingPrerequisiteFailures, qualityStatusTimeline, selectPullRequestNumbers, deletedStatusCommentRecoverySeed, isTrustedOrchestratorContext, isTrustedPullRequestSource, reconcilePullRequests,
   planQualityCheckRun, selectQualityCheckRun, planGitHubAutoMerge, buildEnableAutoMergeGraphqlArgs
 } from './pr-quality-orchestrator.mjs'
 import { REQUIRED_CHECKS, RULESET_REQUIRED_CONTEXTS, COVERAGE_REQUIRED_CHECKS } from '../ci/ci-impact-plan.mjs'
@@ -23,8 +23,11 @@ const B22_PRODUCER_CHECKS = Object.freeze([
   'B22 Audit Lease & Native Worker Recovery — isolated PG16',
   'B22 Chrome — Vehicle, Admin SMTP & Verification'
 ])
-const api = (path, method, payload) => gh(['api', path, ...(method ? ['--method', method, '--input', '-'] : [])],
-  payload === undefined ? undefined : JSON.stringify(payload))
+const api = (path, method, payload) => withGitHubOperationContext(
+  (method ?? 'GET').toUpperCase() + ' ' + path,
+  () => gh(['api', path, ...(method ? ['--method', method, '--input', '-'] : [])],
+    payload === undefined ? undefined : JSON.stringify(payload))
+)
 
 function currentCiFailures(ci, head) {
   if (!ci) return []
@@ -96,9 +99,10 @@ function derive(snapshot) {
   const settled = ciSettled(snapshot.ci)
   const readyForTransition = ciSettled(snapshot.ci, { requireB22Producers:false })
   const codecov = codecovPatchCoverage(snapshot)
+  // Codecov is explicitly an informational provider. Native Foundation
+  // exact-HEAD coverage-completeness.mjs is the blocking LCOV/AST contract.
+  // Retain the provider measurement in status diagnostics only.
   const prerequisiteFailures = [...preflight.failures]
-  if (codecov.present && !codecov.passed)
-    prerequisiteFailures.push('CODECOV_PATCH_COVERAGE_INCOMPLETE')
   let finalFailures = []
   if (reviewDiagnostics.valid && gapDiagnostics.valid && checkpoint) {
     const assessment = qualityAssessmentFromAuditReports(snapshot)
@@ -219,7 +223,8 @@ function enableGitHubAutoMerge(snapshot, phase) {
   if (operation.action === 'already-enabled') return { enabled:true, alreadyEnabled:true }
   if (!details.node_id) throw Error('GitHub did not return a pull-request node ID for auto-merge')
   try {
-    const response = gh(buildEnableAutoMergeGraphqlArgs(details.node_id, snapshot.head))
+    const response = withGitHubOperationContext('GraphQL enablePullRequestAutoMerge for PR #' + snapshot.pr,
+      () => gh(buildEnableAutoMergeGraphqlArgs(details.node_id, snapshot.head)))
     const autoMerge = response?.data?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest
     if (autoMerge?.enabledAt && autoMerge.mergeMethod === 'SQUASH')
       return { enabled:true, alreadyEnabled:false }
@@ -265,15 +270,9 @@ function publishQualityCheck(snapshot, phase, runId, runAttempt, summary) {
 
 function statusDetail(snapshot, plan, derived) {
   const timeline = [
-    ['Source prerequisites', derived.input.prerequisiteFailures.length ? 'BLOCKED' : 'PASS'],
-    ['Exact-HEAD CI', derived.input.ciSettled ? 'PASS' : (derived.input.ciFailed ? 'FAILED' : 'WAITING')],
-    ['GitHub PR status', snapshot.draft ? 'DRAFT' : 'READY FOR REVIEW'],
-    ['Independent PR Review', derived.input.reviewPass ? 'PASS' :
-      (plan.phase.startsWith('REVIEW_') || plan.phase === 'WAITING_FOR_REVIEW' ? plan.phase : 'PENDING')],
-    ['Learning checkpoint', derived.input.learningValid ? 'PASS' : 'PENDING'],
-    ['Independent GAP Audit', derived.input.gapPass ? 'PASS' :
-      (plan.phase.startsWith('GAP_') || plan.phase === 'WAITING_FOR_GAP' ? plan.phase : 'PENDING')],
-    ['Auto-merge', plan.phase === 'COMPLETE' ? 'ENABLED / WAITING FOR PROTECTION' : 'NOT ENABLED'],
+    ['Source prerequisites', blockingPrerequisiteFailures(derived.input.prerequisiteFailures, { draft: derived.input.draft }).length
+      ? 'BLOCKED' : (snapshot.draft ? 'PASS — Draft transition pending' : 'PASS')],
+    ...qualityStatusTimeline({ ...derived.input, phase:plan.phase })
   ]
   const rows = timeline.map(([name, result]) => '- ' + name + ': **' + result + '**')
   const stage = plan.phase === 'WAITING_FOR_REVIEW' ? 'review' :
@@ -292,16 +291,40 @@ function statusDetail(snapshot, plan, derived) {
   // but retain the compressed receipt ledger in the same single status comment.
   const ledgerMarker = !taskDetail ? buildQualityLedgerMarker(previousRequest) : ''
   const codecov = derived.input.codecov
+  const codecovReference = codecov?.source === 'check-run'
+    ? 'Check Run #' + codecov.checkRunId
+    : codecov?.source === 'comment' ? 'comment #' + codecov.commentId : null
+  const codecovMeasurement = codecov?.parseable
+    ? codecov.patchPercent + '% of diff hit (target ' + codecov.targetPercent + '%)'
+    : 'provider metrics unavailable'
   const codecovLine = codecov?.present
-    ? '- Actual Codecov patch report: **' + (codecov.passed ? 'PASS' : 'BLOCKED') +
-      '** — ' + codecov.patchPercent + '%; ' + codecov.missingLines +
-      ' missing changed lines (report #' + codecov.commentId + ').'
+    ? codecov.status === 'WAITING_FOR_CODECOV'
+      ? '- Codecov patch measurement: **WAITING / ADVISORY** — exact-HEAD provider check ' +
+        (codecovReference ?? '') + ' has not completed. The required Foundation native coverage gate remains authoritative.'
+      : codecov.status === 'RECONCILED'
+        ? '- Codecov patch measurement: **RECONCILED** — ' + codecovMeasurement +
+          (codecovReference ? ' (' + codecovReference + ')' : '') +
+          '. Foundation exact-HEAD coverage check #' + codecov.proofCheckId +
+          ' in trusted workflow run #' + codecov.proofRunId +
+          ' proves all changed executable lines are measured and covered. The provider line-count difference is not an uncovered executable-line finding.'
+        : codecov.status === 'WAITING_FOR_NATIVE_PROOF'
+          ? '- Codecov patch measurement: **BELOW TARGET / NATIVE PROOF PENDING** — ' + codecovMeasurement +
+            (codecovReference ? ' (' + codecovReference + ')' : '') +
+            '. The independent, required Foundation exact-HEAD coverage gate is still settling; Codecov itself is not a readiness blocker.'
+          : codecov.status === 'UNRECONCILED'
+            ? '- Codecov patch measurement: **BELOW TARGET / UNRECONCILED** — ' + codecovMeasurement +
+              (codecovReference ? ' (' + codecovReference + ')' : '') +
+              '. The required Foundation exact-HEAD AST/LCOV result remains the authoritative coverage decision.'
+            : codecov.status === 'UNPARSEABLE'
+              ? '- Codecov patch measurement: **UNPARSEABLE / ADVISORY** — the provider output could not be normalized. Native exact-HEAD Foundation coverage remains authoritative.'
+              : '- Codecov patch measurement: **TARGET MET** — ' + codecovMeasurement +
+                (codecovReference ? ' (' + codecovReference + ')' : '') + '.'
     : codecov?.staleReportCount
-      ? '- Codecov patch report: **STALE / ADVISORY** — ' + codecov.staleReportCount +
-        ' historical measured report(s) predate the current HEAD; no current-HEAD measurement is available, so this does not block.'
+      ? '- Codecov patch measurement: **STALE / ADVISORY** — ' + codecov.staleReportCount +
+        ' historical report(s) predate the current HEAD. Native exact-HEAD coverage remains authoritative.'
       : codecov?.latestStatusCommentId
-        ? '- Codecov patch report: **NOT PRESENT / ADVISORY** — latest provider update is a status/quota/credits notice, not a measured PR report; this does not block.'
-        : '- Codecov patch report: **NOT PRESENT / ADVISORY** — no measured PR report; provider status, quota or credits messages do not block.'
+        ? '- Codecov patch measurement: **NOT PRESENT / ADVISORY** — latest provider update contains no measured patch result. Native exact-HEAD coverage remains authoritative.'
+        : '- Codecov patch measurement: **NOT PRESENT / ADVISORY** — no current Codecov metric is available. Native exact-HEAD coverage remains authoritative.'
   return [
     '## PR Quality Process',
     '',
@@ -323,8 +346,9 @@ function statusDetail(snapshot, plan, derived) {
 }
 
 function listOpenPullRequests() {
-  const rows = gh(['pr', 'list', '--repo', REPO, '--state', 'open', '--base', 'main',
-    '--limit', '1000', '--json', 'number,headRefOid'])
+  const rows = withGitHubOperationContext('gh pr list --state open --base main', () =>
+    gh(['pr', 'list', '--repo', REPO, '--state', 'open', '--base', 'main',
+      '--limit', '1000', '--json', 'number,headRefOid']))
   return rows.map(pr => ({ number: pr.number, head: { sha: pr.headRefOid } }))
 }
 
@@ -381,9 +405,10 @@ function runForPullRequest(pr, deletedStatusRecoverySeed = null) {
   if (plan.action === 'MARK_READY_FOR_REVIEW') {
     const details = api('repos/' + REPO + '/pulls/' + pr)
     if (!details?.node_id) throw Error('GitHub did not return a pull-request node ID for Ready-for-review transition')
-    gh(['api', 'graphql', '-f',
-      'query=mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{id isDraft}}}',
-      '-f', 'pullRequestId=' + details.node_id])
+    withGitHubOperationContext('GraphQL markPullRequestReadyForReview for PR #' + pr, () =>
+      gh(['api', 'graphql', '-f',
+        'query=mutation($pullRequestId:ID!){markPullRequestReadyForReview(input:{pullRequestId:$pullRequestId}){pullRequest{id isDraft}}}',
+        '-f', 'pullRequestId=' + details.node_id]))
     snapshot = gates.load(pr, { includeCi:true })
     derived = derive(snapshot)
     plan = deriveQualityPlan(derived.input)

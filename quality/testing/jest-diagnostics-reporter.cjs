@@ -34,7 +34,7 @@ class DogruAdresJestDiagnosticsReporter {
     const key = test.path + '::' + testCase.fullName;
     const testId = diagnostics.stableTestId(test.path, testCase.fullName);
     const sourceContext = diagnostics.sourceScenarioContext(test.path, testCase.fullName, testCase.location?.line ?? null);
-    this.caseIds.set(key, testId);
+    this.caseIds.set(key, { testId, sourceContext });
     diagnostics.appendRecord('TEST_CASE_START', {
       runner: 'jest',
       testId,
@@ -53,13 +53,16 @@ class DogruAdresJestDiagnosticsReporter {
     for (const item of result.testResults || []) {
       const testName = item.fullName || [...(item.ancestorTitles || []), item.title].join(' › ');
       const key = test.testFilePath + '::' + testName;
-      const testId = this.caseIds.get(key) || null;
+      const caseEvidence = this.caseIds.get(key) || null;
+      const testId = caseEvidence?.testId || null;
       const status = item.status === 'passed' ? 'PASS'
         : item.status === 'pending' || item.status === 'skipped' ? 'SKIP'
         : item.status === 'todo' ? 'TODO' : 'FAIL';
       const errors = (item.failureDetails || []).map(error => diagnostics.serializeError(error));
       const firstError = errors[0] || null;
-      const sourceContext = diagnostics.sourceScenarioContext(test.testFilePath, testName, item.location?.line ?? null);
+      const sourceContext = caseEvidence?.sourceContext ||
+        diagnostics.sourceScenarioContext(test.testFilePath, testName, item.location?.line ?? null);
+      this.caseIds.delete(key);
 
       diagnostics.appendRecord('TEST_CASE_' + status, {
         runner: 'jest',

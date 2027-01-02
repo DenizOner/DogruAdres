@@ -46,8 +46,8 @@
     },
     {
       "path": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
-      "gitBlobSha": "c55fe1785acc4477a3e9aa7d7e0ea5feaa96c97b",
-      "markerCount": 11,
+      "gitBlobSha": "da3da1c6a7d512e9d363966d3174ef3e9ffbe9b3",
+      "markerCount": 13,
       "role": "core-audit-relay-helper"
     },
     {
@@ -3347,6 +3347,34 @@
       "markerKind": "PASS",
       "analysisTags": [
         "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-0278fed280f12f57",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 crash child: correct row claimed, attempt=2, PostgreSQL lease persisted; sending SIGKILL",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-b0047cc77fa45352",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 crash child: SIGKILL, pending row, attempt=2 and durable 60s lease; Index projection count=0",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "reliability"
       ],
       "producerRequired": false,
       "producerMarkerPrefix": null,

@@ -92,6 +92,10 @@
       "integrationId": null
     }
   ],
+  "coverageEvidenceCheck": {
+    "context": "Foundation exact-SHA coverage aggregation",
+    "integrationId": 15368
+  },
   "advisoryProviderChecks": [
     {
       "context": "codecov/patch",
