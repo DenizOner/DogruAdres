@@ -837,6 +837,58 @@ const ghEvent = files => ({ repository: { full_name: REPOSITORY },
 const liveProofFor = (p, job, patch = {}) => ({ ...rawProofFor(p, job, patch),
   expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString() });
 
+const completedStep = name => ({ name, status: "completed", conclusion: "success" });
+function foundationStaticProducerJobs(api) {
+  const job = (name, id, steps) => api.jobFor(name, id, { steps: steps.map(completedStep) });
+  const suites = [
+    "Admin organization management and localization",
+    "Vendor returns, vehicles and localization",
+    "Storefront registration, checkout and order flows",
+    "Storefront authentication, navigation and account recovery",
+    "API domain unit tests — partition 1 of 4",
+    "API domain unit tests — partition 2 of 4",
+    "API domain unit tests — partition 3 of 4",
+    "API domain unit tests — partition 4 of 4",
+    "API authorization, privacy and production-secret tests",
+    "API regressions, governance and cross-module E2E contracts",
+    "API TypeScript type validation"
+  ];
+  return [
+    job("Foundation static checks", 71001, [
+      "Require all applicable Foundation test suites and coverage reports",
+      "Emit reusable Foundation static proof",
+      "Upload reusable Foundation static proof"
+    ]),
+    job("Foundation planning and diagnostic contracts", 71002, [
+      "Classify files with protected-base-only script",
+      "Run trusted classifier contract tests on real Actions Node",
+      "Enforce the diagnostic contract for changed tests",
+      "Audit scenario context across all tracked test files",
+      "Enforce automatic diagnostics coverage for every test file"
+    ]),
+    job("Foundation quality and governance contracts", 71003, [
+      "Review lifecycle, learning and PR quality orchestration tests",
+      "PR Gate GitHub App webhook security and invalidation contracts",
+      "CI impact planner and acceptance gate contract tests (PR tree)",
+      "Live read-only review metadata contract"
+    ]),
+    job("Foundation application builds", 71004, [
+      "Admin dashboard TypeScript and Vite build",
+      "Vendor dashboard TypeScript and Vite build"
+    ]),
+    ...suites.map((name, index) => job("Foundation tests — " + name, 71100 + index, [
+      "Run " + name,
+      "Upload exact-SHA coverage reports"
+    ])),
+    job("Foundation exact-SHA coverage aggregation", 71200, [
+      "Download exact-SHA Foundation coverage reports",
+      "Preserve raw exact-SHA LCOV reports for future proof reuse",
+      "Upload raw exact-SHA LCOV bundle for proof reuse",
+      "Verify coverage completeness for changed production files"
+    ])
+  ];
+}
+
 test("GitHub layer: API failure and rate limit fall back to full run", async t => {
   reportTestContext(t, {
     initialState: { githubApi: "synthetic stub", changedFiles: ["docs/a.md"] },
@@ -1166,41 +1218,195 @@ test("proof producer fails closed for skipped/failed/wrong-workflow/ambiguous jo
   api.state.jobs = null; api.state.jobsTotal = null; api.state.runHeadSha = HEAD;
 });
 
-test("Foundation static proof reuses only the exact verified Foundation aggregator job", async t => {
+test("Foundation static proof reuses only after the same run's producer graph and critical steps pass", async t => {
   reportTestContext(t, {
     initialState: { suite: "CI impact planner", evaluator: "synthetic GitHub Actions proof verification", externalServices: false },
     inputData: {
-      scenario: "Foundation static proof reuses only the exact verified Foundation aggregator job",
-      proof: { pullRequest: 757, exactHead: HEAD, exactBase: BASE, workflow: FOUNDATION_WORKFLOW_ID, targetJob: TARGET_JOB_NAME_BY_KEY.foundation_static },
-      mutations: ["matching proof", "stale base SHA"]
+      scenario: "Foundation static proof requires exact workflow revision plus successful plan, quality, build, test and coverage producers",
+      run: { id: 12345, attempt: 2, head: HEAD },
+      requiredProducerSuites: 11
     },
     intermediateGateResults: [
-      { gate: "exact-proof-reuse", expected: "REUSED", actual: "REUSED", status: "PASS" },
-      { gate: "stale-base-proof", expected: "RUN", actual: "RUN", status: "PASS" }
+      { gate: "aggregate-guard", expected: "success", actual: "success", status: "PASS" },
+      { gate: "all-11-test-suites", expected: "success", actual: "success", status: "PASS" },
+      { gate: "coverage-completeness", expected: "success", actual: "success", status: "PASS" }
     ],
-    expected: { exactProofMayReuse: true, staleBaseMustRun: true },
+    expected: { completeProducerEvidenceMayReuse: true, changedWorkflowMustRun: true },
     actual: { status: "RUNNING" }
-  })
+  });
   const files = [F("packages/api/src/a.ts")];
   const base = plan(files);
   assert.ok(REUSABLE_JOB_KEYS.includes("foundation_static"));
   assert.equal(dec(base, "foundation_static"), "RUN");
-  const proof = liveProofFor(base, "foundation_static");
-  const api = stubApi({ files, jobs: [] });
-  api.state.jobs = [api.jobFor(TARGET_JOB_NAME_BY_KEY.foundation_static, 67890)];
+
+  const api = stubApi({ files });
+  api.state.jobs = foundationStaticProducerJobs(api);
+  installFetch(t, api.request);
+  const proof = await buildProofCandidate({
+    event: ghEvent(files), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  });
+  assert.ok(proof, "complete same-run producer evidence should mint a candidate");
+
+  // Fingerprint is a digest of the protected planner AND the exact trusted
+  // Foundation workflow YAML, not the planner source alone.
+  const { createHash } = await import("node:crypto");
+  const digest = value => createHash("sha256")
+    .update(typeof value === "string" ? value : JSON.stringify(value)).digest("hex");
+  const plannerBytes = readFileSync(new URL("./ci-impact-plan.mjs", import.meta.url), "utf8");
+  const workflowBytes = readFileSync(
+    new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  assert.equal(proof.workflowFingerprint, digest({
+    contract: "foundation-static-proof-v2",
+    plannerSha256: digest(plannerBytes),
+    protectedWorkflowSha256: digest(workflowBytes)
+  }));
+
   installFetch(t, api.request);
   const reused = await classifyGithubPullRequest(ghEvent(files), ghArgs({
-    workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [proof]
+    workflowFingerprint: proof.workflowFingerprint,
+    toolchainFingerprint: proof.toolchainFingerprint,
+    previousProofs: [proof]
   }));
   assert.equal(dec(reused, "foundation_static"), "REUSED");
+
   const staleBase = { ...proof, baseSha: "f".repeat(40) };
   installFetch(t, api.request);
   const rejected = await classifyGithubPullRequest(ghEvent(files), ghArgs({
-    workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [staleBase]
+    workflowFingerprint: proof.workflowFingerprint,
+    toolchainFingerprint: proof.toolchainFingerprint,
+    previousProofs: [staleBase]
   }));
   assert.equal(dec(rejected, "foundation_static"), "RUN");
 });
 
+test("Foundation static proof fails closed for workflow edits, missing producers and skipped critical steps", async t => {
+  reportTestContext(t, {
+    initialState: { suite: "CI impact planner", evaluator: "adversarial GitHub Actions proof verifier", externalServices: false },
+    inputData: {
+      mutations: [
+        "PR workflow YAML modified",
+        "protected main workflow YAML advanced",
+        "Foundation coverage producer absent",
+        "one API test matrix job absent",
+        "coverage-completeness step skipped",
+        "test command step skipped",
+        "different producer attempt"
+      ]
+    },
+    intermediateGateResults: [],
+    expected: { everyMutationReturnsNoProofAndNeverReuses: true },
+    actual: { status: "RUNNING" }
+  });
+  const files = [F("packages/api/src/a.ts")];
+  const validApi = stubApi({ files });
+  validApi.state.jobs = foundationStaticProducerJobs(validApi);
+  installFetch(t, validApi.request);
+  const validProof = await buildProofCandidate({
+    event: ghEvent(files), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  });
+  assert.ok(validProof);
+
+  // A PR change to the workflow path blocks both producer minting and consumer reuse.
+  const workflowFile = F(FOUNDATION_WORKFLOW_PATH);
+  const workflowEditApi = stubApi({ files: [workflowFile] });
+  workflowEditApi.state.jobs = foundationStaticProducerJobs(workflowEditApi);
+  installFetch(t, workflowEditApi.request);
+  assert.equal(await buildProofCandidate({
+    event: ghEvent([workflowFile]), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  }), null);
+  installFetch(t, workflowEditApi.request);
+  const workflowEditPlan = await classifyGithubPullRequest(ghEvent([workflowFile]), ghArgs({
+    workflowFingerprint: validProof.workflowFingerprint,
+    toolchainFingerprint: validProof.toolchainFingerprint,
+    previousProofs: [validProof]
+  }));
+  assert.notEqual(dec(workflowEditPlan, "foundation_static"), "REUSED");
+
+  // A changed workflow in the protected-base -> live-main delta is equally untrusted.
+  const advancedMain = "d".repeat(40);
+  const mainWorkflowApi = stubApi({ files, state: { mainSha: advancedMain, deltaFiles: [workflowFile] } });
+  mainWorkflowApi.state.jobs = foundationStaticProducerJobs(mainWorkflowApi);
+  installFetch(t, mainWorkflowApi.request);
+  const mainWorkflowPlan = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: validProof.workflowFingerprint,
+    toolchainFingerprint: validProof.toolchainFingerprint,
+    previousProofs: [validProof]
+  }));
+  assert.notEqual(dec(mainWorkflowPlan, "foundation_static"), "REUSED");
+
+  // A missing producer job must not be hidden by a successful aggregate job.
+  const missingCoverageApi = stubApi({ files });
+  missingCoverageApi.state.jobs = foundationStaticProducerJobs(missingCoverageApi)
+    .filter(job => job.name !== "Foundation exact-SHA coverage aggregation");
+  installFetch(t, missingCoverageApi.request);
+  assert.equal(await buildProofCandidate({
+    event: ghEvent(files), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  }), null);
+
+  // Removing one of the 11 exact matrix jobs fails closed.
+  const missingSuiteApi = stubApi({ files });
+  missingSuiteApi.state.jobs = foundationStaticProducerJobs(missingSuiteApi)
+    .filter(job => job.name !== "Foundation tests — API TypeScript type validation");
+  installFetch(t, missingSuiteApi.request);
+  assert.equal(await buildProofCandidate({
+    event: ghEvent(files), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  }), null);
+
+  // A coverage job that is green but skipped its decisive coverage step is not evidence.
+  const skippedCoverageApi = stubApi({ files });
+  skippedCoverageApi.state.jobs = foundationStaticProducerJobs(skippedCoverageApi);
+  const coverage = skippedCoverageApi.state.jobs.find(job =>
+    job.name === "Foundation exact-SHA coverage aggregation");
+  coverage.steps.find(step =>
+    step.name === "Verify coverage completeness for changed production files").conclusion = "skipped";
+  installFetch(t, skippedCoverageApi.request);
+  assert.equal(await buildProofCandidate({
+    event: ghEvent(files), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  }), null);
+
+  // A green test job with a skipped test command is still not evidence.
+  const skippedTestApi = stubApi({ files });
+  skippedTestApi.state.jobs = foundationStaticProducerJobs(skippedTestApi);
+  const testJob = skippedTestApi.state.jobs.find(job =>
+    job.name === "Foundation tests — API domain unit tests — partition 1 of 4");
+  testJob.steps.find(step => step.name.startsWith("Run ")).conclusion = "skipped";
+  installFetch(t, skippedTestApi.request);
+  assert.equal(await buildProofCandidate({
+    event: ghEvent(files), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  }), null);
+
+  // Even otherwise successful evidence from a different attempt is rejected.
+  const wrongAttemptApi = stubApi({ files });
+  wrongAttemptApi.state.jobs = foundationStaticProducerJobs(wrongAttemptApi);
+  wrongAttemptApi.state.jobs.find(job =>
+    job.name === "Foundation tests — API domain unit tests — partition 1 of 4").run_attempt = 1;
+  installFetch(t, wrongAttemptApi.request);
+  assert.equal(await buildProofCandidate({
+    event: ghEvent(files), jobKey: "foundation_static",
+    token: "synthetic-token", runId: "12345", attempt: "2"
+  }), null);
+
+  // A renamed workflow file must still be recognized through previous_filename.
+  const renamedWorkflow = F("docs/renamed-workflow.md", "renamed", {
+    previous_filename: FOUNDATION_WORKFLOW_PATH
+  });
+  const renamedApi = stubApi({ files: [renamedWorkflow] });
+  renamedApi.state.jobs = foundationStaticProducerJobs(renamedApi);
+  installFetch(t, renamedApi.request);
+  const renamedPlan = await classifyGithubPullRequest(ghEvent([renamedWorkflow]), ghArgs({
+    workflowFingerprint: validProof.workflowFingerprint,
+    toolchainFingerprint: validProof.toolchainFingerprint,
+    previousProofs: [validProof]
+  }));
+  assert.notEqual(dec(renamedPlan, "foundation_static"), "REUSED");
+});
 test("foundation workflow wires proof retrieval and per-job proof emission", async () => {
   const { readFileSync } = await import("node:fs");
   const wf = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
