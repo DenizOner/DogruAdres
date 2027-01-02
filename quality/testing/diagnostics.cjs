@@ -165,7 +165,7 @@ const SECRET_VALUE=[
  /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
  /(?:(?:https?|postgres(?:ql)?|mysql|redis|mongodb):\/\/)[^/@\s:]+:[^/@\s]+@/gi,
- /((?:"?(?:password|passwd|secret|token|api[_-]?key|authorization|database[_-]?url|dsn|connection[_-]?string|credential|private.?key)"?)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
+ /((?:"?(?:password|passwd|secret|token|api[_-]?key|authorization|cookie|database[_-]?url|dsn|connection[_-]?string|credential|private.?key)"?)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
  /([?&](?:access_token|refresh_token|token|code|secret|api[_-]?key|signature|sig)=)[^&#\s]+/gi,
  /((?:"?(?:da[_-]?session|session(?:[_-]?(?:id|token|cookie))?|sid|jsessionid|phpsessid)"?)\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s,;]+)/gi,
  /((?:set-cookie|cookie)\s*:\s*)[^\r\n]+/gi
