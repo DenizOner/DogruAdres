@@ -44,8 +44,19 @@ export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
 // Increment whenever the static-proof evidence contract changes. The combined
 // fingerprint below also includes the exact protected-base workflow YAML bytes.
 const FOUNDATION_STATIC_PROOF_CONTRACT_VERSION = "foundation-static-proof-v2";
-const FOUNDATION_STATIC_REQUIRED_SUITE_COUNT = 11;
-const FOUNDATION_STATIC_TEST_JOB_PREFIX = "Foundation tests — ";
+const FOUNDATION_STATIC_TEST_JOB_NAMES = Object.freeze([
+  "Foundation tests — Admin organization management and localization",
+  "Foundation tests — Vendor returns, vehicles and localization",
+  "Foundation tests — Storefront registration, checkout and order flows",
+  "Foundation tests — Storefront authentication, navigation and account recovery",
+  "Foundation tests — API domain unit tests — partition 1 of 4",
+  "Foundation tests — API domain unit tests — partition 2 of 4",
+  "Foundation tests — API domain unit tests — partition 3 of 4",
+  "Foundation tests — API domain unit tests — partition 4 of 4",
+  "Foundation tests — API authorization, privacy and production-secret tests",
+  "Foundation tests — API regressions, governance and cross-module E2E contracts",
+  "Foundation tests — API TypeScript type validation"
+]);
 // Planner job key -> exact target job/check name in the Foundation workflow.
 // The context string is the exact Actions job/check name used for proof
 // binding. It is not necessarily a branch-ruleset-required status context.
@@ -455,18 +466,21 @@ function verifyFoundationStaticProducerEvidence(jobs, run, {
 
     const suites = jobs.filter(job =>
       typeof job?.name === "string" &&
-      job.name.startsWith(FOUNDATION_STATIC_TEST_JOB_PREFIX));
-    if (suites.length !== FOUNDATION_STATIC_REQUIRED_SUITE_COUNT) return false;
+      job.name.startsWith("Foundation tests — "));
+    if (suites.length !== FOUNDATION_STATIC_TEST_JOB_NAMES.length) return false;
     const suiteNames = new Set();
     for (const suite of suites) {
-      if (suiteNames.has(suite.name) || !completedJobSucceeded(suite, run,
-        ["Upload exact-SHA coverage reports"])) return false;
+      if (suiteNames.has(suite.name) ||
+          !FOUNDATION_STATIC_TEST_JOB_NAMES.includes(suite.name) ||
+          !completedJobSucceeded(suite, run,
+            ["Upload exact-SHA coverage reports"])) return false;
       suiteNames.add(suite.name);
       const runSteps = (suite.steps ?? []).filter(step =>
         typeof step?.name === "string" && step.name.startsWith("Run "));
       if (runSteps.length !== 1 || runSteps[0].status !== "completed" ||
           runSteps[0].conclusion !== "success") return false;
     }
+    if (FOUNDATION_STATIC_TEST_JOB_NAMES.some(name => !suiteNames.has(name))) return false;
 
     const coverage = uniqueNamedJob(jobs, "Foundation exact-SHA coverage aggregation");
     if (!completedJobSucceeded(coverage, run, [
