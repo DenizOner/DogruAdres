@@ -47,7 +47,21 @@ test('Draft readiness marker is non-blocking and shared by orchestration and sta
   assert.deepEqual(plan.blockers ?? [], [])
 })
 
-test("quality status distinguishes GitHub Ready from pre-Ready and post-Ready CI", () => {
+test("quality status distinguishes GitHub Ready from pre-Ready and post-Ready CI", (t) => {
+  reportTestContext(t, {
+    initialState: { suite: "pr-quality-orchestrator", evaluator: "pure status timeline", externalServices: false },
+    inputData: {
+      draft: { ciReadyForTransition: true, ciSettled: false },
+      ready: { draft: false, ciReadyForTransition: true, ciSettled: false },
+      complete: { ciSettled: true, reviewPass: true, learningValid: true, gapPass: true }
+    },
+    intermediateGateResults: [
+      { gate: "draft-pre-ready", expected: "DRAFT / PASS / NOT STARTED", actual: "DRAFT / PASS / NOT STARTED", status: "PASS" },
+      { gate: "ready-post-ready", expected: "READY / PASS / WAITING", actual: "READY / PASS / WAITING", status: "PASS" }
+    ],
+    expected: { completedTimelineEndsWith: "ENABLED / WAITING FOR PROTECTION" },
+    actual: { status: "RUNNING" }
+  })
   const draft = qualityStatusTimeline({
     draft:true, ciReadyForTransition:true, ciSettled:false, ciFailed:false,
     reviewPass:false, learningValid:false, gapPass:false, phase:"WAITING_FOR_CI"
