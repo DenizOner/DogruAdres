@@ -1448,7 +1448,7 @@ test("foundation workflow wires proof retrieval and per-job proof emission", asy
     assert.ok(wf.includes(proofPrefix + k + "-"), k + " artifact");
   }
   assert.ok(wf.includes("--emit-proof=foundation_static"), "Foundation composite proof producer");
-  const staticStart = wf.indexOf("  static:\\n");
+  const staticStart = wf.indexOf("  static:\n");
   const staticEnd = wf.indexOf("\n  build:\n", staticStart);
   assert.ok(staticStart >= 0 && staticEnd > staticStart, "Foundation aggregate job must be present");
   const staticBlock = wf.slice(staticStart, staticEnd);
