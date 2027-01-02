@@ -14,7 +14,7 @@ function reportTestContext(details: Record<string, unknown>): void {
   diagnostics.reportTestContext(null, details);
 }
 
-describe("B22 audit worker diagnostic redaction", () => {
+describe("audit worker diagnostic redaction", () => {
   it("redacts credential formats without removing useful failure context", () => {
     const syntheticJwt = ["eyJsyntheticheader123", "eyJsyntheticpayload456", "signatureValue123"].join(".");
     const raw = [
@@ -48,7 +48,7 @@ describe("B22 audit worker diagnostic redaction", () => {
 
     reportTestContext({
       scenario: {
-        name: "B22 worker log redaction preserves failure diagnostics",
+        name: "worker log redaction preserves failure diagnostics",
         contract: "mask secrets before crash and startup details enter test output"
       },
       initialState: { fixture: "synthetic worker diagnostic payload" },
