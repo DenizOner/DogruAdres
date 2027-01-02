@@ -27,7 +27,7 @@ export function redactAuditWorkerDiagnostic(value: unknown): string {
     .replace(/((?:set-cookie|cookie)\s*:\s*)[^\r\n]+/gi, "$1[redacted]");
 }
 
- 
+
 const auditWorkerDiagnosticPattern =
   /(error|fatal|warn|failed|unable|could not|cannot|ECONN|EADDR|MODULE_NOT_FOUND|scheduler|cron|B22 crash child)/i;
 
@@ -42,7 +42,7 @@ export function sanitizeAuditWorkerParentDiagnostic(
   raw: string,
   knownSecrets: readonly string[] = []
 ): string | null {
-  const line = String(raw).replace(/\\r$/, "").trim();
+  const line = String(raw).replace(/\r$/, "").trim();
   if (!line || !auditWorkerDiagnosticPattern.test(line)) return null;
 
   let message = line;
